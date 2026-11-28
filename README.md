@@ -268,7 +268,9 @@ It adds `am` next to it unless `~/.local/bin/am` already belongs to another prog
 ### Releasing
 
 1. Bump `VERSION` in a PR.
-2. Put a signed tag on the commit in `main` (`git tag -s v$(cat VERSION) -m v$(cat VERSION)`) and push it.
+2. Tag the commit in `main` with `git tag v$(cat VERSION) -m v$(cat VERSION)` and push the tag. With
+   `tag.gpgSign` on in git config the tag is signed without `-s`. Push it before you create the GitHub release,
+   otherwise `gh release create` makes an unsigned tag on GitHub by itself.
 3. In `kopylovis/homebrew-tap`, update `tag:` and `revision:` in `Formula/agentmeister.rb`
    (`git rev-parse v$(cat VERSION)^{commit}`).
 4. Run `make dmg` from a normal terminal, not from a proxied session. `app/release.sh` builds the app for Apple

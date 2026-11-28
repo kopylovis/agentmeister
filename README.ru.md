@@ -268,7 +268,9 @@ agentmeister setup
 ### Выпуск новой версии
 
 1. Поднять номер в `VERSION`, через PR.
-2. Поставить подписанный тег на коммит в `main`: `git tag -s v$(cat VERSION) -m v$(cat VERSION)` и запушить его.
+2. Поставить тег на коммит в `main` командой `git tag v$(cat VERSION) -m v$(cat VERSION)` и запушить его. Если в
+   настройках git включен `tag.gpgSign`, тег подписывается и без `-s`. Пушить его нужно до создания релиза на
+   GitHub, иначе `gh release create` сам поставит там тег без подписи.
 3. В `kopylovis/homebrew-tap` в `Formula/agentmeister.rb` обновить `tag:` и `revision:`
    (`git rev-parse v$(cat VERSION)^{commit}`).
 4. Запустить `make dmg` из обычного терминала, не из сессии через proxy. `app/release.sh` собирает приложение для
