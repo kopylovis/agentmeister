@@ -16,7 +16,8 @@ LEGACY_CONFIGS = (os.path.join(HOME, ".config", "tossling", "config.json"), os.p
 INSTALL_DOCS = "https://tossling.github.io/docs/install/"
 PROJECTS_DOCS = "https://tossling.github.io/docs/server/projects/"
 AGENTMEISTER_TOPIC = "agentmeister"
-AGENTMEISTER_ICON = "https://raw.githubusercontent.com/kopylovis/agentmeister/main/docs/icon.png"
+# иконка пуша круглая: Tossling показывает картинку как есть, без своей маски
+AGENTMEISTER_ICON = "https://raw.githubusercontent.com/kopylovis/agentmeister/main/docs/icon-round.png"
 # До 1.30 токен публикации лежал здесь, аккаунтом был адрес сервера
 PUBLISHER_SERVICE = "agentmeister.tossling"
 KEYCHAIN_ACCOUNT = "tossling"
