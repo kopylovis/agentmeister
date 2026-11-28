@@ -17,6 +17,9 @@ struct LaunchSpec: Hashable {
     /// id сессии Claude Code или треда Codex, который продолжить. nil значит новая сессия.
     var resumeId: String?
     var firstPrompt = ""
+    /// Картинки к первому запросу новой сессии, пути к файлам. Claude Code получает их в тексте запроса,
+    /// Codex флагом --image. Нужны один раз, как и firstPrompt.
+    var images: [String] = []
     /// Служебная вкладка: agentmeister с этими аргументами вместо агента (proxy setup, lid setup и т. п.).
     /// Такие вкладки не восстанавливаются после перезапуска.
     var utility: [String]?
@@ -75,8 +78,16 @@ struct LaunchSpec: Hashable {
             args += ["--", "resume", "-C", projectPath] + agentArgs + [id]
         } else {
             args.append("--new")
-            let prompt = firstPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            var prompt = firstPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            // путь в запросе из командной строки Claude Code не превращает в [Image #N], картинку Claude открывает
+            // сам, поэтому строка прямо говорит, что это вложения
+            if agent == .claude && !images.isEmpty {
+                let list = (["Attached images, open them with Read:"] + images).joined(separator: "\n")
+                prompt = prompt.isEmpty ? list : prompt + "\n\n" + list
+            }
             if !prompt.isEmpty { agentArgs.append(prompt) }
+            // у codex --image берет все значения до следующего флага, поэтому картинки идут последними
+            if agent == .codex && !images.isEmpty { agentArgs += ["--image"] + images }
             if !agentArgs.isEmpty { args += ["--"] + agentArgs }
         }
         return args
@@ -798,6 +809,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     private func startFresh() {
         spec.resumeId = nil
         spec.firstPrompt = ""
+        spec.images = []
         sessionId = nil
         start()
     }
@@ -812,6 +824,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
         if let sid = sessionId, spec.utility == nil {
             spec.resumeId = sid
             spec.firstPrompt = prompt
+            spec.images = []
         }
         start()
         // запрос нужен один раз: иначе восстановленная после перезапуска приложения вкладка повторила бы его
@@ -1210,6 +1223,7 @@ final class Workspace: ObservableObject {
         guard var spec = current?.spec, spec.utility == nil || spec.terminal else { return false }
         spec.resumeId = nil
         spec.firstPrompt = ""
+        spec.images = []
         open(spec)
         return true
     }
@@ -1779,6 +1793,10 @@ final class AppTerminalView: LocalProcessTerminalView {
             return nil
         }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        // картинка в поле первого запроса, там вставка только по ⌘V
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "v", PromptPaste.handle(event) {
+            return nil
+        }
         guard modifiers == .control || modifiers == .command,
               event.characters == "\u{16}" || event.charactersIgnoringModifiers?.lowercased() == "v",
               let view = event.window?.firstResponder as? AppTerminalView,

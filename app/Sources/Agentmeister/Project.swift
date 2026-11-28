@@ -64,6 +64,7 @@ struct ProjectView: View {
 
     // поле новой сессии
     @State private var prompt = ""
+    @State private var images: [URL] = []
     @State private var agent: LaunchSpec.Agent = .claude
     /// Вместо агента вкладка терминала в папке проекта. Текст из поля она выполняет первой командой.
     @State private var terminal = false
@@ -185,6 +186,7 @@ struct ProjectView: View {
                 .font(terminal ? .system(size: 13, design: .monospaced) : .system(size: 14))
                 .scrollContentBackground(.hidden)
                 .focused($promptFocused)
+                .acceptsPastedImages($images, focused: promptFocused && !terminal)
                 .frame(height: 64)
                 .overlay(alignment: .topLeading) {
                     if prompt.isEmpty {
@@ -202,6 +204,7 @@ struct ProjectView: View {
                             .allowsHitTesting(false)
                     }
                 }
+            if !terminal { PromptImageStrip(images: $images, l: l) }
             // в узком окне подпись флажка не помещается в строку с кнопками и ломалась по буквам, тогда флажок
             // уходит отдельной строкой под кнопки
             ViewThatFits(in: .horizontal) {
@@ -331,12 +334,14 @@ struct ProjectView: View {
         var spec = LaunchSpec(projectName: project.name, projectPath: project.path, agent: agent, direct: direct,
                               subscription: direct ? nil : subscription)
         spec.remoteControl = agent == .claude
+        spec.images = images.map(\.path)
         let task = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         startError = nil
         guard asParallel else {
             spec.firstPrompt = task
             workspace.open(spec)
             prompt = ""
+            images = []
             ui.projectScreen = nil
             return
         }
@@ -346,6 +351,7 @@ struct ProjectView: View {
             starting = false
             if startError == nil {
                 prompt = ""
+                images = []
                 ui.projectScreen = nil
             }
         }

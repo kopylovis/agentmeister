@@ -2937,6 +2937,8 @@ struct NewSessionSheet: View {
     @State private var fork = false
     @State private var remoteControl = true
     @State private var prompt = ""
+    @State private var images: [URL] = []
+    @FocusState private var promptFocused: Bool
     @State private var busy = false
     @State private var error: String?
 
@@ -3027,6 +3029,8 @@ struct NewSessionSheet: View {
                     TextEditor(text: $prompt)
                         .font(.system(size: 12, design: .monospaced))
                         .scrollContentBackground(.hidden)
+                        .focused($promptFocused)
+                        .acceptsPastedImages($images, focused: promptFocused && mode != .resume)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .frame(height: 84)
@@ -3043,6 +3047,7 @@ struct NewSessionSheet: View {
                             }
                         }
                         .disabled(mode == .resume)
+                    if mode != .resume { PromptImageStrip(images: $images, l: l) }
                 }
                 if agent == .claude {
                     Toggle(l.t("Remote Control, чтобы продолжить с телефона", "Remote Control, to continue from your phone"), isOn: $remoteControl)
@@ -3108,6 +3113,7 @@ struct NewSessionSheet: View {
         var spec = LaunchSpec(projectName: project.name, projectPath: project.path, agent: agent, direct: direct,
                               subscription: direct ? nil : subscription)
         spec.remoteControl = remoteControl && agent == .claude
+        if mode != .resume { spec.images = images.map(\.path) }
         switch mode {
         case .new:
             spec.firstPrompt = prompt
