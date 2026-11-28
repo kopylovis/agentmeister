@@ -48,6 +48,28 @@ final class TerminalThemesTests: XCTestCase {
         XCTAssertEqual(dracula.ansi.count, 16)
     }
 
+    func testWindowUsesThemeOfEachWindow() {
+        let defaults = UserDefaults.standard
+        defer {
+            defaults.removeObject(forKey: TerminalPrefs.lightColorsKey)
+            defaults.removeObject(forKey: TerminalPrefs.darkColorsKey)
+        }
+        XCTAssertEqual(TerminalThemes.resolve("window", windowDark: true).key, "dark")
+        XCTAssertEqual(TerminalThemes.resolve("window", windowDark: false).key, "light")
+        defaults.set("nord", forKey: TerminalPrefs.darkColorsKey)
+        defaults.set("catppuccin-latte", forKey: TerminalPrefs.lightColorsKey)
+        XCTAssertEqual(TerminalThemes.resolve("window", windowDark: true).key, "nord")
+        XCTAssertEqual(TerminalThemes.resolve("window", windowDark: false).key, "catppuccin-latte")
+        XCTAssertEqual(TerminalThemes.resolve("light", windowDark: true).key, "light")
+    }
+
+    func testBuiltinsHaveFullPalettes() {
+        for theme in TerminalThemes.builtins {
+            XCTAssertEqual(theme.ansi?.compactMap(TerminalThemes.normalized).count, 16, theme.id)
+        }
+        XCTAssertEqual(Set(TerminalThemes.builtins.map(\.id)).count, TerminalThemes.builtins.count)
+    }
+
     func testNormalized() {
         XCTAssertEqual(TerminalThemes.normalized("#ABC"), "#aabbcc")
         XCTAssertNil(TerminalThemes.normalized("#12345"))
