@@ -865,6 +865,8 @@ enum TerminalPrefs {
     /// Темы при colors == "window" для светлого и темного окна. По умолчанию цвета приложения, как было раньше.
     static var lightColors: String { UserDefaults.standard.string(forKey: lightColorsKey) ?? "light" }
     static var darkColors: String { UserDefaults.standard.string(forKey: darkColorsKey) ?? "dark" }
+    /// Все, от чего зависит тема вкладки, одной строкой.
+    static var themeSelection: String { [colors, lightColors, darkColors].joined(separator: "|") }
     /// Тема для демо-сцены theme-*: только в памяти, чтобы не попасть в следующие снимки.
     nonisolated(unsafe) static var demoColors: String? = Demo.active && Demo.scene.hasPrefix("theme-")
         ? String(Demo.scene.dropFirst("theme-".count)) : nil
