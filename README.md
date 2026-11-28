@@ -997,7 +997,12 @@ priorities, questions and permission requests go with a higher one than "done".
 | Pushover | Android, iPhone | Pushover's | title | [API](https://pushover.net/api) |
 | Apprise | any | per apprise config | title | [apprise](https://github.com/caronc/apprise) |
 
-"Title" means only the agent, what happened and the project are sent, without the session name, the question or
+A push has the agent and the project in the title, for example `Claude Code: agentmeister`, and the session name
+and the message in the text: `Fix the picker: Permission needed. Bash` for a question or a permission request,
+`Fix the picker: <the last answer>` when the agent is done. Telegram gets the same two lines. The webhook keeps its
+own fields, see below.
+
+"Title" means only the agent, the project and what happened are sent, without the session name, the question or
 the command: on a server that isn't yours the text can hold a command the agent asks to allow.
 `<channel> body full | title` switches it. Tokens and keys live in the macOS Keychain under `agentmeister.notify`,
 never in the config. Both the settings window and the CLI pass them through stdin, and they reach `security` through
@@ -1044,7 +1049,7 @@ Tossling is installed on the Mac and connected to that server ([install](https:/
 agentmeister takes the server and token from `tossling config`. `agentmeister notify tossling away` sends when you're
 away from the Mac, `tossling always` every time, `tossling off` turns it off, `tossling test` sends a test
 (`notify phone ...` is the old name and still works). Subscribe to `agentmeister` in Tossling's notification
-settings. The title starts with Claude Code or Codex. Questions and permission requests use high priority.
+settings. The title starts with Claude Code or Codex, and the icon is the round one from `docs/icon-round.png`. Questions and permission requests use high priority.
 `tossling body title` sends only the title and the project, without the session name, the question or the command;
 `tossling body full` brings the text back.
 
