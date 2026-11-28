@@ -105,9 +105,12 @@ them in the background, so the terminal and the status line get the new version 
 `~/Library/Logs/Agentmeister/brew-upgrade.log`. What the
 app does and how to build it is described in [app/README.md](app/README.md), in Russian.
 
-Terminal tabs follow the window colors by default. Settings → Terminal → Terminal colors also offers Always dark,
-Solarized Dark and Light, Gruvbox Dark, Tomorrow Night and Dracula, and Import theme… reads an iTerm2
-`.itermcolors` file or a Ghostty theme (`background`, `foreground` and `palette = N=#rrggbb` lines). Imported themes
+Terminal tabs follow the window colors by default. In Settings → Terminal → Color theme, Follow window gives the
+light and the dark window a theme each, and One theme keeps a single theme. The grid has Agentmeister Dark and
+Light, Catppuccin Mocha and Latte, Tokyo Night, Nord, One Dark, Rosé Pine and Rosé Pine Dawn, Kanagawa, Everforest
+Dark, GitHub Dark and Light, Gruvbox Dark and Light, Solarized Dark and Light, Tomorrow Night and Dracula. Import
+theme reads an iTerm2 `.itermcolors` file or a Ghostty theme (`background`, `foreground` and `palette = N=#rrggbb`
+lines), and a right-click on an imported theme deletes it. Imported themes
 are kept in `~/.config/agentmeister/terminal-themes/`.
 
 <table>

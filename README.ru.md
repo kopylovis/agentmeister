@@ -104,9 +104,12 @@ agentmeister или promptsill стоят из Homebrew, после обновл
 `~/Library/Logs/Agentmeister/brew-upgrade.log`. Что умеет
 приложение и как его собрать, описано в [app/README.md](app/README.md).
 
-Вкладки терминала по умолчанию берут цвета окна. В Настройках, Терминал, Цвета терминала есть еще Всегда темные,
-Solarized Dark и Light, Gruvbox Dark, Tomorrow Night и Dracula, а Импортировать тему… читает файл `.itermcolors`
-из iTerm2 или тему Ghostty (строки `background`, `foreground` и `palette = N=#rrggbb`). Свои темы лежат в
+Вкладки терминала по умолчанию берут цвета окна. В Настройках, Терминал, Цветовая тема режим Как у окна дает
+светлому и темному окну по своей теме, а Одна тема оставляет одну. В сетке есть Agentmeister Dark и Light,
+Catppuccin Mocha и Latte, Tokyo Night, Nord, One Dark, Rosé Pine и Rosé Pine Dawn, Kanagawa, Everforest Dark,
+GitHub Dark и Light, Gruvbox Dark и Light, Solarized Dark и Light, Tomorrow Night и Dracula. Импорт темы читает
+файл `.itermcolors` из iTerm2 или тему Ghostty (строки `background`, `foreground` и `palette = N=#rrggbb`), свою
+тему удаляет правый клик по ней. Свои темы лежат в
 `~/.config/agentmeister/terminal-themes/`.
 
 <table>
