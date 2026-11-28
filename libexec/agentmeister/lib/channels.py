@@ -63,20 +63,26 @@ class Telegram(Channel):
         return telegram.mode() if self.configured() else "off"
 
     def send(self, msg):
-        subtitle = "\n".join(part for part in (msg.project, msg.title) if part)
+        title, text = push_text(msg)
         try:
-            telegram.send(f"{msg.agent}: {msg.head}", subtitle, msg.body)
+            telegram.send(title, "", text)
         except telegram.TelegramError as e:
             raise SendError(str(e)) from None
 
 
-def ntfy_text(msg, body):
-    """Заголовок и текст для ntfy. В режиме title на сервер уходит только "Агент: что случилось" и проект:
-    без названия сессии, текста вопроса и команды."""
-    title = f"{msg.agent}: {msg.head}"
+def push_text(msg, body="full"):
+    """Заголовок и текст пуша: "Агент: проект" и "Сессия: сообщение". У вопроса и запроса разрешения сообщение
+    начинается с того, что случилось ("Нужно разрешение. Bash"), у "Готово" это последний ответ агента.
+    В режиме title на сервер уходит только "Агент: проект" и что случилось: без названия сессии, текста вопроса
+    и команды."""
+    title = f"{msg.agent}: {msg.project}" if msg.project else msg.agent
     if body == "title":
-        return title, msg.project or msg.head
-    return title, "\n\n".join(p for p in (msg.title, msg.body) if p)
+        return title, msg.head
+    if msg.urgent and msg.body:
+        message = f"{msg.head}. {msg.body}"
+    else:
+        message = msg.body or msg.head
+    return title, f"{msg.title}: {message}" if msg.title else message
 
 
 class Tossling(Channel):
@@ -91,7 +97,7 @@ class Tossling(Channel):
         return ntfy_alert.phone_mode() if self.configured() else "off"
 
     def send(self, msg):
-        title, text = ntfy_text(msg, ntfy_alert.body_mode())
+        title, text = push_text(msg, ntfy_alert.body_mode())
         try:
             ntfy_alert.publish(ntfy_alert.AGENTMEISTER_TOPIC, text, title=title, priority=4 if msg.urgent else 3)
         except ntfy_alert.AlertError as e:
@@ -109,7 +115,7 @@ class Ntfy(Channel):
         return ntfy_channel.mode()
 
     def send(self, msg):
-        title, text = ntfy_text(msg, ntfy_channel.body_mode())
+        title, text = push_text(msg, ntfy_channel.body_mode())
         try:
             ntfy_channel.send(title, text, priority=4 if msg.urgent else 3)
         except ntfy_alert.AlertError as e:
@@ -127,7 +133,7 @@ class Bark(Channel):
         return bark_channel.mode()
 
     def send(self, msg):
-        title, text = ntfy_text(msg, bark_channel.body_mode())
+        title, text = push_text(msg, bark_channel.body_mode())
         try:
             bark_channel.send(title, text, urgent=msg.urgent)
         except bark_channel.BarkError as e:
@@ -145,7 +151,7 @@ class Gotify(Channel):
         return gotify_channel.mode()
 
     def send(self, msg):
-        title, text = ntfy_text(msg, gotify_channel.body_mode())
+        title, text = push_text(msg, gotify_channel.body_mode())
         try:
             gotify_channel.send(title, text, urgent=msg.urgent)
         except gotify_channel.GotifyError as e:
@@ -182,7 +188,7 @@ class Pushover(Channel):
         return pushover_channel.mode()
 
     def send(self, msg):
-        title, text = ntfy_text(msg, pushover_channel.body_mode())
+        title, text = push_text(msg, pushover_channel.body_mode())
         try:
             pushover_channel.send(title, text, urgent=msg.urgent)
         except pushover_channel.PushoverError as e:
@@ -200,7 +206,7 @@ class Apprise(Channel):
         return apprise_channel.mode()
 
     def send(self, msg):
-        title, text = ntfy_text(msg, apprise_channel.body_mode())
+        title, text = push_text(msg, apprise_channel.body_mode())
         try:
             apprise_channel.send(title, text, urgent=msg.urgent)
         except apprise_channel.AppriseError as e:

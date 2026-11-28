@@ -115,7 +115,7 @@ class TosslingPush(unittest.TestCase):
                     expected_token = "test" if codex else "project-token"
                     self.assertEqual(send.call_args.args[0].get_header("Authorization"), f"Bearer {expected_token}")
                     self.assertEqual(json.loads(send.call_args.args[0].data), {
-                        "topic": "agentmeister", "title": f"{agent}: Done in 12m 21s", "message": "Finished the build",
+                        "topic": "agentmeister", "title": f"{agent}: agentmeister", "message": "Finished the build",
                         "priority": 3, "icon": notify.ntfy_alert.AGENTMEISTER_ICON,
                     })
 
@@ -304,7 +304,7 @@ class NtfyChannel(unittest.TestCase):
             self.assertEqual(notify.hook(), 0)
         data = json.loads(urlopen.call_args.args[0].data)
         self.assertEqual((data["title"], data["message"], data["priority"]),
-                         ("Claude Code: Permission needed", "secret-project", 4))
+                         ("Claude Code: secret-project", "Permission needed", 4))
 
 
 class BarkChannel(unittest.TestCase):
@@ -617,8 +617,12 @@ class TosslingPreset(unittest.TestCase):
 
     def test_title_only_body(self):
         msg = notify.channels.Message("Codex", "Answer needed", "app", "Session", "Which branch?", True)
-        self.assertEqual(notify.channels.ntfy_text(msg, "title"), ("Codex: Answer needed", "app"))
-        self.assertEqual(notify.channels.ntfy_text(msg, "full"), ("Codex: Answer needed", "Session\n\nWhich branch?"))
+        self.assertEqual(notify.channels.push_text(msg, "title"), ("Codex: app", "Answer needed"))
+        self.assertEqual(notify.channels.push_text(msg, "full"), ("Codex: app", "Session: Answer needed. Which branch?"))
+        done = notify.channels.Message("Claude Code", "Done in 2 min", "app", "Fix picker", "Merged the PR.", False)
+        self.assertEqual(notify.channels.push_text(done), ("Claude Code: app", "Fix picker: Merged the PR."))
+        bare = notify.channels.Message("Codex", "Permission needed", "", "", "Bash", True)
+        self.assertEqual(notify.channels.push_text(bare), ("Codex", "Permission needed. Bash"))
 
 
 class HelpText(unittest.TestCase):
@@ -1075,8 +1079,8 @@ class CodexNotify(unittest.TestCase):
             self.assertEqual(done[2], "Проверки прошли.")
             self.assertIsNone(done[-1])
             telegram_approval, telegram_done = [call.args for call in send.call_args_list]
-            self.assertEqual(telegram_approval, ("Codex: Нужно разрешение", "project", "Bash"))
-            self.assertEqual(telegram_done, (done[0].replace("project:", "Codex:"), "project", done[2]))
+            self.assertEqual(telegram_approval, ("Codex: project", "", "Нужно разрешение. Bash"))
+            self.assertEqual(telegram_done, ("Codex: project", "", done[2]))
 
 
 if __name__ == "__main__":
