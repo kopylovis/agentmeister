@@ -22,8 +22,8 @@ final class UIState: ObservableObject {
         didSet { UserDefaults.standard.set(sidebarCollapsed, forKey: "layout.sidebarCollapsed") }
     }
     @Published var newSessionProject: String?
-    /// ⌘T: каждое новое значение открывает меню "+" в полосе вкладок с выбором агента и маршрута.
-    @Published var launchMenuRequest = 0
+    /// Лист ⌘T: агент и маршрут новой вкладки в проекте текущей.
+    @Published var showNewTab = false
     /// Лист параллельной задачи: Claude Code в своей ветке и worktree, проект из newSessionProject.
     @Published var showParallel = false
     /// ⌘⇧T, пока открыт экран проекта или лист с полем запроса: поля с кнопкой перевода переводят свой текст.
@@ -105,6 +105,8 @@ struct MainView: View {
             case "new-session":
                 ui.newSessionProject = workspace.current?.spec.projectPath
                 ui.showNewSession = true
+            case "new-tab":
+                ui.showNewTab = true
             case "onboarding-proxy":
                 // мастер первого запуска на шаге proxy (четвертый, с нуля 3)
                 ui.onboardingStep = 3
@@ -182,6 +184,9 @@ struct MainView: View {
         }
         .sheet(isPresented: $ui.showParallel) {
             ParallelSheet(initialProject: ui.newSessionProject)
+        }
+        .sheet(isPresented: $ui.showNewTab) {
+            NewTabSheet()
         }
         .sheet(isPresented: $ui.showPalette) {
             PaletteView()
@@ -1055,32 +1060,56 @@ struct SessionPreviewScreen: View {
     }
 }
 
-/// Что можно открыть в проекте: агент или терминал, через proxy или напрямую. Первым идет маршрут по умолчанию
-/// из настроек proxy, без настроенного proxy только напрямую. Один список на "+" в полосе вкладок, "+" у проекта
-/// в боковой панели и меню ⌘T.
-@MainActor
-struct LaunchChoices {
-    struct Item { let title: String; let run: () -> Void }
-    struct Section { let title: String; let items: [Item] }
-
-    let workspace: Workspace
-    let backend: Backend
-    let ui: UIState
+/// Меню "+" в полосе вкладок и у проекта в боковой панели: Claude Code, Codex и терминал по маршруту по умолчанию
+/// из настроек proxy. Пока зажат ⌥, те же пункты открывают другим маршрутом. Без настроенного proxy только напрямую.
+private struct ProjectLaunchActions: View {
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var ui: UIState
     let project: AppState.Project?
 
-    var sections: [Section] {
+    var body: some View {
         let l = L(backend.state.lang)
         let proxy = backend.state.proxy
-        let routes: [Bool] = proxy?.configured != true ? [true]
-            : proxy?.defaultRoute == "direct" ? [true, false] : [false, true]
-        return routes.map { direct in
-            Section(title: direct ? l.directly
-                    : l.t("Через proxy", "Via proxy") + (backend.state.defaultSubscription.map { " " + $0 } ?? ""),
-                    items: [
-                        Item(title: "Claude Code") { openNew(.claude, direct: direct) },
-                        Item(title: "Codex") { openNew(.codex, direct: direct) },
-                        Item(title: l.t("Терминал", "Terminal")) { openNew(nil, direct: direct) },
-                    ])
+        let proxyReady = proxy?.configured == true
+        let direct = !proxyReady || proxy?.defaultRoute == "direct"
+        let viaProxy = l.t("Через proxy", "Via proxy") + (backend.state.defaultSubscription.map { " " + $0 } ?? "")
+        Section(direct ? l.directly : viaProxy) {
+            ForEach([LaunchSpec.Agent?.some(.claude), .some(.codex), nil], id: \.self) { agent in
+                let title = agent.map { $0 == .codex ? "Codex" : "Claude Code" } ?? l.t("Терминал", "Terminal")
+                if proxyReady {
+                    Button { openNew(agent, direct: direct) } label: { label(title, agent) }
+                        .modifierKeyAlternate(.option) {
+                            Button { openNew(agent, direct: !direct) } label: {
+                                label(title + (direct ? l.t(" через proxy", " via proxy") : l.t(" напрямую", " direct")), agent)
+                            }
+                        }
+                } else {
+                    Button { openNew(agent, direct: true) } label: { label(title, agent) }
+                }
+            }
+        }
+        if proxyReady {
+            Divider()
+            Button(direct ? l.t("⌥ открыть через proxy", "⌥ open via proxy") : l.t("⌥ открыть напрямую", "⌥ open direct")) {}
+                .disabled(true)
+                .modifierKeyAlternate(.option) {
+                    Button(direct ? l.t("Отпустите ⌥, чтобы открыть напрямую", "Release ⌥ to open direct")
+                           : l.t("Отпустите ⌥, чтобы вернуть proxy", "Release ⌥ to go via proxy")) {}
+                        .disabled(true)
+                }
+        }
+    }
+
+    private func label(_ title: String, _ agent: LaunchSpec.Agent?) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            if let agent, let icon = AgentIcons.menuIcon(agent) {
+                Image(nsImage: icon)
+            } else {
+                Image(systemName: agent == nil ? "terminal" : agent == .codex ? "hexagon" : "sparkle")
+            }
         }
     }
 
@@ -1092,70 +1121,14 @@ struct LaunchChoices {
         let state = backend.state
         let subscription = direct ? nil : state.defaultSubscription
         if let agent {
-            workspace.open(LaunchSpec(projectName: project.name, projectPath: project.path, agent: agent,
-                                      direct: direct, subscription: subscription))
+            var spec = LaunchSpec(projectName: project.name, projectPath: project.path, agent: agent,
+                                  direct: direct, subscription: subscription)
+            // как в листе новой сессии и на экране проекта: Claude сразу доступен с телефона
+            spec.remoteControl = agent == .claude
+            workspace.open(spec)
         } else {
             workspace.openTerminal(name: project.name, path: project.path, direct: direct,
                                    state: state, subscription: subscription)
-        }
-    }
-}
-
-private struct ProjectLaunchActions: View {
-    @EnvironmentObject var workspace: Workspace
-    @EnvironmentObject var backend: Backend
-    @EnvironmentObject var ui: UIState
-    let project: AppState.Project?
-
-    var body: some View {
-        let sections = LaunchChoices(workspace: workspace, backend: backend, ui: ui, project: project).sections
-        ForEach(sections.indices, id: \.self) { i in
-            Section(sections[i].title) {
-                ForEach(sections[i].items.indices, id: \.self) { j in
-                    Button(sections[i].items[j].title) { sections[i].items[j].run() }
-                }
-            }
-        }
-    }
-}
-
-/// Меню выбора у "+" полосы вкладок по ⌘T. Меню SwiftUI нельзя открыть из кода, поэтому по каждому новому
-/// значению request под кнопкой всплывает такое же меню AppKit, по нему ходят стрелками и Enter.
-private struct LaunchMenuAnchor: NSViewRepresentable {
-    let request: Int
-    let sections: () -> [LaunchChoices.Section]
-
-    final class Coordinator: NSObject {
-        var handled: Int
-        var actions: [() -> Void] = []
-        init(handled: Int) { self.handled = handled }
-        @objc func choose(_ item: NSMenuItem) { actions[item.tag]() }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(handled: request) }
-    func makeNSView(context: Context) -> NSView { NSView() }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        let coordinator = context.coordinator
-        guard request != coordinator.handled else { return }
-        coordinator.handled = request
-        let menu = NSMenu()
-        coordinator.actions = []
-        for (index, section) in sections().enumerated() {
-            if index > 0 { menu.addItem(.separator()) }
-            menu.addItem(.sectionHeader(title: section.title))
-            for choice in section.items {
-                let item = NSMenuItem(title: choice.title, action: #selector(Coordinator.choose(_:)), keyEquivalent: "")
-                item.target = coordinator
-                item.tag = coordinator.actions.count
-                coordinator.actions.append(choice.run)
-                menu.addItem(item)
-            }
-        }
-        // меню крутит свой цикл событий, из обновления SwiftUI его не запускают
-        DispatchQueue.main.async {
-            guard view.window != nil else { return }
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 4 : -4), in: view)
         }
     }
 }
@@ -1166,7 +1139,6 @@ private struct LaunchMenuAnchor: NSViewRepresentable {
 struct TabStrip: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var backend: Backend
-    @EnvironmentObject var ui: UIState
     /// Вкладка, которую сейчас тащат, и ее сдвиг от своего места в ряду. Вкладка едет под курсором сама, без
     /// системной копии: системный drag and drop отставал от курсора, после отпускания доигрывал анимацию и
     /// зависал, если вкладку бросали мимо полосы.
@@ -1273,12 +1245,6 @@ struct TabStrip: View {
             .menuIndicator(.hidden)
             .buttonStyle(.hoverCircle())
             .fixedSize()
-            .task { if Demo.active && Demo.scene == "new-tab-menu" { try? await Task.sleep(for: .seconds(2)); ui.launchMenuRequest += 1 } }
-            .background {
-                LaunchMenuAnchor(request: ui.launchMenuRequest) {
-                    LaunchChoices(workspace: workspace, backend: backend, ui: ui, project: currentProject).sections
-                }
-            }
             .help(l.newTab)
             .accessibilityLabel(l.newTab)
         }
