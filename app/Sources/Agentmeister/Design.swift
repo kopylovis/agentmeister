@@ -144,6 +144,13 @@ enum AgentIcons {
         cache[agent] = image
         return image
     }
+
+    /// Та же иконка размером со строку меню: NSMenu рисует картинку в ее собственном размере.
+    static func menuIcon(_ agent: LaunchSpec.Agent) -> NSImage? {
+        guard let icon = icon(agent)?.copy() as? NSImage else { return nil }
+        icon.size = NSSize(width: 16, height: 16)
+        return icon
+    }
 }
 
 /// Светящаяся точка состояния, как в макете: янтарная ждет, бирюзовая идет, серая сохранена.

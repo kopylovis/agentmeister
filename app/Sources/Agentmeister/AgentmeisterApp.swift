@@ -158,10 +158,10 @@ struct AgentmeisterApp: App {
                     ui.showNewSession = true
                 }
                 .shortcut(.newSession)
-                // выбор как у "+": агент, терминал, через proxy или напрямую. Без полосы вкладок лист новой сессии
+                // лист с выбором агента и маршрута для проекта текущей вкладки. Без вкладок лист новой сессии
                 Button(l.newTab + "…") {
                     if workspace.current != nil && !ui.screenOpen {
-                        ui.launchMenuRequest += 1
+                        ui.showNewTab = true
                     } else {
                         ui.newSessionProject = ui.projectScreen ?? workspace.current?.spec.projectPath
                         ui.showNewSession = true
