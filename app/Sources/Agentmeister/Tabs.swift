@@ -1216,18 +1216,6 @@ final class Workspace: ObservableObject {
         tabs = groups.flatMap(\.tabs) + rest
     }
 
-    /// Новая вкладка в проекте текущей: новая сессия с тем же агентом и маршрутом, у терминала еще один терминал.
-    /// Без вкладок ничего не делает.
-    @discardableResult
-    func newTab() -> Bool {
-        guard var spec = current?.spec, spec.utility == nil || spec.terminal else { return false }
-        spec.resumeId = nil
-        spec.firstPrompt = ""
-        spec.images = []
-        open(spec)
-        return true
-    }
-
     /// Текущая вкладка с идущим Claude Code: в нее меню и палитра вписывают /ask, /shot и другие команды.
     var hasClaudeTab: Bool {
         guard let tab = current else { return false }
