@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let busy = Workspace.main?.tabs.filter { tab in
-            tab.running && (tab.status == "busy" || (tab.spec.agent == .codex && tab.spec.utility == nil))
+            tab.running && (tab.status == "busy" || (tab.spec.agent != .claude && tab.spec.utility == nil))
         }.count ?? 0
         guard busy > 0 else { return .terminateNow }
         let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")

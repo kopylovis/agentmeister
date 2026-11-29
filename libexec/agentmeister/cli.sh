@@ -59,6 +59,7 @@ Start
   agentmeister                     menu (AGENTMEISTER_NO_MENU=1 goes straight to the project picker)
   agentmeister open                pick a project in the projects folder
   agentmeister <name>              open a project right away (the start of the name is enough) or a folder by path
+  agentmeister --harness agy [project]   launch Antigravity CLI in the project folder
   agentmeister --harness codex     run Codex or set it up with setup
   agentmeister --harness claude status   Claude Code version and open sessions
   agentmeister --harness codex statusline   Codex limits and context through promptsill
@@ -132,6 +133,7 @@ EOF
   agentmeister                     меню (AGENTMEISTER_NO_MENU=1 сразу к выбору проекта)
   agentmeister open                выбрать проект в папке проектов
   agentmeister <имя>               сразу в проекте (начала имени хватит) или в папке по пути
+  agentmeister --harness agy [проект]    запустить Antigravity CLI в папке проекта
   agentmeister --harness codex     запустить Codex или настроить его через setup
   agentmeister --harness claude status   версия и открытые сессии Claude Code
   agentmeister --harness codex statusline   лимиты и контекст Codex через promptsill

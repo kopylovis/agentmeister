@@ -108,7 +108,7 @@ struct ProjectView: View {
             prompt = ""
             startError = nil
             asParallel = false
-            agent = AgentPrefs.defaultAgent == "codex" ? .codex : .claude
+            agent = AgentPrefs.preferredAgent
             direct = backend.state.proxy?.defaultRoute == "direct"
             subscription = backend.state.defaultSubscription
             await reload()
@@ -241,14 +241,15 @@ struct ProjectView: View {
         Menu {
             Button("Claude Code") { agent = .claude; terminal = false }
             Button("Codex") { agent = .codex; terminal = false; asParallel = false }
+            Button("Antigravity") { agent = .agy; terminal = false; asParallel = false }
             Button(l.t("Терминал", "Terminal")) { terminal = true; asParallel = false }
         } label: {
             if terminal {
                 chip(l.t("Терминал", "Terminal"), fg: Ink.text2, bg: Ink.chip)
             } else {
-                chip(agent == .codex ? "Codex" : "Claude Code",
-                     fg: agent == .codex ? Ink.codexBadge : Ink.claudeBadge,
-                     bg: agent == .codex ? Ink.codexBadgeBg : Ink.claudeBadgeBg)
+                chip(agent.name,
+                     fg: agent == .agy ? Ink.text2 : agent == .codex ? Ink.codexBadge : Ink.claudeBadge,
+                     bg: agent == .agy ? Ink.chip : agent == .codex ? Ink.codexBadgeBg : Ink.claudeBadgeBg)
             }
         }
         .menuStyle(.button)

@@ -1329,7 +1329,7 @@ struct AgentsPane: View {
         GlassSection {
             SettingsRow(l.t("Агент для новых сессий", "Agent for new sessions")) {
                 SegmentedCapsule(selection: $defaultAgent, options: [("claude", "Claude Code", nil), ("codex", "Codex", nil),
-                                                                      ("ask", l.t("Спрашивать", "Ask each time"), nil)],
+                                                                      ("agy", "Antigravity", nil), ("ask", l.t("Спрашивать", "Ask each time"), nil)],
                                  compact: true)
             }
         }
@@ -1507,6 +1507,8 @@ enum AgentPrefs {
     static func flagsKey(_ agent: LaunchSpec.Agent) -> String { "agent.flags." + agent.rawValue }
 
     static var defaultAgent: String { UserDefaults.standard.string(forKey: defaultKey) ?? "claude" }
+
+    static var preferredAgent: LaunchSpec.Agent { LaunchSpec.Agent(rawValue: defaultAgent) ?? .claude }
 
     static func flags(_ agent: LaunchSpec.Agent) -> [String] {
         shellWords(UserDefaults.standard.string(forKey: flagsKey(agent)) ?? "")

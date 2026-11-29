@@ -416,7 +416,7 @@ private struct MenuBarTabRow: View {
         let saved = backend.state.sessions.first { $0.id == tab.sessionId }
         MenuBarRow(status: tab.status, agent: tab.spec.agent,
                    title: saved?.title.isEmpty == false ? saved!.title : tab.title,
-                   detail: tab.spec.projectName + " · " + (tab.spec.agent == .codex && tab.status == nil ? l.t("открыта", "open") : l.statusTitle(tab.status)),
+                   detail: tab.spec.projectName + " · " + (tab.spec.agent != .claude && tab.status == nil ? l.t("открыта", "open") : l.statusTitle(tab.status)),
                    elsewhere: false, help: "", reserve: subtasks > 0 ? 44 : 0, action: action)
             .overlay(alignment: .trailing) {
                 if subtasks > 0 {

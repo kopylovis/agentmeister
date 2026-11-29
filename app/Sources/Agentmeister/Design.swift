@@ -98,7 +98,10 @@ struct AgentBadge: View {
     var size: CGFloat = 18
 
     var body: some View {
-        if let agent, let icon = AgentIcons.icon(agent) {
+        if agent == .agy {
+            Image(systemName: "a.circle").resizable().frame(width: size, height: size)
+                .accessibilityLabel("Antigravity")
+        } else if let agent, let icon = AgentIcons.icon(agent) {
             Image(nsImage: icon)
                 .resizable()
                 .interpolation(.high)
@@ -133,6 +136,7 @@ enum AgentIcons {
     private static var missing: Set<LaunchSpec.Agent> = []
 
     static func icon(_ agent: LaunchSpec.Agent) -> NSImage? {
+        guard agent != .agy else { return nil }
         if let image = cache[agent] { return image }
         if missing.contains(agent) { return nil }
         let id = agent == .claude ? "com.anthropic.claudefordesktop" : "com.openai.codex"

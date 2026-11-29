@@ -23,6 +23,7 @@
 agentmeister                меню: сессии, переключатели режимов, прокси, установка
 
 # Codex из терминала
+agentmeister --harness agy . -d          запустить Antigravity CLI в текущей папке
 agentmeister --harness codex kcalm        выбрать сессию проекта
 agentmeister --harness codex install     установить Codex CLI через Homebrew
 agentmeister --harness codex setup       установить хуки, навык и MCP

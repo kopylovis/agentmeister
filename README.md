@@ -25,6 +25,7 @@ The menu and the commands follow the macOS language, Russian or English. `agentm
 agentmeister                menu: sessions, mode switches, proxy, install
 
 # Codex from the shell
+agentmeister --harness agy . -d          launch Antigravity CLI in the current folder
 agentmeister --harness codex kcalm        choose a session in a project
 agentmeister --harness codex install     install Codex CLI with Homebrew
 agentmeister --harness codex setup       install hooks, the skill and MCP
