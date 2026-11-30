@@ -307,6 +307,10 @@ struct AppState: Decodable {
             let inCascade: Bool?
             /// Сторож закрыл порт подписки: ни один живой сервер не выходит в ее стране.
             let blocked: Bool?
+            /// Отбор серверов по имени (--only), nil значит все.
+            var only: String? = nil
+            /// Свой прокси вместо подписки (--upstream).
+            var own: Bool? = nil
         }
 
         /// Порт mihomo для вкладки: каскад или порт ее подписки. Nil, если подписки больше нет: открывать
