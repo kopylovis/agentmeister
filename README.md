@@ -454,7 +454,7 @@ that order, so a session can't move to another country halfway through. Without 
 every subscription joins the order. `agentmeister proxy country GE` sets it without a new link, checks that the
 main exit is there and restarts mihomo, and `proxy country -` clears it. Settings → Proxy shows a "Set country"
 button in the main row when it's missing. `agentmeister proxy edit <name> [--country XX|-] [--only RE|-]
-[--link -]` changes a subscription without removing it, and the Edit button in Settings → Proxy does the same. The others are used only through `-x <name>`. `-x main` goes only through the main subscription. Codex takes the same flags. Restarts,
+[--link -]` changes a subscription without removing it, and the Edit button in Settings → Proxy does the same. The others are used only through `-x <name>`. `-x main` goes only through the main subscription. Codex takes the same flags. Settings → Proxy → New sessions picks the route of new sessions in the app: in order, one subscription, or "Ask every time" (`agentmeister proxy remember ask`). With "Ask every time" the "+" menu shows every agent with a submenu of routes, other one-click launches open the ⌘T sheet, and the sheets start with no route picked. Restarts,
 `/fresh`, `agentmeister restore` and new windows from a session keep its subscription.
 `agentmeister proxy remove home` removes one subscription, and plain `agentmeister proxy remove` removes the
 whole setup. Adding or removing a subscription restarts mihomo, and sessions through other subscriptions
