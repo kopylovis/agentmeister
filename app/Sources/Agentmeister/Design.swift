@@ -127,30 +127,45 @@ struct AgentBadge: View {
     }
 }
 
-/// Иконки агентов из установленных приложений: Claude.app, Codex (у OpenAI это ChatGPT.app с id com.openai.codex)
-/// и Antigravity.app (com.google.antigravity, brew install --cask antigravity; agy из antigravity-cli своей иконки не ставит).
-/// Нет приложения, остается буква на цветном круге.
+/// Иконки агентов: встроены в приложение (AgentLogos), поэтому одинаковые на любом маке. Для терминала иконка
+/// Terminal.app, она есть везде.
 @MainActor
 enum AgentIcons {
     private static var cache: [LaunchSpec.Agent: NSImage] = [:]
-    private static var missing: Set<LaunchSpec.Agent> = []
 
     static func icon(_ agent: LaunchSpec.Agent) -> NSImage? {
         if let image = cache[agent] { return image }
-        if missing.contains(agent) { return nil }
-        let id: String
+        let image: NSImage?
         switch agent {
-        case .claude: id = "com.anthropic.claudefordesktop"
-        case .codex: id = "com.openai.codex"
-        case .agy: id = "com.google.antigravity"
+        case .claude: image = AgentLogos.image(AgentLogos.claude)
+        case .codex: image = AgentLogos.image(AgentLogos.codex)
+        case .agy: image = AgentLogos.image(AgentLogos.antigravity).map(tile)
         }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
-            missing.insert(agent)
-            return nil
-        }
-        let image = NSWorkspace.shared.icon(forFile: url.path)
         cache[agent] = image
         return image
+    }
+
+    /// Логотип на белой плитке по сетке иконок macOS: тело 824 из 1024, скругление 22%, легкая тень. Так значок
+    /// Antigravity встает в ряд с иконками приложений Claude и Codex.
+    private static func tile(_ logo: NSImage) -> NSImage {
+        let side: CGFloat = 128
+        return NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+            let body = side * 824 / 1024
+            let rect = NSRect(x: (side - body) / 2, y: (side - body) / 2 + 1.5, width: body, height: body)
+            let path = NSBezierPath(roundedRect: rect, xRadius: body * 0.2237, yRadius: body * 0.2237)
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.25)
+            shadow.shadowOffset = NSSize(width: 0, height: -1.5)
+            shadow.shadowBlurRadius = 3
+            shadow.set()
+            NSColor.white.setFill()
+            path.fill()
+            NSGraphicsContext.restoreGraphicsState()
+            let inner = rect.insetBy(dx: body * 0.12, dy: body * 0.12)
+            logo.draw(in: inner, from: .zero, operation: .sourceOver, fraction: 1)
+            return true
+        }
     }
 
     private static var terminalIcon: NSImage??
