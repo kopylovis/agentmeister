@@ -2,10 +2,10 @@ import SwiftUI
 
 /// Строка палитры: что показать, что сделать по Enter и по ⌘Enter ("в новой вкладке").
 struct PaletteItem: Identifiable {
-    enum Group: Int { case sessions, thisSession, tools, app, projects }
+    enum Group: Int { case recent, sessions, thisSession, tools, app, projects }
 
     let id: String
-    let group: Group
+    var group: Group
     let title: String
     let detail: String
     var shortcut = ""
@@ -13,12 +13,85 @@ struct PaletteItem: Identifiable {
     /// ⌘Enter. Если nil, ⌘Enter делает то же, что Enter.
     var runInNewTab: (@MainActor () -> Void)?
 
-    /// Подходит ли строка под запрос: все слова запроса есть в названии или подписи.
-    func matches(_ query: String) -> Bool {
-        let words = query.lowercased().split(separator: " ")
-        guard !words.isEmpty else { return true }
-        let hay = (title + " " + detail).lowercased()
-        return words.allSatisfy { hay.contains($0) }
+    /// Насколько строка подходит под запрос, nil если не подходит. Подходить должно каждое слово запроса.
+    func score(_ words: [String]) -> Int? {
+        let title = PaletteSearch.Text(self.title), detail = PaletteSearch.Text(self.detail)
+        var total = 0
+        for word in words {
+            guard let best = PaletteSearch.variants(word).compactMap({ PaletteSearch.score($0, title: title, detail: detail) }).max()
+            else { return nil }
+            total += best
+        }
+        return total
+    }
+}
+
+/// Подбор строк палитры. Слово запроса ищется сначала в названии (начало, начало слова, середина, первые буквы
+/// слов, буквы по порядку), потом в подписи. Запрос, набранный не в той раскладке, тоже находит.
+enum PaletteSearch {
+    struct Text {
+        let whole: String
+        let words: [Substring]
+        /// Первые буквы слов: у "Git changes" это "gc".
+        let initials: String
+
+        init(_ text: String) {
+            whole = text.lowercased()
+            words = whole.split { !$0.isLetter && !$0.isNumber }
+            initials = String(words.compactMap(\.first))
+        }
+    }
+
+    static func score(_ word: String, title: Text, detail: Text) -> Int? {
+        if title.whole.hasPrefix(word) { return 100 }
+        if title.words.contains(where: { $0.hasPrefix(word) }) { return 80 }
+        if title.whole.contains(word) { return 60 }
+        if word.count >= 2 && subsequence(word, of: title.initials) { return 50 }
+        if detail.words.contains(where: { $0.hasPrefix(word) }) { return 40 }
+        if detail.whole.contains(word) { return 30 }
+        if word.count >= 3 && subsequence(word, of: title.whole) { return 10 }
+        return nil
+    }
+
+    /// Буквы слова идут в строке по порядку, может быть с пропусками.
+    static func subsequence(_ word: String, of text: String) -> Bool {
+        var rest = Substring(text)
+        for char in word {
+            guard let i = rest.firstIndex(of: char) else { return false }
+            rest = rest[rest.index(after: i)...]
+        }
+        return true
+    }
+
+    /// Слово как набрано и то же слово в другой раскладке: "yfcnhjqrb" ищет и "настройки", "ыуеештпы" и "settings".
+    static func variants(_ word: String) -> [String] {
+        let swapped = String(word.map { layout[$0] ?? $0 })
+        return swapped == word ? [word] : [word, swapped]
+    }
+
+    private static let layout: [Character: Character] = {
+        let en = Array("qwertyuiop[]asdfghjkl;'zxcvbnm,.`")
+        let ru = Array("йцукенгшщзхъфывапролджэячсмитьбюё")
+        var map: [Character: Character] = [:]
+        for (a, b) in zip(en, ru) { map[a] = b; map[b] = a }
+        return map
+    }()
+
+    /// Запрос словами, в нижнем регистре.
+    static func words(_ query: String) -> [String] {
+        query.lowercased().split(separator: " ").map(String.init)
+    }
+}
+
+/// Что запускали из палитры последним, сначала самое свежее. Сессии сюда не попадают: они и так наверху.
+enum PaletteRecent {
+    private static let key = "palette.recent"
+
+    static var ids: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+
+    static func note(_ id: String) {
+        guard !id.hasPrefix("tab-"), !id.hasPrefix("s-") else { return }
+        UserDefaults.standard.set(Array(([id] + ids.filter { $0 != id }).prefix(12)), forKey: key)
     }
 }
 
@@ -219,22 +292,53 @@ struct PaletteView: View {
     }
 
     private var filtered: [PaletteItem] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        let found = items.filter { $0.matches(q) }
-        guard q.isEmpty else { return found }
+        let words = PaletteSearch.words(query)
+        let all = items
+        let recent = PaletteRecent.ids
+        guard words.isEmpty else { return Self.ranked(all, words: words, recent: recent) }
         // без запроса проекты, окна, режимы и настройки не нужны, а недавних сессий хватит пяти: остальные
-        // находятся по словам
-        var recent = 0
-        return found.filter { item in
-            if item.group == .projects || item.group == .app { return false }
-            if item.id.hasPrefix("s-") { recent += 1; return recent <= 5 }
+        // находятся по словам. Три последние команды идут отдельной группой наверху, ↩ сразу после ⌘K повторяет
+        // последнюю
+        let used = recent.compactMap { id in all.first { $0.id == id } }.prefix(3).map { item -> PaletteItem in
+            var copy = item
+            copy.group = .recent
+            return copy
+        }
+        let usedIds = Set(used.map(\.id))
+        var sessions = 0
+        let rest = all.filter { item in
+            if usedIds.contains(item.id) || item.group == .projects || item.group == .app { return false }
+            if item.id.hasPrefix("s-") { sessions += 1; return sessions <= 5 }
             return true
         }
+        return used + rest
+    }
+
+    /// Выдача по запросу: группы по лучшему совпадению в них, внутри группы лучшие выше. Недавно запущенная
+    /// команда получает прибавку, при равенстве остается прежний порядок.
+    static func ranked(_ items: [PaletteItem], words: [String], recent: [String]) -> [PaletteItem] {
+        var scored: [(item: PaletteItem, score: Int, index: Int)] = []
+        for (index, item) in items.enumerated() {
+            guard var score = item.score(words) else { continue }
+            if let r = recent.firstIndex(of: item.id) { score += max(0, 24 - 2 * r) }
+            scored.append((item, score, index))
+        }
+        var best: [PaletteItem.Group: Int] = [:]
+        for entry in scored { best[entry.item.group] = max(best[entry.item.group] ?? .min, entry.score) }
+        scored.sort { a, b in
+            if a.item.group != b.item.group {
+                let ga = best[a.item.group]!, gb = best[b.item.group]!
+                return ga != gb ? ga > gb : a.item.group.rawValue < b.item.group.rawValue
+            }
+            return a.score != b.score ? a.score > b.score : a.index < b.index
+        }
+        return scored.map(\.item)
     }
 
     private func groupTitle(_ g: PaletteItem.Group) -> String {
         switch g {
         case .sessions: return l.t("Сессии", "Sessions")
+        case .recent: return l.t("Недавние", "Recent")
         case .thisSession: return l.t("Эта сессия", "This session")
         case .tools: return l.t("Инструменты", "Tools")
         case .app: return l.t("Приложение", "App")
@@ -317,6 +421,7 @@ struct PaletteView: View {
     private func run(_ list: [PaletteItem], newTab: Bool) {
         guard cursor < list.count else { return }
         let item = list[cursor]
+        PaletteRecent.note(item.id)
         dismiss()
         DispatchQueue.main.async { (newTab ? item.runInNewTab ?? item.run : item.run)() }
     }
