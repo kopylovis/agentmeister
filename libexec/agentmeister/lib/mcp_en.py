@@ -132,6 +132,15 @@ EN = {
                           "what the user asks for: the screen may show other people's chats and passwords.",
                           {"app": "app: Chrome, Safari, Simulator, Android Studio…",
                            "title": "part of the window title"}),
+    "open_browser": ("Open a page in the Agentmeister browser, which reaches the network through the proxy (mihomo). For "
+                     "pages the user has to see or sign in on: login, OAuth, checking a site by eye. Without url it opens "
+                     "a start page with the exit country and server. via is a proxy subscription name or cascade, by "
+                     "default this session's route. place chrome opens a separate Chrome profile through the same proxy "
+                     "instead of the Agentmeister window. The tool never opens around the proxy. You don't see the page, "
+                     "use window_screenshot for that.",
+                     {"url": "http or https address, https:// may be left out",
+                      "via": "proxy subscription or cascade; this session's route without it",
+                      "place": "builtin is the Agentmeister window (default), chrome a separate Chrome profile"}),
     "ask_project": ("Ask about another project. A separate read-only Claude (Read, Grep, Glob) runs in its folder and "
                     "returns a short answer with paths and code snippets, so this session's context isn't filled with "
                     "someone else's files. For example: the response format of an endpoint in the backend, how auth "
