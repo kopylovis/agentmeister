@@ -9,6 +9,9 @@ struct PaletteItem: Identifiable {
     let title: String
     let detail: String
     var shortcut = ""
+    /// Попадает ли команда в "Недавние". Только то, что открывает окно, лист или новую сессию: ⌘K и ↩ по
+    /// привычке не должны закрыть вкладку, перезапустить агента или переключить режим.
+    var remember = false
     let run: @MainActor () -> Void
     /// ⌘Enter. Если nil, ⌘Enter делает то же, что Enter.
     var runInNewTab: (@MainActor () -> Void)?
@@ -99,14 +102,13 @@ enum PaletteSearch {
     }
 }
 
-/// Что запускали из палитры последним, сначала самое свежее. Сессии сюда не попадают: они и так наверху.
+/// Что запускали из палитры последним, сначала самое свежее. Только команды с remember.
 enum PaletteRecent {
     private static let key = "palette.recent"
 
     static var ids: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
 
     static func note(_ id: String) {
-        guard !id.hasPrefix("tab-"), !id.hasPrefix("s-"), !id.hasPrefix("f-") else { return }
         UserDefaults.standard.set(Array(([id] + ids.filter { $0 != id }).prefix(12)), forKey: key)
     }
 }
@@ -152,8 +154,9 @@ struct PaletteView: View {
     }
 
     /// Инструмент-команда Claude Code: Enter вписывает ее в текущую вкладку, ⌘Enter открывает с ней новую.
-    private func slash(_ id: String, _ title: String, _ detail: String, _ command: String, key: String = "") -> PaletteItem {
-        PaletteItem(id: id, group: .tools, title: title, detail: detail, shortcut: key, run: {
+    private func slash(_ id: String, _ title: String, _ detail: String, _ command: String, key: String = "",
+                       remember: Bool = true) -> PaletteItem {
+        PaletteItem(id: id, group: .tools, title: title, detail: detail, shortcut: key, remember: remember, run: {
             if let tab = claudeTab { tab.type(command) } else { openWithPrompt(command) }
         }, runInNewTab: { openWithPrompt(command) })
     }
@@ -186,7 +189,7 @@ struct PaletteView: View {
 
         let tab = workspace.current
         let claude = tab != nil && tab?.spec.utility == nil && tab?.spec.agent == .claude
-        out.append(PaletteItem(id: "a-new", group: .thisSession, title: l.newSession, detail: "", shortcut: keys.label(.newSession)) {
+        out.append(PaletteItem(id: "a-new", group: .thisSession, title: l.newSession, detail: "", shortcut: keys.label(.newSession), remember: true) {
             ui.newSessionProject = workspace.current?.spec.projectPath
             ui.showNewSession = true
         })
@@ -225,7 +228,7 @@ struct PaletteView: View {
         if let tab {
             if tab.spec.utility == nil {
                 out.append(PaletteItem(id: "a-changes", group: .thisSession, title: l.t("Изменения git", "Git changes"),
-                                       detail: l.t("все диффы репозитория в отдельном окне", "every diff of the repository in a window")) {
+                                       detail: l.t("все диффы репозитория в отдельном окне", "every diff of the repository in a window"), remember: true) {
                     let dir = tab.spec.projectPath
                     Task {
                         let root = await Task.detached { GitChanges.snapshot(at: dir)?.root }.value
@@ -239,7 +242,7 @@ struct PaletteView: View {
             })
         }
         out.append(PaletteItem(id: "a-parallel", group: .thisSession, title: l.t("Параллельная задача", "Parallel task"),
-                               detail: l.t("своя ветка и worktree", "own branch and worktree"), shortcut: keys.label(.parallel)) {
+                               detail: l.t("своя ветка и worktree", "own branch and worktree"), shortcut: keys.label(.parallel), remember: true) {
             ui.newSessionProject = workspace.current?.spec.projectPath
             ui.showParallel = true
         })
@@ -249,7 +252,7 @@ struct PaletteView: View {
         out.append(slash("t-shot", l.t("Снимок окна", "Window screenshot"), "Simulator, Chrome, …", "/shot ", key: keys.label(.shot)))
         out.append(slash("t-release", l.t("Заметки к релизу", "Release notes"),
                          l.t("\"Что нового\" для fastlane", "\"What's new\" for fastlane"), "/release-notes"))
-        out.append(PaletteItem(id: "t-deps", group: .tools, title: l.t("Устаревшие зависимости", "Outdated dependencies"), detail: "Gradle") {
+        out.append(PaletteItem(id: "t-deps", group: .tools, title: l.t("Устаревшие зависимости", "Outdated dependencies"), detail: "Gradle", remember: true) {
             let args = ["deps"] + (workspace.current.map { [$0.spec.projectPath] } ?? [])
             let title = l.t("Устаревшие зависимости", "Outdated dependencies")
             afterClose { CommandRuns.shared.start(args, title: title, icon: "shippingbox", host: .main, sheet: true) }
@@ -258,20 +261,20 @@ struct PaletteView: View {
                          l.t("Покажи состояние Mac: память, swap, диск (mac_status)", "Show the Mac status: memory, swap, disk (mac_status)")))
         out.append(slash("t-free", l.t("Освободить память", "Free up memory"),
                          l.t("закрыть лишнее, сжать открытые сессии", "close extras, slim open sessions"),
-                         l.t("Освободи память (free_memory)", "Free up memory (free_memory)")))
+                         l.t("Освободи память (free_memory)", "Free up memory (free_memory)"), remember: false))
         out.append(PaletteItem(id: "t-usage", group: .tools, title: l.t("Статистика", "Usage"),
-                               detail: l.t("токены и время", "tokens and time"), shortcut: keys.label(.usage)) {
+                               detail: l.t("токены и время", "tokens and time"), shortcut: keys.label(.usage), remember: true) {
             openWindow(id: "usage")
         })
 
         out.append(PaletteItem(id: "w-library", group: .app, title: l.t("Сессии", "Session library"),
                                detail: l.t("все сессии, поиск по переписке", "every session, search in conversations"),
-                               shortcut: keys.label(.library)) {
+                               shortcut: keys.label(.library), remember: true) {
             openWindow(id: "library")
         })
         out.append(PaletteItem(id: "w-browser", group: .app, title: l.t("Браузер через proxy", "Proxy browser"),
                                detail: l.t("окно WebKit или профиль Chrome", "a WebKit window or a Chrome profile"),
-                               shortcut: keys.label(.browser)) {
+                               shortcut: keys.label(.browser), remember: true) {
             afterClose { ui.showBrowser = true }
         })
         out.append(PaletteItem(id: "w-inspector", group: .app, title: l.inspector,
@@ -293,7 +296,7 @@ struct PaletteView: View {
         }
         for section in SettingsSection.allCases {
             out.append(PaletteItem(id: "o-\(section.rawValue)", group: .app, title: section.title(l),
-                                   detail: l.t("настройки", "settings")) {
+                                   detail: l.t("настройки", "settings"), remember: true) {
                 UserDefaults.standard.set(section.rawValue, forKey: "settingsSection")
                 openSettings()
                 NSApp.activate()
@@ -304,7 +307,7 @@ struct PaletteView: View {
             out.append(PaletteItem(id: "p-\(project.path)", group: .projects,
                                    title: l.t("Новая сессия в ", "New session in ") + project.name,
                                    detail: backend.state.proxy?.defaultRoute == "direct" ? l.t("напрямую", "direct")
-                                       : l.t("через proxy", "via proxy") + (backend.state.defaultSubscription.map { " " + $0 } ?? "")) {
+                                       : l.t("через proxy", "via proxy") + (backend.state.defaultSubscription.map { " " + $0 } ?? ""), remember: true) {
                 workspace.launch(LaunchSpec.quick(project, state: backend.state), state: backend.state, ui: ui)
             })
         }
@@ -322,7 +325,7 @@ struct PaletteView: View {
         // без запроса проекты, окна, режимы и настройки не нужны, а недавних сессий хватит пяти: остальные
         // находятся по словам. Три последние команды идут отдельной группой наверху, ↩ сразу после ⌘K повторяет
         // последнюю
-        let used = recent.compactMap { id in all.first { $0.id == id } }.prefix(3).map { item -> PaletteItem in
+        let used = recent.compactMap { id in all.first { $0.id == id && $0.remember } }.prefix(3).map { item -> PaletteItem in
             var copy = item
             copy.group = .recent
             return copy
@@ -371,7 +374,7 @@ struct PaletteView: View {
         var scored: [(item: PaletteItem, score: Int, index: Int)] = []
         for (index, item) in items.enumerated() {
             guard var score = item.score(words) else { continue }
-            if let r = recent.firstIndex(of: item.id) { score += max(0, 24 - 2 * r) }
+            if item.remember, let r = recent.firstIndex(of: item.id) { score += max(0, 24 - 2 * r) }
             scored.append((item, score, index))
         }
         var best: [PaletteItem.Group: Int] = [:]
@@ -490,7 +493,7 @@ struct PaletteView: View {
     private func run(_ list: [PaletteItem], newTab: Bool) {
         guard cursor < list.count else { return }
         let item = list[cursor]
-        PaletteRecent.note(item.id)
+        if item.remember { PaletteRecent.note(item.id) }
         dismiss()
         DispatchQueue.main.async { (newTab ? item.runInNewTab ?? item.run : item.run)() }
     }

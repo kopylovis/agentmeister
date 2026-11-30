@@ -1,8 +1,9 @@
 import Testing
 @testable import Agentmeister
 
-private func item(_ id: String, _ group: PaletteItem.Group, _ title: String, _ detail: String = "") -> PaletteItem {
-    PaletteItem(id: id, group: group, title: title, detail: detail, run: {})
+private func item(_ id: String, _ group: PaletteItem.Group, _ title: String, _ detail: String = "",
+                  remember: Bool = false) -> PaletteItem {
+    PaletteItem(id: id, group: group, title: title, detail: detail, remember: remember, run: {})
 }
 
 private func ids(_ query: String, _ items: [PaletteItem], recent: [String] = []) -> [String] {
@@ -48,7 +49,12 @@ private func ids(_ query: String, _ items: [PaletteItem], recent: [String] = [])
 }
 
 @Test func aRecentCommandMovesUpWithinItsGroup() {
-    let rows = [item("a", .app, "Modes", "settings"), item("b", .app, "Agents", "settings")]
+    let rows = [item("a", .app, "Modes", "settings", remember: true), item("b", .app, "Agents", "settings", remember: true)]
     #expect(ids("settings", rows) == ["a", "b"])
     #expect(ids("settings", rows, recent: ["b"]) == ["b", "a"])
+}
+
+@Test func aCommandThatChangesStateGetsNoRecentBonus() {
+    let rows = [item("modes", .app, "Modes", "settings", remember: true), item("guard", .app, "Guard", "settings")]
+    #expect(ids("settings", rows, recent: ["guard"]) == ["modes", "guard"])
 }
