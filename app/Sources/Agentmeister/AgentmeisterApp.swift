@@ -3,7 +3,7 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pasteMonitor: Any?
-    private var keyObserver: Any?
+    private var updateObserver: Any?
     /// Выход уже подтвердили в вопросе у крестика окна, второй раз не спрашиваем.
     private var quitConfirmed = false
     /// Выход отменили, когда окон уже не было. Закрытие самого вопроса AppKit считает закрытием последнего окна
@@ -16,11 +16,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         Appearance.apply(UserDefaults.standard.string(forKey: Appearance.key) ?? "system")
-        // крестик главного окна спрашивает про работающих агентов до закрытия. SwiftUI может пересоздать кнопки,
-        // поэтому перехват ставится заново каждый раз, когда окно становится ключевым
-        keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil,
-                                                             queue: .main) { [weak self] note in
-            MainActor.assumeIsolated { self?.guardCloseButton(note.object as? NSWindow) }
+        // крестик главного окна спрашивает про работающих агентов до закрытия. Перехват ставится после каждого
+        // обработанного события: крестик фонового окна жмут, не делая окно ключевым, а SwiftUI может пересоздать
+        // кнопки заголовка. Проверка дешевая, окон несколько
+        updateObserver = NotificationCenter.default.addObserver(forName: NSApplication.didUpdateNotification, object: nil,
+                                                                queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.guardCloseButtons() }
         }
         // демо для скриншотов не трогает систему: ни горячей клавиши, ни команды в PATH, ни обновлений
         if Demo.active { return }
@@ -89,19 +90,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Крестик главного окна ведет в closeMain. Раньше окно закрывалось сразу, приложение без окон шло к выходу,
     /// и Отмена в вопросе оставляла его без окна: закрытие самого вопроса снова запускало выход, и так по кругу.
-    @MainActor private func guardCloseButton(_ window: NSWindow?) {
-        guard let window, Self.isMain(window) else { return }
-        stayWithoutWindows = false
-        guard let button = window.standardWindowButton(.closeButton), button.action != #selector(closeMain(_:)) else { return }
-        button.target = self
-        button.action = #selector(closeMain(_:))
+    @MainActor private func guardCloseButtons() {
+        for window in NSApp.windows where Self.isMain(window) {
+            stayWithoutWindows = false
+            guard let button = window.standardWindowButton(.closeButton), button.action != #selector(closeMain(_:)) else { continue }
+            button.target = self
+            button.action = #selector(closeMain(_:))
+        }
     }
 
     /// Окно закрывается сразу, если выхода не будет: приложение остается в строке меню или открыто другое окно.
     /// Иначе при работающих агентах сначала вопрос, и Отмена оставляет окно на месте.
     @MainActor @objc private func closeMain(_ sender: NSButton) {
         guard let window = sender.window else { return }
-        let others = NSApp.windows.contains { $0 !== window && $0.isVisible && $0.styleMask.contains(.titled) && !$0.isExcludedFromWindowsMenu }
+        let others = NSApp.windows.contains { $0 !== window && $0.isVisible && $0.styleMask.contains(.titled) }
         let busy = MenuBarPrefs.keepsRunning || others ? 0 : Self.busyTabs()
         guard busy > 0 else { window.close(); return }
         guard Self.confirmQuit(busy: busy) else { return }
