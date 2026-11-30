@@ -24,6 +24,8 @@ final class UIState: ObservableObject {
     @Published var newSessionProject: String?
     /// Лист ⌘T: агент и маршрут новой вкладки в проекте текущей.
     @Published var showNewTab = false
+    /// Лист ⌘⇧B: новое окно браузера через proxy без ссылки.
+    @Published var showBrowser = false
     /// Лист параллельной задачи: Claude Code в своей ветке и worktree, проект из newSessionProject.
     @Published var showParallel = false
     /// ⌘⇧T, пока открыт экран проекта или лист с полем запроса: поля с кнопкой перевода переводят свой текст.
@@ -107,6 +109,11 @@ struct MainView: View {
                 ui.showNewSession = true
             case "new-tab":
                 ui.showNewTab = true
+            case "new-browser":
+                ui.showBrowser = true
+            case "browser-start":
+                // окно браузера без ссылки на каскаде: стартовая страница выхода и бейдж маршрута
+                ProxyBrowser.shared.open(nil)
             case "onboarding-proxy":
                 // мастер первого запуска на шаге proxy (четвертый, с нуля 3)
                 ui.onboardingStep = 3
@@ -187,6 +194,9 @@ struct MainView: View {
         }
         .sheet(isPresented: $ui.showNewTab) {
             NewTabSheet()
+        }
+        .sheet(isPresented: $ui.showBrowser) {
+            NewBrowserSheet()
         }
         .sheet(isPresented: $ui.showPalette) {
             PaletteView()
@@ -298,22 +308,14 @@ struct MainView: View {
         .frame(minWidth: 900, minHeight: 560)
         .modifier(ReopenWindows())
         .onOpenURL { url in
-            // agentmeister://browse?url=<ссылка> от помощника BROWSER во вкладке через proxy
+            // agentmeister://browse от помощника BROWSER, agentmeister browse и open_browser. Без via маршрут вкладки,
+            // из которой запрос. Подписки этой вкладки больше нет: не открывать
             if url.host() == "browse" {
-                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-                if let raw = items.first(where: { $0.name == "url" })?.value,
-                   let target = URL(string: raw), ["http", "https"].contains(target.scheme?.lowercased() ?? "") {
-                    // через подписку вкладки, из которой ссылка. Подписки этой вкладки больше нет: не открывать
-                    let tabId = items.first(where: { $0.name == "tab" })?.value.flatMap { UUID(uuidString: $0) }
-                    let spec = workspace.tabs.first { $0.id == tabId }?.spec
-                    let via = spec?.proxied == true ? spec?.subscription : nil
-                    if let proxy = backend.state.proxy {
-                        guard let port = proxy.port(for: via) else { return }
-                        ProxyBrowser.shared.open(target, port: port, via: via)
-                    } else {
-                        ProxyBrowser.shared.open(target)
-                    }
-                }
+                guard let request = BrowseRequest.parse(url) else { return }
+                let spec = workspace.tabs.first { $0.id == request.tab }?.spec
+                let proxy = backend.state.proxy
+                guard let route = request.resolve(tabProxied: spec?.proxied == true, tabVia: spec?.subscription, proxy: proxy) else { return }
+                BrowserLauncher.open(request.url, chrome: request.chrome, route: route, proxy: proxy)
                 return
             }
             // agentmeister://onboarding?step=N открывает мастер первого запуска на шаге N (с нуля)
@@ -1139,6 +1141,7 @@ private struct ProjectLaunchActions: View {
 struct TabStrip: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var backend: Backend
+    @EnvironmentObject var ui: UIState
     /// Вкладка, которую сейчас тащат, и ее сдвиг от своего места в ряду. Вкладка едет под курсором сама, без
     /// системной копии: системный drag and drop отставал от курсора, после отпускания доигрывал анимацию и
     /// зависал, если вкладку бросали мимо полосы.
@@ -1234,6 +1237,8 @@ struct TabStrip: View {
             // напрямую. Первым идет маршрут по умолчанию из настроек proxy. Без настроенного proxy только напрямую
             Menu {
                 ProjectLaunchActions(project: currentProject)
+                Divider()
+                Button(l.t("Браузер через proxy…", "Proxy browser…")) { ui.showBrowser = true }
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .medium))

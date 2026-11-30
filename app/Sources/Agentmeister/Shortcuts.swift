@@ -158,7 +158,7 @@ struct KeyCombo: Codable, Hashable {
 /// Действия с горячей клавишей, которую можно поменять в Настройки → Горячие клавиши.
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case newSession, newTab, newTerminal, closeTab, previousPrompt, nextPrompt, nextTab, previousTab, waitingTab, restart, parallel
-    case palette, library, usage, ask, shot, translateInput, inspector, sidebar, showApp
+    case palette, library, usage, ask, shot, translateInput, inspector, sidebar, showApp, browser
 
     var id: String { rawValue }
 
@@ -185,6 +185,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .sidebar: return KeyCombo("s", [.command, .control], code: kVK_ANSI_S)
         // ⌥Space не берем: его занимает ChatGPT
         case .showApp: return KeyCombo("space", [.control, .option], code: kVK_Space)
+        case .browser: return KeyCombo("b", [.command, .shift], code: kVK_ANSI_B)
         }
     }
 
@@ -210,6 +211,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .inspector: return l.inspector
         case .sidebar: return l.t("Свернуть или развернуть проекты", "Collapse or expand projects")
         case .showApp: return l.t("Показать Agentmeister из любого приложения", "Show Agentmeister from any app")
+        case .browser: return l.t("Браузер через proxy", "Proxy browser")
         }
     }
 }

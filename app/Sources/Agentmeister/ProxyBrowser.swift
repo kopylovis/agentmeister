@@ -16,6 +16,8 @@ final class ProxyBrowser {
     /// Порт mihomo и язык из app-state. Обновляет Backend при каждом ответе.
     var port = 17890
     var lang = "en"
+    /// Состояние proxy из app-state: подписки, порты и выходы для меню маршрута и стартовой страницы.
+    var proxy: AppState.Proxy?
 
     /// Окно на каждый порт mihomo: страница из вкладки только через home идет через порт home и в своем окне,
     /// чтобы следующая страница каскада не переключила ее на другой выход.
@@ -55,17 +57,18 @@ final class ProxyBrowser {
     }
 
     /// port и via: порт и подписка вкладки, от которой пришла ссылка. Без них порт каскада.
-    func open(_ url: URL, port: Int? = nil, via: String? = nil) {
-        if offer(url) { return }
+    /// Без url окно открывается на стартовой странице выхода, а открытое просто выходит вперед.
+    func open(_ url: URL?, port: Int? = nil, via: String? = nil) {
+        if let url, offer(url) { return }
         let port = port ?? self.port
         if let entry = windows[port] {
-            entry.model.load(url)
+            if let url { entry.model.load(url) }
             entry.window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return
         }
         let store = WKWebsiteDataStore(forIdentifier: via.map(Self.storeId(for:)) ?? Self.storeId)
-        let model = BrowserModel(store: store, port: port)
+        let model = BrowserModel(store: store, port: port, via: via)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 780),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -80,7 +83,7 @@ final class ProxyBrowser {
         // NSHostingView в своем NSWindow не берет navigationTitle, заголовок для меню Window ставим сами
         let watch = model.$title.sink { [weak window] title in window?.title = title.isEmpty ? fallback : title }
         windows[port] = (window, model, watch)
-        model.load(url)
+        if let url { model.load(url) } else { model.proxyUp = Self.listening(port) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
@@ -146,10 +149,14 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
     /// false у окна диалога входа с маршрутом напрямую: страница идет мимо mihomo.
     let proxied: Bool
+    /// Подписка окна, nil у каскада.
+    let via: String?
+    var route: BrowserRoute { BrowserRoute(via: via) }
 
-    init(store: WKWebsiteDataStore, port: Int, proxied: Bool = true) {
+    init(store: WKWebsiteDataStore, port: Int, proxied: Bool = true, via: String? = nil) {
         self.port = port
         self.proxied = proxied
+        self.via = via
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store
         // proxy WebKit касается только HTTP, а WebRTC шлет UDP напрямую и выдает сайту настоящий IP. Через proxy
@@ -253,6 +260,45 @@ struct WebViewHost: NSViewRepresentable {
     func updateNSView(_ nsView: WKWebView, context: Context) {}
 }
 
+/// Пустое окно, открытое без ссылки: куда оно выходит в сеть, до того как открыть сайт.
+struct BrowserStartPage: View {
+    @ObservedObject var model: BrowserModel
+    let l: L
+
+    var body: some View {
+        let proxy = ProxyBrowser.shared.proxy
+        let route = model.route
+        VStack(spacing: 14) {
+            Text(l.t("ВЫХОД В СЕТЬ", "NETWORK EXIT")).font(.system(size: 12, weight: .medium)).kerning(1).foregroundStyle(Ink.faint)
+            // IP и сервер app-state знает только у каскада, у подписки только страну
+            Text(route == .cascade ? proxy?.ip ?? route.title(l) : route.title(l))
+                .font(.system(size: 40, weight: .semibold))
+                .textSelection(.enabled)
+            HStack(spacing: 8) {
+                if let exit = route.exit(proxy) { chip(exit, Ink.teal, Ink.tealChip) }
+                if route == .cascade, let node = proxy?.node { chip(node, Ink.text2, Ink.chip) }
+                if route == .cascade, let current = proxy?.current { chip(current, Ink.text2, Ink.chip) }
+                chip("127.0.0.1:\(model.port)", Ink.text2, Ink.chip)
+            }
+            Text(l.t("Адрес вводится в строке сверху, ⌘L", "Type an address in the bar above, ⌘L"))
+                .font(.system(size: 12))
+                .foregroundStyle(Ink.faint)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.background)
+    }
+
+    private func chip(_ text: String, _ ink: Color, _ fill: Color) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(ink)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(fill))
+    }
+}
+
 struct BrowserView: View {
     @ObservedObject var model: BrowserModel
     let l: L
@@ -287,11 +333,20 @@ struct BrowserView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .glassEffect(.regular, in: .capsule)
-                Label(model.proxyUp ? l.t("через proxy", "via proxy") : l.t("proxy выключен", "proxy is off"),
-                      systemImage: "shield.lefthalf.filled")
-                    .font(.callout)
-                    .foregroundStyle(model.proxyUp ? Ink.teal : Ink.amber)
-                    .help("127.0.0.1:\(model.port)")
+                // бейдж маршрута и меню: другой маршрут открывает эту страницу в окне своего порта
+                Menu {
+                    routeMenu
+                } label: {
+                    Label(model.proxyUp ? model.route.label(l, ProxyBrowser.shared.proxy) : l.t("proxy выключен", "proxy is off"),
+                          systemImage: "shield.lefthalf.filled")
+                        .font(.callout)
+                        .foregroundStyle(model.proxyUp ? Ink.teal : Ink.amber)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.hover(8))
+                .fixedSize()
+                .help("127.0.0.1:\(model.port)")
+                .accessibilityLabel(l.t("Маршрут окна", "Window route"))
                 Button {
                     if let url = model.webView.url ?? URL(string: model.address) { NSWorkspace.shared.open(url) }
                 } label: {
@@ -321,6 +376,8 @@ struct BrowserView: View {
                     ContentUnavailableView(l.t("Страница не открылась", "The page didn't load"), systemImage: "exclamationmark.triangle",
                                            description: Text(error))
                         .background(.background)
+                } else if model.address.isEmpty && !model.loading {
+                    BrowserStartPage(model: model, l: l)
                 }
             }
         }
@@ -332,5 +389,31 @@ struct BrowserView: View {
             Button("") { addressFocused = true }.keyboardShortcut("l", modifiers: .command).hidden()
         }
         .navigationTitle(model.title.isEmpty ? l.t("Браузер через proxy", "Proxy browser") : model.title)
+    }
+
+    /// Маршруты окна с портами. Закрытый сторожем выключен. Другой маршрут открывает эту страницу в своем окне:
+    /// у каждого порта свое окно и свои cookie, сайт не свяжет два выхода.
+    @ViewBuilder private var routeMenu: some View {
+        let proxy = ProxyBrowser.shared.proxy
+        let page = model.webView.url ?? URL(string: model.address)
+        Section(l.t("Маршрут окна", "Window route")) {
+            ForEach(BrowserRoute.choices(proxy, chrome: false), id: \.self) { route in
+                let port = route.port(proxy)
+                Button {
+                    BrowserLauncher.open(page, chrome: false, route: route, proxy: proxy)
+                } label: {
+                    let text = route.label(l, proxy) + (route.blocked(proxy) ? l.t(", закрыт сторожем", ", closed by the watcher")
+                                                         : port.map { "  :\($0)" } ?? "")
+                    if route == model.route { Label(text, systemImage: "checkmark") } else { Text(text) }
+                }
+                .disabled(route == model.route || route.blocked(proxy) || port == nil)
+            }
+        }
+        if ChromeProfile.app != nil {
+            Divider()
+            Button(l.t("Открыть в профиле \(ChromeProfile.name)", "Open in the \(ChromeProfile.name) profile")) {
+                BrowserLauncher.open(page, chrome: true, route: model.route, proxy: proxy)
+            }
+        }
     }
 }

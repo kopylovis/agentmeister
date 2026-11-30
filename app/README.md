@@ -158,6 +158,12 @@ UserDefaults (`shortcuts`), меню читает их из `ShortcutStore` в `
 предлагает открыть в окне Agentmeister, в отдельном профиле Chrome через mihomo или в браузере системы, выбор
 можно запомнить (`LinkPlace.swift`). Переключается в Настройки → Proxy.
 
+Без ссылки браузер открывает лист ⇧⌘B (`BrowserLaunch.swift`), пункт меню "+" и меню значка в строке меню.
+`agentmeister://browse` понимает и `via=cascade|<подписка>`, и `place=chrome`, а без `url` открывает стартовую
+страницу выхода. Мимо proxy ссылка не открывает никогда. Ее может прислать агент из песочницы, и номер вкладки
+он пишет сам, поэтому "напрямую" есть только в листе. Бейдж маршрута в окне открывает страницу через другую
+подписку в окне ее порта.
+
 Codex открывает страницу входа сам, мимо `BROWSER`. Для него ссылку из вкладки входа нужно нажать.
 
 `SPIKE.md` хранит результаты проверки SwiftTerm.
@@ -165,7 +171,7 @@ Codex открывает страницу входа сам, мимо `BROWSER`.
 ## Скриншоты
 
 Снимки для README делает отладочная сборка в демо-режиме: `Agentmeister --demo docs/screenshots/demo --scene
-main|new-session|project|settings`. Данные выдуманные (`docs/screenshots/make_demo.py`, иконки проектов рисует
+main|new-session|project|settings` (еще `new-browser` и `browser-start` для браузера). Данные выдуманные (`docs/screenshots/make_demo.py`, иконки проектов рисует
 `docs/screenshots/draw_icons.py`). В демо приложение не вызывает agentmeister, не читает настоящие сессии и не
 пишет tabs.json, front.json и focus.json, а горячая клавиша, обновления и мастер первого запуска выключены.
 `python3 docs/screenshots/shoot.py` запускает каждую сцену и снимает ее окно по pid, настоящее приложение рядом
