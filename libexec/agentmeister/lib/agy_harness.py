@@ -17,7 +17,7 @@ def main(argv):
                      "The agy command is missing. Install Antigravity CLI."), file=sys.stderr)
             return 1
         cwd = project_directory(args.project) if args.project else os.getcwd()
-        exec_session([agy, *forwarded], cwd, args.mode, args.net or "direct")
+        exec_session([agy, *forwarded], cwd, args.mode, args.net or "direct", sandbox=False)
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1

@@ -1107,7 +1107,7 @@ private struct ProjectLaunchActions: View {
         Label {
             Text(title)
         } icon: {
-            if let agent, let icon = AgentIcons.menuIcon(agent) {
+            if let icon = AgentIcons.menuIcon(agent) {
                 Image(nsImage: icon)
             } else {
                 Image(systemName: agent == nil ? "terminal" : agent == .codex ? "hexagon" : agent == .agy ? "airplane" : "sparkle")
@@ -1849,7 +1849,9 @@ struct InfoBar: View {
                         }
                     } else if tab.spec.proxied {
                         Chip(background: Ink.tealChip, foreground: Ink.teal, action: { openProxySettings() }) {
-                            Text(tab.spec.agent != .claude
+                            Text(tab.spec.agent == .agy && tab.spec.utility == nil
+                                 ? l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)")
+                                 : tab.spec.agent != .claude
                                  ? l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo")
                                  : l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)"))
                         }
@@ -2721,7 +2723,10 @@ struct TabInspector: View {
         let proxy = backend.state.proxy
         let exit = [proxy?.exit, proxy?.protocol].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         return [agent,
-                .init(title: "sandbox-exec", detail: l.t("без прямой сети", "no direct network")),
+                tab.spec.agent == .agy && tab.spec.utility == nil
+                    // agy идет без sandbox-exec agentmeister: команды держит его песочница, в mihomo его ведут переменные
+                    ? .init(title: l.t("песочница agy", "agy sandbox"), detail: l.t("proxy через переменные", "proxy via env"))
+                    : .init(title: "sandbox-exec", detail: l.t("без прямой сети", "no direct network")),
                 .init(title: "mihomo", detail: "127.0.0.1:\(proxy?.port ?? 17890)", mono: true),
                 .init(title: exit.isEmpty ? "proxy" : exit, detail: proxy?.ip ?? "", color: Ink.teal, mono: true)]
     }

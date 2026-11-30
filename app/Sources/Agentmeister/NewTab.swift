@@ -22,7 +22,7 @@ struct NewTabSheet: View {
     private var baseRepeatable: Bool { base.map { $0.utility == nil || $0.terminal } ?? false }
     private var baseAgent: LaunchSpec.Agent? { base.flatMap { $0.terminal ? nil : $0.agent } }
     private var proxyReady: Bool { backend.state.proxy?.configured == true }
-    private static let choices: [LaunchSpec.Agent?] = [.claude, .codex, nil]
+    private static let choices: [LaunchSpec.Agent?] = [.claude, .codex, .agy, nil]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -120,19 +120,21 @@ struct NewTabSheet: View {
         switch choice {
         case .claude?: return claudeRemote ? l.t("с Remote Control", "with Remote Control") : l.t("новая сессия", "new session")
         case .codex?: return l.t("новый тред Codex CLI", "new Codex CLI thread")
+        case .agy?: return l.t("новая сессия Antigravity CLI", "new Antigravity CLI session")
         case nil:
             let shell = (LaunchSpec.loginShell as NSString).lastPathComponent
             return l.t("\(shell) в папке проекта", "\(shell) in the project folder")
         }
     }
 
-    private func name(_ agent: LaunchSpec.Agent) -> String { agent == .codex ? "Codex" : "Claude Code" }
+    private func name(_ agent: LaunchSpec.Agent) -> String { agent.name }
 
     private var routeNote: String {
         if direct { return l.directWarning }
         let proxy = backend.state.proxy
         let port = proxy?.port(for: subscription) ?? proxy?.port ?? 17890
         if agent == .codex { return l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo") }
+        if agent == .agy { return l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)") }
         if agent == nil { return l.t("сеть через 127.0.0.1:\(port)", "network via 127.0.0.1:\(port)") }
         return l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)")
     }
@@ -162,7 +164,7 @@ struct NewTabSheet: View {
             agent = baseAgent
             direct = !base.proxied
         } else {
-            agent = AgentPrefs.defaultAgent == "codex" ? .codex : .claude
+            agent = AgentPrefs.preferredAgent
             direct = backend.state.proxy?.defaultRoute == "direct"
         }
         if !proxyReady { direct = true }

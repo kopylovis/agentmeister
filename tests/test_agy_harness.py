@@ -5,8 +5,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 CLI = Path(__file__).resolve().parents[1] / "bin/agentmeister"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libexec/agentmeister/lib"))
 
 
 class AntigravityLaunch(unittest.TestCase):
@@ -27,6 +29,16 @@ class AntigravityLaunch(unittest.TestCase):
             result = subprocess.run(args, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 7, result.stderr)
             self.assertEqual(json.loads(result.stdout), [str(project.resolve()), flags, None])
+
+            # через proxy agy идет без sandbox-exec agentmeister: команды держит его своя песочница
+            import harness_launch
+            calls = []
+            with unittest.mock.patch.object(harness_launch.os, "execvpe", lambda *a: calls.append(a)), \
+                    unittest.mock.patch.object(harness_launch.os, "chdir"):
+                harness_launch.exec_session(["agy"], tmp, None, "vps:kz", sandbox=False)
+            cmd = calls[0][1]
+            self.assertEqual(cmd[2:7], ["run", "--no-sandbox", "--via", "kz", "--"])
+            self.assertEqual(cmd[-1], "agy")
 
             args[5] = "-x"
             result = subprocess.run(args, env=env, capture_output=True, text=True)
