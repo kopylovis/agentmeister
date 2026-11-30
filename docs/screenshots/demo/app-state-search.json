@@ -7,14 +7,14 @@
    "id": "0c1d2e3f-4a5b-4c6d-8e7f-000000000005",
    "title": "Postgres 17 upgrade plan",
    "home": "/Users/demo/Developer/infra",
-   "last": 1795889167.173174,
+   "last": 1795890668.5247629,
    "count": 2,
    "size": 900000,
    "hits": [
     {
      "at": 12,
      "role": "claude",
-     "time": 1795889167.173174,
+     "time": 1795890668.5247629,
      "snippet": "pg_upgrade --link hit the 30 s statement timeout on the replica"
     }
    ]
@@ -23,14 +23,14 @@
    "id": "0c1d2e3f-4a5b-4c6d-8e7f-000000000006",
    "title": "Widget for upcoming launches",
    "home": "/Users/demo/Developer/orbit-ios",
-   "last": 1795629967.173174,
+   "last": 1795631468.5247629,
    "count": 1,
    "size": 7200000,
    "hits": [
     {
      "at": 4,
      "role": "user",
-     "time": 1795629967.173174,
+     "time": 1795631468.5247629,
      "snippet": "the timeline provider gets a 5 s timeout, keep the request short"
     }
    ]

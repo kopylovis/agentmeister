@@ -13,7 +13,7 @@
   "askModel": "sonnet",
   "compactHintK": 200
  },
- "generatedAt": 1795874230.077388,
+ "generatedAt": 1796063468.5247629,
  "errors": {},
  "projects": [
   {
@@ -39,7 +39,7 @@
    "cwd": "/Users/demo/Developer/ledger-api",
    "title": "Повторы с паузой для платежных вебхуков",
    "branch": "webhook-retries",
-   "mtime": 1795874110.077388,
+   "mtime": 1796063348.5247629,
    "size": 2400000,
    "running": true,
    "cwdExists": true,
@@ -50,7 +50,7 @@
    "cwd": "/Users/demo/Developer/ledger-api",
    "title": "Ключи идемпотентности для POST /transfers",
    "branch": "main",
-   "mtime": 1795863430.077388,
+   "mtime": 1796052668.5247629,
    "size": 5100000,
    "running": false,
    "cwdExists": true,
@@ -61,7 +61,7 @@
    "cwd": "/Users/demo/Developer/atlas-web",
    "title": "Темная тема для страницы оплаты",
    "branch": "billing-dark",
-   "mtime": 1795873630.077388,
+   "mtime": 1796062868.5247629,
    "size": 1300000,
    "running": true,
    "cwdExists": true,
@@ -72,7 +72,7 @@
    "cwd": "/Users/demo/Developer/atlas-web",
    "title": "Починить нестабильный e2e-тест оплаты",
    "branch": "main",
-   "mtime": 1795780630.077388,
+   "mtime": 1795969868.5247629,
    "size": 3800000,
    "running": false,
    "cwdExists": true,
@@ -83,7 +83,7 @@
    "cwd": "/Users/demo/Developer/infra",
    "title": "План перехода на Postgres 17",
    "branch": "main",
-   "mtime": 1795701430.077388,
+   "mtime": 1795890668.5247629,
    "size": 900000,
    "running": false,
    "cwdExists": true,
@@ -94,7 +94,7 @@
    "cwd": "/Users/demo/Developer/orbit-ios",
    "title": "Виджет ближайших запусков",
    "branch": "widget",
-   "mtime": 1795442230.077388,
+   "mtime": 1795631468.5247629,
    "size": 7200000,
    "running": false,
    "cwdExists": true,
@@ -107,12 +107,12 @@
    "cwd": "/Users/demo/Developer/orbit-ios",
    "title": "Снимочные тесты списка запусков",
    "branch": "snapshots",
-   "mtime": 1795873930.077388,
+   "mtime": 1796063168.5247629,
    "size": 1100000,
    "running": true,
    "cwdExists": true,
    "agent": "codex",
-   "created": 1795871230.077388
+   "created": 1796060468.5247629
   }
  ],
  "live": [],
@@ -135,6 +135,8 @@
     "port": 17892,
     "country": "KZ",
     "exit": "KZ",
+    "ip": "203.0.113.24",
+    "protocol": "vless",
     "inCascade": true,
     "blocked": false
    },
@@ -143,6 +145,8 @@
     "port": 17891,
     "country": "KZ",
     "exit": "KZ",
+    "ip": "198.51.100.7",
+    "protocol": "hysteria2",
     "inCascade": true,
     "blocked": false
    },
@@ -151,6 +155,8 @@
     "port": 17893,
     "country": "SE",
     "exit": "SE",
+    "ip": "198.51.100.12",
+    "protocol": "trojan",
     "inCascade": false,
     "blocked": false
    }

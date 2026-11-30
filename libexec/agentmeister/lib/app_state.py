@@ -366,6 +366,9 @@ def proxy_state():
         where = one.get("loc")
         subs.append({"name": n, "port": proxy.sub_port(n), "country": proxy.sub_country(n) or None,
                      "exit": where.upper() if isinstance(where, str) and len(where) == 2 else None,
+                     # IP и протокол сервера этой подписки, для конца маршрута у вкладки через нее
+                     "ip": one.get("ip") if isinstance(one.get("ip"), str) else None,
+                     "protocol": one.get("proto") if isinstance(one.get("proto"), str) else None,
                      "inCascade": n in cascade,
                      # отбор серверов и свой прокси вместо подписки: для листа правки подписки
                      "only": (proxy.main_only() if n == proxy.MAIN else (extras.get(n) or {}).get("only")) or None,

@@ -51,7 +51,7 @@
    "encrypted": true,
    "public": true,
    "error": {
-    "at": 1796047717,
+    "at": 1796061068,
     "text": "HTTP 400, the server doesn't know this device key. Copy the key again in the Bark app"
    }
   },
@@ -89,10 +89,10 @@
  "guard": {
   "on": true,
   "log": [
-   "29.11 15:48  ask   force-push     git push --force origin main",
-   "30.11 14:48  hold  rm-root        rm -rf ../build-cache"
+   "29.11 19:31  ask   force-push     git push --force origin main",
+   "30.11 18:31  hold  rm-root        rm -rf ../build-cache"
   ],
-  "lastHit": 1796039317,
+  "lastHit": 1796052668,
   "logPath": "/Users/demo/Library/Logs/mnrh-guard.log",
   "secrets": [
    "*.tfvars",
@@ -157,10 +157,10 @@
   "translateProvider": "google",
   "translateFallback": "openrouter",
   "translateLog": [
-   "2026-11-30 16:58:37 3f9c2a1e 240 зн 5910 мс Google AI Studio не ответил вовремя, перевел OpenRouter",
-   "2026-11-30 17:17:37 3f9c2a1e 182 зн 640 мс переведен",
-   "2026-11-30 17:36:37 3f9c2a1e 96 зн пропущен, похоже на секрет (ключ API)",
-   "2026-11-30 17:44:37 3f9c2a1e 131 зн 1380 мс переведен"
+   "2026-11-30 20:41:08 3f9c2a1e 240 зн 5910 мс Google AI Studio не ответил вовремя, перевел OpenRouter",
+   "2026-11-30 21:00:08 3f9c2a1e 182 зн 640 мс переведен",
+   "2026-11-30 21:19:08 3f9c2a1e 96 зн пропущен, похоже на секрет (ключ API)",
+   "2026-11-30 21:27:08 3f9c2a1e 131 зн 1380 мс переведен"
   ],
   "translateMedianMs": 1380,
   "translateLogPath": "/Users/demo/Library/Logs/mnrh-translate.log"
@@ -184,6 +184,8 @@
     "port": 17892,
     "country": "KZ",
     "exit": "KZ",
+    "ip": "203.0.113.24",
+    "protocol": "vless",
     "inCascade": true,
     "blocked": false
    },
@@ -192,6 +194,8 @@
     "port": 17891,
     "country": "KZ",
     "exit": "KZ",
+    "ip": "198.51.100.7",
+    "protocol": "hysteria2",
     "inCascade": true,
     "blocked": false
    },
@@ -200,6 +204,8 @@
     "port": 17893,
     "country": "SE",
     "exit": "SE",
+    "ip": "198.51.100.12",
+    "protocol": "trojan",
     "inCascade": false,
     "blocked": false
    }
