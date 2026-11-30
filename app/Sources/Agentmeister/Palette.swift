@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Строка палитры: что показать, что сделать по Enter и по ⌘Enter ("в новой вкладке").
 struct PaletteItem: Identifiable {
-    enum Group: Int { case sessions, thisSession, tools, projects }
+    enum Group: Int { case sessions, thisSession, tools, app, projects }
 
     let id: String
     let group: Group
@@ -30,6 +30,7 @@ struct PaletteView: View {
     @EnvironmentObject var ui: UIState
     @ObservedObject private var keys = ShortcutStore.shared
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var cursor = 0
@@ -50,6 +51,11 @@ struct PaletteView: View {
                                subscription: spec.subscription)
         fresh.firstPrompt = prompt
         workspace.open(fresh)
+    }
+
+    /// Лист главного окна открывается, когда палитра (тоже лист) уже закрылась.
+    private func afterClose(_ action: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { action() }
     }
 
     /// Инструмент-команда Claude Code: Enter вписывает ее в текущую вкладку, ⌘Enter открывает с ней новую.
@@ -116,6 +122,29 @@ struct PaletteView: View {
                 })
             }
         }
+        if let waiting = workspace.tabs.first(where: { $0.status == "waiting" && $0.id != workspace.selected }) {
+            out.append(PaletteItem(id: "a-waiting", group: .thisSession, title: l.t("К вкладке, которая ждет", "Jump to the waiting tab"),
+                                   detail: waiting.title, shortcut: keys.label(.waitingTab)) {
+                ui.projectScreen = nil
+                workspace.selected = waiting.id
+            })
+        }
+        if let tab {
+            if tab.spec.utility == nil {
+                out.append(PaletteItem(id: "a-changes", group: .thisSession, title: l.t("Изменения git", "Git changes"),
+                                       detail: l.t("все диффы репозитория в отдельном окне", "every diff of the repository in a window")) {
+                    let dir = tab.spec.projectPath
+                    Task {
+                        let root = await Task.detached { GitChanges.snapshot(at: dir)?.root }.value
+                        if let root { openWindow(id: "changes", value: root) }
+                    }
+                })
+            }
+            out.append(PaletteItem(id: "a-close", group: .thisSession, title: l.closeTab, detail: tab.title,
+                                   shortcut: keys.label(.closeTab)) {
+                workspace.close(tab.id)
+            })
+        }
         out.append(PaletteItem(id: "a-parallel", group: .thisSession, title: l.t("Параллельная задача", "Parallel task"),
                                detail: l.t("своя ветка и worktree", "own branch and worktree"), shortcut: keys.label(.parallel)) {
             ui.newSessionProject = workspace.current?.spec.projectPath
@@ -130,10 +159,7 @@ struct PaletteView: View {
         out.append(PaletteItem(id: "t-deps", group: .tools, title: l.t("Устаревшие зависимости", "Outdated dependencies"), detail: "Gradle") {
             let args = ["deps"] + (workspace.current.map { [$0.spec.projectPath] } ?? [])
             let title = l.t("Устаревшие зависимости", "Outdated dependencies")
-            // лист открывается, когда палитра (тоже лист главного окна) уже закрылась
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                CommandRuns.shared.start(args, title: title, icon: "shippingbox", host: .main, sheet: true)
-            }
+            afterClose { CommandRuns.shared.start(args, title: title, icon: "shippingbox", host: .main, sheet: true) }
         })
         out.append(slash("t-mac", l.t("Состояние Mac", "Mac status"), l.t("память, swap, диск", "memory, swap, disk"),
                          l.t("Покажи состояние Mac: память, swap, диск (mac_status)", "Show the Mac status: memory, swap, disk (mac_status)")))
@@ -144,6 +170,42 @@ struct PaletteView: View {
                                detail: l.t("токены и время", "tokens and time"), shortcut: keys.label(.usage)) {
             openWindow(id: "usage")
         })
+
+        out.append(PaletteItem(id: "w-library", group: .app, title: l.t("Сессии", "Session library"),
+                               detail: l.t("все сессии, поиск по переписке", "every session, search in conversations"),
+                               shortcut: keys.label(.library)) {
+            openWindow(id: "library")
+        })
+        out.append(PaletteItem(id: "w-browser", group: .app, title: l.t("Браузер через proxy", "Proxy browser"),
+                               detail: l.t("окно WebKit или профиль Chrome", "a WebKit window or a Chrome profile"),
+                               shortcut: keys.label(.browser)) {
+            afterClose { ui.showBrowser = true }
+        })
+        out.append(PaletteItem(id: "w-inspector", group: .app, title: l.inspector,
+                               detail: ui.showInspector ? l.t("скрыть", "hide") : l.t("показать", "show"),
+                               shortcut: keys.label(.inspector)) {
+            ui.showInspector.toggle()
+        })
+        out.append(PaletteItem(id: "w-sidebar", group: .app, title: l.t("Свернуть или развернуть проекты", "Collapse or expand projects"),
+                               detail: "", shortcut: keys.label(.sidebar)) {
+            ui.sidebarCollapsed.toggle()
+        })
+        for key in SidebarFooter.order where backend.state.modes[key] != nil {
+            let on = backend.state.modes[key] == true
+            out.append(PaletteItem(id: "m-\(key)", group: .app, title: l.modeTitle(key),
+                                   detail: key + " · " + (on ? l.t("включен, ↩ выключит", "on, ↩ turns it off")
+                                                              : l.t("выключен, ↩ включит", "off, ↩ turns it on"))) {
+                backend.setMode(key, on: !on)
+            })
+        }
+        for section in SettingsSection.allCases {
+            out.append(PaletteItem(id: "o-\(section.rawValue)", group: .app, title: section.title(l),
+                                   detail: l.t("настройки", "settings")) {
+                UserDefaults.standard.set(section.rawValue, forKey: "settingsSection")
+                openSettings()
+                NSApp.activate()
+            })
+        }
 
         for project in backend.state.projects {
             out.append(PaletteItem(id: "p-\(project.path)", group: .projects,
@@ -160,10 +222,11 @@ struct PaletteView: View {
         let q = query.trimmingCharacters(in: .whitespaces)
         let found = items.filter { $0.matches(q) }
         guard q.isEmpty else { return found }
-        // без запроса проекты не нужны, а недавних сессий хватит пяти: остальные находятся по словам
+        // без запроса проекты, окна, режимы и настройки не нужны, а недавних сессий хватит пяти: остальные
+        // находятся по словам
         var recent = 0
         return found.filter { item in
-            if item.group == .projects { return false }
+            if item.group == .projects || item.group == .app { return false }
             if item.id.hasPrefix("s-") { recent += 1; return recent <= 5 }
             return true
         }
@@ -174,6 +237,7 @@ struct PaletteView: View {
         case .sessions: return l.t("Сессии", "Sessions")
         case .thisSession: return l.t("Эта сессия", "This session")
         case .tools: return l.t("Инструменты", "Tools")
+        case .app: return l.t("Приложение", "App")
         case .projects: return l.projects
         }
     }
@@ -243,7 +307,11 @@ struct PaletteView: View {
         .frame(width: 600, height: 520)
         .background(OutsideClickMonitor { dismiss() })
         .onChange(of: query) { cursor = 0 }
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            // демо: запрос из аргумента -demo.paletteQuery, чтобы снять выдачу палитры
+            if Demo.active, let q = UserDefaults.standard.string(forKey: "demo.paletteQuery") { query = q }
+        }
     }
 
     private func run(_ list: [PaletteItem], newTab: Bool) {
