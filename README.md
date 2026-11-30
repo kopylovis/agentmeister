@@ -449,8 +449,10 @@ agentmeister kcalm -x                                         # through all of t
 
 Plain `-x` uses the subscriptions in order: the main one first, and the next one only when no server of the
 previous one answers. If the main subscription has `--country`, only subscriptions with the same country join
-that order, so a session can't move to another country halfway through. The others are used only through
-`-x <name>`. `-x main` goes only through the main subscription. Codex takes the same flags. Restarts,
+that order, so a session can't move to another country halfway through. Without a country on the main one,
+every subscription joins the order. `agentmeister proxy country GE` sets it without a new link, checks that the
+main exit is there and restarts mihomo, and `proxy country -` clears it. Settings → Proxy shows a "Set country"
+button in the main row when it's missing. The others are used only through `-x <name>`. `-x main` goes only through the main subscription. Codex takes the same flags. Restarts,
 `/fresh`, `agentmeister restore` and new windows from a session keep its subscription.
 `agentmeister proxy remove home` removes one subscription, and plain `agentmeister proxy remove` removes the
 whole setup. Adding or removing a subscription restarts mihomo, and sessions through other subscriptions

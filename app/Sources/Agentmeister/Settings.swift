@@ -1439,9 +1439,13 @@ struct ProxySubscriptions: View {
     @State private var removing: String?
     /// Подписка, которую удаляет proxy remove прямо сейчас: mihomo перезапускается, это несколько секунд.
     @State private var deleting: String?
+    /// proxy country идет прямо сейчас: mihomo перезапускается и проверяет выход main.
+    @State private var settingCountry = false
     @State private var problem: String?
 
     var l: L { L(backend.state.lang) }
+    /// У main нет страны, а подписок больше одной: в очередь идут все, и запасная может вывести сессию в другую страну.
+    private var countryMissing: Bool { mainCountry == nil && subscriptions.count > 1 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1456,6 +1460,13 @@ struct ProxySubscriptions: View {
                        "Via proxy in order, a session goes through the subscriptions from top to bottom. The next one is used when no server of the previous one answers. A subscription with another country isn't in that order and is used only when chosen on its own.")
                  : l.t("Сейчас одна подписка. Вторая пригодится как запасная, когда у основной не отвечает ни один сервер, или для сессий, которые должны идти только через нее.",
                        "There's one subscription now. A second one works as a fallback when no server of the main one answers, or for sessions that must go only through it."))
+            if countryMissing {
+                Text(l.t("У main не задана страна, поэтому в очереди все подписки, и запасная может вывести сессию в другую страну. Страна задается кнопкой в строке main.",
+                         "main has no country, so every subscription is in the order, and a fallback can take a session to another country. Set the country with the button in the main row."))
+                    .font(.system(size: 12))
+                    .foregroundStyle(Ink.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(subscriptions, id: \.name) { s in
                 row(s)
             }
@@ -1508,7 +1519,18 @@ struct ProxySubscriptions: View {
     }
 
     @ViewBuilder private func action(_ name: String) -> some View {
-        if name == "main" {
+        if name == "main", countryMissing, let exit = subscriptions.first(where: { $0.name == name })?.exit {
+            if settingCountry {
+                ProgressView().controlSize(.small)
+            } else {
+                Button(l.t("Задать страну \(exit)", "Set country \(exit)")) { setCountry(exit) }
+                    .buttonStyle(.textLink(Ink.link))
+                    .font(.system(size: 12))
+                    .disabled(deleting != nil)
+                    .help(l.t("Запуск через main будет проверять выход в \(exit), а подписки с другой страной уйдут из очереди. mihomo перезапустится",
+                              "Starting through main will check the exit is in \(exit), and subscriptions with another country leave the order. mihomo restarts"))
+            }
+        } else if name == "main" {
             Text(l.t("основная", "main")).font(.system(size: 11)).foregroundStyle(Ink.faint)
         } else if deleting == name {
             ProgressView().controlSize(.small)
@@ -1518,6 +1540,22 @@ struct ProxySubscriptions: View {
                 .foregroundStyle(Ink.red)
                 .font(.system(size: 12))
                 .disabled(deleting != nil)
+        }
+    }
+
+    /// proxy country без терминала: страна main по ее текущему выходу, без новой ссылки. Ошибку показываем здесь.
+    private func setCountry(_ code: String) {
+        settingCountry = true
+        problem = nil
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { Backend.runForText(["proxy", "country", code]) }.value
+            await reload()
+            settingCountry = false
+            if !result.ok {
+                let line = result.text.split(separator: "\n").first { $0.hasPrefix("✗") || $0.hasPrefix("!") }.map(String.init)
+                    ?? result.text.split(separator: "\n").last.map(String.init) ?? ""
+                problem = line.replacingOccurrences(of: "^[✗!✓] ", with: "", options: .regularExpression)
+            }
         }
     }
 

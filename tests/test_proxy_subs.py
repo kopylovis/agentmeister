@@ -162,6 +162,54 @@ class Country(Folder):
             self.assertIn("SE", proxy.start(strict=False, sub="se"))
 
 
+class MainCountry(Folder):
+    """proxy country: страна основной без новой ссылки меняет очередь, а не подтвердившийся выход откатывается."""
+
+    def country(self, *args, running=False, exit=None):
+        with patch.object(proxy, "in_session", return_value=False), \
+                patch.object(proxy, "read_pid", return_value=1 if running else None), \
+                patch.object(proxy, "listening", return_value=running), \
+                patch.object(proxy, "restart_mihomo") as restart, patch.object(proxy, "ensure_watch"), \
+                patch.object(proxy, "check_exit", return_value=(None, exit)), \
+                patch("sys.stdout", new_callable=lambda: __import__("io").StringIO()):
+            return proxy.country_cmd(list(args)), restart
+
+    def test_setting_the_country_takes_other_countries_out_of_the_order(self):
+        self.main()
+        self.extra("kz", 17891, "KZ")
+        self.assertEqual(proxy.cascade_subs(), ["main", "kz"])
+        code, restart = self.country("ge")
+        self.assertEqual(code, 0)
+        restart.assert_not_called()
+        self.assertEqual(proxy.setting("country"), "GE")
+        self.assertEqual(proxy.cascade_subs(), ["main"])
+        self.assertIn("https://main.example.test/sub", Path(proxy.SUB_URL).read_text())
+        code, _ = self.country("-")
+        self.assertEqual((code, proxy.setting("country")), (0, ""))
+        self.assertEqual(proxy.cascade_subs(), ["main", "kz"])
+
+    def test_running_mihomo_restarts_and_checks_the_exit(self):
+        self.main()
+        self.extra("kz", 17891, "KZ")
+        code, restart = self.country("GE", running=True, exit=("1.2.3.4", "GE"))
+        self.assertEqual(code, 0)
+        restart.assert_called_once()
+
+    def test_wrong_exit_rolls_back(self):
+        self.main()
+        self.extra("kz", 17891, "KZ")
+        before = self.config()
+        code, restart = self.country("GE", running=True, exit=("1.2.3.4", "KZ"))
+        self.assertEqual(code, 1)
+        self.assertEqual(self.config(), before)
+        self.assertEqual(restart.call_count, 2)
+
+    def test_bad_code_is_refused(self):
+        self.main()
+        self.assertEqual(self.country("Georgia")[0], 2)
+        self.assertEqual(proxy.setting("country"), "")
+
+
 class FakeMihomo:
     def __init__(self, groups, providers):
         self.groups, self.providers, self.puts = dict(groups), providers, []

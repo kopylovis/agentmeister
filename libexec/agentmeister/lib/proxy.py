@@ -1626,11 +1626,11 @@ def place_main_port(data, main_port=None):
     return data
 
 
-def rerender(data=None):
+def rerender(data=None, country=None):
     """Пересобрать конфиг из основной подписки и subs.json. Правки руками, кроме mixed-port, пропадут, а
-    interface-name, сокет управления и hosts start допишет сам."""
+    interface-name, сокет управления и hosts start допишет сам. country меняет страну основной подписки."""
     data = place_main_port(read_subs() if data is None else data)
-    text = render_config(port(), setting("country"), main_only(), data)
+    text = render_config(port(), setting("country") if country is None else country, main_only(), data)
     write_private(CONFIG, text.encode())
     return data
 
@@ -2101,6 +2101,61 @@ def update():
     return 0
 
 
+def country_cmd(args):
+    """proxy country [XX|-]: страна выхода основной подписки без новой ссылки. От нее зависит, какие подписки идут
+    в очередь просто -x, и ее проверяет запуск. "-" убирает страну. Работающий mihomo перезапускается, и выход
+    основной должен оказаться в этой стране, иначе все возвращается назад."""
+    if not configured():
+        print(f"{WARN} " + tr("proxy не настроен: agentmeister proxy setup", "the proxy isn't set up: agentmeister proxy setup"))
+        return 1
+    if not args:
+        print(setting("country").upper() or tr("страна основной подписки не задана", "the main subscription has no country"))
+        return 0
+    if in_session():
+        print(f"{WARN} {in_session_note()}: agentmeister proxy country")
+        return 1
+    want = "" if args[0] == "-" else args[0].strip()
+    if want and not re.match(r"^[A-Za-z]{2}$", want):
+        print(f"{BAD} " + tr("нужен код страны из двух букв, например GE, или - чтобы убрать страну",
+                             "you need a two-letter country code, for example GE, or - to clear it"))
+        return 2
+    want = want.upper()
+    with locked():
+        running = bool(read_pid() and listening(port()))
+        previous = snapshot((CONFIG,))
+        verified = False
+        try:
+            rerender(country=want)
+            if running:
+                restart_mihomo()
+                if want:
+                    _, via = check_exit(MAIN)
+                    if not via:
+                        raise ProxyError(tr(f"не удалось подключиться через {MAIN}", f"couldn't connect through {MAIN}"))
+                    if (via[1] or "").upper() != want:
+                        raise ProxyError(tr(f"через {MAIN} выход {fmt(via)}, а нужен {want}",
+                                            f"the exit via {MAIN} is {fmt(via)}, but {want} is required"))
+            verified = True
+        except (OSError, ProxyError) as error:
+            print(f"{BAD} {error}")
+            return 1
+        finally:
+            if not verified:
+                restore(previous)
+                try:
+                    if running:
+                        restart_mihomo()
+                except (OSError, ProxyError) as error:
+                    print(f"{WARN} " + tr(f"mihomo после отката: {error}", f"mihomo after the rollback: {error}"))
+            if running:
+                ensure_watch()
+    print(f"{OK} " + (tr(f"страна {MAIN}: {want}", f"{MAIN} country: {want}") if want
+                      else tr(f"страна {MAIN} убрана", f"{MAIN} country cleared")))
+    print(tr(f"Просто -x идет по подпискам по очереди: {', '.join(cascade_subs())}.",
+             f"Plain -x goes through the subscriptions in order: {', '.join(cascade_subs())}."))
+    return 0
+
+
 def restart_cmd():
     if in_session():
         print(f"{WARN} {in_session_note()}: agentmeister proxy restart")
@@ -2259,6 +2314,9 @@ agentmeister proxy setup --upstream socks5://127.0.0.1:1080
                                   вместо подписки свой прокси: socks5://, http:// или https:// с портом,
                                   логин и пароль можно в адресе, "-" читает адрес из stdin.
                                   Так же и proxy add <имя> --upstream …
+agentmeister proxy country [GE|-]
+                                  страна выхода основной подписки без новой ссылки: от нее зависит
+                                  очередь подписок. "-" убирает страну, mihomo перезапустится
 agentmeister proxy add <имя> [ссылка] [--country NL] [--only RE]
                                   еще одна подписка. agentmeister <проект> -x <имя> идет только через нее,
                                   а просто -x по всем по очереди: следующая, когда в прошлой нет живых серверов
@@ -2291,6 +2349,9 @@ agentmeister proxy setup --upstream socks5://127.0.0.1:1080
                                   your own proxy instead of a subscription: socks5://, http:// or https://
                                   with a port, a login and password can go in the address, "-" reads the
                                   address from stdin. Same for proxy add <name> --upstream …
+agentmeister proxy country [GE|-]
+                                  the main subscription's exit country without a new link: the
+                                  subscription order depends on it. "-" clears it, mihomo restarts
 agentmeister proxy add <name> [link] [--country NL] [--only RE]
                                   one more subscription. agentmeister <project> -x <name> goes only through it,
                                   and plain -x goes through all of them in order: the next one when the previous
@@ -2334,6 +2395,8 @@ def main(argv):
         return remove_sub(rest[0]) if rest else remove()
     if cmd == "add":
         return add_sub(rest)
+    if cmd == "country":
+        return country_cmd(rest)
     if cmd == "list":
         return list_subs()
     if cmd == "names":
