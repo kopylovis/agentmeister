@@ -220,9 +220,12 @@ def session(i, project, title, branch, ago, size, agent="claude", running=False)
 
 def build(out):
     os.makedirs(out, exist_ok=True)
-    subs = [{"name": "main", "port": 17892, "country": "KZ", "exit": "KZ", "inCascade": True, "blocked": False},
-            {"name": "backup", "port": 17891, "country": "KZ", "exit": "KZ", "inCascade": True, "blocked": False},
-            {"name": "work", "port": 17893, "country": "SE", "exit": "SE", "inCascade": False, "blocked": False}]
+    subs = [{"name": "main", "port": 17892, "country": "KZ", "exit": "KZ", "ip": "203.0.113.24", "protocol": "vless",
+             "inCascade": True, "blocked": False},
+            {"name": "backup", "port": 17891, "country": "KZ", "exit": "KZ", "ip": "198.51.100.7", "protocol": "hysteria2",
+             "inCascade": True, "blocked": False},
+            {"name": "work", "port": 17893, "country": "SE", "exit": "SE", "ip": "198.51.100.12", "protocol": "trojan",
+             "inCascade": False, "blocked": False}]
     proxy = {"configured": True, "running": True, "port": 17890, "current": "main", "blocked": False, "exit": "KZ",
              "protocol": "vless", "ip": "203.0.113.24", "node": "kz-almaty-1", "defaultRoute": "proxy", "sessions": 3,
              "defaultSubscription": None, "subscriptions": subs}

@@ -303,6 +303,10 @@ struct AppState: Decodable {
             let country: String?
             /// Страна выхода через порт только этой подписки при запуске mihomo.
             let exit: String?
+            /// IP и протокол сервера, через который выходит порт подписки. Nil, пока mihomo не мерил выход или
+            /// после смены сервера.
+            var ip: String? = nil
+            var `protocol`: String? = nil
             /// Идет ли подписка в каскад просто -x. Не идет, если ее страна не совпала со страной основной.
             let inCascade: Bool?
             /// Сторож закрыл порт подписки: ни один живой сервер не выходит в ее стране.
@@ -320,17 +324,17 @@ struct AppState: Decodable {
             return subscriptions?.first { $0.name == subscription }?.port
         }
 
-        /// Выход вкладки: страна и протокол ("GE, vless") и IP сервера. IP и протокол mihomo знает только для
-        /// каскада, у вкладки через одну подписку есть лишь страна ее выхода. Nil, если выход неизвестен.
+        /// Выход вкладки: страна и протокол ("GE, vless") и IP сервера, у каскада общие, у вкладки через одну
+        /// подписку из ее порта. Nil, если выход неизвестен.
         func exitHop(for subscription: String?) -> (title: String, ip: String?)? {
+            var country = exit, proto = self.protocol, address = ip
             if let subscription {
-                guard let sub = subscriptions?.first(where: { $0.name == subscription }),
-                      let country = sub.exit ?? sub.country, !country.isEmpty else { return nil }
-                return (country, nil)
+                guard let sub = subscriptions?.first(where: { $0.name == subscription }) else { return nil }
+                (country, proto, address) = (sub.exit ?? sub.country, sub.protocol, sub.ip)
             }
-            let title = [exit, self.protocol].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+            let title = [country, proto].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
             guard !title.isEmpty else { return nil }
-            return (title, ip.flatMap { $0.isEmpty ? nil : $0 })
+            return (title, address.flatMap { $0.isEmpty ? nil : $0 })
         }
 
         /// Из чего выбирать подписку: только когда их больше одной.
