@@ -81,7 +81,7 @@ struct PaletteView: View {
                                    detail: (session.kind == .codex ? "Codex · " : "") + project.name + " · "
                                        + (workspace.liveElsewhere.contains(session.id)
                                        ? l.t("открыта в другом окне", "open in another window") : l.agoLong(session.mtime))) {
-                workspace.open(LaunchSpec.resume(session, project: project, state: backend.state))
+                workspace.launch(LaunchSpec.resume(session, project: project, state: backend.state), state: backend.state, ui: ui)
             })
         }
 
@@ -150,7 +150,7 @@ struct PaletteView: View {
                                    title: l.t("Новая сессия в ", "New session in ") + project.name,
                                    detail: backend.state.proxy?.defaultRoute == "direct" ? l.t("напрямую", "direct")
                                        : l.t("через proxy", "via proxy") + (backend.state.defaultSubscription.map { " " + $0 } ?? "")) {
-                workspace.open(LaunchSpec.quick(project, state: backend.state))
+                workspace.launch(LaunchSpec.quick(project, state: backend.state), state: backend.state, ui: ui)
             })
         }
         return out

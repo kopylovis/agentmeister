@@ -168,7 +168,15 @@ struct AgentmeisterApp: App {
                     }
                 }
                 .shortcut(.newTab)
-                Button(l.newTerminal) { workspace.openTerminalHere(state: backend.state) }
+                Button(l.newTerminal) {
+                    // терминал в проекте текущей вкладки берет ее маршрут, без вкладок спрашиваем, если так настроено
+                    if workspace.current == nil {
+                        let home = NSHomeDirectory()
+                        workspace.launchTerminal(name: (home as NSString).lastPathComponent, path: home, state: backend.state, ui: ui)
+                    } else {
+                        workspace.openTerminalHere(state: backend.state)
+                    }
+                }
                     .shortcut(.newTerminal)
                 // окно браузера без ссылки: где и через какой маршрут, сначала каскад
                 Button(l.t("Браузер через proxy…", "Proxy browser…")) {

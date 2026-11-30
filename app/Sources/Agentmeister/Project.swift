@@ -70,6 +70,8 @@ struct ProjectView: View {
     @State private var terminal = false
     @State private var direct = false
     @State private var subscription: String?
+    /// Режим "спрашивать каждый раз": выбран ли маршрут в меню. Пока нет, начать нельзя.
+    @State private var routePicked = false
     @State private var asParallel = false
     @State private var starting = false
     @State private var startError: String?
@@ -111,6 +113,7 @@ struct ProjectView: View {
             agent = AgentPrefs.preferredAgent
             direct = backend.state.proxy?.defaultRoute == "direct"
             subscription = backend.state.defaultSubscription
+            routePicked = false
             await reload()
         }
         // Esc закрывает экран проекта и возвращает вкладки. Листы и поповеры живут в своих окнах,
@@ -263,33 +266,42 @@ struct ProjectView: View {
         Menu {
             let subs = backend.state.proxy?.choices ?? []
             if subs.isEmpty {
-                Button(l.t("Через proxy", "Via proxy") + (exit.map { " " + $0 } ?? "")) { direct = false }
+                Button(l.t("Через proxy", "Via proxy") + (exit.map { " " + $0 } ?? "")) { direct = false; routePicked = true }
             } else {
                 let cascade = subs.filter { $0.inCascade != false }.map(\.name)
                 Button(l.t("Через proxy по очереди: ", "Via proxy in order: ") + cascade.joined(separator: ", ")) {
                     direct = false
                     subscription = nil
+                    routePicked = true
                 }
                 ForEach(subs, id: \.name) { s in
                     Button(l.t("Только ", "Only ") + s.name + ((s.exit ?? s.country).map { " " + $0 } ?? "")) {
                         direct = false
                         subscription = s.name
+                        routePicked = true
                     }
                 }
                 Divider()
             }
-            Button(l.directly) { direct = true }
+            Button(l.directly) { direct = true; routePicked = true }
         } label: {
-            chip(direct ? l.directly : subscription.map { "proxy " + $0 } ?? "proxy" + (exit.map { " " + $0 } ?? ""),
-                 fg: direct ? Ink.direct : Ink.teal,
-                 bg: direct ? Ink.amberDot.opacity(0.16) : Ink.tealChip)
+            if asking {
+                chip(l.t("Маршрут?", "Route?"), fg: Ink.amber, bg: Ink.amberDot.opacity(0.16))
+            } else {
+                chip(direct ? l.directly : subscription.map { "proxy " + $0 } ?? "proxy" + (exit.map { " " + $0 } ?? ""),
+                     fg: direct ? Ink.direct : Ink.teal,
+                     bg: direct ? Ink.amberDot.opacity(0.16) : Ink.tealChip)
+            }
         }
         .menuStyle(.button)
         .buttonStyle(.hoverCapsule(.overlay))
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(direct ? l.directWarning : l.route)
+        .help(asking ? l.t("Выбери подписку или напрямую", "Pick a subscription or direct") : direct ? l.directWarning : l.route)
     }
+
+    /// Режим "спрашивать каждый раз", а маршрут еще не выбран.
+    private var asking: Bool { backend.state.askRoute && !routePicked }
 
     private var parallelToggle: some View {
         Toggle(l.t("В своем worktree, параллельной задачей", "In its own worktree, as a parallel task"), isOn: $asParallel)
@@ -307,7 +319,7 @@ struct ProjectView: View {
     private func startButton(_ trimmed: String) -> some View {
         PillButton(title: l.t("Начать  ⌘↩", "Start  ⌘↩"), prominent: true, busy: starting) { start() }
             .keyboardShortcut(.return, modifiers: .command)
-            .disabled(project == nil || starting || (asParallel && trimmed.isEmpty))
+            .disabled(project == nil || starting || asking || (asParallel && trimmed.isEmpty))
     }
 
     private func chip(_ text: String, fg: Color, bg: Color) -> some View {
@@ -535,8 +547,9 @@ struct ProjectView: View {
                         .font(.system(size: 11)).foregroundStyle(Ink.muted)
                     HStack(spacing: 6) {
                         Button(l.t("Открыть вкладку", "Open tab")) {
-                            workspace.open(LaunchSpec(projectName: name + " · " + e.branch, projectPath: e.path,
-                                                      subscription: backend.state.defaultSubscription))
+                            workspace.launch(LaunchSpec(projectName: name + " · " + e.branch, projectPath: e.path,
+                                                        subscription: backend.state.defaultSubscription),
+                                             state: backend.state, ui: ui)
                             ui.projectScreen = nil
                         }
                         .buttonStyle(PillStyle(small: true))
@@ -597,7 +610,7 @@ struct ProjectView: View {
     private func openWithPrompt(_ prompt: String) {
         var spec = LaunchSpec(projectName: name, projectPath: path, subscription: backend.state.defaultSubscription)
         spec.firstPrompt = prompt
-        workspace.open(spec)
+        workspace.launch(spec, state: backend.state, ui: ui)
         ui.projectScreen = nil
     }
 
@@ -720,6 +733,6 @@ struct ProjectSessionRow: View {
 
     private func resume() {
         ui.projectScreen = nil
-        workspace.open(LaunchSpec.resume(session, project: project, state: backend.state))
+        workspace.launch(LaunchSpec.resume(session, project: project, state: backend.state), state: backend.state, ui: ui)
     }
 }
