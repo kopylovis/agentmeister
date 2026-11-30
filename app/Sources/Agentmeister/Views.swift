@@ -112,6 +112,8 @@ struct MainView: View {
                 ui.showNewSession = true
             case "new-tab":
                 ui.showNewTab = true
+            case "palette":
+                ui.showPalette = true
             case "new-browser":
                 ui.showBrowser = true
             case "browser-start":
