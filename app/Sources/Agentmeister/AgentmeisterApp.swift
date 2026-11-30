@@ -170,6 +170,12 @@ struct AgentmeisterApp: App {
                 .shortcut(.newTab)
                 Button(l.newTerminal) { workspace.openTerminalHere(state: backend.state) }
                     .shortcut(.newTerminal)
+                // окно браузера без ссылки: где и через какой маршрут, сначала каскад
+                Button(l.t("Браузер через proxy…", "Proxy browser…")) {
+                    Workspace.bringMainWindowForward()
+                    ui.showBrowser = true
+                }
+                .shortcut(.browser)
                 // только когда впереди главное окно: в Настройках, Сессиях и других окнах ⌘W закрывает само окно,
                 // а не вкладку с агентом. Пока открыт экран проекта, выбранная вкладка скрыта под ним,
                 // поэтому ⌘W закрывает сам экран и возвращает к вкладке, а ⌘R выключен, чтобы не перезапустить

@@ -473,6 +473,10 @@ can't take a port over while mihomo restarts, and a launch checks that the ports
 Pages the agent opens and links clicked in a tab go through that tab's subscription, each subscription in its
 own browser window and Chrome profile. Instead of Chrome the separate profile can be Brave, Edge, Vivaldi,
 Chromium or Yandex Browser: with more than one installed, Settings → Proxy → Proxy browser lets you pick.
+The browser also opens without a link: ⇧⌘B, the "+" menu in the tab bar or the menu bar icon. The ⇧⌘B sheet
+picks the Agentmeister window or the Chrome profile and the route (the cascade, one subscription, or direct for
+Chrome only), and an empty address opens a page with the window's exit. The route badge in the browser window
+reopens the page through another subscription.
 
 The network watcher also keeps the exit country during a session. Every 2 seconds it looks at the server
 mihomo picked for each subscription in use. When mihomo moves to another server (inside the same

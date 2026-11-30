@@ -1777,7 +1777,7 @@ struct ShortcutsPane: View {
             ])
             group(l.t("Окна и инструменты", "Windows and tools"), [
                 .action(.palette), .action(.library), .action(.usage), .action(.ask), .action(.shot), .action(.inspector),
-                .action(.sidebar), .action(.showApp),
+                .action(.sidebar), .action(.browser), .action(.showApp),
                 .fixed(l.t("Настройки", "Settings"), "⌘,"), .fixed(l.t("Закрыть Agentmeister", "Quit Agentmeister"), "⌘Q"),
             ])
         }

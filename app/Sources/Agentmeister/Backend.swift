@@ -571,6 +571,7 @@ final class Backend: ObservableObject {
                         self.lastError = nil
                         ProxyBrowser.shared.port = self.state.proxy?.port ?? 17890
                         ProxyBrowser.shared.lang = self.state.lang
+                        ProxyBrowser.shared.proxy = self.state.proxy
                     } catch {
                         self.lastError = "app-state: \(error.localizedDescription)"
                     }

@@ -1,0 +1,300 @@
+import AppKit
+import SwiftUI
+
+/// Маршрут окна браузера: каскад по подпискам, одна подписка или напрямую. Напрямую бывает только профиль Chrome:
+/// встроенное окно ходит в сеть только через mihomo.
+enum BrowserRoute: Hashable {
+    case cascade, subscription(String), direct
+
+    /// Подписка маршрута, nil у каскада и прямого.
+    var via: String? {
+        if case .subscription(let name) = self { return name }
+        return nil
+    }
+
+    init(via: String?) {
+        self = via.map { .subscription($0) } ?? .cascade
+    }
+
+    /// Из чего выбирать: каскад, подписки, если их больше одной, и напрямую для Chrome. Без настроенного proxy
+    /// только напрямую.
+    static func choices(_ proxy: AppState.Proxy?, chrome: Bool) -> [BrowserRoute] {
+        guard proxy?.configured == true else { return chrome ? [.direct] : [] }
+        return [.cascade] + (proxy?.choices.map { .subscription($0.name) } ?? []) + (chrome ? [.direct] : [])
+    }
+
+    func title(_ l: L) -> String {
+        switch self {
+        case .cascade: return l.t("Каскад", "Cascade")
+        case .subscription(let name): return name
+        case .direct: return l.directly
+        }
+    }
+
+    /// Страна выхода: у каскада по ответу mihomo, у подписки через ее порт или из ее настройки.
+    func exit(_ proxy: AppState.Proxy?) -> String? {
+        switch self {
+        case .cascade: return proxy?.exit
+        case .subscription(let name):
+            let sub = proxy?.subscriptions?.first { $0.name == name }
+            return sub?.exit ?? sub?.country?.uppercased()
+        case .direct: return nil
+        }
+    }
+
+    /// Порт mihomo. Nil у прямого и у подписки, которой больше нет.
+    @MainActor func port(_ proxy: AppState.Proxy?) -> Int? {
+        switch self {
+        case .direct: return nil
+        case .cascade, .subscription:
+            guard let proxy else { return ProxyBrowser.shared.port }
+            return proxy.port(for: via)
+        }
+    }
+
+    /// Сторож закрыл маршрут: ни один живой сервер не выходит в нужной стране.
+    func blocked(_ proxy: AppState.Proxy?) -> Bool {
+        self != .direct && proxy?.isBlocked(via) == true
+    }
+
+    /// Подпись в переключателе и меню: имя и страна выхода.
+    func label(_ l: L, _ proxy: AppState.Proxy?) -> String {
+        title(l) + (exit(proxy).map { " · " + $0 } ?? "")
+    }
+}
+
+/// agentmeister://browse. Его шлют помощник BROWSER во вкладке через proxy, команда agentmeister browse и
+/// MCP-инструмент open_browser. url страница (без него стартовая страница выхода), tab вкладка, откуда пришел
+/// запрос, via cascade или имя подписки (без него маршрут вкладки), place=chrome профиль Chrome. Мимо proxy ссылка
+/// не открывает: ее может прислать агент из песочницы, а tab он пишет сам. Напрямую только из листа ⌘⇧B.
+struct BrowseRequest: Equatable {
+    var url: URL?
+    var tab: UUID?
+    /// Nil значит маршрут вкладки.
+    var route: BrowserRoute?
+    var chrome = false
+
+    static func parse(_ link: URL) -> BrowseRequest? {
+        guard link.scheme == "agentmeister", link.host() == "browse" else { return nil }
+        let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? {
+            guard let v = items.first(where: { $0.name == name })?.value, !v.isEmpty else { return nil }
+            return v
+        }
+        var request = BrowseRequest()
+        if let raw = value("url") {
+            guard let target = URL(string: raw), ["http", "https"].contains(target.scheme?.lowercased() ?? "") else { return nil }
+            request.url = target
+        }
+        request.tab = value("tab").flatMap { UUID(uuidString: $0) }
+        request.chrome = value("place") == "chrome"
+        if let via = value("via") {
+            request.route = via == "cascade" ? .cascade : .subscription(via)
+        }
+        return request
+    }
+
+    /// Маршрут с учетом вкладки. Nil значит не открывать: подписки больше нет.
+    @MainActor func resolve(tabProxied: Bool, tabVia: String?, proxy: AppState.Proxy?) -> BrowserRoute? {
+        let route = self.route ?? BrowserRoute(via: tabProxied ? tabVia : nil)
+        if route == .direct { return nil }
+        if proxy != nil, route.port(proxy) == nil { return nil }
+        return route
+    }
+}
+
+@MainActor
+enum BrowserLauncher {
+    /// Открыть браузер. url nil открывает стартовую страницу выхода во встроенном окне или пустой профиль Chrome.
+    static func open(_ url: URL?, chrome: Bool, route: BrowserRoute, proxy: AppState.Proxy?) {
+        if route == .direct {
+            if ChromeProfile.app != nil {
+                ChromeProfile.open(url, profile: "chrome-links-direct", proxyPort: nil)
+            } else if let url {
+                NSWorkspace.shared.open(url)
+            }
+            return
+        }
+        guard let port = route.port(proxy) else { return }
+        // без Chrome остается встроенное окно: браузер системы ушел бы мимо proxy
+        if chrome, ChromeProfile.app != nil {
+            // у каждой подписки свой профиль: --proxy-server Chrome берет только при первом запуске профиля
+            ChromeProfile.open(url, profile: "chrome-links-proxy" + (route.via.map { "-" + $0 } ?? ""), proxyPort: port)
+        } else {
+            ProxyBrowser.shared.open(url, port: port, via: route.via)
+        }
+    }
+
+    /// Адрес из поля: полный адрес или домен, к нему дописывается https://. Пустое поле дает nil.
+    static func address(_ text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let url = URL(string: trimmed.contains("://") ? trimmed : "https://" + trimmed),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host() != nil else { return nil }
+        return url
+    }
+}
+
+/// ⌘⇧B: новое окно браузера без ссылки. Где открыть (окно Agentmeister или профиль Chrome) плитками, маршрут
+/// переключателем, сначала каскад. ←→ меняют место, ⇥ маршрут, ⌘L ставит курсор в адрес, ↩ открывает.
+struct NewBrowserSheet: View {
+    @EnvironmentObject var backend: Backend
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var chrome = false
+    @State private var route: BrowserRoute = .cascade
+    @State private var text = ""
+    @State private var ready = false
+    @FocusState private var addressFocused: Bool
+
+    var l: L { L(backend.state.lang) }
+    private var proxy: AppState.Proxy? { backend.state.proxy }
+    private var proxyReady: Bool { proxy?.configured == true }
+    private var chromeName: String? { ChromeProfile.app != nil ? ChromeProfile.name : nil }
+    private var routes: [BrowserRoute] { BrowserRoute.choices(proxy, chrome: chrome) }
+    private var typedBad: Bool { !text.trimmingCharacters(in: .whitespaces).isEmpty && BrowserLauncher.address(text) == nil }
+    private var canOpen: Bool { routes.contains(route) && !route.blocked(proxy) && !typedBad }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text(l.t("Новое окно браузера", "New browser window")).font(.system(size: 17, weight: .semibold))
+            HStack(spacing: 12) {
+                tile(false, icon: "macwindow", title: l.t("Окно Agentmeister", "Agentmeister window"),
+                     detail: l.t("WebKit, у каждой подписки свои cookie", "WebKit, each subscription keeps its own cookies"))
+                    .disabled(!proxyReady)
+                if let chromeName {
+                    tile(true, icon: "globe", title: l.t("Профиль \(chromeName)", "\(chromeName) profile"),
+                         detail: l.t("отдельный профиль на каждый маршрут", "a separate profile per route"))
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(l.route).font(.system(size: 12)).foregroundStyle(Ink.label).padding(.horizontal, 4)
+                if routes.count > 1 {
+                    SegmentedCapsule(selection: $route, options: routes.map { r in
+                        (r, r.label(l, proxy), r == .direct ? Ink.direct : Ink.teal)
+                    })
+                }
+                Text(note)
+                    .font(.system(size: 12))
+                    .foregroundStyle(route == .direct || route.blocked(proxy) ? Ink.amber : Ink.teal)
+                    .padding(.horizontal, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                TextField(l.t("Адрес", "Address"), text: $text,
+                          prompt: Text(l.t("адрес, можно оставить пустым", "address, can be left empty")))
+                    .textFieldStyle(.plain)
+                    .focused($addressFocused)
+                    .onSubmit { if canOpen { open() } }
+                    .padding(.horizontal, 14)
+                    .frame(height: 32)
+                    .background(Capsule().fill(Ink.field))
+                    .overlay(Capsule().strokeBorder(typedBad ? Ink.redBorder : Ink.fieldBorder))
+                    .accessibilityLabel(l.t("Адрес", "Address"))
+                Text(chrome ? l.t("пустой адрес откроет новую вкладку профиля", "an empty address opens a new profile tab")
+                     : l.t("пустой адрес откроет страницу выхода, на ней видно, куда выходит окно",
+                           "an empty address opens the exit page that shows where the window goes out"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Ink.faint)
+                    .padding(.horizontal, 4)
+            }
+            HStack(spacing: 16) {
+                if chromeName != nil && proxyReady { Text("←→ " + l.t("где", "where")) }
+                if routes.count > 1 { Text("⇥ " + l.route.lowercased()) }
+                Text("⌘L " + l.t("адрес", "address"))
+                Button("esc " + l.t("закрыть", "close")) { dismiss() }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                PillButton(title: l.t("Открыть  ↩", "Open  ↩"), prominent: true) { open() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canOpen)
+                    .fixedSize()
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(Ink.faint)
+        }
+        .padding(24)
+        .frame(width: 560)
+        // стрелки и ⇥ как сочетания, пока курсор не в адресе: в поле они двигают курсор и фокус
+        .background {
+            Group {
+                Button("") { pick(!chrome) }.keyboardShortcut(.leftArrow, modifiers: [])
+                Button("") { pick(!chrome) }.keyboardShortcut(.rightArrow, modifiers: [])
+                Button("") { step() }.keyboardShortcut(.tab, modifiers: [])
+            }
+            .disabled(addressFocused)
+            .opacity(0)
+            .accessibilityHidden(true)
+            Button("") { addressFocused = true }.keyboardShortcut("l", modifiers: .command).opacity(0).accessibilityHidden(true)
+        }
+        .onAppear(perform: preselect)
+        // лист отдает фокус полю адреса сам, тогда ←→ и ⇥ не работали бы. Курсор в адрес ставит ⌘L или клик
+        .task { addressFocused = false }
+        .onChange(of: chrome) { if !routes.contains(route) { route = routes.first ?? .cascade } }
+    }
+
+    private func tile(_ value: Bool, icon: String, title: String, detail: String) -> some View {
+        let on = chrome == value
+        return Button { pick(value) } label: {
+            VStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 24)).foregroundStyle(Ink.teal).padding(.bottom, 2)
+                Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.text)
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Ink.muted)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity)
+            .frame(height: 120)
+            .background(RoundedRectangle(cornerRadius: 16).fill(on ? Color.accentColor.opacity(0.22) : Ink.card))
+            .overlay(RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(on ? Color.accentColor : Ink.buttonBorder, lineWidth: on ? 2 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var note: String {
+        if routes.isEmpty { return l.t("proxy не настроен, а встроенное окно ходит только через него", "the proxy isn't set up, and the built-in window only goes through it") }
+        if route == .direct { return l.t("сеть системы, сайт увидит настоящий IP", "the system network, the site sees your real IP") }
+        if route.blocked(proxy) {
+            return l.t("маршрут закрыт сторожем: нет живого сервера в нужной стране", "the watcher closed this route: no live server in the right country")
+        }
+        let port = route.port(proxy) ?? ProxyBrowser.shared.port
+        var line = route == .cascade
+            ? l.t("сеть через 127.0.0.1:\(port), при отказе сервера mihomo берет следующий", "network via 127.0.0.1:\(port), mihomo moves to the next server if one fails")
+            : l.t("сеть через 127.0.0.1:\(port), только серверы подписки \(route.title(l))", "network via 127.0.0.1:\(port), only servers of the \(route.title(l)) subscription")
+        if chrome { line += l.t(", WebRTC мимо proxy выключен", ", WebRTC outside the proxy is off") }
+        return line
+    }
+
+    private func pick(_ value: Bool) {
+        guard value ? chromeName != nil : proxyReady else { return }
+        chrome = value
+    }
+
+    private func step() {
+        guard let index = routes.firstIndex(of: route), !routes.isEmpty else { return }
+        route = routes[(index + 1) % routes.count]
+    }
+
+    private func preselect() {
+        guard !ready else { return }
+        ready = true
+        if !proxyReady { chrome = chromeName != nil }
+        route = routes.first ?? .cascade
+    }
+
+    private func open() {
+        guard canOpen else { return }
+        let url = BrowserLauncher.address(text)
+        let proxy = proxy
+        dismiss()
+        BrowserLauncher.open(url, chrome: chrome, route: route, proxy: proxy)
+    }
+}

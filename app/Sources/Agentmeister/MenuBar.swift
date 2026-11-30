@@ -348,6 +348,33 @@ struct MenuBarPanel: View {
             HStack(spacing: 2) {
                 MenuBarFooterButton(icon: "macwindow", title: l.t("Окно", "Open window")) { showMain() }
                 MenuBarFooterButton(icon: "gearshape", title: l.t("Настройки", "Settings")) { openSettingsPane(nil) }
+                // окно браузера сразу на выбранном маршруте, без главного окна и листа
+                let proxy = backend.state.proxy
+                let routes = BrowserRoute.choices(proxy, chrome: false)
+                if !routes.isEmpty {
+                    Menu {
+                        ForEach(routes, id: \.self) { route in
+                            Button(route.label(l, proxy)) {
+                                dismiss()
+                                BrowserLauncher.open(nil, chrome: false, route: route, proxy: proxy)
+                            }
+                            .disabled(route.blocked(proxy))
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "globe").font(.system(size: 11, weight: .medium))
+                            Text(l.t("Браузер", "Browser")).font(.system(size: 12))
+                        }
+                        .foregroundStyle(Ink.muted)
+                        .padding(.horizontal, 8)
+                        .frame(height: 26)
+                    }
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.hover(8))
+                    .fixedSize()
+                    .help(l.t("Браузер через proxy", "Proxy browser"))
+                }
                 Spacer(minLength: 4)
                 MenuBarFooterButton(icon: "power", title: l.t("Выйти", "Quit")) {
                     dismiss()

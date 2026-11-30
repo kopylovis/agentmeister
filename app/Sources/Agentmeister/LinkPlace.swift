@@ -38,10 +38,10 @@ enum ChromeProfile {
         return AppDirs.cache + "/app/" + profile + suffix
     }
 
-    /// Без Chrome ссылка уходит браузеру системы.
-    static func open(_ link: URL, profile: String, proxyPort: Int?) {
+    /// Без Chrome ссылка уходит браузеру системы. Без ссылки профиль открывается с новой вкладкой.
+    static func open(_ link: URL?, profile: String, proxyPort: Int?) {
         guard let app else {
-            NSWorkspace.shared.open(link)
+            if let link { NSWorkspace.shared.open(link) }
             return
         }
         var args = ["--user-data-dir=" + dir(profile),
@@ -52,7 +52,7 @@ enum ChromeProfile {
             // Chrome: окно профиля, открытое до него, надо закрыть
             args.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
         }
-        args.append(link.absoluteString)
+        if let link { args.append(link.absoluteString) }
         let config = NSWorkspace.OpenConfiguration()
         config.arguments = args
         config.createsNewApplicationInstance = true
