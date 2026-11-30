@@ -80,6 +80,7 @@ struct NewTabSheet: View {
         }
         .padding(24)
         .frame(width: 560)
+        .background(OutsideClickMonitor { dismiss() })
         // стрелки и ⇥ как сочетания клавиш, а не onKeyPress: так они работают, где бы ни был фокус в листе
         .background {
             Group {

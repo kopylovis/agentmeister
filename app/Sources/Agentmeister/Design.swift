@@ -647,3 +647,42 @@ struct HoverFill: ViewModifier {
             .onHover { hover = $0 }
     }
 }
+
+/// Закрывает лист по клику мимо него. Лист на macOS сам так не умеет, его закрывает только esc. Ставится на
+/// короткие листы выбора (палитра, новая вкладка, браузер), а не на формы, где случайный клик стер бы набранное.
+/// Клик по окну под листом поглощается: иначе окно просто пискнет, потому что лист его блокирует.
+/// Клик по другому окну приложения проходит дальше.
+struct OutsideClickMonitor: NSViewRepresentable {
+    let onOutside: () -> Void
+
+    final class Probe: NSView {
+        var onOutside: () -> Void = {}
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard let sheet = window else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self, weak sheet] event in
+                guard let self, let sheet, event.window !== sheet else { return event }
+                self.onOutside()
+                return event.window === sheet.sheetParent ? nil : event
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.onOutside = onOutside
+        return probe
+    }
+
+    func updateNSView(_ nsView: Probe, context: Context) { nsView.onOutside = onOutside }
+
+    static func dismantleNSView(_ nsView: Probe, coordinator: ()) { nsView.stop() }
+}

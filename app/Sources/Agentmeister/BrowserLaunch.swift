@@ -216,6 +216,7 @@ struct NewBrowserSheet: View {
         }
         .padding(24)
         .frame(width: 560)
+        .background(OutsideClickMonitor { dismiss() })
         // стрелки и ⇥ как сочетания, пока курсор не в адресе: в поле они двигают курсор и фокус
         .background {
             Group {
