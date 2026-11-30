@@ -31,6 +31,11 @@ private func ids(_ query: String, _ items: [PaletteItem], recent: [String] = [])
     #expect(ids("lib", rows) == ["word", "fuzzy"])
 }
 
+@Test func lettersScatteredOverTheTitleDoNotMatch() {
+    let rows = [item("scattered", .sessions, "Snapshot tests for the launch list"), item("plan", .sessions, "Postgres 17 upgrade plan")]
+    #expect(ids("plan", rows) == ["plan"])
+}
+
 @Test func theWrongKeyboardLayoutStillFinds() {
     let rows = [item("ru", .app, "Настройки"), item("en", .app, "Settings")]
     #expect(ids("yfcnhjqrb", rows) == ["ru"])
