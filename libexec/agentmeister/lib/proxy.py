@@ -1112,9 +1112,14 @@ class Guard:
         return next((sub for name, sub in self.nodes(key) if name == node), None)
 
     def record(self, key, node, sub, loc, blocked=False):
-        info = dict(read_exit(key), node=node, sub=sub, loc=loc, blocked=blocked, checked=time.strftime("%H:%M:%S"))
+        before = read_exit(key)
+        info = dict(before, node=node, sub=sub, loc=loc, blocked=blocked, checked=time.strftime("%H:%M:%S"))
         if blocked:
             info.pop("ip", None)
+        elif before.get("node") != node:
+            # IP и протокол записаны при запуске mihomo для прежнего сервера, к новому они не относятся
+            info.pop("ip", None)
+            info.pop("proto", None)
         info.update(promptsill_view(key, info))
         try:
             with open(exit_file(key), "w") as f:

@@ -325,6 +325,22 @@ class CountryGuard(Folder):
         self.assertEqual(proxy.read_exit("home")["node"], "se-2")
         self.assertNotIn("se-2", self.probed)
 
+    def test_switch_drops_the_ip_of_the_old_server(self):
+        """IP и протокол из файла выхода мерили через прежний сервер: после смены сервера их не показываем."""
+        g = self.guard({"VPS-home": "se-1", "GATE-home": "VPS-home"}, [("se-1", True), ("se-2", True)],
+                       {"se-1": "SE", "se-2": "SE"})
+        with open(proxy.exit_file("home"), "w") as f:
+            json.dump({"node": "se-1", "ip": "198.51.100.7", "proto": "vless", "loc": "se"}, f)
+        g.step("home")
+        self.assertEqual(proxy.read_exit("home")["ip"], "198.51.100.7")  # сервер тот же, IP остается
+        g.cache["se-2"] = ("SE", g.clock())
+        self.api.groups["VPS-home"] = "se-2"
+        g.step("home")
+        info = proxy.read_exit("home")
+        self.assertEqual(info["node"], "se-2")
+        self.assertNotIn("ip", info)
+        self.assertNotIn("proto", info)
+
     def test_wrong_country_pins_a_good_server(self):
         g = self.guard({"VPS-home": "us-1", "GATE-home": "VPS-home"}, [("us-1", True), ("se-2", True)],
                        {"us-1": "US", "se-2": "SE"})
