@@ -3,6 +3,12 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pasteMonitor: Any?
+    private var keyObserver: Any?
+    /// Выход уже подтвердили в вопросе у крестика окна, второй раз не спрашиваем.
+    private var quitConfirmed = false
+    /// Выход отменили, когда окон уже не было. Закрытие самого вопроса AppKit считает закрытием последнего окна
+    /// и снова начинает выход, поэтому до следующего открытия главного окна приложение само не завершается.
+    private var stayWithoutWindows = false
 
     @MainActor
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -10,6 +16,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         Appearance.apply(UserDefaults.standard.string(forKey: Appearance.key) ?? "system")
+        // крестик главного окна спрашивает про работающих агентов до закрытия. SwiftUI может пересоздать кнопки,
+        // поэтому перехват ставится заново каждый раз, когда окно становится ключевым
+        keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil,
+                                                             queue: .main) { [weak self] note in
+            MainActor.assumeIsolated { self?.guardCloseButton(note.object as? NSWindow) }
+        }
         // демо для скриншотов не трогает систему: ни горячей клавиши, ни команды в PATH, ни обновлений
         if Demo.active { return }
         // ⌃⌥Space (или свое сочетание из настроек) из любого приложения показывает Agentmeister
@@ -23,17 +35,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Закрытое окно завершает приложение, если в Настройках не включено "Оставаться в строке меню".
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !MenuBarPrefs.keepsRunning }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !MenuBarPrefs.keepsRunning && !stayWithoutWindows
+    }
 
     /// Выход останавливает всех агентов. Если кто-то из них может сейчас работать, сначала спрашиваем.
-    /// У Claude Code это статус busy из реестра. Codex статуса не пишет, поэтому занятой считается любая
-    /// вкладка Codex, пока ее процесс жив.
     @MainActor
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let busy = Workspace.main?.tabs.filter { tab in
-            tab.running && (tab.status == "busy" || (tab.spec.agent != .claude && tab.spec.utility == nil))
+        if quitConfirmed { return .terminateNow }
+        let busy = Self.busyTabs()
+        if busy == 0 || Self.confirmQuit(busy: busy) { return .terminateNow }
+        if !NSApp.windows.contains(where: Self.isMain) { stayWithoutWindows = true }
+        return .terminateCancel
+    }
+
+    /// Главное окно: id сцены "main", в демо заголовок "Agentmeister Demo".
+    private static func isMain(_ window: NSWindow) -> Bool {
+        window.isVisible && (window.identifier?.rawValue.hasPrefix("main") == true || ["Agentmeister", "Agentmeister Demo"].contains(window.title))
+    }
+
+    /// Вкладки, где агент может быть посреди ответа. У Claude Code это статус busy из реестра. Codex статуса
+    /// не пишет, но пока он отвечает, под выводом стоит "Working (12s • esc to interrupt)". Остальные агенты
+    /// без такого признака считаются занятыми, пока жив их процесс.
+    @MainActor static func busyTabs() -> Int {
+        Workspace.main?.tabs.filter { tab in
+            guard tab.running, tab.spec.utility == nil else { return false }
+            switch tab.spec.agent {
+            case .claude: return tab.status == "busy"
+            case .codex: return screenShows("to interrupt)", in: tab.view)
+            default: return true
+            }
         }.count ?? 0
-        guard busy > 0 else { return .terminateNow }
+    }
+
+    /// Есть ли текст на живом экране терминала (нижние строки, даже если вывод прокручен вверх).
+    @MainActor private static func screenShows(_ text: String, in view: AppTerminalView) -> Bool {
+        guard let viewport = view.terminalContentSnapshot(region: .viewport) else { return false }
+        let top = viewport.liveTopRow
+        let rows = view.terminalContentSnapshot(region: .rows(top..<(top + viewport.dimensions.rows)))?.rows ?? []
+        return rows.contains { $0.text.contains(text) }
+    }
+
+    @MainActor private static func confirmQuit(busy: Int) -> Bool {
         let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
         let alert = NSAlert()
         alert.messageText = l.t("Закрыть Agentmeister?", "Quit Agentmeister?")
@@ -41,7 +84,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                     "Agents in \(busy) tab(s) may be mid-answer and will stop. Transcripts are kept and tabs come back next launch.")
         alert.addButton(withTitle: l.t("Отмена", "Cancel"))
         alert.addButton(withTitle: l.t("Закрыть", "Quit"))
-        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// Крестик главного окна ведет в closeMain. Раньше окно закрывалось сразу, приложение без окон шло к выходу,
+    /// и Отмена в вопросе оставляла его без окна: закрытие самого вопроса снова запускало выход, и так по кругу.
+    @MainActor private func guardCloseButton(_ window: NSWindow?) {
+        guard let window, Self.isMain(window) else { return }
+        stayWithoutWindows = false
+        guard let button = window.standardWindowButton(.closeButton), button.action != #selector(closeMain(_:)) else { return }
+        button.target = self
+        button.action = #selector(closeMain(_:))
+    }
+
+    /// Окно закрывается сразу, если выхода не будет: приложение остается в строке меню или открыто другое окно.
+    /// Иначе при работающих агентах сначала вопрос, и Отмена оставляет окно на месте.
+    @MainActor @objc private func closeMain(_ sender: NSButton) {
+        guard let window = sender.window else { return }
+        let others = NSApp.windows.contains { $0 !== window && $0.isVisible && $0.styleMask.contains(.titled) && !$0.isExcludedFromWindowsMenu }
+        let busy = MenuBarPrefs.keepsRunning || others ? 0 : Self.busyTabs()
+        guard busy > 0 else { window.close(); return }
+        guard Self.confirmQuit(busy: busy) else { return }
+        quitConfirmed = true
+        NSApp.terminate(nil)
     }
 
     /// Закрыть и открыть приложение заново (разрешение Записи экрана действует только после перезапуска).
