@@ -243,6 +243,7 @@ struct LibraryView: View {
 struct SessionDetail: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var ui: UIState
     let id: String
     /// Сессия открылась во вкладке главного окна.
     var onOpened: () -> Void = {}
@@ -326,7 +327,7 @@ struct SessionDetail: View {
         var spec = project.map { LaunchSpec.resume(id, cwd: home, project: $0, agent: agent, state: backend.state) }
             ?? LaunchSpec(projectName: name, projectPath: path, agent: agent, resumeId: id)
         spec.awake = awake
-        workspace.open(spec)
+        workspace.launch(spec, state: backend.state, ui: ui)
         onOpened()
     }
 
@@ -339,7 +340,7 @@ struct SessionDetail: View {
                               direct: backend.state.proxy?.defaultRoute == "direct",
                               subscription: backend.state.defaultSubscription)
         spec.firstPrompt = "/import-codex " + id
-        workspace.open(spec)
+        workspace.launch(spec, state: backend.state, ui: ui)
         onOpened()
     }
 

@@ -384,7 +384,8 @@ def proxy_state():
             "ip": info.get("ip") if isinstance(info.get("ip"), str) else None,
             "node": info.get("node") if isinstance(info.get("node"), str) else None,
             # без сохраненного выбора новая сессия идет через proxy, как в правилах пользователя и в меню
-            "defaultRoute": "direct" if os.path.exists(proxy.LAST) and proxy.last() == "direct" else "proxy",
+            # ask: приложение спрашивает маршрут перед каждым запуском
+            "defaultRoute": {"direct": "direct", proxy.ASK: "ask"}.get(remembered, "proxy"),
             "sessions": held,
             # подписка новых сессий, если в меню или настройках выбрана одна: last() хранит vps:<имя>
             "defaultSubscription": default_sub,

@@ -533,6 +533,39 @@ class AppState(Folder):
         with patch.object(proxy, "read_pid", return_value=None):
             self.assertIsNone(app_state.proxy_state()["current"])
 
+    def test_ask_every_time_is_its_own_route(self):
+        import app_state
+        self.main()
+        self.extra("home", 17895)
+        self.assertEqual(proxy.remember("ask"), 0)
+        self.assertEqual(proxy.last(), "ask")
+        with patch.object(proxy, "read_pid", return_value=None):
+            out = app_state.proxy_state()
+        self.assertEqual(out["defaultRoute"], "ask")
+        self.assertIsNone(out["defaultSubscription"])
+
+    def test_menu_in_ask_mode_starts_on_the_cascade_and_keeps_asking(self):
+        self.main()
+        self.extra("home", 17895)
+        proxy.remember("ask")
+
+        class Screen:
+            def __init__(self):
+                self.defaults = []
+
+            def pick(self, items, title=None, default=0, describe=None, start=0):
+                self.defaults.append(default)
+                return len(items) - 1  # только home
+
+        screen = Screen()
+        with patch.object(open_flow, "proxy_ready", return_value=True), \
+                patch.object(open_flow, "proxy_subs", return_value=(["main", "home"], ["main", "home"])):
+            state = open_flow.flow(screen, dir="/tmp", ask_session=False, mode="normal")
+        self.assertEqual(state["net"], "vps:home")
+        # курсор стоял на "по очереди", а выбор не запомнился: в следующий раз меню спросит снова
+        self.assertEqual(screen.defaults, [1])
+        self.assertEqual(proxy.last(), "ask")
+
     def test_one_subscription_is_listed_without_a_default(self):
         import app_state
         self.main()

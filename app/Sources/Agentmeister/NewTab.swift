@@ -4,22 +4,38 @@ import SwiftUI
 /// ⌘T: новая вкладка в проекте текущей. Агент или терминал плитками, маршрут переключателем. Сначала выбраны
 /// агент и маршрут текущей вкладки, поэтому ⌘T и сразу ↩ открывают такую же вкладку, как раньше.
 /// ←→ меняют агента, ⇥ маршрут, ↩ открывает, esc закрывает.
+/// В режиме "спрашивать каждый раз" маршрут не выбран: подписка или напрямую, пока не выбрано, открыть нельзя.
+/// Тот же лист спрашивает маршрут для запуска в один клик (ui.pendingLaunch): тогда открывает именно его.
 struct NewTabSheet: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var ui: UIState
     @Environment(\.dismiss) private var dismiss
 
     /// nil значит терминал.
     @State private var agent: LaunchSpec.Agent? = .claude
     @State private var direct = false
+    /// Маршрут в режиме "спрашивать": vps, vps:<имя> или direct, nil пока не выбран.
+    @State private var asked: String?
     @State private var ready = false
+    /// Запуск, для которого спрашиваем маршрут. Запоминаем при открытии: ui.pendingLaunch сбрасывается при закрытии.
+    @State private var pending: LaunchSpec?
 
     var l: L { L(backend.state.lang) }
 
-    /// Вкладка, от которой открываем: для подзадачи ее агент.
-    private var base: LaunchSpec? { workspace.current.map { workspace.root(of: $0).spec } }
+    /// Вкладка, от которой открываем: для подзадачи ее агент. Для запуска в один клик сам этот запуск.
+    private var base: LaunchSpec? { pending ?? workspace.current.map { workspace.root(of: $0).spec } }
     /// Обычная вкладка агента или терминал, а не служебная команда: ее можно повторить как есть.
     private var baseRepeatable: Bool { base.map { $0.utility == nil || $0.terminal } ?? false }
+    private var asking: Bool { backend.state.askRoute }
+    /// Продолжение сессии или запуск с готовым запросом (перенос треда Codex, запрос с экрана проекта): агент
+    /// у них уже выбран, меняется только маршрут.
+    private var agentLocked: Bool {
+        guard let pending else { return false }
+        return pending.resumeId != nil || !pending.firstPrompt.isEmpty || !pending.images.isEmpty
+    }
+    private var routeDirect: Bool { asking ? AskRoute.direct(asked) : direct }
+    private var routeSubscription: String? { asking ? AskRoute.subscription(asked) : subscription }
     private var baseAgent: LaunchSpec.Agent? { base.flatMap { $0.terminal ? nil : $0.agent } }
     private var proxyReady: Bool { backend.state.proxy?.configured == true }
     private static let choices: [LaunchSpec.Agent?] = [.claude, .codex, .agy, nil]
@@ -35,7 +51,9 @@ struct NewTabSheet: View {
                 ForEach(Self.choices, id: \.self) { choice in tile(choice) }
             }
             VStack(alignment: .leading, spacing: 8) {
-                if proxyReady {
+                if asking {
+                    AskRouteCapsule(route: $asked)
+                } else if proxyReady {
                     SegmentedCapsule(selection: $direct, options: [
                         (false, l.t("Через proxy", "Via proxy") + (backend.state.proxy?.exit.map { " " + $0 } ?? ""), Ink.teal),
                         (true, l.directly, Ink.direct),
@@ -43,7 +61,7 @@ struct NewTabSheet: View {
                 }
                 Text(routeNote)
                     .font(.system(size: 12))
-                    .foregroundStyle(direct ? Ink.amber : Ink.teal)
+                    .foregroundStyle(routeDirect || asking && asked == nil ? Ink.amber : Ink.teal)
                     .padding(.horizontal, 4)
             }
             HStack(spacing: 16) {
@@ -55,6 +73,7 @@ struct NewTabSheet: View {
                 Spacer()
                 PillButton(title: l.t("Открыть  ↩", "Open  ↩"), prominent: true) { open() }
                     .keyboardShortcut(.defaultAction)
+                    .disabled(asking && asked == nil)
             }
             .font(.system(size: 11))
             .foregroundStyle(Ink.faint)
@@ -66,18 +85,22 @@ struct NewTabSheet: View {
             Group {
                 Button("") { step(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
                 Button("") { step(1) }.keyboardShortcut(.rightArrow, modifiers: [])
-                Button("") { if proxyReady { direct.toggle() } }.keyboardShortcut(.tab, modifiers: [])
+                Button("") {
+                    if asking { asked = AskRoute.next(after: asked, backend.state, l) } else if proxyReady { direct.toggle() }
+                }.keyboardShortcut(.tab, modifiers: [])
             }
             .opacity(0)
             .accessibilityHidden(true)
         }
         .onAppear(perform: preselect)
+        .onDisappear { ui.pendingLaunch = nil }
     }
 
     private func tile(_ choice: LaunchSpec.Agent?) -> some View {
         let on = choice == agent
         let same = baseRepeatable && choice == baseAgent
-        return Button { agent = choice } label: {
+        let locked = agentLocked && choice != agent
+        return Button { if !agentLocked { agent = choice } } label: {
             VStack(spacing: 6) {
                 AgentBadge(agent: choice, size: 30)
                     .padding(.bottom, 2)
@@ -112,6 +135,8 @@ struct NewTabSheet: View {
             .contentShape(RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
+        .opacity(locked ? 0.35 : 1)
+        .disabled(locked)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -130,9 +155,13 @@ struct NewTabSheet: View {
     private func name(_ agent: LaunchSpec.Agent) -> String { agent.name }
 
     private var routeNote: String {
-        if direct { return l.directWarning }
+        if asking && asked == nil {
+            return pending?.resumeId != nil ? l.t("Выбери маршрут, чтобы продолжить сессию", "Pick a route to resume the session")
+                : l.t("Выбери маршрут: подписку или напрямую", "Pick a route: a subscription or direct")
+        }
+        if routeDirect { return l.directWarning }
         let proxy = backend.state.proxy
-        let port = proxy?.port(for: subscription) ?? proxy?.port ?? 17890
+        let port = proxy?.port(for: routeSubscription) ?? proxy?.port ?? 17890
         if agent == .codex { return l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo") }
         if agent == .agy { return l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)") }
         if agent == nil { return l.t("сеть через 127.0.0.1:\(port)", "network via 127.0.0.1:\(port)") }
@@ -153,6 +182,7 @@ struct NewTabSheet: View {
     }
 
     private func step(_ delta: Int) {
+        guard !agentLocked else { return }
         let index = Self.choices.firstIndex(of: agent) ?? 0
         agent = Self.choices[(index + delta + Self.choices.count) % Self.choices.count]
     }
@@ -160,6 +190,13 @@ struct NewTabSheet: View {
     private func preselect() {
         guard !ready else { return }
         ready = true
+        pending = ui.pendingLaunch
+        if let pending {
+            agent = pending.terminal ? nil : pending.agent
+            if !asking { direct = !pending.proxied }
+            if !proxyReady { direct = true; asked = "direct" }
+            return
+        }
         if let base, baseRepeatable {
             agent = baseAgent
             direct = !base.proxied
@@ -167,20 +204,36 @@ struct NewTabSheet: View {
             agent = AgentPrefs.preferredAgent
             direct = backend.state.proxy?.defaultRoute == "direct"
         }
-        if !proxyReady { direct = true }
+        if !proxyReady { direct = true; asked = "direct" }
     }
 
     private func open() {
-        guard let base else { return }
+        guard let base, !(asking && asked == nil) else { return }
         let state = backend.state
+        let direct = routeDirect, subscription = routeSubscription
         dismiss()
+        // запуск в один клик: его запрос, картинки и продолжение сессии остаются, меняются маршрут и, если выбран
+        // другой, агент
+        if let pending, pending.terminal == (agent == nil), agent == nil || pending.agent == agent {
+            if pending.terminal {
+                workspace.open(.terminal(name: pending.projectName, path: pending.projectPath, direct: direct,
+                                         subscription: subscription))
+            } else {
+                var spec = pending
+                spec.direct = direct
+                spec.subscription = direct ? nil : subscription
+                workspace.open(spec)
+            }
+            return
+        }
         guard let agent else {
             workspace.openTerminal(name: base.projectName, path: base.projectPath, direct: direct, state: state,
                                    subscription: subscription)
             return
         }
         // та же вкладка, что текущая: повторяем ее целиком, с подпиской, Remote Control и флагами
-        if baseRepeatable, !base.terminal, base.agent == agent, base.proxied == !direct {
+        if pending == nil, baseRepeatable, !base.terminal, base.agent == agent, base.proxied == !direct,
+           asking ? base.subscription == subscription : true {
             var spec = base
             spec.resumeId = nil
             spec.firstPrompt = ""

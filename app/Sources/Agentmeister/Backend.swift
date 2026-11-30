@@ -324,6 +324,9 @@ struct AppState: Decodable {
         var choices: [Subscription] { (subscriptions?.count ?? 0) > 1 ? subscriptions ?? [] : [] }
     }
 
+    /// Режим "спрашивать каждый раз" (agentmeister proxy remember ask): маршрут выбирают перед каждым запуском.
+    var askRoute: Bool { proxy?.configured == true && proxy?.defaultRoute == "ask" }
+
     /// Подписка новых сессий по умолчанию: nil у каскада по всем подпискам и у прямого маршрута.
     var defaultSubscription: String? {
         guard let proxy, proxy.defaultRoute != "direct", let name = proxy.defaultSubscription else { return nil }

@@ -2377,7 +2377,8 @@ def remove():
 
 
 def remember(choice):
-    if choice not in ("vps", "direct") and not (choice.startswith("vps:") and choice[4:] in sub_names()):
+    """Маршрут новых сессий: direct, vps (по очереди), vps:<имя> или ask (спрашивать при каждом запуске)."""
+    if choice not in ("vps", "direct", ASK) and not (choice.startswith("vps:") and choice[4:] in sub_names()):
         return 2
     try:
         os.makedirs(STATE, exist_ok=True)
@@ -2386,6 +2387,10 @@ def remember(choice):
     except OSError:
         return 1  # из сессии через proxy папка состояния закрыта, выбор просто не запомнится
     return 0
+
+
+# Режим "спрашивать каждый раз": приложение и меню проекта спрашивают маршрут перед каждым запуском
+ASK = "ask"
 
 
 def last():

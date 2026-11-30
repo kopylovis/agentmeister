@@ -197,7 +197,9 @@ def flow(screen, dir=None, ask_session=True, mode=None, net=None, harness="claud
         # подписку, которую с тех пор удалили, заменяет каскад по оставшимся
         remembered = proxy.last()
         keys = [k for k, _, _ in network_options(harness)]
-        state["net"] = remembered if remembered in keys else "vps" if remembered.startswith("vps") else "direct"
+        # в режиме ask курсор на proxy по очереди, а выбор не запоминается: спросим и в следующий раз
+        state["net"] = remembered if remembered in keys else "vps" if remembered.startswith("vps") or \
+            remembered == proxy.ASK else "direct"
     projects, session_lists, skipped, k = None, {}, {}, 0
     while k < len(steps):
         step = steps[k]
@@ -233,7 +235,7 @@ def flow(screen, dir=None, ask_session=True, mode=None, net=None, harness="claud
         if got is not SKIP:
             state[{"project": "dir", "session": "sid"}.get(step, step)] = got
         k += 1
-    if "net" in steps:
+    if "net" in steps and proxy.last() != proxy.ASK:
         proxy.remember(state["net"])
     return state
 

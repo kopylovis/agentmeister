@@ -1083,17 +1083,21 @@ struct ProxyHostRunPane: View {
                     }
                     Tile {
                         Text(l.t("Новые сессии", "New sessions")).font(.system(size: 11)).foregroundStyle(Ink.faint)
+                        // "спрашивать каждый раз" тоже маршрут через proxy: повторный щелчок по нему режим не сбрасывает
+                        let route = p.defaultRoute == "direct" ? "direct" : "proxy"
                         SegmentedCapsule(selection: Binding(
-                            get: { p.defaultRoute ?? "proxy" },
-                            set: { value in Task { _ = await backend.perform(["proxy", "remember", value == "direct" ? "direct" : "vps"]); await reload() } }
+                            get: { route },
+                            set: { value in
+                                guard value != route else { return }
+                                Task { _ = await backend.perform(["proxy", "remember", value == "direct" ? "direct" : "vps"]); await reload() }
+                            }
                         ), options: [("proxy", l.viaProxy, Ink.teal), ("direct", l.directly, Ink.direct)])
                         .font(.system(size: 12))
                         .accessibilityLabel(l.t("Маршрут по умолчанию", "Default route"))
                         if p.defaultRoute != "direct", let subs = p.subscriptions, subs.count > 1 {
-                            SubscriptionPicker(selection: Binding(
-                                get: { p.defaultSubscription },
-                                set: { name in Task { _ = await backend.perform(["proxy", "remember", name.map { "vps:" + $0 } ?? "vps"]); await reload() } }
-                            ), subscriptions: subs)
+                            DefaultSubscriptionPicker(proxy: p, subscriptions: subs) { value in
+                                Task { _ = await backend.perform(["proxy", "remember", value]); await reload() }
+                            }
                             .font(.system(size: 12))
                             .accessibilityLabel(l.t("Подписка по умолчанию", "Default subscription"))
                         }
@@ -1801,4 +1805,33 @@ struct AddSubscriptionSheet: View {
 
 extension AppState.Proxy.Subscription: Identifiable {
     var id: String { name }
+}
+
+
+/// Подписка новых сессий в настройках proxy: по очереди, одна подписка или "спрашивать каждый раз".
+/// Значения как у agentmeister proxy remember: vps, vps:<имя>, ask.
+private struct DefaultSubscriptionPicker: View {
+    @EnvironmentObject var backend: Backend
+    let proxy: SettingsData.Proxy
+    let subscriptions: [AppState.Proxy.Subscription]
+    let onChange: (String) -> Void
+
+    var body: some View {
+        let l = L(backend.state.lang)
+        let cascade = subscriptions.filter { $0.inCascade != false }.map(\.name)
+        let current = proxy.defaultRoute == "ask" ? "ask" : proxy.defaultSubscription.map { "vps:" + $0 } ?? "vps"
+        Picker(l.t("Подписка", "Subscription"), selection: Binding(get: { current }, set: { if $0 != current { onChange($0) } })) {
+            Text(l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", ")).tag("vps")
+            Divider()
+            ForEach(subscriptions, id: \.name) { s in
+                Text(l.t("Только ", "Only ") + s.name + ((s.exit ?? s.country).map { " " + $0 } ?? "")).tag("vps:" + s.name)
+            }
+            Divider()
+            Text(l.t("Спрашивать каждый раз", "Ask every time")).tag("ask")
+        }
+        .labelsHidden()
+        .fixedSize()
+        .help(l.t("Спрашивать каждый раз: перед каждым запуском агента или терминала приложение спрашивает подписку или прямой маршрут.",
+                  "Ask every time: before each agent or terminal launch the app asks for a subscription or the direct route."))
+    }
 }
