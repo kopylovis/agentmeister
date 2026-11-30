@@ -369,7 +369,19 @@ def build(out):
              "misnamed": [{"home": "~/Developer/kcalm-ios", "sessions": 3, "size": 2_400_000, "memory": False, "open": False,
                            "merge": True}],
              "away": ["/Volumes/Work/app"], "unknown": 2}
+    # app-state search для палитры и библиотеки: один ответ на любой запрос, снимать с запросом timeout
+    hit = lambda at, role, ago, text: {"at": at, "role": role, "time": NOW - ago, "snippet": text}
+    search = {"query": "timeout", "exact": True, "scanned": 7, "results": [
+        {"id": session(5, "infra", "", "", 0, 0)["id"], "title": t("Postgres 17 upgrade plan", "План перехода на Postgres 17"),
+         "home": f"{D}/infra", "last": NOW - 2 * 86400, "count": 2, "size": 900_000,
+         "hits": [hit(12, "claude", 2 * 86400, t("pg_upgrade --link hit the 30 s statement timeout on the replica",
+                                                 "pg_upgrade --link уперся в statement timeout 30 с на реплике"))]},
+        {"id": session(6, "orbit-ios", "", "", 0, 0)["id"], "title": t("Widget for upcoming launches", "Виджет ближайших запусков"),
+         "home": f"{D}/orbit-ios", "last": NOW - 5 * 86400, "count": 1, "size": 7_200_000,
+         "hits": [hit(4, "user", 5 * 86400, t("the timeline provider gets a 5 s timeout, keep the request short",
+                                              "у timeline provider таймаут 5 с, запрос должен быть коротким"))]}]}
     for name, data in (("app-state.json", state), ("app-state-settings.json", settings), ("tabs.json", tabs),
+                       ("app-state-search.json", search),
                        ("app-state-project.json", project), ("app-state-headsup.json", headsup),
                        ("app-state-doctor.json", doctor), ("sessions-clean.json", clean)):
         with open(os.path.join(out, name), "w") as f:

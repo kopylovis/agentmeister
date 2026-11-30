@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Строка палитры: что показать, что сделать по Enter и по ⌘Enter ("в новой вкладке").
 struct PaletteItem: Identifiable {
-    enum Group: Int { case recent, sessions, thisSession, tools, app, projects }
+    enum Group: Int { case recent, sessions, thisSession, tools, app, projects, found }
 
     let id: String
     var group: Group
@@ -49,7 +49,7 @@ enum PaletteSearch {
         if word.count >= 2 && subsequence(word, of: title.initials) { return 50 }
         if detail.words.contains(where: { $0.hasPrefix(word) }) { return 40 }
         if detail.whole.contains(word) { return 30 }
-        if word.count >= 3 && subsequence(word, of: title.whole) { return 10 }
+        if word.count >= 3 && fuzzy(word, in: title) { return 10 }
         return nil
     }
 
@@ -61,6 +61,22 @@ enum PaletteSearch {
             rest = rest[rest.index(after: i)...]
         }
         return true
+    }
+
+    /// Буквы слова идут в строке по порядку, начиная с начала какого-то слова и на отрезке не длиннее трех длин
+    /// запроса: "sesslib" находит "Session library", а "plan" не находит "Snapshot tests for the launch list".
+    static func fuzzy(_ word: String, in text: Text) -> Bool {
+        let chars = Array(text.whole), query = Array(word)
+        guard let first = query.first else { return false }
+        for start in chars.indices where chars[start] == first && (start == 0 || !(chars[start - 1].isLetter || chars[start - 1].isNumber)) {
+            var i = start, matched = 0
+            while i < chars.count && matched < query.count && i - start < query.count * 3 {
+                if chars[i] == query[matched] { matched += 1 }
+                i += 1
+            }
+            if matched == query.count { return true }
+        }
+        return false
     }
 
     /// Слово как набрано и то же слово в другой раскладке: "yfcnhjqrb" ищет и "настройки", "ыуеештпы" и "settings".
@@ -90,7 +106,7 @@ enum PaletteRecent {
     static var ids: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
 
     static func note(_ id: String) {
-        guard !id.hasPrefix("tab-"), !id.hasPrefix("s-") else { return }
+        guard !id.hasPrefix("tab-"), !id.hasPrefix("s-"), !id.hasPrefix("f-") else { return }
         UserDefaults.standard.set(Array(([id] + ids.filter { $0 != id }).prefix(12)), forKey: key)
     }
 }
@@ -107,6 +123,10 @@ struct PaletteView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var cursor = 0
+    /// Сессии, где запрос нашелся в переписке, и запрос, для которого они найдены.
+    @State private var found: [SearchResults.Result] = []
+    @State private var foundFor = ""
+    @State private var searching = false
     @FocusState private var focused: Bool
 
     var l: L { L(backend.state.lang) }
@@ -295,7 +315,10 @@ struct PaletteView: View {
         let words = PaletteSearch.words(query)
         let all = items
         let recent = PaletteRecent.ids
-        guard words.isEmpty else { return Self.ranked(all, words: words, recent: recent) }
+        if !words.isEmpty {
+            let ranked = Self.ranked(all, words: words, recent: recent)
+            return ranked + foundItems(skipping: Set(ranked.map(\.id)))
+        }
         // без запроса проекты, окна, режимы и настройки не нужны, а недавних сессий хватит пяти: остальные
         // находятся по словам. Три последние команды идут отдельной группой наверху, ↩ сразу после ⌘K повторяет
         // последнюю
@@ -312,6 +335,34 @@ struct PaletteView: View {
             return true
         }
         return used + rest
+    }
+
+    /// Сессии, где запрос нашелся в тексте переписки, а не в названии: группа в конце выдачи. Сессия, которая
+    /// уже есть в выдаче по названию, второй раз не показывается.
+    private func foundItems(skipping shown: Set<String>) -> [PaletteItem] {
+        guard foundFor == query.trimmingCharacters(in: .whitespaces) else { return [] }
+        var out: [PaletteItem] = []
+        for result in found {
+            let tab = workspace.tabs.first { $0.sessionId == result.id }
+            if shown.contains("s-\(result.id)") || tab.map({ shown.contains("tab-\($0.id)") }) == true { continue }
+            let session = backend.state.sessions.first { $0.id == result.id }
+            let project = session.flatMap { backend.state.project(containing: $0.cwd) }
+            guard tab != nil || project != nil else { continue }
+            let snippet = result.hits.first?.snippet.split(whereSeparator: \.isNewline).joined(separator: " ")
+                .trimmingCharacters(in: .whitespaces) ?? ""
+            out.append(PaletteItem(id: "f-\(result.id)", group: .found,
+                                   title: result.title.isEmpty ? l.untitled : result.title,
+                                   detail: [snippet, (result.home as NSString).lastPathComponent].filter { !$0.isEmpty }.joined(separator: " · ")) {
+                if let tab {
+                    ui.projectScreen = nil
+                    workspace.selected = tab.id
+                } else if let session, let project {
+                    workspace.launch(LaunchSpec.resume(session, project: project, state: backend.state), state: backend.state, ui: ui)
+                }
+            })
+            if out.count == 8 { break }
+        }
+        return out
     }
 
     /// Выдача по запросу: группы по лучшему совпадению в них, внутри группы лучшие выше. Недавно запущенная
@@ -342,6 +393,7 @@ struct PaletteView: View {
         case .thisSession: return l.t("Эта сессия", "This session")
         case .tools: return l.t("Инструменты", "Tools")
         case .app: return l.t("Приложение", "App")
+        case .found: return l.t("В переписке", "In conversations")
         case .projects: return l.projects
         }
     }
@@ -364,7 +416,11 @@ struct PaletteView: View {
                         return .handled
                     }
                     .accessibilityLabel(l.t("Палитра команд", "Command palette"))
-                Text("esc").font(.system(size: 11)).foregroundStyle(Ink.faint)
+                if searching {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text("esc").font(.system(size: 11)).foregroundStyle(Ink.faint)
+                }
             }
             .padding(.horizontal, 20)
             .frame(height: 56)
@@ -411,6 +467,19 @@ struct PaletteView: View {
         .frame(width: 600, height: 520)
         .background(OutsideClickMonitor { dismiss() })
         .onChange(of: query) { cursor = 0 }
+        // поиск по тексту переписки: agentmeister app-state search, когда в запросе от трех букв и набор затих
+        .task(id: query) {
+            let q = query.trimmingCharacters(in: .whitespaces)
+            guard q.count >= 3 else { found = []; foundFor = ""; searching = false; return }
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            searching = true
+            let result = await backend.search(q)
+            guard !Task.isCancelled else { return }
+            found = result?.results ?? []
+            foundFor = q
+            searching = false
+        }
         .onAppear {
             focused = true
             // демо: запрос из аргумента -demo.paletteQuery, чтобы снять выдачу палитры
