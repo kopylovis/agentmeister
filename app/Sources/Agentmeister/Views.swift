@@ -1093,13 +1093,11 @@ private struct ProjectLaunchActions: View {
         }
         if proxyReady {
             Divider()
-            Button(direct ? l.t("⌥ открыть через proxy", "⌥ open via proxy") : l.t("⌥ открыть напрямую", "⌥ open direct")) {}
+            // Подсказка без запасной версии и длиннее любого пункта с ⌥: NSMenu расширяется под пункт, который
+            // появился при зажатом ⌥, и после отпускания уже не сужается. Так ширина известна с открытия
+            Button(direct ? l.t("Удерживайте ⌥, чтобы открыть через proxy", "Hold ⌥ to open them through the proxy")
+                   : l.t("Удерживайте ⌥, чтобы открыть напрямую", "Hold ⌥ to open them without the proxy")) {}
                 .disabled(true)
-                .modifierKeyAlternate(.option) {
-                    Button(direct ? l.t("Отпустите ⌥, чтобы открыть напрямую", "Release ⌥ to open direct")
-                           : l.t("Отпустите ⌥, чтобы вернуть proxy", "Release ⌥ to go via proxy")) {}
-                        .disabled(true)
-                }
         }
     }
 
