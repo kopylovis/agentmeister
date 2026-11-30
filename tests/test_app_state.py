@@ -293,7 +293,7 @@ class Models(unittest.TestCase):
                  patch.object(app_state, "modes", return_value={}), \
                  patch.object(app_state, "host_run_summary", return_value=None):
                 state = app_state.collect()
-                self.assertEqual(state["models"], {"claude": "opus high", "codex": "gpt-5.5 high"})
+                self.assertEqual(state["models"], {"claude": "opus high", "codex": "gpt-5.5 high", "agy": None})
                 os.remove(os.path.join(codex, "config.toml"))
                 self.assertEqual(app_state.collect()["models"]["codex"], None)
 

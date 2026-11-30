@@ -66,6 +66,26 @@
    "text": "Codex humanize, доверенных хуков 3 из 3"
   },
   {
+   "check": "agy",
+   "level": "ok",
+   "text": "Antigravity CLI 1.5.20"
+  },
+  {
+   "check": "agy",
+   "level": "ok",
+   "text": "Вход в Antigravity выполнен"
+  },
+  {
+   "check": "agy",
+   "level": "ok",
+   "text": "Antigravity humanize, хук стоит"
+  },
+  {
+   "check": "agy",
+   "level": "ok",
+   "text": "MCP agentmeister в Antigravity отвечает, инструментов 6"
+  },
+  {
    "check": "proxy",
    "level": "ok",
    "text": "прокси настроен (проверить выход: agentmeister proxy test)"

@@ -12,9 +12,9 @@ from claude_proc import CLAUDE_BIN  # noqa: E402
 import claude_settings  # noqa: E402
 import codex_harness  # noqa: E402
 
-USAGE = """agentmeister doctor    проверить установку Claude Code и Codex, хуки, статус в iTerm2, MCP-сервер, хук zsh,
+USAGE = """agentmeister doctor    проверить установку Claude Code, Codex и Antigravity, хуки, статус в iTerm2, MCP-сервер, хук zsh,
                        уведомления, promptsill, прокси, крышку, хранение переписок. Код выхода 1, если что-то сломано"""
-USAGE_EN = """agentmeister doctor    check the Claude Code and Codex install, hooks, iTerm2 status, MCP server, zsh hook,
+USAGE_EN = """agentmeister doctor    check the Claude Code, Codex and Antigravity install, hooks, iTerm2 status, MCP server, zsh hook,
                        notifications, promptsill, proxy, lid, transcript retention. Exit code 1 if something is broken"""
 
 
@@ -283,6 +283,73 @@ def check_codex():
     return rows
 
 
+AGY_SETUP = "agentmeister --harness agy setup"
+
+
+def check_agy():
+    """Antigravity CLI: версия, вход, хуки включенных режимов, MCP и строка состояния, как у Codex."""
+    import agy_harness
+    import main_menu
+    from agy_hook import HOOKS
+    agy = agy_harness.executable()
+    if not agy:
+        return [("ok", tr("Antigravity CLI отсутствует в PATH, проверка пропущена",
+                          "Antigravity CLI isn't in PATH, check skipped"))]
+    code, out = run([agy, "--version"], timeout=10)
+    if code != 0 or not out.strip():
+        return [("bad", tr("Antigravity CLI не ответил на --version", "Antigravity CLI didn't answer --version"))]
+    rows = [("ok", "Antigravity CLI " + out.splitlines()[0].strip())]
+    # токен agy в связке ключей: проверяем только, что запись есть, секрет не читаем
+    signed = run(["/usr/bin/security", "find-generic-password", "-s", "gemini", "-a", "antigravity"], timeout=5)[0] == 0
+    rows.append(("ok", tr("Вход в Antigravity выполнен", "Signed in to Antigravity")) if signed or os.environ.get("GEMINI_API_KEY")
+                else ("warn", tr("В Antigravity не выполнен вход: запусти agy и войди в нем",
+                                 "Not signed in to Antigravity: run agy and sign in there")))
+    try:
+        hooks = agy_harness.read_json(agy_harness.HOOKS_FILE)
+    except (OSError, ValueError):
+        hooks = {}
+    for name in HOOKS:
+        mode = name.removesuffix("-hook")
+        if not main_menu.mode_on(mode):
+            rows.append(("off", tr(f"Antigravity {mode} выключен", f"Antigravity {mode} is off")))
+        elif hooks.get(agy_harness.hook_name(name)) == agy_harness.hook_spec(name):
+            rows.append(("ok", tr(f"Antigravity {mode}, хук стоит", f"Antigravity {mode}, hook installed")))
+        else:
+            rows.append(("bad", tr(f"Antigravity {mode}: хука нет в {tilde(agy_harness.HOOKS_FILE)}. Запусти {AGY_SETUP}",
+                                   f"Antigravity {mode}: no hook in {tilde(agy_harness.HOOKS_FILE)}. Run {AGY_SETUP}")))
+    try:
+        servers = agy_harness.read_json(agy_harness.MCP_FILE).get("mcpServers") or {}
+    except (OSError, ValueError):
+        servers = {}
+    if servers.get(agy_harness.MCP) != agy_harness.mcp_entry():
+        rows.append(("warn", tr(f"MCP agentmeister в Antigravity не подключен. Запусти {AGY_SETUP}",
+                                f"The agentmeister MCP isn't connected in Antigravity. Run {AGY_SETUP}")))
+    else:
+        req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
+        code, out = run([CM, *agy_harness.MCP_ARGS], timeout=5, stdin=req)
+        try:
+            tools = json.loads(out.splitlines()[0])["result"]["tools"]
+            ok = code == 0 and isinstance(tools, list) and tools
+        except (IndexError, ValueError, KeyError, TypeError):
+            ok = False
+        rows.append(("ok", tr(f"MCP agentmeister в Antigravity отвечает, инструментов {len(tools)}",
+                              f"The agentmeister MCP in Antigravity responds, {len(tools)} tools")) if ok
+                    else ("bad", tr("MCP agentmeister в Antigravity не ответил на tools/list.",
+                                    "The agentmeister MCP in Antigravity didn't answer tools/list.")))
+    try:
+        line = agy_harness.read_json(agy_harness.SETTINGS_FILE).get("statusLine")
+    except (OSError, ValueError):
+        line = None
+    if line == agy_harness.statusline_entry():
+        rows.append(("ok", tr("Строка состояния Antigravity: promptsill", "Antigravity status line: promptsill")))
+    elif isinstance(line, dict) and line.get("command"):
+        rows.append(("ok", tr("У Antigravity своя строка состояния", "Antigravity has its own status line")))
+    else:
+        rows.append(("warn", tr(f"Строка состояния Antigravity не настроена. Запусти {AGY_SETUP}",
+                                f"The Antigravity status line isn't set up. Run {AGY_SETUP}")))
+    return rows
+
+
 def check_notify():
     import notify
     if not notify.enabled():
@@ -335,7 +402,7 @@ def check_modes():
 
 
 
-CHECKS = [check_install, check_commands, check_settings, check_iterm, check_mcp, check_codex, check_zsh, check_notify, check_proxy,
+CHECKS = [check_install, check_commands, check_settings, check_iterm, check_mcp, check_codex, check_agy, check_zsh, check_notify, check_proxy,
           check_lid, check_modes]
 
 

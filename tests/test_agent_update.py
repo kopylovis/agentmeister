@@ -28,6 +28,9 @@ class UpdateCommand(unittest.TestCase):
             self.assertEqual(agent_update.installed_via("claude", cask), "homebrew")
             formula = self.link(tmp, "Cellar/codex/0.1.0/bin/codex")
             self.assertEqual(agent_update.update_argv("codex", formula), ["brew", "upgrade", "codex"])
+            agy = self.link(tmp, "Caskroom/antigravity-cli/1.5.20,672/.homebrew-command-wrappers/agy")
+            self.assertEqual(agent_update.update_argv("agy", agy), ["brew", "upgrade", "--cask", "antigravity-cli"])
+            self.assertEqual(agent_update.installed_via("agy", agy), "homebrew")
 
     def test_other_installs_update_themselves(self):
         with tempfile.TemporaryDirectory() as tmp:

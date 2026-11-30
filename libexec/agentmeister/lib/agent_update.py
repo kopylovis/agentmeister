@@ -1,10 +1,10 @@
-"""Обновить Claude Code или Codex тем способом, каким агент установлен.
+"""Обновить Claude Code, Codex или Antigravity CLI (agy) тем способом, каким агент установлен.
 
 Из Homebrew агент обновляет brew upgrade (claude update и codex update там ничего не ставят, а только
 советуют brew). Из официального установщика, npm и других способов агент обновляет себя сам.
 Способ определяется по настоящему пути бинарника, как в app-state.
 
-agentmeister agent-update claude|codex   обновить и сказать, с какой версии на какую
+agentmeister agent-update claude|codex|agy   обновить и сказать, с какой версии на какую
 agentmeister agent-update --print claude  только показать команду
 agentmeister agent-update --check claude  JSON с текущей и последней версией, ничего не ставит
 """
@@ -18,7 +18,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mnrhlib import tr  # noqa: E402
 
-AGENTS = ("claude", "codex")
+AGENTS = ("claude", "codex", "agy")
 # откуда брать последнюю версию у установки не из Homebrew
 NPM = {"claude": "@anthropic-ai/claude-code", "codex": "@openai/codex"}
 BREW_PATHS = ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")
@@ -57,7 +57,7 @@ def binary_path(agent):
 
 
 # пакеты Homebrew самих агентов; mise или volta из Homebrew, через которые агент поставлен, агентом не считаются
-BREW_TOKENS = {"claude": ("claude-code",), "codex": ("codex",)}
+BREW_TOKENS = {"claude": ("claude-code",), "codex": ("codex",), "agy": ("antigravity-cli",)}
 
 
 def brew_package(real, agent=None):
@@ -75,13 +75,13 @@ def brew_package(real, agent=None):
 
 
 def installed_via(agent, path):
-    """homebrew, installer (официальный установщик Claude Code в ~/.local), npm или other."""
+    """homebrew, installer (официальный установщик Claude Code или agy в ~/.local), npm или other."""
     real = os.path.realpath(path)
     if brew_package(real, agent):
         return "homebrew"
     if "node_modules" in real.split(os.sep):
         return "npm"
-    if agent == "claude" and "/.local/" in real:
+    if agent in ("claude", "agy") and "/.local/" in real:
         return "installer"
     return "other"
 
@@ -187,6 +187,9 @@ def latest_version(agent, path):
         if cask:
             return str(fetch_json(f"https://formulae.brew.sh/api/cask/{name}.json")["version"]).split(",")[0]
         return str(fetch_json(f"https://formulae.brew.sh/api/formula/{name}.json")["versions"]["stable"])
+    if agent == "agy":
+        # у agy нет пакета npm: его установщик и cask Homebrew выходят одними версиями
+        return str(fetch_json("https://formulae.brew.sh/api/cask/antigravity-cli.json")["version"]).split(",")[0]
     return str(fetch_json(f"https://registry.npmjs.org/{NPM[agent]}/{npm_channel(agent)}")["version"])
 
 
@@ -225,12 +228,12 @@ def main(argv):
     if "--check" in argv:
         rest = [a for a in argv if a != "--check"]
         if len(rest) != 1 or rest[0] not in AGENTS:
-            print("agentmeister agent-update --check claude|codex", file=sys.stderr)
+            print("agentmeister agent-update --check claude|codex|agy", file=sys.stderr)
             return 2
         return check(rest[0])
     args = [a for a in argv if a != "--print"]
     if len(args) != 1 or args[0] not in AGENTS:
-        print("agentmeister agent-update [--print] claude|codex", file=sys.stderr)
+        print("agentmeister agent-update [--print] claude|codex|agy", file=sys.stderr)
         return 2
     if show:
         command = update_argv(args[0])
