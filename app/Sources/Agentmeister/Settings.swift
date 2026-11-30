@@ -1436,6 +1436,8 @@ struct ProxySubscriptions: View {
     let mainCountry: String?
     let reload: () async -> Void
     @State private var adding = false
+    /// Подписка, которую правят в листе: страна, отбор серверов, новая ссылка.
+    @State private var editing: AppState.Proxy.Subscription?
     @State private var removing: String?
     /// Подписка, которую удаляет proxy remove прямо сейчас: mihomo перезапускается, это несколько секунд.
     @State private var deleting: String?
@@ -1483,8 +1485,23 @@ struct ProxySubscriptions: View {
                 }
             }
         }
+        .sheet(item: $editing) { sub in
+            EditSubscriptionSheet(sub: sub, mainCountry: mainCountry) { args, input in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    CommandRuns.shared.start(args, title: l.t("Подписка \(sub.name)", "Subscription \(sub.name)"),
+                                             icon: "slider.horizontal.3", host: host, sheet: true, input: input) { await reload() }
+                }
+            }
+        }
         // демо proxy-add: лист новой подписки поверх раздела Proxy
         .task { if Demo.active && Demo.scene == "proxy-add" { try? await Task.sleep(for: .seconds(1)); adding = true } }
+        // демо proxy-edit: лист правки запасной подписки
+        .task {
+            if Demo.active && Demo.scene == "proxy-edit" {
+                try? await Task.sleep(for: .seconds(1))
+                editing = subscriptions.first { $0.name != "main" }
+            }
+        }
         .confirmationDialog(l.t("Удалить подписку \(removing ?? "")?", "Remove the \(removing ?? "") subscription?"),
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             presenting: removing) { name in
@@ -1519,6 +1536,18 @@ struct ProxySubscriptions: View {
     }
 
     @ViewBuilder private func action(_ name: String) -> some View {
+        HStack(spacing: 14) {
+            if deleting != name && !(name == "main" && settingCountry) {
+                Button(l.t("Изменить", "Edit")) { editing = subscriptions.first { $0.name == name } }
+                    .buttonStyle(.textLink(Ink.link))
+                    .font(.system(size: 12))
+                    .disabled(deleting != nil || settingCountry)
+            }
+            mainAction(name)
+        }
+    }
+
+    @ViewBuilder private func mainAction(_ name: String) -> some View {
         if name == "main", countryMissing, let exit = subscriptions.first(where: { $0.name == name })?.exit {
             if settingCountry {
                 ProgressView().controlSize(.small)
@@ -1575,6 +1604,100 @@ struct ProxySubscriptions: View {
         }
     }
 
+}
+
+/// Правка подписки без удаления: страна, отбор серверов и новая ссылка (у основной ссылку меняет "Сменить
+/// подписку"). Запускает agentmeister proxy edit, ссылка уходит через stdin. Неизмененное поле не передается.
+struct EditSubscriptionSheet: View {
+    @EnvironmentObject var backend: Backend
+    @Environment(\.dismiss) private var dismiss
+    let sub: AppState.Proxy.Subscription
+    let mainCountry: String?
+    let run: ([String], String) -> Void
+    @State private var country = ""
+    @State private var only = ""
+    @State private var secret = ""
+    @State private var ready = false
+
+    var l: L { L(backend.state.lang) }
+    private var isMain: Bool { sub.name == "main" }
+    private var own: Bool { sub.own == true }
+    /// Страна из настройки: у основной из конфига, у остальных из subs.json.
+    private var savedCountry: String { (isMain ? mainCountry : sub.country)?.uppercased() ?? "" }
+    private var savedOnly: String { sub.only ?? "" }
+    private var code: String { country.trimmingCharacters(in: .whitespaces).uppercased() }
+    private var clean: String { secret.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var linkProblem: String? { clean.isEmpty ? nil : ProxySourceSheet.problem(clean, own: own, l) }
+    private var changed: Bool { code != savedCountry || only != savedOnly || !clean.isEmpty }
+    private var valid: Bool {
+        (code.isEmpty || code.range(of: "^[A-Z]{2}$", options: .regularExpression) != nil)
+            && (only.isEmpty || (try? NSRegularExpression(pattern: only)) != nil) && linkProblem == nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(l.t("Подписка \(sub.name)", "Subscription \(sub.name)")).font(.system(size: 20, weight: .semibold))
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+                GridRow {
+                    Text(l.t("Страна", "Country")).foregroundStyle(Ink.muted)
+                    HStack(spacing: 8) {
+                        TextField(sub.exit ?? "GE", text: $country).textFieldStyle(.roundedBorder).frame(width: 80)
+                        if let exit = sub.exit, code != exit {
+                            Button(l.t("как выход, \(exit)", "same as the exit, \(exit)")) { country = exit }
+                                .buttonStyle(.textLink(Ink.link))
+                                .font(.system(size: 12))
+                        }
+                    }
+                }
+                if !own {
+                    GridRow {
+                        Text(l.t("Серверы", "Servers")).foregroundStyle(Ink.muted)
+                        TextField(l.t("все, или выражение для имени, например DE", "all, or a name pattern such as DE"), text: $only)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+                if !isMain {
+                    GridRow {
+                        Text(own ? l.t("Адрес", "Address") : l.t("Ссылка", "Link")).foregroundStyle(Ink.muted)
+                        VStack(alignment: .leading, spacing: 4) {
+                            SecureField(l.t("пусто, оставить прежнюю", "empty keeps the current one"), text: $secret)
+                                .textFieldStyle(.roundedBorder)
+                            if let linkProblem { Text(linkProblem).font(.system(size: 11)).foregroundStyle(Ink.red) }
+                        }
+                    }
+                }
+            }
+            Note(text: isMain
+                 ? l.t("От страны основной зависит очередь: подписки с другой страной в нее не входят. Запуск через main проверяет, что выход в этой стране. Ссылку основной меняет \"Сменить подписку\".",
+                       "The order depends on the main country: subscriptions with another country don't join it. Starting through main checks that the exit is in that country. The main link changes with \"Change subscription\".")
+                 : l.t("Если страна задана, а выход через подписку окажется в другой стране, изменения не сохранятся. Новая ссылка уходит через stdin.",
+                       "If a country is set and the subscription exits elsewhere, nothing is saved. A new link goes through stdin."))
+            Note(text: l.t("mihomo перезапустится, сессии через proxy переждут несколько секунд.",
+                           "mihomo restarts, proxied sessions wait a few seconds."))
+            HStack {
+                Spacer()
+                Button(l.cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(l.t("Сохранить", "Save")) {
+                    var args = ["proxy", "edit", sub.name]
+                    if code != savedCountry { args += ["--country", code.isEmpty ? "-" : code] }
+                    if only != savedOnly { args += ["--only", only.isEmpty ? "-" : only] }
+                    if !clean.isEmpty { args += [own ? "--upstream" : "--link", "-"] }
+                    run(args, clean)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!changed || !valid)
+            }
+        }
+        .padding(24)
+        .frame(width: 480)
+        .onAppear {
+            guard !ready else { return }
+            ready = true
+            country = savedCountry
+            only = savedOnly
+        }
+    }
 }
 
 /// Новая подписка: имя, страна выхода и отбор серверов. Запускает agentmeister proxy add во вкладке-утилите, а
@@ -1674,4 +1797,8 @@ struct AddSubscriptionSheet: View {
         .padding(24)
         .frame(width: 480)
     }
+}
+
+extension AppState.Proxy.Subscription: Identifiable {
+    var id: String { name }
 }

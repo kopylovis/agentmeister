@@ -210,6 +210,69 @@ class MainCountry(Folder):
         self.assertEqual(proxy.setting("country"), "")
 
 
+class EditSub(Folder):
+    """proxy edit: страна, отбор серверов и ссылка подписки без удаления."""
+
+    def edit(self, *args, running=False, exit=("1.2.3.4", "KZ"), stdin="", held=()):
+        import io
+        with patch.object(proxy, "in_session", return_value=False), \
+                patch.object(proxy, "read_pid", return_value=1 if running else None), \
+                patch.object(proxy, "listening", return_value=running), \
+                patch.object(proxy, "held_subs", return_value=set(held)), patch.object(proxy, "holders", return_value=[]), \
+                patch.object(proxy, "restart_mihomo") as restart, patch.object(proxy, "stop"), \
+                patch.object(proxy, "ensure_watch"), patch.object(proxy, "check_exit", return_value=(None, exit)), \
+                patch("sys.stdin", io.StringIO(stdin)), patch("sys.stdout", new_callable=io.StringIO) as out:
+            return proxy.edit_sub(list(args)), restart, out.getvalue()
+
+    def setUp(self):
+        super().setUp()
+        self.main("GE")
+        self.extra("kz", 17891, "KZ", "^kz")
+
+    def test_country_and_servers_change_in_place(self):
+        code, restart, _ = self.edit("kz", "--country", "GE", "--only", "-")
+        self.assertEqual(code, 0)
+        restart.assert_not_called()
+        self.assertEqual(proxy.extra_subs()["kz"], {"port": 17891, "country": "GE", "only": ""})
+        self.assertEqual(proxy.cascade_subs(), ["main", "kz"])
+        self.assertNotIn('filter: "^kz"', self.config())
+
+    def test_new_link_comes_from_stdin_and_is_checked(self):
+        url_file, sub_file = proxy.sub_files("kz")
+        os.makedirs(os.path.dirname(url_file), exist_ok=True)
+        Path(url_file).write_text("https://old.example.test/kz")
+        Path(sub_file).write_text("old servers")
+        code, restart, _ = self.edit("kz", "--link", "-", stdin="https://new.example.test/kz\n")
+        self.assertEqual(code, 0)
+        restart.assert_called_once()
+        self.assertEqual(Path(url_file).read_text(), "https://new.example.test/kz")
+        self.assertFalse(os.path.exists(sub_file))
+
+    def test_wrong_exit_keeps_everything(self):
+        url_file, _ = proxy.sub_files("kz")
+        os.makedirs(os.path.dirname(url_file), exist_ok=True)
+        Path(url_file).write_text("https://old.example.test/kz")
+        before = self.config()
+        code, _, _ = self.edit("kz", "--link", "-", "--country", "SE", stdin="https://new.example.test/kz\n")
+        self.assertEqual(code, 1)
+        self.assertEqual(Path(url_file).read_text(), "https://old.example.test/kz")
+        self.assertEqual(proxy.extra_subs()["kz"]["country"], "KZ")
+        self.assertEqual(self.config(), before)
+
+    def test_main_servers_filter(self):
+        code, _, _ = self.edit("main", "--only", "^ge")
+        self.assertEqual(code, 0)
+        self.assertEqual(proxy.main_only(), "^ge")
+        self.assertEqual(proxy.setting("country"), "GE")
+
+    def test_refusals(self):
+        self.assertEqual(self.edit("nope", "--country", "GE")[0], 2)
+        self.assertEqual(self.edit("main", "--link", "-", stdin="https://x.test\n")[0], 2)
+        self.assertEqual(self.edit("kz")[0], 2)
+        self.assertEqual(self.edit("kz", "--only", "(")[0], 2)
+        self.assertEqual(self.edit("kz", "--link", "-", stdin="https://x.test\n", held=("kz",))[0], 1)
+
+
 class FakeMihomo:
     def __init__(self, groups, providers):
         self.groups, self.providers, self.puts = dict(groups), providers, []

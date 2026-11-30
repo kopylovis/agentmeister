@@ -325,6 +325,15 @@ def live():
             for s in claude_live.live()]
 
 
+def own_proxy(proxy, name):
+    """Свой прокси вместо подписки. None, если файл ссылки не прочитать: из песочницы сессии он закрыт."""
+    try:
+        with open(proxy.sub_files(name)[0]) as f:
+            return f.read().startswith(proxy.UPSTREAM)
+    except OSError:
+        return None
+
+
 def proxy_state():
     import proxy
     configured = proxy.configured()
@@ -344,6 +353,7 @@ def proxy_state():
     remembered = proxy.last() if os.path.exists(proxy.LAST) else ""
     default_sub = remembered[4:] if remembered.startswith("vps:") and remembered[4:] in names and len(names) > 1 else None
     subs = []
+    extras = proxy.extra_subs() if configured else {}
     for n in names:
         # выход через порт только этой подписки, записан при запуске mihomo
         try:
@@ -356,6 +366,9 @@ def proxy_state():
         subs.append({"name": n, "port": proxy.sub_port(n), "country": proxy.sub_country(n) or None,
                      "exit": where.upper() if isinstance(where, str) and len(where) == 2 else None,
                      "inCascade": n in cascade,
+                     # отбор серверов и свой прокси вместо подписки: для листа правки подписки
+                     "only": (proxy.main_only() if n == proxy.MAIN else (extras.get(n) or {}).get("only")) or None,
+                     "own": own_proxy(proxy, n),
                      # сторож закрыл подписку: ни один живой сервер не выходит в ее стране
                      "blocked": bool(one.get("blocked"))})
     current = None
