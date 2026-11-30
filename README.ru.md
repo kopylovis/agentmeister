@@ -24,6 +24,8 @@ agentmeister                меню: сессии, переключатели �
 
 # Codex из терминала
 agentmeister --harness agy . -d          запустить Antigravity CLI в текущей папке
+agentmeister --harness agy install      установить Antigravity CLI через Homebrew
+agentmeister --harness agy setup        установить хуки, MCP и строку состояния в agy
 agentmeister --harness codex kcalm        выбрать сессию проекта
 agentmeister --harness codex install     установить Codex CLI через Homebrew
 agentmeister --harness codex setup       установить хуки, навык и MCP
@@ -183,6 +185,8 @@ $agentmeister release-notes с v1.13.0
 
 С promptsill 0.8.0 и новее setup также настраивает строку Codex с лимитами и контекстом.
 `agentmeister --harness codex setup --remove` убирает установленный навык, хуки и регистрацию MCP.
+
+`agentmeister --harness agy setup` добавляет хуки humanize, translate, guard и notify в `~/.gemini/config/hooks.json`, MCP-сервер agentmeister в `~/.gemini/config/mcp_config.json` и promptsill как строку состояния agy. У agy свой протокол хуков, поэтому каждый хук идет через `agentmeister agy-hook <хук>`. Он перекладывает вход agy в формат Claude Code, запускает тот же хук и переводит ответ обратно. Хук без решения ничего не печатает, потому что `{}` agy считает запретом. guard спрашивает через окно самого agy (`decision: ask`) и никогда не отвечает allow, так проверки agy остаются на месте. buildlog к agy пока не подключен. `--remove` убирает все это и не трогает чужие хуки и серверы.
 
 `agentmeister --harness codex statusline` вызывает `promptsill codex`, если команда есть в установленной версии
 promptsill. Результат выводится в терминал. Поля под строкой ввода меняются через `/statusline` в Codex.

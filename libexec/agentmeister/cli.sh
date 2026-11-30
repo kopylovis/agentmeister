@@ -60,6 +60,7 @@ Start
   agentmeister open                pick a project in the projects folder
   agentmeister <name>              open a project right away (the start of the name is enough) or a folder by path
   agentmeister --harness agy [project]   launch Antigravity CLI in the project folder
+  agentmeister --harness agy setup       hooks, MCP and the status line in Antigravity CLI
   agentmeister --harness codex     run Codex or set it up with setup
   agentmeister --harness claude status   Claude Code version and open sessions
   agentmeister --harness codex statusline   Codex limits and context through promptsill
@@ -134,6 +135,7 @@ EOF
   agentmeister open                выбрать проект в папке проектов
   agentmeister <имя>               сразу в проекте (начала имени хватит) или в папке по пути
   agentmeister --harness agy [проект]    запустить Antigravity CLI в папке проекта
+  agentmeister --harness agy setup       хуки, MCP и строка состояния в Antigravity CLI
   agentmeister --harness codex     запустить Codex или настроить его через setup
   agentmeister --harness claude status   версия и открытые сессии Claude Code
   agentmeister --harness codex statusline   лимиты и контекст Codex через promptsill
@@ -234,6 +236,7 @@ case "${1:-}" in
   guard|guard-hook) exec /usr/bin/python3 "$(dirname "$MENU")/claude_guard.py" "$@" ;;
   approve-hook) grep -qsx "telegram_approve=on" "$CONF" || exit 0; exec /usr/bin/python3 "$(dirname "$MENU")/telegram_approve.py" "$@" ;;
   notify|notify-hook|focus) exec /usr/bin/python3 "$(dirname "$MENU")/notify.py" "$@" ;;
+  agy-hook) shift; exec /usr/bin/python3 "$LIB/agy_hook.py" "$@" ;;
   restart|forget|fresh|slim|mcp|setup|notice|session-end) exec /usr/bin/python3 "$(dirname "$MENU")/claude_restart.py" "$@" ;;
 esac
 

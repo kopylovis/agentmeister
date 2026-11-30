@@ -470,6 +470,24 @@ def own_terminal():
     return "/dev/" + tty if not tty.startswith("/dev/") else tty
 
 
+def agy_terminal():
+    """tty сессии Antigravity CLI: хук agy идет через sh -c и agentmeister agy-hook, терминал у кого-то из родителей.
+    Без терминала это agy -p из скрипта, о нем не уведомляем."""
+    from claude_proc import ps
+    pid = os.getppid()
+    for _ in range(8):
+        tty = ps("tty", pid)
+        if tty and "?" not in tty:
+            return tty if tty.startswith("/dev/") else "/dev/" + tty
+        try:
+            pid = int(ps("ppid", pid) or 0)
+        except ValueError:
+            return None
+        if pid <= 1:
+            return None
+    return None
+
+
 def session_title(sid, path):
     import claude_search
     if not path or not os.path.isfile(path):
@@ -558,7 +576,7 @@ def approval_pending(payload, sid):
     return telegram_approve.pending_for(sid)
 
 
-def hook(codex=False):
+def hook(codex=False, agy=False):
     # claude -p, который запускает /ask: он отвечает другому Claude, а не человеку, уведомлять не о чем
     if os.environ.get("MNRH_CHILD") == "1":
         return 0
@@ -571,7 +589,7 @@ def hook(codex=False):
     sid = payload.get("session_id") or ""
     if not isinstance(sid, str) or not UUID_RE.fullmatch(sid):
         return 0
-    if not codex:
+    if not codex and not agy:
         # заметки Heads up от Claude Code: снять новые, пока помним, чья это сессия (agentmeister headsup)
         try:
             import headsup
@@ -596,8 +614,10 @@ def hook(codex=False):
     if not what:
         return 0
     tab = app_tab()
-    tty = "app:" + tab if tab else codex_terminal(sid) if codex else own_terminal()
+    tty = "app:" + tab if tab else codex_terminal(sid) if codex else agy_terminal() if agy else own_terminal()
     transcript = payload.get("transcript_path")
+    if not tty and agy:
+        return 0
     if not tty:
         # без tty это может быть codex exec или claude -p: уведомляем только об интерактивной сессии
         from claude_proc import interactive_session
@@ -610,7 +630,7 @@ def hook(codex=False):
         bundle = APP_BUNDLE
     elif tty.startswith("iterm:"):
         bundle = ITERM_BUNDLE
-    elif codex and tty and bundle not in TERMINALS:
+    elif (codex or agy) and tty and bundle not in TERMINALS:
         front = front_bundle()
         bundle = front if front in TERMINALS else ""
     native = native_push(payload)
@@ -619,10 +639,10 @@ def hook(codex=False):
     if not on_mac and not phone:
         return 0
     head, body = what
-    agent = "Codex" if codex else "Claude Code"
+    agent = "Codex" if codex else "Antigravity" if agy else "Claude Code"
     cwd = payload.get("cwd") or ""
-    project = "~" if cwd.rstrip("/") == HOME else os.path.basename(cwd.rstrip("/")) or ("Codex" if codex else "Claude")
-    title = "" if codex else session_title(sid, transcript)
+    project = "~" if cwd.rstrip("/") == HOME else os.path.basename(cwd.rstrip("/")) or agent
+    title = "" if codex or agy else session_title(sid, transcript)
     sent = False
     if on_mac:
         if ensure_app(background=True):
@@ -819,7 +839,7 @@ def main():
     args = sys.argv[1:]
     cmd = args[0] if args else ""
     if cmd == "notify-hook":
-        return hook(codex=args[1:] == ["--codex"])
+        return hook(codex=args[1:] == ["--codex"], agy=args[1:] == ["--agy"])
     if cmd == "build-app":  # фоновая сборка из хука
         return 0 if ensure_app() else 1
     if cmd == "focus":

@@ -26,6 +26,8 @@ agentmeister                menu: sessions, mode switches, proxy, install
 
 # Codex from the shell
 agentmeister --harness agy . -d          launch Antigravity CLI in the current folder
+agentmeister --harness agy install      install Antigravity CLI with Homebrew
+agentmeister --harness agy setup        install hooks, MCP and the status line in agy
 agentmeister --harness codex kcalm        choose a session in a project
 agentmeister --harness codex install     install Codex CLI with Homebrew
 agentmeister --harness codex setup       install hooks, the skill and MCP
@@ -183,6 +185,8 @@ In Codex, `/new` starts a fresh session, `/delete` opens the confirmation to del
 
 With promptsill 0.8.0 or newer, setup also configures the live Codex footer with rate limits and context.
 `agentmeister --harness codex setup --remove` removes the installed skill, hooks and MCP registration.
+
+`agentmeister --harness agy setup` adds the humanize, translate, guard and notify hooks to `~/.gemini/config/hooks.json`, the agentmeister MCP server to `~/.gemini/config/mcp_config.json` and promptsill as the agy status line. agy has its own hook protocol, so every hook goes through `agentmeister agy-hook <hook>`, which turns agy's input into the Claude Code format, runs the same hook and turns the answer back. A hook with no decision prints nothing: agy reads `{}` as a denial. guard asks through agy's own prompt (`decision: ask`) and never answers allow, so agy's own checks stay in place. buildlog isn't connected to agy yet. `--remove` takes all of it out and leaves other hooks and servers alone.
 
 `agentmeister --harness codex statusline` runs `promptsill codex` if your version of promptsill includes that command.
 It prints a snapshot in the terminal. Use `/statusline` in Codex to change its live footer.
