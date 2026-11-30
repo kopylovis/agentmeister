@@ -1337,12 +1337,27 @@ struct AgentsPane: View {
             SessionDefaultsSection(d: d, l: l, set: { key, value in Task { _ = await backend.perform(["defaults", key, value]) } })
         }
         if let data {
-            // карточки одной высоты: каждая тянется до самой высокой
-            HStack(alignment: .top, spacing: 16) {
-                AgentCard(agent: .claude, info: data.claude, l: l, reload: reload)
-                AgentCard(agent: .codex, info: data.codex, l: l, reload: reload)
+            // три карточки в ряд, если хватает ширины, иначе сетка 2 + 1. В ряду карточки одной высоты
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 16) {
+                    card(.claude, data.claude).frame(minWidth: 300)
+                    card(.codex, data.codex).frame(minWidth: 300)
+                    card(.agy, data.agy).frame(minWidth: 300)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 16) {
+                    GridRow {
+                        card(.claude, data.claude)
+                        card(.codex, data.codex)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    GridRow {
+                        card(.agy, data.agy)
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    }
+                }
             }
-            .fixedSize(horizontal: false, vertical: true)
+            .id("agent-cards")
             HeadsUpSection(l: l)
         } else {
             ProgressView()
@@ -1515,8 +1530,15 @@ enum AgentPrefs {
     }
 }
 
+extension AgentsPane {
+    fileprivate func card(_ agent: LaunchSpec.Agent, _ info: SettingsData.Agent?) -> some View {
+        AgentCard(agent: agent, info: info, l: l, reload: reload)
+    }
+}
+
 struct AgentCard: View {
     @EnvironmentObject var backend: Backend
+    @EnvironmentObject var workspace: Workspace
     let agent: LaunchSpec.Agent
     let info: SettingsData.Agent?
     let l: L
@@ -1532,7 +1554,7 @@ struct AgentCard: View {
     @State private var signingIn: LaunchSpec.Agent?
     @State private var choosingSteps = false
 
-    private var name: String { agent == .claude ? "Claude Code" : "Codex" }
+    private var name: String { agent.name }
     private var proxyReady: Bool { backend.state.proxy?.configured == true }
 
     var body: some View {
@@ -1542,17 +1564,19 @@ struct AgentCard: View {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
                     gridRow(l.t("Путь", "Path"), tilde(info.path ?? ""), mono: true)
                     gridRow(l.t("Установлен", "Installed with"), info.installedVia == "homebrew" ? "Homebrew"
-                            : info.installedVia == "installer" ? l.t("установщик Anthropic", "Anthropic installer")
+                            : info.installedVia == "installer"
+                            ? (agent == .agy ? l.t("установщик Google", "Google installer") : l.t("установщик Anthropic", "Anthropic installer"))
                             : info.installedVia == "npm" ? "npm" : l.t("свой путь", "custom path"))
-                    gridRow(l.t("Аккаунт", "Account"), info.signedIn == true
-                            ? [info.email, info.plan.map { $0 + l.t("", " plan") }].compactMap { $0 }.joined(separator: " · ")
-                            : l.t("вход не выполнен", "not signed in"))
+                    gridRow(l.t("Аккаунт", "Account"), info.signedIn != true ? l.t("вход не выполнен", "not signed in")
+                            // почту agy не хранит у себя, видно только, что вход через аккаунт Google
+                            : agent == .agy ? (info.plan == "Google" ? l.t("аккаунт Google", "Google account") : info.plan ?? "")
+                            : [info.email, info.plan.map { $0 + l.t("", " plan") }].compactMap { $0 }.joined(separator: " · "))
                     gridRow(l.t("Модель", "Model"), info.model ?? l.t("по умолчанию", "default"))
                 }
                 .font(.system(size: 12))
                 VStack(alignment: .leading, spacing: 6) {
                     Text(l.t("Флаги запуска по умолчанию", "Default launch flags")).font(.system(size: 12)).foregroundStyle(Ink.muted)
-                    TextField(agent == .claude ? "--model opus" : "--model gpt-5", text: $flags)
+                    TextField(agent == .claude ? "--model opus" : agent == .agy ? "--mode accept-edits" : "--model gpt-5", text: $flags)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
                         .onSubmit { UserDefaults.standard.set(flags, forKey: AgentPrefs.flagsKey(agent)) }
@@ -1567,7 +1591,7 @@ struct AgentCard: View {
             } else {
                 Spacer(minLength: 0)
                 UtilityButton(title: l.t("Установить", "Install"), args: ["--harness", agent.rawValue, "install"], expand: true,
-                              sheetTitle: l.t("Установить ", "Install ") + (agent == .codex ? "Codex" : "Claude Code"),
+                              sheetTitle: l.t("Установить ", "Install ") + name,
                               onFinish: { await reload() })
             }
         }
@@ -1613,7 +1637,7 @@ struct AgentCard: View {
                     .disabled(updating)
                     .help(info?.installedVia == "homebrew"
                           ? l.t("brew upgrade через proxy, агент стоит из Homebrew", "brew upgrade through the proxy, the agent is from Homebrew")
-                          : l.t("\(agent == .codex ? "codex" : "claude") update через proxy", "\(agent == .codex ? "codex" : "claude") update through the proxy"))
+                          : l.t("\(agent.rawValue) update через proxy", "\(agent.rawValue) update through the proxy"))
             }
         }
         .frame(height: 40)
@@ -1645,22 +1669,35 @@ struct AgentCard: View {
     @ViewBuilder
     private func buttons(_ info: SettingsData.Agent) -> some View {
         Button {
-            signingIn = agent
+            if agent == .agy { signInAgy() } else { signingIn = agent }
         } label: {
             Label(info.signedIn == true ? l.t("Сменить аккаунт", "Switch account") : l.t("Войти", "Sign in"),
                   systemImage: "person.crop.circle")
                 .lineLimit(1)
         }
         .buttonStyle(CardActionStyle())
+        .help(agent == .agy ? l.t("Откроет agy во вкладке: вход в нем самом, сменить аккаунт можно через /logout и /login",
+                                  "Opens agy in a tab: sign in there, switch accounts with /logout and /login") : "")
         if agent == .claude {
             Button { choosingSteps = true } label: { Label(l.t("Хуки и MCP", "Hooks and MCP"), systemImage: "puzzlepiece.extension").lineLimit(1) }
                 .help("agentmeister setup --steps …")
                 .buttonStyle(CardActionStyle())
         } else {
-            UtilityButton(title: l.t("Хуки и MCP", "Hooks and MCP"), args: ["--harness", "codex", "setup"], expand: true,
+            UtilityButton(title: l.t("Хуки и MCP", "Hooks and MCP"), args: ["--harness", agent.rawValue, "setup"], expand: true,
                           icon: "puzzlepiece.extension", mode: .inline, busyTitle: l.t("Ставлю хуки", "Installing hooks"),
                           onFinish: { await reload() })
         }
+    }
+
+    /// Вход в agy есть только в его собственном окне: вкладка agy в домашней папке маршрутом по умолчанию.
+    /// Проверку входа настройки покажут после возврата, по записи agy в связке ключей.
+    private func signInAgy() {
+        let state = backend.state
+        let home = NSHomeDirectory()
+        workspace.open(LaunchSpec(projectName: (home as NSString).lastPathComponent, projectPath: home, agent: .agy,
+                                  direct: state.proxy?.configured != true || state.proxy?.defaultRoute == "direct",
+                                  subscription: state.defaultSubscription))
+        Workspace.bringMainWindowForward()
     }
 
     private func gridRow(_ title: String, _ value: String, mono: Bool = false) -> some View {
@@ -1903,7 +1940,7 @@ struct DoctorPane: View {
 
     var l: L { L(backend.state.lang) }
 
-    fileprivate enum CheckGroup: Int, CaseIterable { case claude, codex, network, mac }
+    fileprivate enum CheckGroup: Int, CaseIterable { case claude, codex, agy, network, mac }
 
     /// Что делает "Исправить". Команды без вопросов идут в фоне прямо в строке. Крышке пароль нужен от
     /// системного окна macOS (lid setup --gui), proxy настраивается в своем разделе, исполнитель host-run
@@ -1930,6 +1967,7 @@ struct DoctorPane: View {
     private func group(of check: String) -> CheckGroup {
         switch check {
         case "codex": return .codex
+        case "agy": return .agy
         case "proxy", "hostrun": return .network
         case "notify", "lid", "modes": return .mac
         default: return .claude
@@ -1940,6 +1978,7 @@ struct DoctorPane: View {
         switch g {
         case .claude: return "Claude Code"
         case .codex: return "Codex"
+        case .agy: return "Antigravity"
         case .network: return l.t("Сеть и песочница", "Network and sandbox")
         case .mac: return "Mac"
         }
@@ -1951,6 +1990,8 @@ struct DoctorPane: View {
         case "codex":
             if row.text.contains("/hooks") && !row.text.contains("--harness codex setup") { return nil }
             return .run(["--harness", "codex", "setup"])
+        case "agy":
+            return row.text.contains("--harness agy setup") ? .run(["--harness", "agy", "setup"]) : nil
         case "proxy": return .proxy
         case "lid": return .run(["lid", "setup", "--gui"])
         case "hostrun": return .runner

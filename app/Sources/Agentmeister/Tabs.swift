@@ -512,7 +512,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     nonisolated static func updateCommand(direct: Bool, agent: LaunchSpec.Agent = .claude, tail: Bool = true,
                                           subscription: String? = nil) -> String {
         let am = "'" + LoginEnvironment.agentmeister.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let update = "\(am) agent-update \(agent == .codex ? "codex" : "claude")"
+        let update = "\(am) agent-update \(agent.rawValue)"
         // через mihomo, но без песочницы: brew upgrade распаковывает в своей песочнице macOS, а вложенную macOS не дает.
         // Имя подписки проверено при выборе: строчные латинские буквы, цифры и дефис, кавычки не нужны.
         let via = subscription.flatMap { $0.range(of: "^[a-z][a-z0-9-]{0,19}$", options: .regularExpression) != nil ? "--via \($0) " : nil } ?? ""
@@ -523,7 +523,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     /// Команда оболочки для проверки новой версии агента (agentmeister agent-update --check), JSON в stdout.
     nonisolated static func checkCommand(direct: Bool, agent: LaunchSpec.Agent) -> String {
         let am = "'" + LoginEnvironment.agentmeister.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let check = "\(am) agent-update --check \(agent == .codex ? "codex" : "claude")"
+        let check = "\(am) agent-update --check \(agent.rawValue)"
         return (direct ? check : "\(am) proxy run --no-sandbox -- " + check) + " 2>/dev/null"
     }
 

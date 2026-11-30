@@ -286,7 +286,9 @@ def build(out):
         "claude": {"installed": True, "path": "/opt/homebrew/bin/claude", "version": "2.3.1", "installedVia": "brew",
                    "model": "opus", "signedIn": True, "email": "dev@example.com", "plan": "Max"},
         "codex": {"installed": True, "path": "/opt/homebrew/bin/codex", "version": "0.98.0", "installedVia": "brew",
-                  "model": "gpt-5.5", "signedIn": True, "email": None, "plan": "Pro"}}
+                  "model": "gpt-5.5", "signedIn": True, "email": None, "plan": "Pro"},
+        "agy": {"installed": True, "path": "/opt/homebrew/bin/agy", "version": "1.5.20", "installedVia": "homebrew",
+                "model": None, "signedIn": True, "email": None, "plan": "Google"}}
     tabs = [
         {"project": "ledger-api", "path": D + "/ledger-api", "agent": "claude", "screen": "claude.txt", "selected": True},
         {"project": "orbit-ios", "path": D + "/orbit-ios", "agent": "codex", "subscription": "work", "screen": "codex.txt"},
@@ -344,6 +346,10 @@ def build(out):
             ("codex", "ok", t("Codex MCP responding, 6 tools", "Codex MCP отвечает, 6 инструментов")),
             ("codex", "off", t("Codex translate is off", "Codex translate выключен")),
             ("codex", "ok", t("Codex humanize, 3 of 3 hooks trusted", "Codex humanize, доверенных хуков 3 из 3")),
+            ("agy", "ok", "Antigravity CLI 1.5.20"),
+            ("agy", "ok", t("Signed in to Antigravity", "Вход в Antigravity выполнен")),
+            ("agy", "ok", t("Antigravity humanize, hook installed", "Antigravity humanize, хук стоит")),
+            ("agy", "ok", t("The agentmeister MCP in Antigravity responds, 6 tools", "MCP agentmeister в Antigravity отвечает, инструментов 6")),
             ("proxy", "ok", t("proxy configured (test the exit: agentmeister proxy test)", "прокси настроен (проверить выход: agentmeister proxy test)")),
             ("notify", "ok", t("notifications: ~/Library/Application Support/Agentmeister/agentmeister Notify.app",
                                "уведомления: ~/Library/Application Support/Agentmeister/agentmeister Notify.app")),

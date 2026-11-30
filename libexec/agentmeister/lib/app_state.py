@@ -10,6 +10,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -442,10 +443,10 @@ def collect():
              "generatedAt": time.time(), "errors": {}}
     for name, part, empty in (("projects", projects, []), ("sessions", sessions, []), ("live", live, []),
                               ("proxy", proxy_state, None), ("modes", modes, {}), ("hostRun", host_run_summary, None),
-                              ("signedIn", lambda: {b: signed_in(b)["signedIn"] for b in ("claude", "codex")}, None),
+                              ("signedIn", lambda: {b: signed_in(b)["signedIn"] for b in ("claude", "codex", "agy")}, None),
                               ("retentionDays", retention_days, None),
                               # модель из настроек агентов для панели сессии: два маленьких файла, без запуска бинарников
-                              ("models", lambda: {b: agent_model(b) for b in ("claude", "codex")}, None)):
+                              ("models", lambda: {b: agent_model(b) for b in ("claude", "codex", "agy")}, None)):
         try:
             state[name] = part()
         except Exception as e:  # одна сломанная часть не должна оставить окно пустым
@@ -596,7 +597,7 @@ PLANS = {"claude_max": "Max", "claude_pro": "Pro", "claude_team": "Team", "claud
 
 
 def agent_model(binary):
-    """Модель и усилие из настроек агента: ~/.claude/settings.json или ~/.codex/config.toml."""
+    """Модель и усилие из настроек агента: ~/.claude/settings.json, ~/.codex/config.toml или настройки agy."""
     home = os.path.expanduser("~")
     try:
         if binary == "claude":
@@ -609,6 +610,11 @@ def agent_model(binary):
             top = re.split(r"^\[", text, maxsplit=1, flags=re.M)[0]  # только ключи верхнего уровня, не профили
             found = dict(re.findall(r"""^(model|model_reasoning_effort)\s*=\s*["']([^"']*)["']""", top, re.M))
             return " ".join(x for x in (found.get("model"), found.get("model_reasoning_effort")) if x) or None
+        if binary == "agy":
+            # без выбранной в /model модели agy берет свою по умолчанию, ключа в файле тогда нет
+            with open(os.path.join(home, ".gemini", "antigravity-cli", "settings.json"), encoding="utf-8-sig") as f:
+                model = json.load(f).get("model")
+            return model if isinstance(model, str) and model else None
     except (OSError, ValueError, AttributeError):
         pass
     return None
@@ -631,7 +637,15 @@ def signed_in(binary):
             # email и тариф Codex лежат только внутри id_token, а токены мы не читаем
             return {"signedIn": bool(auth.get("tokens") or auth.get("OPENAI_API_KEY")), "email": None,
                     "plan": {"chatgpt": "ChatGPT", "apikey": "API key"}.get(mode, mode)}
-    except (OSError, ValueError, AttributeError):
+        if binary == "agy":
+            # токен agy лежит в Keychain (gemini / antigravity): проверяем, что запись есть, сам секрет не читаем.
+            # Почту agy с собой не хранит, он берет ее с сервера
+            found = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", "gemini", "-a", "antigravity"],
+                                   capture_output=True, timeout=5).returncode == 0
+            with_key = bool(os.environ.get("GEMINI_API_KEY"))
+            return {"signedIn": found or with_key, "email": None,
+                    "plan": "Google" if found else "API key" if with_key else None}
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
         pass
     return {"signedIn": False, "plan": None}
 
@@ -766,6 +780,7 @@ def settings():
     part("modes", modes)
     part("claude", lambda: agent_info("claude"))
     part("codex", lambda: agent_info("codex"))
+    part("agy", lambda: agent_info("agy"))
     return out
 
 

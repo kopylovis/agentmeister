@@ -203,6 +203,7 @@ struct SettingsData: Decodable {
     let modesInfo: ModesInfo?
     let claude: Agent?
     let codex: Agent?
+    let agy: Agent?
     let errors: [String: String]?
 }
 
@@ -304,8 +305,10 @@ struct SettingsView: View {
             }
             // демо settings-notify-phone снимает каналы на телефон: прокрутить к ним, когда данные загрузились
             .onAppear {
-                guard Demo.scene == "settings-notify-phone" else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { scroller.scrollTo("phone-channels", anchor: .top) }
+                // settings-agents так же прокручивает к карточкам агентов
+                let target = ["settings-notify-phone": "phone-channels", "settings-agents": "agent-cards"][Demo.scene]
+                guard let target else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { scroller.scrollTo(target, anchor: .top) }
             }
             }
             // macOS 26 рисует над скрытым заголовком свою полосу, когда курсор над ней, и прокрученная карточка

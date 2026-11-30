@@ -66,6 +66,26 @@
    "text": "Codex humanize, 3 of 3 hooks trusted"
   },
   {
+   "check": "agy",
+   "level": "ok",
+   "text": "Antigravity CLI 1.5.20"
+  },
+  {
+   "check": "agy",
+   "level": "ok",
+   "text": "Signed in to Antigravity"
+  },
+  {
+   "check": "agy",
+   "level": "ok",
+   "text": "Antigravity humanize, hook installed"
+  },
+  {
+   "check": "agy",
+   "level": "ok",
+   "text": "The agentmeister MCP in Antigravity responds, 6 tools"
+  },
+  {
    "check": "proxy",
    "level": "ok",
    "text": "proxy configured (test the exit: agentmeister proxy test)"

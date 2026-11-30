@@ -164,8 +164,8 @@ struct OnboardingView: View {
         // \u{2060} не дает перенести путь после "~/"
         case .projects: return l.t("Не папка проекта, а папка уровнем выше, где проекты лежат рядом. По умолчанию это ~/\u{2060}Developer.",
                                    "Not a project folder but the one above it, where your projects sit side by side. It is ~/\u{2060}Developer by default.")
-        case .agents: return l.t("Agentmeister запускает Claude Code и Codex в своих вкладках. Нужен хотя бы один из них.",
-                                 "Agentmeister runs Claude Code and Codex in its own tabs. You need at least one of them.")
+        case .agents: return l.t("Agentmeister запускает Claude Code, Codex и Antigravity в своих вкладках. Нужен хотя бы один из них.",
+                                 "Agentmeister runs Claude Code, Codex and Antigravity in its own tabs. You need at least one of them.")
         case .proxy: return l.t("Сессии через proxy работают в sandbox-exec и ходят в сеть только через mihomo. Вход в агентов на следующем шаге тоже пойдет через него.",
                                 "Proxied sessions run in sandbox-exec and reach the network only through mihomo. Signing in to the agents on the next step goes through it too.")
         case .signIn: return l.t("Каждый агент хранит свой вход. Agentmeister только открывает страницу входа и проверяет, что он прошел.",
@@ -250,9 +250,10 @@ struct OnboardingView: View {
     }
 
     private var agentsStep: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             agentCard(.claude, data?.claude)
             agentCard(.codex, data?.codex)
+            agentCard(.agy, data?.agy)
             Note(text: l.t("Агенты ставятся в обычные места, как без Agentmeister. Их можно запускать и из терминала.",
                            "Agents install to their usual places, as they would without Agentmeister. You can still run them from a terminal."))
             Button { Task { await reload() } } label: { Label(l.t("Проверить снова", "Check again"), systemImage: "arrow.clockwise") }
@@ -260,28 +261,29 @@ struct OnboardingView: View {
         }
     }
 
+    /// Агент одной строкой: значок, имя и состояние, справа кнопка установки. Так три агента помещаются в шаг.
     private func agentCard(_ agent: LaunchSpec.Agent, _ info: SettingsData.Agent?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            card {
-                HStack(spacing: 12) {
-                    AgentBadge(agent: agent, size: 36)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(agent == .claude ? "Claude Code" : "Codex").font(.system(size: 14, weight: .semibold))
-                        if data == nil {
-                            ProgressView().controlSize(.small)
-                        } else if let info, info.installed {
-                            statusLine(true, l.t("Установлен · ", "Installed · ") + tilde(info.path ?? "") + (info.version.map { " · " + $0 } ?? ""))
-                        } else {
-                            statusLine(false, l.t("Не найден", "Not found"))
-                        }
+        card {
+            HStack(spacing: 12) {
+                AgentBadge(agent: agent, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(agent.name).font(.system(size: 14, weight: .semibold))
+                    if data == nil {
+                        ProgressView().controlSize(.small)
+                    } else if let info, info.installed {
+                        statusLine(true, l.t("Установлен · ", "Installed · ") + tilde(info.path ?? "") + (info.version.map { " · " + $0 } ?? ""))
+                    } else {
+                        statusLine(false, l.t("Не найден", "Not found"))
                     }
                 }
-            }
-            if data != nil, info?.installed != true {
-                UtilityButton(title: agent == .codex ? l.t("Установить через Homebrew", "Install with Homebrew") : l.t("Установить", "Install"),
-                              args: ["--harness", agent.rawValue, "install"], prominent: true, small: true, symbol: "arrow.down.circle",
-                              sheetTitle: l.t("Установить ", "Install ") + (agent == .codex ? "Codex" : "Claude Code"),
-                              onFinish: { await reload() })
+                Spacer(minLength: 8)
+                if data != nil, info?.installed != true {
+                    UtilityButton(title: agent == .claude ? l.t("Установить", "Install") : l.t("Установить через Homebrew", "Install with Homebrew"),
+                                  args: ["--harness", agent.rawValue, "install"], prominent: true, small: true, symbol: "arrow.down.circle",
+                                  sheetTitle: l.t("Установить ", "Install ") + agent.name,
+                                  onFinish: { await reload() })
+                        .fixedSize()
+                }
             }
         }
     }
@@ -377,50 +379,64 @@ struct OnboardingView: View {
             }
             signInCard(.claude, data?.claude, ready: ready)
             signInCard(.codex, data?.codex, ready: ready)
-            Note(text: l.t("Claude Code хранит вход в связке ключей macOS, Codex в ~/.codex/auth.json. Сессии через proxy продлевают его через тот же proxy.",
-                           "Claude Code keeps its sign-in in the macOS keychain, Codex in ~/.codex/auth.json. Proxied sessions refresh it through the same proxy."))
+            signInCard(.agy, data?.agy, ready: ready)
+            Note(text: l.t("Claude Code и Antigravity хранят вход в связке ключей macOS, Codex в ~/.codex/auth.json. Сессии через proxy продлевают его через тот же proxy. Antigravity входит в своем окне: кнопка откроет его во вкладке.",
+                           "Claude Code and Antigravity keep their sign-in in the macOS keychain, Codex in ~/.codex/auth.json. Proxied sessions refresh it through the same proxy. Antigravity signs in inside its own window: the button opens it in a tab."))
         }
     }
 
+    /// Вход одной строкой, кнопка справа. У agy нет команды входа и выхода снаружи: "Войти" открывает его во вкладке,
+    /// а выходят в нем самом через /logout.
     private func signInCard(_ agent: LaunchSpec.Agent, _ info: SettingsData.Agent?, ready: Bool) -> some View {
         let logout = agent == .claude ? ["claude", "auth", "logout"] : ["codex", "logout"]
-        return VStack(alignment: .leading, spacing: 8) {
-            card {
-                HStack(spacing: 12) {
-                    AgentBadge(agent: agent, size: 36)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(agent == .claude ? "Claude Code" : "Codex").font(.system(size: 14, weight: .semibold))
-                        if data == nil {
-                            ProgressView().controlSize(.small)
-                        } else if let info, info.installed {
-                            if info.signedInValue {
-                                let plan = info.plan.map { l.t("подписка ", "") + $0 + l.t("", " plan") }
-                                let who = info.email.map { l.t(" как ", " as ") + $0 } ?? ""
-                                statusLine(true, l.t("Вошли", "Signed in") + who + (plan.map { " · " + $0 } ?? ""))
-                            } else {
-                                statusLine(false, l.t("Не выполнен вход", "Not signed in"), muted: true)
-                            }
+        return card {
+            HStack(spacing: 12) {
+                AgentBadge(agent: agent, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(agent.name).font(.system(size: 14, weight: .semibold))
+                    if data == nil {
+                        ProgressView().controlSize(.small)
+                    } else if let info, info.installed {
+                        if info.signedInValue {
+                            let plan = agent == .agy ? (info.plan == "Google" ? l.t("аккаунт Google", "Google account") : info.plan)
+                                : info.plan.map { l.t("подписка ", "") + $0 + l.t("", " plan") }
+                            let who = info.email.map { l.t(" как ", " as ") + $0 } ?? ""
+                            statusLine(true, l.t("Вошли", "Signed in") + who + (plan.map { " · " + $0 } ?? ""))
                         } else {
-                            statusLine(false, l.t("не установлен", "not installed"), muted: true)
+                            statusLine(false, l.t("Не выполнен вход", "Not signed in"), muted: true)
                         }
+                    } else {
+                        statusLine(false, l.t("не установлен", "not installed"), muted: true)
                     }
                 }
-            }
-            if let info, info.installed {
-                HStack {
-                    if info.signedInValue {
+                Spacer(minLength: 8)
+                if let info, info.installed {
+                    if info.signedInValue && agent != .agy {
                         UtilityButton(title: l.t("Выйти", "Sign out"), args: ["proxy", "run", "--claude", "--"] + logout,
                                       small: true, symbol: "rectangle.portrait.and.arrow.right", mode: .inline,
                                       busyTitle: l.t("Выхожу", "Signing out"), onFinish: { await reload() })
                             .disabled(!ready)
-                    } else {
+                            .fixedSize()
+                    } else if !info.signedInValue {
                         // способ, маршрут и где открыть вход выбираются в диалоге, по умолчанию через proxy
-                        Button { signingIn = agent } label: { Label(l.t("Войти", "Sign in"), systemImage: "person.crop.circle") }
-                            .buttonStyle(PillStyle(prominent: true, small: true))
+                        Button { if agent == .agy { signInAgy() } else { signingIn = agent } } label: {
+                            Label(l.t("Войти", "Sign in"), systemImage: "person.crop.circle")
+                        }
+                        .buttonStyle(PillStyle(prominent: true, small: true))
+                        .fixedSize()
                     }
                 }
             }
         }
+    }
+
+    /// Вход в agy есть только в нем самом: вкладка agy в домашней папке маршрутом по умолчанию.
+    private func signInAgy() {
+        let state = backend.state
+        let home = NSHomeDirectory()
+        workspace.open(LaunchSpec(projectName: (home as NSString).lastPathComponent, projectPath: home, agent: .agy,
+                                  direct: state.proxy?.configured != true || state.proxy?.defaultRoute == "direct",
+                                  subscription: state.defaultSubscription))
     }
 
     private var modesStep: some View {
@@ -428,7 +444,7 @@ struct OnboardingView: View {
         let promptsill = rows.contains { $0.text.contains("promptsill") && $0.level == "ok" }
         let commands = rows.contains { $0.check == "commands" && $0.level == "ok" } && rows.contains { $0.check == "mcp" && $0.level == "ok" }
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            modeCard("humanize", l.t("Правила письма без примет нейросети для обоих агентов", "Writing rules without AI tells, for both agents"))
+            modeCard("humanize", l.t("Правила письма без примет нейросети для всех агентов", "Writing rules without AI tells, for every agent"))
             modeCard("guard", l.t("Спрашивать перед секретами и необратимыми командами", "Ask before secrets and irreversible commands"))
             modeCard("notify", l.t("Сказать, когда агент ждет ответа, в том числе в Telegram", "Tell you when an agent is waiting, Telegram included"))
             modeCard("buildlog", l.t("Длинный вывод сборки агент получает выжимкой", "The agent gets a digest of long build output"))
