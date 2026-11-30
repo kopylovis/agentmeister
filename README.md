@@ -476,7 +476,9 @@ Chromium or Yandex Browser: with more than one installed, Settings → Proxy →
 The browser also opens without a link: ⇧⌘B, the "+" menu in the tab bar or the menu bar icon. The ⇧⌘B sheet
 picks the Agentmeister window or the Chrome profile and the route (the cascade, one subscription, or direct for
 Chrome only), and an empty address opens a page with the window's exit. The route badge in the browser window
-reopens the page through another subscription.
+reopens the page through another subscription. From a session, sandboxed one included, `agentmeister browse [url]
+[--via <sub>|cascade] [--chrome]` opens it, by default on the session's own route, and Claude has the same as the
+`open_browser` MCP tool. Neither of them opens around the proxy.
 
 The network watcher also keeps the exit country during a session. Every 2 seconds it looks at the server
 mihomo picked for each subscription in use. When mihomo moves to another server (inside the same

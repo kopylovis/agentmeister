@@ -1,0 +1,181 @@
+"""agentmeister browse и MCP open_browser: окно браузера Agentmeister через proxy, со ссылкой или без нее.
+
+Приложению уходит agentmeister://browse, как от помощника BROWSER, поэтому команда работает и из песочницы
+сессии через proxy. Маршрут без --via берется из HTTPS_PROXY сессии (порт ее подписки или каскада), вне сессии
+каскад. Мимо proxy ссылка не открывает: напрямую только из листа ⇧⌘B в приложении."""
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mnrhlib import tr  # noqa: E402
+
+CASCADE = "cascade"
+
+TOOL = {
+    "name": "open_browser",
+    "description": ("Открыть страницу в браузере Agentmeister, который ходит в сеть через proxy (mihomo). Для страниц, "
+                    "которые пользователь должен увидеть или где войти сам: вход, OAuth, проверка сайта глазами. "
+                    "Без url откроется стартовая страница со страной и сервером выхода. via это имя подписки proxy "
+                    "или cascade, по умолчанию маршрут этой сессии. place chrome открывает отдельный профиль "
+                    "Chrome через тот же proxy вместо окна Agentmeister. Мимо proxy инструмент не открывает. "
+                    "Страницу ты не видишь, для снимка есть window_screenshot."),
+    "inputSchema": {"type": "object", "properties": {
+        "url": {"type": "string", "description": "адрес http или https, можно без https://"},
+        "via": {"type": "string", "description": "подписка proxy или cascade; без него маршрут этой сессии"},
+        "place": {"type": "string", "enum": ["builtin", "chrome"],
+                  "description": "builtin окно Agentmeister (по умолчанию), chrome отдельный профиль Chrome"}}},
+}
+
+
+class BrowseError(Exception):
+    pass
+
+
+def address(text):
+    """Адрес из строки: домен без схемы получает https://. Пустая строка дает None."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    bad = BrowseError(tr(f"Это не адрес http или https: {text}", f"Not an http or https address: {text}"))
+    # mailto:, javascript: и другие схемы без //. localhost:8080 остается адресом: после двоеточия цифра
+    if "://" not in text and re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:(?!\d)", text):
+        raise bad
+    url = text if "://" in text else "https://" + text
+    parts = urllib.parse.urlsplit(url)
+    try:
+        parts.port
+    except ValueError:
+        raise bad
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname or re.search(r"\s", url):
+        raise bad
+    return url
+
+
+def session_port(env=None):
+    """Порт mihomo, через который идет эта сессия, из HTTPS_PROXY. None вне сессии через proxy."""
+    env = os.environ if env is None else env
+    value = env.get("HTTPS_PROXY") or env.get("https_proxy") or ""
+    m = re.match(r"^https?://(?:127\.0\.0\.1|localhost):(\d+)/?$", value.strip())
+    return int(m.group(1)) if m else None
+
+
+def route(state, via, env=None):
+    """Маршрут и порт: (None, порт) у каскада, (подписка, порт) у подписки. BrowseError, если открыть нельзя."""
+    if not state.get("configured"):
+        raise BrowseError(tr("proxy не настроен: agentmeister proxy setup", "the proxy isn't set up: agentmeister proxy setup"))
+    subs = state.get("subscriptions") or []
+    # своя подписка с портом бывает, только когда подписок больше одной, как в приложении
+    named = {s.get("name"): s for s in subs} if len(subs) > 1 else {}
+    if via is None:
+        port = session_port(env)
+        match = next((s for s in named.values() if port and s.get("port") == port), None)
+        via = match["name"] if match else CASCADE
+    if via == CASCADE:
+        if state.get("blocked"):
+            raise BrowseError(tr("каскад закрыт сторожем: ни один живой сервер не выходит в нужной стране",
+                                 "the watcher closed the cascade: no live server exits in the right country"))
+        return None, state.get("port") or 17890
+    sub = named.get(via)
+    if not sub or not sub.get("port"):
+        choices = ", ".join([CASCADE] + sorted(named)) if named else CASCADE
+        raise BrowseError(tr(f"Нет подписки {via}. Можно {choices}", f"No subscription {via}. Choices: {choices}"))
+    if sub.get("blocked"):
+        where = sub.get("country") or "?"
+        raise BrowseError(tr(f"{via} закрыта сторожем: нет живого сервера в {where}",
+                             f"{via} is closed by the watcher: no live server in {where}"))
+    return via, sub["port"]
+
+
+def link(url, via, chrome, tab=None):
+    query = {"url": url or "", "tab": tab or "", "via": via or CASCADE}
+    if chrome:
+        query["place"] = "chrome"
+    return "agentmeister://browse?" + urllib.parse.urlencode(query, quote_via=urllib.parse.quote)
+
+
+def exit_of(state, via):
+    if via is None:
+        return state.get("exit")
+    sub = next((s for s in state.get("subscriptions") or [] if s.get("name") == via), {})
+    return sub.get("exit") or (sub.get("country") or "").upper() or None
+
+
+def browse(url=None, via=None, chrome=False, state=None, env=None, opener=None):
+    """Открыть окно и вернуть строку о том, что открыто. BrowseError, если нельзя."""
+    env = os.environ if env is None else env
+    url = address(url)
+    via = (via or "").strip() or None
+    if state is None:
+        import app_state
+        state = app_state.proxy_state()
+    sub, port = route(state, via, env)
+    target = link(url, sub, chrome, env.get("AGENTMEISTER_TAB", "").lower())
+    run = opener or (lambda u: subprocess.run(["/usr/bin/open", u], capture_output=True, text=True, timeout=20))
+    r = run(target)
+    if getattr(r, "returncode", 0) != 0:
+        raise BrowseError(tr(f"Приложение Agentmeister не открылось: {(r.stderr or '').strip()}",
+                             f"The Agentmeister app didn't open: {(r.stderr or '').strip()}"))
+    where = tr("профиле Chrome", "the Chrome profile") if chrome else tr("окне Agentmeister", "the Agentmeister window")
+    name = sub or tr("каскад", "cascade")
+    country = exit_of(state, sub)
+    tail = tr(f", выход {country}", f", exit {country}") if country else ""
+    page = url or tr("стартовая страница", "start page")
+    return tr(f"Открыто в {where}: {page}. Маршрут {name}, 127.0.0.1:{port}{tail}.",
+              f"Opened in {where}: {page}. Route {name}, 127.0.0.1:{port}{tail}.")
+
+
+def handle(a):
+    place = a.get("place") or "builtin"
+    if place not in ("builtin", "chrome"):
+        return tr("place может быть builtin или chrome", "place is builtin or chrome"), True
+    try:
+        return browse(a.get("url"), a.get("via"), place == "chrome"), False
+    except BrowseError as e:
+        return str(e), True
+
+
+USAGE = tr("""agentmeister browse [адрес] [--via <подписка>|cascade] [--chrome]
+
+Открывает браузер Agentmeister через proxy. Без адреса откроется страница со страной и сервером выхода.
+Без --via маршрут этой сессии (ее подписка или каскад), вне сессии каскад. --chrome открывает отдельный
+профиль Chrome через тот же proxy. Мимо proxy команда не открывает, для этого лист ⇧⌘B в приложении.""",
+           """agentmeister browse [address] [--via <subscription>|cascade] [--chrome]
+
+Opens the Agentmeister browser through the proxy. Without an address it opens a page with the exit country
+and server. Without --via the route of this session (its subscription or the cascade), outside a session the
+cascade. --chrome opens a separate Chrome profile through the same proxy. It never opens around the proxy,
+that's the ⇧⌘B sheet in the app.""")
+
+
+def main(argv):
+    url, via, chrome = None, None, False
+    args = list(argv)
+    while args:
+        arg = args.pop(0)
+        if arg in ("-h", "--help"):
+            print(USAGE)
+            return 0
+        if arg == "--chrome":
+            chrome = True
+        elif arg == "--via" and args:
+            via = args.pop(0)
+        elif arg.startswith("--via="):
+            via = arg[6:]
+        elif arg.startswith("-") or url is not None:
+            print(USAGE, file=sys.stderr)
+            return 2
+        else:
+            url = arg
+    try:
+        print(browse(url, via, chrome))
+        return 0
+    except BrowseError as e:
+        print(e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -23,6 +23,7 @@ import claude_parallel  # noqa: E402
 import mnrh_todo  # noqa: E402
 import release_notes  # noqa: E402
 import window_shot  # noqa: E402
+import browse  # noqa: E402
 
 MCP_NAME = "agentmeister"
 
@@ -219,11 +220,12 @@ HANDLERS = {
     "parallel_list": lambda a: claude_parallel.handle("parallel_list", a, os.getcwd()),
     "parallel_finish": parallel_finish,
     "window_screenshot": lambda a: window_shot.handle(a),
+    "open_browser": browse.handle,
     "ask_project": lambda a: claude_ask.ask(a.get("project"), a.get("question"), a.get("model")),
 }
 # mac_status и free_memory запускают команды mnrh, поэтому они есть, только когда стоит полный mnrh
 EXTRA_TOOLS = (claude_search.TOOLS + [claude_usage.TOOL, codex_context.TOOL] + (mac_status.TOOLS if MNRH else []) + [gradle_deps.TOOL] + mnrh_todo.TOOLS + release_notes.TOOLS
-               + claude_parallel.TOOLS + [window_shot.TOOL, claude_ask.TOOL])
+               + claude_parallel.TOOLS + [window_shot.TOOL, browse.TOOL, claude_ask.TOOL])
 READ_ONLY = [t["name"] for t in EXTRA_TOOLS if (t.get("annotations") or {}).get("readOnlyHint")] + \
     ["todo_add", "todo_done"]
 

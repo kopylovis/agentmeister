@@ -123,7 +123,7 @@ test:
 	@./bin/agentmeister ask -h >/dev/null
 	@./bin/agentmeister release-notes -h >/dev/null
 	@cd /tmp && $(CURDIR)/bin/agentmeister brief >/dev/null
-	@printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./bin/agentmeister mcp | grep '"todo_add"' | grep '"parallel_task"' | grep '"window_screenshot"' | grep '"ask_project"' | grep -q '"release_notes_write"'
+	@printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./bin/agentmeister mcp | grep '"todo_add"' | grep '"parallel_task"' | grep '"window_screenshot"' | grep '"open_browser"' | grep '"ask_project"' | grep -q '"release_notes_write"'
 	@printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./bin/agentmeister mcp | grep -q '"slim"'
 	@! MNRH_CLAUDE_HOME=/nonexistent-cm ./bin/agentmeister sessions slim no-such-session >/dev/null 2>&1
 	@! MNRH_CLAUDE_HOME=/nonexistent-cm ./bin/agentmeister sessions show no-such-session >/dev/null
