@@ -12,8 +12,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import open_flow
+from harness_launch import exec_session, launch_args as parse_launch_args, project_directory
 from menu import Quit, Screen
-from mnrhlib import CM, HOME, LOCAL_CLI, RESTART_QUEUE, ROOT, UUID_RE, find_project, hook_command, is_hook, promptsill_path, tr, write_json
+from mnrhlib import CM, HOME, LOCAL_CLI, RESTART_QUEUE, ROOT, UUID_RE, hook_command, is_hook, promptsill_path, tr, write_json
 
 
 HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
@@ -125,50 +126,10 @@ def app_server(codex, cwd, experimental=False, timeout=5):
 
 
 def launch_args(argv):
-    before, after = argv, []
-    if "--" in argv:
-        sep = argv.index("--")
-        before, after = argv[:sep], argv[sep + 1:]
-    before = via_args(before)
-    parser = argparse.ArgumentParser(prog="agentmeister --harness codex",
-                                     description=tr("Запуск и настройка Codex", "Launch and set up Codex"),
-                                     epilog=tr("Установка Codex: install. Перезапуск сессии: restart [ID].",
-                                               "Use install to install Codex or restart [ID] to reopen a session."))
-    parser.add_argument("project", nargs="?")
-    parser.add_argument("-k", "--caffeinate", dest="mode", action="store_const", const="caffeinate")
-    parser.add_argument("-n", "--normal", dest="mode", action="store_const", const="normal")
-    parser.add_argument("-x", "--proxy", dest="net", action="store_const", const="vps")
-    parser.add_argument("-d", "--direct", dest="net", action="store_const", const="direct")
-    parser.add_argument("--via", help=tr("только через эту подписку proxy", "only through this proxy subscription"))
-    parser.add_argument("--new", action="store_true")
-    args = parser.parse_args(before)
-    if args.via:
-        args.net = f"vps:{args.via}"
-    return args, after
-
-
-def via_args(argv):
-    """-x home и --proxy=home в --via=home: argparse не умеет флаг с необязательным значением перед проектом.
-    -x берет имя, только если такая подписка есть, иначе следующее слово остается проектом."""
-    import proxy
-
-    names = proxy.sub_names() if proxy.configured() else []
-    out, i = [], 0
-    while i < len(argv):
-        arg = argv[i]
-        if arg in ("-x", "--proxy") and i + 1 < len(argv) and argv[i + 1] in names:
-            out.append(f"--via={argv[i + 1]}")
-            i += 2
-            continue
-        if arg.startswith(("-x=", "--proxy=", "--via=")):
-            if not arg.partition("=")[2]:
-                # пустое имя иначе молча дало бы запуск без proxy
-                raise ValueError(tr(f"После {arg} нужно имя подписки, список: agentmeister proxy list",
-                                    f"{arg} needs a subscription name, see agentmeister proxy list"))
-            arg = "--via=" + arg.partition("=")[2]
-        out.append(arg)
-        i += 1
-    return out
+    return parse_launch_args(argv, harness="codex",
+                             description=tr("Запуск и настройка Codex", "Launch and set up Codex"),
+                             epilog=tr("Установка Codex: install. Перезапуск сессии: restart [ID].",
+                                       "Use install to install Codex or restart [ID] to reopen a session."))
 
 
 def launch(codex, args, passthrough):
@@ -177,13 +138,7 @@ def launch(codex, args, passthrough):
     project = args.project
     cwd = None
     if project and project != "open":
-        folder = Path(project).expanduser()
-        if ("/" in project or project == ".") and folder.is_dir():
-            cwd = str(folder.resolve())
-        else:
-            cwd, error = find_project(project)
-            if error:
-                raise ValueError(error)
+        cwd = project_directory(project)
     elif passthrough:
         cwd = os.getcwd()
     mode, net = args.mode, args.net
@@ -215,22 +170,7 @@ def launch(codex, args, passthrough):
     if "--no-daemon" not in passthrough and supports_no_daemon(probe, proxy=proxied):
         cmd.append("--no-daemon")
     cmd += passthrough
-    if mode == "caffeinate":
-        import claude_lid
-        claude_lid.keep()
-        cmd = ["caffeinate", "-is"] + cmd
-    if proxied:
-        cmd = [sys.executable, str(Path(__file__).with_name("proxy.py")), "run"] + \
-            (["--via", via] if via else []) + ["--"] + cmd
-    if cwd:
-        os.chdir(cwd)
-    env = dict(os.environ)
-    if net == "direct":
-        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-                     "http_proxy", "https_proxy", "all_proxy", "no_proxy", "MNRH_PROXY", "MNRH_PROXY_SUB",
-                     "PROMPTSILL_PROXY_LABEL", "PROMPTSILL_PROXY_DETAIL", "PROMPTSILL_PROXY_URL", "PROMPTSILL_PROXY_FILE"):
-            env.pop(name, None)
-    os.execvpe(cmd[0], cmd, env)
+    return exec_session(cmd, cwd, mode, net)
 
 
 def restart(codex, argv):

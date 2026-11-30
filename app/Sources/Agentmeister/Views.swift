@@ -1077,8 +1077,8 @@ private struct ProjectLaunchActions: View {
         let direct = !proxyReady || proxy?.defaultRoute == "direct"
         let viaProxy = l.t("Через proxy", "Via proxy") + (backend.state.defaultSubscription.map { " " + $0 } ?? "")
         Section(direct ? l.directly : viaProxy) {
-            ForEach([LaunchSpec.Agent?.some(.claude), .some(.codex), nil], id: \.self) { agent in
-                let title = agent.map { $0 == .codex ? "Codex" : "Claude Code" } ?? l.t("Терминал", "Terminal")
+            ForEach([LaunchSpec.Agent?.some(.claude), .some(.codex), .some(.agy), nil], id: \.self) { agent in
+                let title = agent?.name ?? l.t("Терминал", "Terminal")
                 if proxyReady {
                     Button { openNew(agent, direct: direct) } label: { label(title, agent) }
                         .modifierKeyAlternate(.option) {
@@ -1107,10 +1107,10 @@ private struct ProjectLaunchActions: View {
         Label {
             Text(title)
         } icon: {
-            if let agent, let icon = AgentIcons.menuIcon(agent) {
+            if let icon = AgentIcons.menuIcon(agent) {
                 Image(nsImage: icon)
             } else {
-                Image(systemName: agent == nil ? "terminal" : agent == .codex ? "hexagon" : "sparkle")
+                Image(systemName: agent == nil ? "terminal" : agent == .codex ? "hexagon" : agent == .agy ? "airplane" : "sparkle")
             }
         }
     }
@@ -1626,7 +1626,8 @@ struct TabMenu: View {
                 if tab.spec.proxied { ui.confirmingDirect = tab } else { tab.switchRoute() }
             } label: {
                 Text(tab.spec.proxied ? l.t("Перейти напрямую", "Switch to direct") : l.t("Перейти на proxy", "Switch to proxy"))
-                Text(l.t("перезапуск той же сессии", "restarts the same session"))
+                Text(tab.spec.agent == .agy ? l.t("новая сессия Antigravity", "new Antigravity session")
+                     : l.t("перезапуск той же сессии", "restarts the same session"))
             }
             SubscriptionSwitchMenu(tab: tab)
         }
@@ -1745,7 +1746,8 @@ struct SubscriptionSwitchMenu: View {
                 get: { current == .some(s.name) }, set: { if $0 && current != .some(s.name) { tab.switchSubscription(s.name) } }))
         }
         Divider()
-        Text(l.t("перезапуск той же сессии", "restarts the same session"))
+        Text(tab.spec.agent == .agy ? l.t("новая сессия Antigravity", "new Antigravity session")
+                     : l.t("перезапуск той же сессии", "restarts the same session"))
     }
 }
 
@@ -1847,7 +1849,9 @@ struct InfoBar: View {
                         }
                     } else if tab.spec.proxied {
                         Chip(background: Ink.tealChip, foreground: Ink.teal, action: { openProxySettings() }) {
-                            Text(tab.spec.agent == .codex
+                            Text(tab.spec.agent == .agy && tab.spec.utility == nil
+                                 ? l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)")
+                                 : tab.spec.agent != .claude
                                  ? l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo")
                                  : l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)"))
                         }
@@ -1960,7 +1964,8 @@ extension InfoBar {
                 }
                 .buttonStyle(ChipStyle(iconOnly: true))
                 .accessibilityLabel(title)
-                .help(title + ". " + (tab.spec.proxied ? l.t("Та же сессия, но без песочницы и proxy", "The same session without the sandbox and proxy")
+                .help(tab.spec.agent == .agy ? l.t("Открыть новую сессию Antigravity", "Open a new Antigravity session")
+                      : title + ". " + (tab.spec.proxied ? l.t("Та же сессия, но без песочницы и proxy", "The same session without the sandbox and proxy")
                                                        : l.t("Та же сессия в песочнице, сеть через mihomo", "The same session in the sandbox, network through mihomo")))
                 if !SubscriptionSwitchMenu.options(tab: tab, proxy: backend.state.proxy).isEmpty {
                     let route = tab.spec.proxied ? tab.spec.routeLabel(l, proxy: backend.state.proxy) : l.t("Подписка", "Subscription")
@@ -1974,7 +1979,7 @@ extension InfoBar {
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .accessibilityLabel(route)
-                    .help(route + ". " + l.t("Перезапустить ту же сессию через другую подписку proxy", "Restart the same session through another proxy subscription"))
+                    .help(route + ". " + l.t("Перезапустить вкладку через другую подписку proxy", "Restart the tab through another proxy subscription"))
                 }
             } else {
                 Button { tab.restart() } label: { Label(l.restart, systemImage: "arrow.clockwise") }
@@ -2718,7 +2723,10 @@ struct TabInspector: View {
         let proxy = backend.state.proxy
         let exit = [proxy?.exit, proxy?.protocol].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         return [agent,
-                .init(title: "sandbox-exec", detail: l.t("без прямой сети", "no direct network")),
+                tab.spec.agent == .agy && tab.spec.utility == nil
+                    // agy идет без sandbox-exec agentmeister: команды держит его песочница, в mihomo его ведут переменные
+                    ? .init(title: l.t("песочница agy", "agy sandbox"), detail: l.t("proxy через переменные", "proxy via env"))
+                    : .init(title: "sandbox-exec", detail: l.t("без прямой сети", "no direct network")),
                 .init(title: "mihomo", detail: "127.0.0.1:\(proxy?.port ?? 17890)", mono: true),
                 .init(title: exit.isEmpty ? "proxy" : exit, detail: proxy?.ip ?? "", color: Ink.teal, mono: true)]
     }
@@ -2782,7 +2790,7 @@ struct TabInspector: View {
 
     private var agentName: String {
         guard tab.spec.utility == nil else { return "agentmeister" }
-        return tab.spec.agent == .codex ? "Codex" : "Claude Code"
+        return tab.spec.agent.name
     }
 
     /// Модель из флагов вкладки, иначе из настроек агента.
@@ -3025,7 +3033,7 @@ struct NewSessionSheet: View {
                     SegmentedCapsule(selection: Binding(get: { terminal ? "terminal" : agent.rawValue }, set: { value in
                         terminal = value == "terminal"
                         if let picked = LaunchSpec.Agent(rawValue: value) { agent = picked }
-                    }), options: [("claude", "Claude Code", nil), ("codex", "Codex", nil), ("terminal", l.t("Терминал", "Terminal"), nil)])
+                    }), options: [("claude", "Claude Code", nil), ("codex", "Codex", nil), ("agy", "Antigravity", nil), ("terminal", l.t("Терминал", "Terminal"), nil)])
                 }
                 GridRow {
                     Text(l.route).foregroundStyle(Ink.muted)
@@ -3136,12 +3144,12 @@ struct NewSessionSheet: View {
             let projects = backend.state.projects
             projectPath = initialProject.flatMap { p in backend.state.project(containing: p)?.path }
                 ?? (projects.first { !$0.isHome } ?? projects.first)?.path ?? ""
-            if AgentPrefs.defaultAgent == "codex" { agent = .codex }
+            agent = AgentPrefs.preferredAgent
             direct = backend.state.proxy?.defaultRoute == "direct"
             subscription = backend.state.defaultSubscription
         }
         .onChange(of: agent) {
-            if agent == .codex && mode == .parallel { mode = .new }
+            if agent != .claude && mode == .parallel { mode = .new }
             resetResumeIfNothingToContinue()
         }
         .onChange(of: projectPath) { resetResumeIfNothingToContinue() }

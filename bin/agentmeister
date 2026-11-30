@@ -35,7 +35,8 @@ case "${1:-}" in
         fi
         exec "$ROOT/bin/agentmeister" "$@" ;;
       codex) shift 2; exec /usr/bin/python3 "$LIBEXEC/lib/codex_harness.py" "$@" ;;
-      *) echo 'agentmeister: --harness требует claude или codex' >&2; exit 2 ;;
+      agy) shift 2; exec /usr/bin/python3 "$LIBEXEC/lib/agy_harness.py" "$@" ;;
+      *) echo 'agentmeister: --harness требует claude, codex или agy' >&2; exit 2 ;;
     esac ;;
   --version|-v)   cat "$ROOT/VERSION" ;;
   help|-h|--help) exec /bin/bash "$LIBEXEC/cli.sh" -h ;;

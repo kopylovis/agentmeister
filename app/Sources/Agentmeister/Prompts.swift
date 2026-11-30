@@ -118,6 +118,7 @@ final class PromptIndex: @unchecked Sendable {
         guard !row.isWrapped, let first = row.cells.firstIndex(where: { !$0.isBlank }) else { return nil }
         let cell = row.cells[first]
         switch agent {
+        case .agy: return nil
         case .claude:
             guard cell.text == "❯", cell.attribute.bg != .defaultColor, cell.attribute.bg != .defaultInvertedColor else { return nil }
         case .codex:

@@ -92,17 +92,19 @@ enum Ink {
     static let terminalBg = Color(light: .white, dark: NSColor(hex: 0x08090B))
 }
 
-/// Круглый значок агента: C для Claude Code, X для Codex, терминал для служебной вкладки.
+/// Значок агента: иконка его приложения, а без приложения буква на круге (C Claude Code, X Codex, A Antigravity).
+/// Для терминала и служебной вкладки иконка Terminal.app.
 struct AgentBadge: View {
     let agent: LaunchSpec.Agent?
     var size: CGFloat = 18
 
     var body: some View {
-        if let agent, let icon = AgentIcons.icon(agent) {
+        if let icon = agent.map(AgentIcons.icon) ?? AgentIcons.terminal() {
             Image(nsImage: icon)
                 .resizable()
                 .interpolation(.high)
                 .frame(width: size, height: size)
+                .accessibilityLabel(agent?.name ?? "Terminal")
         } else {
             letter
         }
@@ -111,9 +113,9 @@ struct AgentBadge: View {
     private var letter: some View {
         Group {
             if let agent {
-                Text(agent == .codex ? "X" : "C")
+                Text(agent == .codex ? "X" : agent == .agy ? "A" : "C")
                     .font(.system(size: size * 0.55, weight: .bold, design: .monospaced))
-                    .foregroundStyle(agent == .codex ? Ink.codexBadge : Ink.claudeBadge)
+                    .foregroundStyle(agent == .agy ? Ink.text2 : agent == .codex ? Ink.codexBadge : Ink.claudeBadge)
             } else {
                 Image(systemName: "terminal")
                     .font(.system(size: size * 0.5, weight: .bold))
@@ -121,11 +123,12 @@ struct AgentBadge: View {
             }
         }
         .frame(width: size, height: size)
-        .background(Circle().fill(agent == nil ? Ink.chip : agent == .codex ? Ink.codexBadgeBg : Ink.claudeBadgeBg))
+        .background(Circle().fill(agent == nil || agent == .agy ? Ink.chip : agent == .codex ? Ink.codexBadgeBg : Ink.claudeBadgeBg))
     }
 }
 
-/// Иконки агентов из установленных приложений: Claude.app и Codex (у OpenAI это ChatGPT.app с id com.openai.codex).
+/// Иконки агентов из установленных приложений: Claude.app, Codex (у OpenAI это ChatGPT.app с id com.openai.codex)
+/// и Antigravity.app (com.google.antigravity, brew install --cask antigravity; agy из antigravity-cli своей иконки не ставит).
 /// Нет приложения, остается буква на цветном круге.
 @MainActor
 enum AgentIcons {
@@ -135,7 +138,12 @@ enum AgentIcons {
     static func icon(_ agent: LaunchSpec.Agent) -> NSImage? {
         if let image = cache[agent] { return image }
         if missing.contains(agent) { return nil }
-        let id = agent == .claude ? "com.anthropic.claudefordesktop" : "com.openai.codex"
+        let id: String
+        switch agent {
+        case .claude: id = "com.anthropic.claudefordesktop"
+        case .codex: id = "com.openai.codex"
+        case .agy: id = "com.google.antigravity"
+        }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
             missing.insert(agent)
             return nil
@@ -145,9 +153,20 @@ enum AgentIcons {
         return image
     }
 
-    /// Та же иконка размером со строку меню: NSMenu рисует картинку в ее собственном размере.
-    static func menuIcon(_ agent: LaunchSpec.Agent) -> NSImage? {
-        guard let icon = icon(agent)?.copy() as? NSImage else { return nil }
+    private static var terminalIcon: NSImage??
+
+    /// Цветная иконка Terminal.app для вкладки терминала: она есть на любом маке, в отличие от iTerm2.
+    static func terminal() -> NSImage? {
+        if let cached = terminalIcon { return cached }
+        let image = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
+            .map { NSWorkspace.shared.icon(forFile: $0.path) }
+        terminalIcon = .some(image)
+        return image
+    }
+
+    /// Та же иконка размером со строку меню: NSMenu рисует картинку в ее собственном размере. nil значит терминал.
+    static func menuIcon(_ agent: LaunchSpec.Agent?) -> NSImage? {
+        guard let icon = (agent.map(icon) ?? terminal())?.copy() as? NSImage else { return nil }
         icon.size = NSSize(width: 16, height: 16)
         return icon
     }

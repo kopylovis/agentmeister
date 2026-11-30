@@ -25,6 +25,7 @@ The menu and the commands follow the macOS language, Russian or English. `agentm
 agentmeister                menu: sessions, mode switches, proxy, install
 
 # Codex from the shell
+agentmeister --harness agy . -d          launch Antigravity CLI in the current folder
 agentmeister --harness codex kcalm        choose a session in a project
 agentmeister --harness codex install     install Codex CLI with Homebrew
 agentmeister --harness codex setup       install hooks, the skill and MCP
@@ -358,6 +359,12 @@ Codex with `-x` and `agentmeister proxy run [--via <name>] -- <command>` use the
 is limited to the local mihomo TCP port. Git can sign through the Unix socket named by
 `SSH_AUTH_SOCK` if it belongs to the current user. In either profile, commands that apply a
 second macOS sandbox can fail with `sandbox_apply: Operation not permitted`.
+
+Antigravity CLI (`agentmeister --harness agy -x`) runs without agentmeister's sandbox: it has its own
+terminal sandbox, and macOS doesn't allow one inside another. The proxy variables send agy and the commands it
+runs through mihomo. Its sandboxed commands write only to the project, temporary folders and build caches and
+have no network. A command agy runs outside its sandbox reaches mihomo only if it reads the proxy variables,
+so a program that ignores them, or `curl --noproxy '*'`, goes out directly.
 
 The restriction takes effect at launch. To apply it to an open session, exit and resume through
 the proxy. Other Mac applications keep their own network settings. Use `-d` for a direct session.

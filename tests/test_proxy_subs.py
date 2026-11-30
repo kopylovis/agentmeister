@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libexec/agentmeist
 import claude_open
 import proxy
 import codex_harness
+import harness_launch
 import open_flow
 import restart_job
 
@@ -557,14 +558,14 @@ class Launch(unittest.TestCase):
                 patch.object(proxy, "sub_names", return_value=["main"]):
             for arg in ("--proxy=", "-x=", "--via="):
                 with self.subTest(arg=arg), self.assertRaises(ValueError):
-                    codex_harness.via_args([arg, "proj"])
+                    harness_launch.via_args([arg, "proj"])
 
     def test_codex_takes_x_with_a_known_name(self):
         with patch.object(proxy, "configured", return_value=True), \
                 patch.object(proxy, "sub_names", return_value=["main", "home"]):
-            self.assertEqual(codex_harness.via_args(["-x", "home", "proj"]), ["--via=home", "proj"])
-            self.assertEqual(codex_harness.via_args(["-x", "proj"]), ["-x", "proj"])
-            self.assertEqual(codex_harness.via_args(["--proxy=home"]), ["--via=home"])
+            self.assertEqual(harness_launch.via_args(["-x", "home", "proj"]), ["--via=home", "proj"])
+            self.assertEqual(harness_launch.via_args(["-x", "proj"]), ["-x", "proj"])
+            self.assertEqual(harness_launch.via_args(["--proxy=home"]), ["--via=home"])
             args, _ = codex_harness.launch_args(["proj", "-x", "home"])
         self.assertEqual(args.net, "vps:home")
 

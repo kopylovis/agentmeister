@@ -25,7 +25,7 @@ struct TabAlert: View {
         let secondary: (String, () -> Void)?
     }
 
-    private var agentName: String { tab.spec.agent == .codex ? "Codex" : "Claude Code" }
+    private var agentName: String { tab.spec.agent.name }
 
     private var item: Item? {
         let proxy = backend.state.proxy
@@ -33,7 +33,10 @@ struct TabAlert: View {
         if !tab.running, let code = tab.exitCode, code != 0, tab.spec.utility == nil {
             items.append(Item(id: "exit-\(code)-\(tab.startedAt.timeIntervalSince1970)", tone: .red, icon: "exclamationmark.triangle",
                               title: l.t("\(agentName) завершился с кодом \(code)", "\(agentName) exited with code \(code)"),
-                              body: tab.spec.agent == .codex && tab.sessionId == nil
+                              body: tab.spec.agent == .agy
+                                  ? l.t("Перезапуск откроет новую сессию Antigravity с тем же маршрутом.",
+                                        "Restart opens a new Antigravity session with the same route.")
+                                  : tab.spec.agent == .codex && tab.sessionId == nil
                                   ? l.t("Тред Codex еще не сохранился. Перезапуск откроет новую сессию Codex с тем же маршрутом.",
                                         "The Codex thread wasn't saved yet. Restart opens a new Codex session with the same route.")
                                   : tab.spec.agent == .codex

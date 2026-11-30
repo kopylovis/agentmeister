@@ -6,7 +6,17 @@ import UniformTypeIdentifiers
 
 /// Что запустить во вкладке. agentmeister сам поднимает proxy, sandbox-exec и агента, как во вкладке iTerm2.
 struct LaunchSpec: Hashable {
-    enum Agent: String, CaseIterable { case claude, codex }
+    enum Agent: String, CaseIterable {
+        case claude, codex, agy
+
+        var name: String {
+            switch self {
+            case .claude: return "Claude Code"
+            case .codex: return "Codex"
+            case .agy: return "Antigravity"
+            }
+        }
+    }
 
     var projectName: String
     var projectPath: String
@@ -59,7 +69,7 @@ struct LaunchSpec: Hashable {
     /// Аргументы agentmeister, как их собирает open_flow.command: -n обычный режим без caffeinate, -x или -d маршрут.
     var arguments: [String] {
         if let utility { return utility }
-        var args = agent == .codex ? ["--harness", "codex"] : []
+        var args = agent == .claude ? [] : ["--harness", agent.rawValue]
         args += [projectPath, "-n", direct ? "-d" : subscription.map { "--proxy=" + $0 } ?? "-x"]
         // флаги после -- agentmeister передает самому агенту
         var agentArgs: [String] = resumeId == nil ? extraFlags : []
@@ -73,6 +83,8 @@ struct LaunchSpec: Hashable {
             // запрос после продолжения: перезапуск после /slim так сразу выполняет /compact
             let prompt = firstPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             args += ["--", "--resume", id] + agentArgs + (prompt.isEmpty ? [] : [prompt])
+        } else if let id = resumeId, agent == .agy {
+            args += ["--", "--conversation", id] + agentArgs
         } else if let id = resumeId {
             // как agentmeister --harness codex restart: codex resume -C <папка> <id>, флаги перед id
             args += ["--", "resume", "-C", projectPath] + agentArgs + [id]
@@ -81,11 +93,15 @@ struct LaunchSpec: Hashable {
             var prompt = firstPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             // путь в запросе из командной строки Claude Code не превращает в [Image #N], картинку Claude открывает
             // сам, поэтому строка прямо говорит, что это вложения
-            if agent == .claude && !images.isEmpty {
-                let list = (["Attached images, open them with Read:"] + images).joined(separator: "\n")
+            if agent != .codex && !images.isEmpty {
+                let instruction = agent == .claude ? "Attached images, open them with Read:" : "Attached image paths:"
+                let list = ([instruction] + images).joined(separator: "\n")
                 prompt = prompt.isEmpty ? list : prompt + "\n\n" + list
             }
-            if !prompt.isEmpty { agentArgs.append(prompt) }
+            if !prompt.isEmpty {
+                if agent == .agy { agentArgs.append("--prompt-interactive") }
+                agentArgs.append(prompt)
+            }
             // у codex --image берет все значения до следующего флага, поэтому картинки идут последними
             if agent == .codex && !images.isEmpty { agentArgs += ["--image"] + images }
             if !agentArgs.isEmpty { args += ["--"] + agentArgs }
@@ -153,7 +169,7 @@ extension LaunchSpec {
 
     static func quick(_ project: AppState.Project, state: AppState) -> LaunchSpec {
         LaunchSpec(projectName: project.name, projectPath: project.path,
-                   agent: AgentPrefs.defaultAgent == "codex" ? .codex : .claude, direct: state.proxy?.defaultRoute == "direct",
+                   agent: AgentPrefs.preferredAgent, direct: state.proxy?.defaultRoute == "direct",
                    subscription: state.defaultSubscription)
     }
 
@@ -328,7 +344,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
         }
         // "$0" в shellScript: agentmeister или, у вкладки bare, сама команда
         let program = spec.bare ? spec.arguments.first ?? "true" : LoginEnvironment.agentmeister
-        let args = ["-l", "-c", Self.shellScript, program] + (spec.bare ? Array(spec.arguments.dropFirst()) : spec.arguments)
+        let script = spec.agent == .agy && spec.utility == nil ? #"exec "$0" "$@""# : Self.shellScript
+        let args = ["-l", "-c", script, program] + (spec.bare ? Array(spec.arguments.dropFirst()) : spec.arguments)
         view.startProcess(executable: "/bin/zsh", args: args, environment: Self.environment(tab: id, spec: spec), execName: "-zsh",
                           currentDirectory: FileManager.default.fileExists(atPath: spec.projectPath) ? spec.projectPath : NSHomeDirectory())
         updateAwake()
@@ -824,6 +841,10 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
         if let sid = sessionId, spec.utility == nil {
             spec.resumeId = sid
             spec.firstPrompt = prompt
+            spec.images = []
+        }
+        if spec.agent == .agy && sessionId == nil {
+            spec.firstPrompt = ""
             spec.images = []
         }
         start()
