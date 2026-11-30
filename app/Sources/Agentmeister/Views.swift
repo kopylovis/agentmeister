@@ -1839,6 +1839,9 @@ struct InfoBar: View {
         let branch = head ?? backend.state.sessions.first { $0.id == tab.sessionId }?.branch ?? ""
         // порт этой вкладки: у вкладки только через одну подписку он свой
         let port = backend.state.proxy?.port(for: tab.spec.subscription) ?? backend.state.proxy?.port ?? 17890
+        // куда вкладка выходит в конце маршрута: " → GE, vless 185.163.203.91", пусто, если выход неизвестен
+        let exitHop = backend.state.proxy?.exitHop(for: tab.spec.subscription)
+        let exit = exitHop.map { " → " + ([$0.title, $0.ip].compactMap { $0 }.joined(separator: " ")) } ?? ""
         // слева сведения о сессии, они прокручиваются вбок под затухающими краями. Справа кнопки одной группой
         // значков: в узком окне они не сокращаются и при любой ширине стоят на тех же местах
         HStack(spacing: 8) {
@@ -1868,16 +1871,16 @@ struct InfoBar: View {
                     }
                     if tab.spec.utility != nil {
                         Chip(foreground: Ink.muted, action: { openProxySettings() }) {
-                            Text(tab.spec.proxied ? l.t("proxy run, сеть через 127.0.0.1:\(port)", "proxy run, network via 127.0.0.1:\(port)")
+                            Text(tab.spec.proxied ? l.t("proxy run, сеть через 127.0.0.1:\(port)", "proxy run, network via 127.0.0.1:\(port)") + exit
                                                   : l.t("команда agentmeister", "agentmeister command"))
                         }
                     } else if tab.spec.proxied {
                         Chip(background: Ink.tealChip, foreground: Ink.teal, action: { openProxySettings() }) {
                             Text(tab.spec.agent == .agy && tab.spec.utility == nil
-                                 ? l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)")
+                                 ? l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)") + exit
                                  : tab.spec.agent != .claude
-                                 ? l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo")
-                                 : l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)"))
+                                 ? l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo") + exit
+                                 : l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)") + exit)
                         }
                         .help(l.t("Настройки proxy и host-run", "Proxy and host-run settings"))
                     } else {
@@ -2745,14 +2748,15 @@ struct TabInspector: View {
             return [agent, .init(title: l.t("Напрямую", "Direct connection"), detail: l.t("без песочницы", "no sandbox"), color: Ink.direct)]
         }
         let proxy = backend.state.proxy
-        let exit = [proxy?.exit, proxy?.protocol].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        let exit = proxy?.exitHop(for: tab.spec.subscription)
+        let port = proxy?.port(for: tab.spec.subscription) ?? proxy?.port ?? 17890
         return [agent,
                 tab.spec.agent == .agy && tab.spec.utility == nil
                     // agy идет без sandbox-exec agentmeister: команды держит его песочница, в mihomo его ведут переменные
                     ? .init(title: l.t("песочница agy", "agy sandbox"), detail: l.t("proxy через переменные", "proxy via env"))
                     : .init(title: "sandbox-exec", detail: l.t("без прямой сети", "no direct network")),
-                .init(title: "mihomo", detail: "127.0.0.1:\(proxy?.port ?? 17890)", mono: true),
-                .init(title: exit.isEmpty ? "proxy" : exit, detail: proxy?.ip ?? "", color: Ink.teal, mono: true)]
+                .init(title: "mihomo", detail: "127.0.0.1:\(port)", mono: true),
+                .init(title: exit?.title ?? "proxy", detail: exit?.ip ?? "", color: Ink.teal, mono: true)]
     }
 
     private func actionTiles(claude: Bool) -> some View {

@@ -320,6 +320,19 @@ struct AppState: Decodable {
             return subscriptions?.first { $0.name == subscription }?.port
         }
 
+        /// Выход вкладки: страна и протокол ("GE, vless") и IP сервера. IP и протокол mihomo знает только для
+        /// каскада, у вкладки через одну подписку есть лишь страна ее выхода. Nil, если выход неизвестен.
+        func exitHop(for subscription: String?) -> (title: String, ip: String?)? {
+            if let subscription {
+                guard let sub = subscriptions?.first(where: { $0.name == subscription }),
+                      let country = sub.exit ?? sub.country, !country.isEmpty else { return nil }
+                return (country, nil)
+            }
+            let title = [exit, self.protocol].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+            guard !title.isEmpty else { return nil }
+            return (title, ip.flatMap { $0.isEmpty ? nil : $0 })
+        }
+
         /// Из чего выбирать подписку: только когда их больше одной.
         var choices: [Subscription] { (subscriptions?.count ?? 0) > 1 ? subscriptions ?? [] : [] }
     }
