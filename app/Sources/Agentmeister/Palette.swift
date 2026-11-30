@@ -241,6 +241,7 @@ struct PaletteView: View {
             .padding(.vertical, 10)
         }
         .frame(width: 600, height: 520)
+        .background(OutsideClickMonitor { dismiss() })
         .onChange(of: query) { cursor = 0 }
         .onAppear { focused = true }
     }
@@ -278,4 +279,42 @@ struct PaletteRow: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? Ink.hover : .clear))
         .contentShape(Rectangle())
     }
+}
+
+/// Закрывает лист по клику мимо него. Лист на macOS сам так не умеет, его закрывает только esc.
+/// Клик по окну под листом поглощается: иначе окно просто пискнет, потому что лист его блокирует.
+/// Клик по другому окну приложения проходит дальше.
+struct OutsideClickMonitor: NSViewRepresentable {
+    let onOutside: () -> Void
+
+    final class Probe: NSView {
+        var onOutside: () -> Void = {}
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard let sheet = window else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self, weak sheet] event in
+                guard let self, let sheet, event.window !== sheet else { return event }
+                self.onOutside()
+                return event.window === sheet.sheetParent ? nil : event
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.onOutside = onOutside
+        return probe
+    }
+
+    func updateNSView(_ nsView: Probe, context: Context) { nsView.onOutside = onOutside }
+
+    static func dismantleNSView(_ nsView: Probe, coordinator: ()) { nsView.stop() }
 }
