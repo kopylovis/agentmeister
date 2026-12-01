@@ -302,6 +302,8 @@ struct MainView: View {
         .onReceive(backend.$state) { state in workspace.sync(with: state.live) }
         // демо: состояние из файла приходит раньше, чем окно начинает следить за ready
         .onAppear {
+            // заметки Heads up берет команда agentmeister, ей состояние окна не нужно
+            HeadsUpStore.shared.start()
             guard Demo.active, backend.ready else { return }
             workspace.restore(live: [], projects: backend.state.projects, sessions: backend.state.sessions)
             showDemoScene()
@@ -1884,6 +1886,8 @@ struct InfoBar: View {
                         }
                         .help(l.t("Скопировать имя ветки", "Copy the branch name"))
                     }
+                    // до чипа proxy: его длинная строка увела бы заметки за край ряда
+                    SessionHeadsUpChip(tab: tab)
                     if tab.spec.utility != nil {
                         Chip(foreground: Ink.muted, action: { openProxySettings() }) {
                             Text(tab.spec.proxied ? l.t("proxy run, сеть через 127.0.0.1:\(port)", "proxy run, network via 127.0.0.1:\(port)") + exit

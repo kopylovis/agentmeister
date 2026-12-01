@@ -85,6 +85,8 @@ enum Demo {
         /// Файл с текстом, который печатается во вкладке, относительно папки демо.
         let screen: String
         let selected: Bool?
+        /// Сессия Claude Code вкладки: по ней чип Heads up находит заметки этой сессии.
+        let session: String?
     }
 
     static func tabs() -> [Tab] {

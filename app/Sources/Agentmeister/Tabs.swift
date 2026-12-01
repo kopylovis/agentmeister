@@ -1022,6 +1022,7 @@ final class Workspace: ObservableObject {
                 spec.remoteControl = item.remoteControl ?? false
                 if spec.terminal { spec.utility = ["proxy", "run", "--", "zsh"] }
                 spec.demoScreen = Demo.screenPath(item.screen)
+                spec.resumeId = item.session
                 open(spec, select: item.selected ?? false)
             }
             return
