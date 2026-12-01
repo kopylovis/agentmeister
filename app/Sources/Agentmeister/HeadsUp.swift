@@ -52,6 +52,8 @@ final class HeadsUpStore: ObservableObject {
     @Published private(set) var sessionSeen: [String: Double]
     private var stamp: Date?
     private var timer: Timer?
+    private var source: DispatchSourceFileSystemObject?
+    private var started = false
     private var loading = false
 
     private init() {
@@ -71,12 +73,36 @@ final class HeadsUpStore: ObservableObject {
     }
 
     func start() {
-        guard timer == nil else { return }
-        Task { await reload() }
-        guard !Demo.active else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+        guard !started else { return }
+        started = true
+        Task {
+            await reload()
+            watch()
+        }
+    }
+
+    /// Следить за папкой истории: notify-hook заменяет headsup.jsonl целиком (запись во временный файл и rename),
+    /// поэтому событие приходит на папку, а не на сам файл. Без папки остается редкий таймер с допуском.
+    private func watch() {
+        guard !Demo.active, source == nil, timer == nil, let path = data?.path else { return }
+        let dir = (path as NSString).deletingLastPathComponent
+        let fd = open(dir, O_EVTONLY)
+        guard fd >= 0 else {
+            let t = Timer(timeInterval: 30, repeats: true) { _ in
+                MainActor.assumeIsolated { HeadsUpStore.shared.checkFile() }
+            }
+            t.tolerance = 5
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+            return
+        }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+        source.setEventHandler {
             MainActor.assumeIsolated { HeadsUpStore.shared.checkFile() }
         }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        self.source = source
     }
 
     func reload() async {
