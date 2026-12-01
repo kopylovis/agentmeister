@@ -199,12 +199,9 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     @Published var agents: [SubAgent] = []
     /// Фоновые команды сессии (Bash в фоне), идущие и недавно законченные. Тоже в ряду подзадач.
     @Published var shells: [BackgroundShell] = []
-    /// Закрепленный запрос над терминалом (Prompts.swift) и то, из чего он посчитан.
-    @Published var sticky: StickyPrompt?
-    /// Все запросы вкладки для списка и меток на полосе прокрутки: из переписки и из вывода.
-    @Published var promptEntries: [PromptEntry] = []
-    let promptIndex = PromptIndex()
-    @Published var promptScan: PromptScan?
+    /// Закрепленный запрос над терминалом и список запросов (Prompts.swift). Отдельный объект: он меняется с каждой
+    /// строкой вывода, и за ним следят только полоса запроса и метки, а не все виды вкладки.
+    let prompts = PromptModel()
     @Published var title: String
     @Published var running = true
     @Published var exitCode: Int32?
