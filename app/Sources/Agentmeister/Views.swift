@@ -2032,14 +2032,14 @@ extension InfoBar {
             }
             if tab.spec.utility == nil && tab.spec.agent == .claude {
                 Button {
-                    if !tab.setRemoteControl(!tab.spec.remoteControl) { ui.confirmingRemote = tab }
+                    if !tab.setRemoteControl(!tab.remoteControlOn) { ui.confirmingRemote = tab }
                 } label: {
                     Label("Remote Control", systemImage: "iphone")
                 }
-                .buttonStyle(ChipStyle(on: tab.spec.remoteControl, iconOnly: true))
+                .buttonStyle(ChipStyle(on: tab.remoteControlOn, iconOnly: true))
                 .accessibilityLabel("Remote Control")
                 .help("Remote Control. " + remoteControlHelp)
-                .accessibilityAddTraits(tab.spec.remoteControl ? .isSelected : [])
+                .accessibilityAddTraits(tab.remoteControlOn ? .isSelected : [])
             }
             if tab.spec.utility == nil {
                 Button {

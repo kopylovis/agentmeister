@@ -440,20 +440,34 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     /// Включить или выключить Remote Control. Настройка сохраняется для следующих запусков, а идущую сессию
     /// Claude Code вкладка подключает или отключает командой /remote-control, если ее можно вписать, ничего не
     /// испортив (promptReady). При выключении Claude Code открывает свою панель Remote Control, где фокус стоит
-    /// на Continue: отключает в ней сам человек. false значит, что вписать команду нельзя и идущая сессия
-    /// осталась как была: тогда спросить, перезапустить ли ее сейчас.
+    /// на Continue: отключает в ней сам человек, и настройка меняется, только когда сессия правда отключилась
+    /// (Workspace.sync). Нажал Continue или Esc, и она остается включенной, как и сессия. false значит, что
+    /// вписать команду нельзя и идущая сессия осталась как была: тогда спросить, перезапустить ли ее сейчас.
     @discardableResult
     func setRemoteControl(_ on: Bool) -> Bool {
+        let live = running && spec.agent == .claude && spec.utility == nil && remoteConnected != on
+        if live && promptReady {
+            // включение видно сразу, пока сессия подключается
+            if on { saveRemoteControl(true) }
+            // имя то же, что у --remote-control при запуске
+            submit(on ? "/remote-control " + spec.projectName : "/remote-control")
+            view.window?.makeFirstResponder(view)
+            return true
+        }
+        saveRemoteControl(on)
+        return !live
+    }
+
+    /// Настройка Remote Control для следующих запусков.
+    func saveRemoteControl(_ on: Bool) {
+        guard spec.remoteControl != on else { return }
         spec.remoteControl = on
         // tabs.json пишется по изменению списка вкладок, а это изменение внутри вкладки
         Workspace.main?.save()
-        guard running, spec.agent == .claude, spec.utility == nil, remoteConnected != on else { return true }
-        guard promptReady else { return false }
-        // имя то же, что у --remote-control при запуске
-        submit(on ? "/remote-control " + spec.projectName : "/remote-control")
-        view.window?.makeFirstResponder(view)
-        return true
     }
+
+    /// Кнопка Remote Control горит, пока он включен для запусков или идущая сессия подключена на самом деле.
+    var remoteControlOn: Bool { spec.remoteControl || (running && remoteConnected) }
 
     /// Можно ли вписать /remote-control в идущий Claude Code и нажать Enter. Claude Code не ждет ответа в
     /// диалоге: статус idle или busy (эта команда выполняется и посреди ответа, не прерывая и не дожидаясь его).
@@ -1323,7 +1337,12 @@ final class Workspace: ObservableObject {
                 }
                 if tab.status != match.status { tab.status = match.status }
                 let connected = match.bridgeSessionId != nil
-                if tab.remoteConnected != connected { tab.remoteConnected = connected }
+                if tab.remoteConnected != connected {
+                    tab.remoteConnected = connected
+                    // Remote Control подключили или отключили в самой сессии (/remote-control, Disconnect в его
+                    // панели): кнопка и следующий запуск идут за ней. Пропавшая запись (сессия вышла) сюда не попадает
+                    tab.saveRemoteControl(connected)
+                }
             } else {
                 if tab.status != nil { tab.status = nil }
                 if tab.remoteConnected { tab.remoteConnected = false }
