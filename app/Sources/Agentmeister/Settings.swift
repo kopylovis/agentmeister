@@ -284,6 +284,10 @@ struct SettingsView: View {
             .padding(8)
             .accessibilityLabel(l.t("Разделы настроек", "Settings sections"))
 
+            // сверху полоса, которая тянет окно. Прокрутка обрезается ровно под ней, без размытия: размытая полоса
+            // над карточками выглядела мутным пятном
+            VStack(spacing: 0) {
+            WindowDragArea().frame(height: 28).frame(maxWidth: .infinity)
             ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -299,7 +303,7 @@ struct SettingsView: View {
                     }
                 }
                 .padding(.horizontal, 28)
-                // 28 из прежних 36 теперь дает полоса размытия сверху
+                // 28 из прежних 36 дает полоса сверху
                 .padding(.top, 8)
                 .padding(.bottom, 28)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -312,13 +316,9 @@ struct SettingsView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { scroller.scrollTo(target, anchor: .top) }
             }
             }
-            // macOS 26 рисует над скрытым заголовком свою полосу, когда курсор над ней, и прокрученная карточка
-            // мелькала под ней пятном. Вместо нее ровное размытие, как в главном окне
+            // macOS 26 рисует у верхнего края прокрутки свою полосу, когда курсор над ней, и прокрученная карточка
+            // мелькала под ней пятном
             .scrollEdgeEffectHidden(true, for: .top)
-            .safeAreaBar(edge: .top, spacing: 0) {
-                Color.clear.frame(height: 28).frame(maxWidth: .infinity)
-                    .background(WindowDragArea())
-                    .blurBar(edge: .top)
             }
         }
         .ignoresSafeArea(edges: .top)
