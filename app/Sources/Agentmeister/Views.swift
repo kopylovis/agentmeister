@@ -566,8 +566,9 @@ struct Sidebar: View {
     }
 
     private var projectList: some View {
-        List {
-            let projects = workspace.sidebarProjects(backend.state)
+        // порядок проектов считается один раз за перерисовку: он нужен и списку, и анимации перестановки
+        let projects = workspace.sidebarProjects(backend.state)
+        return List {
             ForEach(projects) { project in
                 let sessions = backend.state.sessions(in: project).prefix(6)
                 Group {
@@ -601,7 +602,7 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .animation(.snappy, value: workspace.sidebarProjects(backend.state).map(\.path))
+        .animation(.snappy, value: projects.map(\.path))
     }
 
     private func binding(for project: AppState.Project) -> Binding<Bool> {
