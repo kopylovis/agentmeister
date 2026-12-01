@@ -17,8 +17,10 @@ https://github.com/AndrewK404/translate-hooks
 """
 import json
 import os
+import queue
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -44,10 +46,16 @@ PROVIDERS = {
                "extra": {"reasoning_effort": "minimal"}},
 }
 DEFAULT_PROVIDER = "openrouter"
+# Сколько ждет перевода хук: он держит отправку сообщения, а Claude Code снимает его через 15 с.
 TIMEOUT = 8.0
-# Бесплатный Google AI Studio временами отвечает 7-15 секунд. Если есть ключ второго провайдера, первому дается
-# столько, а остаток TIMEOUT уходит на второго.
-FIRST_TIMEOUT = 4.0
+# ⌘⇧T и поле первого запроса: человек смотрит на карточку перевода, приложение сдается через 20 с.
+INPUT_TIMEOUT = 14.0
+# Запрос к бесплатному Gemini временами висит до таймаута, а тот же текст повторно переводится за 1-2 с.
+# Если ответа нет HEDGE с, параллельно уходит еще один запрос: к второму провайдеру, если у него есть ключ, иначе
+# к тому же. Быстрая ошибка (503 от перегруженной модели, обрыв сети) запускает следующую попытку через RETRY_PAUSE с.
+HEDGE = 3.0
+RETRY_PAUSE = 0.7
+ATTEMPTS = 4
 MAX_CHARS = 4000
 LOG_LINES = 500
 
@@ -198,6 +206,17 @@ def shown_reason(reason):
     return reason
 
 
+class HTTPFailure(RuntimeError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def transient(e):
+    """Ошибка, после которой стоит спросить еще раз: таймаут, сеть, 429 и 5xx. Неверный ключ повтор не исправит."""
+    return isinstance(e, OSError) or isinstance(e, HTTPFailure) and (e.code == 429 or e.code >= 500)
+
+
 def translate(text, key=None, timeout=TIMEOUT, name=None):
     """Перевод на английский. Исключение при любой ошибке, обрезанный ответ тоже ошибка."""
     name = name or provider()
@@ -218,7 +237,7 @@ def translate(text, key=None, timeout=TIMEOUT, name=None):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:200]}") from None
+        raise HTTPFailure(e.code, f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:200]}") from None
     choice = data["choices"][0]
     if choice.get("finish_reason") == "length":
         raise RuntimeError(tr("перевод обрезан", "translation was cut off"))
@@ -233,17 +252,53 @@ def fallback():
     return next((name for name in PROVIDERS if name != provider() and api_key(name)), None)
 
 
-def translate_any(text):
-    """(перевод, провайдер). Сначала текущий провайдер, при ошибке второй, если у него есть ключ."""
+def translate_any(text, budget=TIMEOUT):
+    """(перевод, провайдер). До ATTEMPTS запросов за budget секунд, побеждает первый ответ. Следующий запрос
+    уходит, когда прошлый молчит HEDGE с или упал по причине, которую повтор может исправить."""
     first, second = provider(), fallback()
-    start = time.monotonic()
-    try:
-        return translate(text, timeout=FIRST_TIMEOUT if second else TIMEOUT, name=first), first
-    except Exception:
-        left = TIMEOUT - (time.monotonic() - start)
-        if not second or left < 1:
-            raise
-        return translate(text, timeout=left, name=second), second
+    order = ([first, second or first] * ATTEMPTS)[:ATTEMPTS]
+    deadline = time.monotonic() + budget
+    results = queue.Queue()
+    started, finished, error = 0, 0, None
+
+    def attempt(name):
+        try:
+            results.put((translate(text, timeout=max(deadline - time.monotonic(), 0.1), name=name), name, None))
+        except Exception as e:
+            results.put((None, name, e))
+
+    def launch():
+        nonlocal started, hedge_at
+        # нити daemon: зависший запрос не держит выход из хука после ответа другого
+        threading.Thread(target=attempt, args=(order[started],), daemon=True).start()
+        started += 1
+        hedge_at = time.monotonic() + HEDGE
+
+    hedge_at = 0.0
+    launch()
+    while True:
+        now = time.monotonic()
+        can_launch = started < len(order) and deadline - now >= 1 and (error is None or transient(error))
+        if can_launch and now >= hedge_at:
+            launch()
+            continue
+        if finished == started and not can_launch:
+            break
+        wait = min(deadline, hedge_at) if can_launch else deadline
+        try:
+            english, name, e = results.get(timeout=max(wait - now, 0.01))
+        except queue.Empty:
+            if time.monotonic() >= deadline:
+                break
+            continue
+        finished += 1
+        if e is None:
+            return english, name
+        error = e
+        hedge_at = min(hedge_at, time.monotonic() + RETRY_PAUSE)
+    if finished < started:
+        raise TimeoutError(tr(f"нет ответа за {budget:g} с", f"no answer in {budget:g} s"))
+    raise error
 
 
 def context(english):
@@ -274,7 +329,7 @@ def translate_input(text):
     reason = skip_reason(text)
     if reason:
         return None, reason
-    english, _ = translate_any(text.strip())
+    english, _ = translate_any(text.strip(), INPUT_TIMEOUT)
     if sorted(IMAGE.findall(english)) != sorted(IMAGE.findall(text)):
         return None, "перевод потерял метку картинки"
     lang = language(text)
