@@ -39,9 +39,9 @@ class Base(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.tick = 0
 
-    def write_store(self, seen, sessions=()):
+    def write_store(self, seen, sessions=(), known=()):
         data = {"sessions": list(sessions), "seen": list(seen), "typedPastInARow": 0, "looksToSkip": 0,
-                "known": list(seen)}
+                "known": list(known)}
         with open(self.store, "w") as f:
             json.dump(data, f, ensure_ascii=False)
         # mtime_ns на быстрой записи может совпасть: сдвигаем вручную, как будто прошло время
@@ -85,6 +85,26 @@ class Capture(Base):
         self.assertEqual((row["headline"], row["session"], row["cwd"], row["ts"], row["tag"], row["source"]),
                          ("new one", SID, "/p/app", 200, "Heads up", "hook"))
         self.assertEqual(headsup.entries(1)[0]["project"], "app")
+
+    def test_understood_marks_note_read(self):
+        self.write_store(["old"])
+        headsup.capture()
+        self.write_store(["old", "New note"])
+        headsup.capture(SID, "/p", now=10)
+        self.assertFalse(self.history()[-1].get("read"))
+        # Understood, Chat in main session или "I knew this": плагин дописал заголовок в known
+        self.write_store(["old", "New note"], known=["new NOTE"])
+        self.assertEqual(headsup.capture(SID, "/p", now=20), 0)
+        rows = {r["headline"]: r for r in self.history()}
+        self.assertTrue(rows["New note"]["read"])
+        self.assertFalse(rows["old"].get("read"))
+
+    def test_note_known_when_captured_is_read(self):
+        self.write_store(["old"])
+        headsup.capture()
+        self.write_store(["old", "b"], known=["b"])
+        headsup.capture(SID, "/p", now=10)
+        self.assertTrue(self.history()[-1]["read"])
 
     def test_unchanged_store_is_only_a_stat(self):
         self.write_store(["a"])

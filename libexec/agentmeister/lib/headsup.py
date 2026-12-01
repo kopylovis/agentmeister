@@ -5,6 +5,9 @@
 времени, сессии и текста пояснения. Мы этот файл только читаем: сравниваем его seen с прошлым снимком и новые
 заголовки дописываем в свою историю со временем, сессией и папкой проекта.
 
+Прочитанной заметка считается, когда ее заголовок есть в known плагина: туда его дописывают Understood, Chat in main
+session и "I knew this" на карточке. Такие записи истории получают read.
+
 Снимает хук notify-hook на UserPromptSubmit и Stop (сессия та, чей хук сработал, если плагин не показал, что
 заметку получила другая), а agentmeister headsup и окно настроек сначала досматривают то, что хуки пропустили.
 """
@@ -74,6 +77,17 @@ def offered(store):
 def tags(store):
     return {s["id"]: s["tag"] for s in store.get("sessions") or []
             if isinstance(s, dict) and isinstance(s.get("id"), str) and isinstance(s.get("tag"), str)}
+
+
+def mark_read(rows, known):
+    """read у записей, чей заголовок плагин записал в known (без учета регистра, как сам плагин). Сколько отмечено."""
+    known = {h[:MAX_HEADLINE].lower() for h in known}
+    n = 0
+    for r in rows:
+        if not r.get("read") and r["headline"].lower() in known:
+            r["read"] = True
+            n += 1
+    return n
 
 
 def new_items(prev, cur):
@@ -212,7 +226,7 @@ def capture(sid=None, cwd=None, now=None):
                             row["detail"] = detail
                     rows.append(row)
                     added += 1
-        if added:
+        if mark_read(rows, _strings(store.get("known"))) or added:
             write_history(rows)
         mnrhlib.write_json(MARK, {"stamp": stamp, "seen": cur, "offered": now_offered}, mode=0o600,
                            ensure_ascii=False, separators=(",", ":"))

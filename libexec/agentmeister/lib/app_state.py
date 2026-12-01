@@ -853,9 +853,9 @@ def headsup(limit=100):
     hs.scan()
     return {"entries": [{"ts": r.get("ts"), "headline": r["headline"], "project": r.get("project"), "cwd": r.get("cwd"),
                          "session": r.get("session"), "tag": r.get("tag"), "times": r.get("times") or 1,
-                         "detail": r.get("detail")}
+                         "detail": r.get("detail"), "read": bool(r.get("read"))}
                         for r in hs.entries(limit)],
-            "path": hs.HISTORY, "plugin": hs.store_path() is not None, "max": hs.MAX_ENTRIES}
+            "path": hs.HISTORY, "plugin": hs.store_path() is not None, "store": hs.store_path(), "max": hs.MAX_ENTRIES}
 
 
 def guard_test(command, cwd=None):
