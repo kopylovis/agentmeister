@@ -13,6 +13,8 @@ struct HeadsUpData: Decodable, Equatable {
         let times: Int?
         /// Пояснение с карточки, если на ней нажимали Learn more: жирная строка и пункты, markdown.
         let detail: String?
+        /// На карточке нажали Understood, Chat in main session или "I knew this": плагин записал заголовок в known.
+        let read: Bool?
 
         /// У старых записей тега нет, их показывал тот же плагин как Heads up.
         var isHeadsUp: Bool { tag != "You should know" }
@@ -31,12 +33,15 @@ struct HeadsUpData: Decodable, Equatable {
     let entries: [Entry]
     let path: String
     let plugin: Bool
+    /// Файл плагина you-should-know. Он меняется, когда на карточке нажали кнопку, а история только со следующим хуком.
+    let store: String?
     let max: Int
 }
 
 /// Заметки Heads up для карточки Claude Code и вкладок. Заметки есть только у Claude Code. Первый раз список берется
-/// из agentmeister app-state headsup (он и досматривает файл плагина), потом раз в 5 секунд сверяется время
-/// изменения headsup.jsonl: его дописывает notify-hook, когда Claude Code показал заметку.
+/// из agentmeister app-state headsup (он и досматривает файл плагина), потом список перечитывается, когда меняется
+/// headsup.jsonl (его дописывает notify-hook, когда Claude Code показал заметку) или сам файл плагина (на карточке
+/// нажали Understood или Chat in main session, а хук сработает только со следующим запросом).
 @MainActor
 final class HeadsUpStore: ObservableObject {
     static let shared = HeadsUpStore()
@@ -51,8 +56,9 @@ final class HeadsUpStore: ObservableObject {
     /// То же для каждой сессии: поповер ее чипа во вкладке.
     @Published private(set) var sessionSeen: [String: Double]
     private var stamp: Date?
+    private var storeStamp: Date?
     private var timer: Timer?
-    private var source: DispatchSourceFileSystemObject?
+    private var sources: [DispatchSourceFileSystemObject] = []
     private var started = false
     private var loading = false
 
@@ -83,26 +89,28 @@ final class HeadsUpStore: ObservableObject {
 
     /// Следить за папкой истории: notify-hook заменяет headsup.jsonl целиком (запись во временный файл и rename),
     /// поэтому событие приходит на папку, а не на сам файл. Без папки остается редкий таймер с допуском.
+    /// Так же следить за папкой файла плагина: он тоже пишется целиком.
     private func watch() {
-        guard !Demo.active, source == nil, timer == nil, let path = data?.path else { return }
-        let dir = (path as NSString).deletingLastPathComponent
-        let fd = open(dir, O_EVTONLY)
-        guard fd >= 0 else {
-            let t = Timer(timeInterval: 30, repeats: true) { _ in
+        guard !Demo.active, sources.isEmpty, timer == nil, let path = data?.path else { return }
+        let dirs = Set([path, data?.store].compactMap { $0 }.map { ($0 as NSString).deletingLastPathComponent })
+        for dir in dirs {
+            let fd = open(dir, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+            source.setEventHandler {
                 MainActor.assumeIsolated { HeadsUpStore.shared.checkFile() }
             }
-            t.tolerance = 5
-            RunLoop.main.add(t, forMode: .common)
-            timer = t
-            return
+            source.setCancelHandler { close(fd) }
+            source.resume()
+            sources.append(source)
         }
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
-        source.setEventHandler {
+        guard sources.count < dirs.count else { return }
+        let t = Timer(timeInterval: 30, repeats: true) { _ in
             MainActor.assumeIsolated { HeadsUpStore.shared.checkFile() }
         }
-        source.setCancelHandler { close(fd) }
-        source.resume()
-        self.source = source
+        t.tolerance = 5
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     func reload() async {
@@ -112,13 +120,14 @@ final class HeadsUpStore: ObservableObject {
         let fresh: HeadsUpData? = await Backend.json(["app-state", "headsup"])
         guard let fresh else { return }
         stamp = Self.modified(fresh.path)
+        storeStamp = fresh.store.flatMap(Self.modified)
         if fresh != data { data = fresh }
     }
 
+    /// В папке плагина лежат и файлы других плагинов: перечитываем, только если сменилась история или файл заметок.
     private func checkFile() {
         guard let path = data?.path else { return }
-        let now = Self.modified(path)
-        if now != stamp { Task { await reload() } }
+        if Self.modified(path) != stamp || data?.store.flatMap(Self.modified) != storeStamp { Task { await reload() } }
     }
 
     private static func modified(_ path: String) -> Date? {
@@ -129,13 +138,15 @@ final class HeadsUpStore: ObservableObject {
 
     func entries(session: String) -> [HeadsUpData.Entry] { entries.filter { $0.session == session } }
 
-    /// Новая: показана после последнего открытия листа и ее не открывали в Claude Code. Пояснение Learn more
-    /// сохраняется, только когда на карточке нажали Learn more, значит заметку уже прочли.
-    func isNew(_ e: HeadsUpData.Entry) -> Bool { e.detail == nil && (e.ts ?? 0) > seen }
+    /// Новая: показана после последнего открытия листа и ее не прочли в Claude Code. Прочли, если на карточке нажали
+    /// Learn more (пояснение сохраняется только тогда), Understood, Chat in main session или "I knew this".
+    func isNew(_ e: HeadsUpData.Entry) -> Bool { !Self.read(e) && (e.ts ?? 0) > seen }
 
     func isNew(_ e: HeadsUpData.Entry, session: String) -> Bool {
-        e.detail == nil && (e.ts ?? 0) > max(sessionSeen[session] ?? 0, since)
+        !Self.read(e) && (e.ts ?? 0) > max(sessionSeen[session] ?? 0, since)
     }
+
+    private static func read(_ e: HeadsUpData.Entry) -> Bool { e.detail != nil || e.read == true }
 
     func markSeen() {
         let newest = entries.compactMap(\.ts).max() ?? 0
