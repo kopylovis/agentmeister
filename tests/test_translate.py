@@ -273,16 +273,77 @@ class Providers(unittest.TestCase):
             return "Fix"
 
         with mock.patch.object(t, "translate", fake), mock.patch.object(t, "provider", lambda: "google"), \
-                mock.patch.object(t, "fallback", lambda: "openrouter"):
+                mock.patch.object(t, "RETRY_PAUSE", 0.01),                 mock.patch.object(t, "fallback", lambda: "openrouter"):
             self.assertEqual(t.translate_any("Почини"), ("Fix", "openrouter"))
-        self.assertEqual(calls[0], ("google", t.FIRST_TIMEOUT))
-        self.assertEqual(calls[1][0], "openrouter")
+        self.assertEqual([c[0] for c in calls], ["google", "openrouter"])
         self.assertLessEqual(calls[1][1], t.TIMEOUT)
+        calls.clear()
         with mock.patch.object(t, "translate", fake), mock.patch.object(t, "provider", lambda: "google"), \
-                mock.patch.object(t, "fallback", lambda: None):
+                mock.patch.object(t, "RETRY_PAUSE", 0.01),                 mock.patch.object(t, "fallback", lambda: None):
             with self.assertRaises(TimeoutError):
                 t.translate_any("Почини")
-        self.assertEqual(calls[-1], ("google", t.TIMEOUT))
+        self.assertEqual([c[0] for c in calls], ["google"] * t.ATTEMPTS)
+
+    def test_hung_request_is_hedged(self):
+        hang = threading.Event()
+        calls = []
+
+        def fake(text, key=None, timeout=t.TIMEOUT, name=None):
+            calls.append(name)
+            if len(calls) == 1:
+                hang.wait(5)
+                return "late"
+            return "Fix"
+
+        with mock.patch.object(t, "translate", fake), mock.patch.object(t, "provider", lambda: "google"), \
+                mock.patch.object(t, "RETRY_PAUSE", 0.01),                 mock.patch.object(t, "fallback", lambda: None), mock.patch.object(t, "HEDGE", 0.05):
+            begin = time.monotonic()
+            self.assertEqual(t.translate_any("Почини"), ("Fix", "google"))
+            self.assertLess(time.monotonic() - begin, 1)
+        hang.set()
+        self.assertEqual(calls, ["google", "google"])
+
+    def test_overloaded_model_is_retried(self):
+        calls = []
+
+        def fake(text, key=None, timeout=t.TIMEOUT, name=None):
+            calls.append(name)
+            if len(calls) < 3:
+                raise t.HTTPFailure(503, "HTTP 503: high demand")
+            return "Fix"
+
+        with mock.patch.object(t, "translate", fake), mock.patch.object(t, "provider", lambda: "google"), \
+                mock.patch.object(t, "RETRY_PAUSE", 0.01),                 mock.patch.object(t, "fallback", lambda: None):
+            self.assertEqual(t.translate_any("Почини"), ("Fix", "google"))
+        self.assertEqual(len(calls), 3)
+
+    def test_bad_key_is_not_retried(self):
+        calls = []
+
+        def fake(text, key=None, timeout=t.TIMEOUT, name=None):
+            calls.append(name)
+            raise t.HTTPFailure(401, "HTTP 401: bad key")
+
+        with mock.patch.object(t, "translate", fake), mock.patch.object(t, "provider", lambda: "google"), \
+                mock.patch.object(t, "RETRY_PAUSE", 0.01),                 mock.patch.object(t, "fallback", lambda: None):
+            with self.assertRaises(t.HTTPFailure):
+                t.translate_any("Почини")
+        self.assertEqual(calls, ["google"])
+
+    def test_nothing_answers_in_budget(self):
+        hang = threading.Event()
+
+        def fake(text, key=None, timeout=t.TIMEOUT, name=None):
+            hang.wait(5)
+            return "late"
+
+        with mock.patch.object(t, "translate", fake), mock.patch.object(t, "provider", lambda: "google"), \
+                mock.patch.object(t, "RETRY_PAUSE", 0.01),                 mock.patch.object(t, "fallback", lambda: None), mock.patch.object(t, "HEDGE", 0.05):
+            begin = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                t.translate_any("Почини", budget=1.3)
+            self.assertLess(time.monotonic() - begin, 2)
+        hang.set()
 
 
 class Request(unittest.TestCase):
