@@ -209,6 +209,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     /// У Codex статуса нет, а id треда находит Workspace.trackCodexThreads.
     @Published var sessionId: String?
     @Published var status: String?
+    /// Агент свободен. Claude Code пишет shell вместо idle, если ход кончился, а фоновая команда еще идет.
+    var idle: Bool { status == "idle" || status == "shell" }
     /// Сессия сейчас подключена к Remote Control: в реестре Claude Code у нее есть bridgeSessionId.
     /// spec.remoteControl это настройка запуска, а это то, что идет на самом деле.
     @Published var remoteConnected = false
@@ -473,7 +475,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     /// диалоге: статус idle или busy (эта команда выполняется и посреди ответа, не прерывая и не дожидаясь его).
     /// И строка ввода пуста, иначе команда дописалась бы к черновику и Enter отправил бы его.
     var promptReady: Bool {
-        guard running, status == "idle" || status == "busy",
+        guard running, idle || status == "busy",
               let screen = view.terminalContentSnapshot(region: .history(maximumScrollbackRows: -1)) else { return false }
         return Self.promptEmpty(screen)
     }

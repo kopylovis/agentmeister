@@ -1459,8 +1459,8 @@ struct TabChip: View {
 
     /// Точка в центре кольца: состояние самого агента, звонок или ничего.
     @ViewBuilder private var ringCenter: some View {
-        if tab.running && (tab.status == "waiting" || tab.status == "busy" || (tab.status == "idle" && !(tab.rang && !selected))) {
-            SessionDot(status: tab.status, size: 6)
+        if tab.running && (tab.status == "waiting" || tab.status == "busy" || (tab.idle && !(tab.rang && !selected))) {
+            SessionDot(status: tab.idle ? "idle" : tab.status, size: 6)
         } else if tab.rang && !selected {
             Image(systemName: "bell.fill").font(.system(size: 7)).foregroundStyle(Ink.amber)
         }
@@ -1524,17 +1524,7 @@ struct TabChip: View {
                     .foregroundStyle(selected ? Ink.label : Ink.faint)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if !ring.isEmpty {
-                    let done = ring.filter { !$0 }.count
-                    ZStack {
-                        SubtaskRing(segments: ring, scheme: scheme)
-                        ringCenter
-                    }
-                    .frame(width: 20, height: 20)
-                    .help(l.t("Подзадачи агента: готово \(done) из \(ring.count)", "Agent's subtasks: \(done) of \(ring.count) done"))
-                    .accessibilityElement()
-                    .accessibilityLabel(l.t("подзадачи, готово \(done) из \(ring.count)", "subtasks, \(done) of \(ring.count) done"))
-                } else if subtasks > 0 {
+                if ring.isEmpty && subtasks > 0 {
                     Text("\(subtasks)")
                         .font(.system(size: 10, weight: .semibold))
                         .monospacedDigit()
@@ -1544,18 +1534,29 @@ struct TabChip: View {
                         .background(Capsule().fill(Ink.chip))
                         .help(l.t("Подзадач у агента: \(subtasks)", "Agent's subtasks: \(subtasks)"))
                 }
-                if !ring.isEmpty {
-                    // точка уже в центре кольца
-                } else if tab.running && (tab.status == "waiting" || tab.status == "busy") {
-                    SessionDot(status: tab.status)
-                } else if tab.rang && !selected {
-                    Image(systemName: "bell.fill").font(.system(size: 9)).foregroundStyle(Ink.amber)
-                } else if !tab.running {
-                    Image(systemName: "stop.circle").font(.system(size: 11)).foregroundStyle(Ink.faint)
-                } else if tab.status == "idle" {
-                    // свободный агент тоже с точкой, зеленой, как в боковой панели
-                    SessionDot(status: "idle")
+                // место под кольцо есть всегда: когда оно появляется вокруг точки, название не сдвигается
+                ZStack {
+                    if !ring.isEmpty {
+                        let done = ring.filter { !$0 }.count
+                        ZStack {
+                            SubtaskRing(segments: ring, scheme: scheme)
+                            ringCenter
+                        }
+                        .help(l.t("Подзадачи агента: готово \(done) из \(ring.count)", "Agent's subtasks: \(done) of \(ring.count) done"))
+                        .accessibilityElement()
+                        .accessibilityLabel(l.t("подзадачи, готово \(done) из \(ring.count)", "subtasks, \(done) of \(ring.count) done"))
+                    } else if tab.running && (tab.status == "waiting" || tab.status == "busy") {
+                        SessionDot(status: tab.status)
+                    } else if tab.rang && !selected {
+                        Image(systemName: "bell.fill").font(.system(size: 9)).foregroundStyle(Ink.amber)
+                    } else if !tab.running {
+                        Image(systemName: "stop.circle").font(.system(size: 11)).foregroundStyle(Ink.faint)
+                    } else if tab.idle {
+                        // свободный агент тоже с точкой, зеленой, как в боковой панели
+                        SessionDot(status: "idle")
+                    }
                 }
+                .frame(width: 20, height: 20)
             }
             .font(.system(size: 12))
             .foregroundStyle(selected ? Ink.strong : Ink.muted)
