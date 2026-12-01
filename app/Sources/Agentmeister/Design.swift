@@ -37,6 +37,8 @@ enum Ink {
     static let tealDot = Color(hex: 0x3FB6A8)
     static let amber = Color(light: NSColor(hex: 0x9A5800), dark: NSColor(hex: 0xF0AE4A))
     static let amberDot = Color(hex: 0xF0AE4A)
+    /// Кольцо подзадач у точки вкладки: отличается от точки состояния и цветом, и формой.
+    static let subtask = Color(light: NSColor(hex: 0x7B5BD6), dark: NSColor(hex: 0xB79CFF))
     static let direct = Color(light: NSColor(hex: 0x9A5800), dark: NSColor(hex: 0xE3B47E))
     static let red = Color(light: NSColor(hex: 0xA3271F), dark: NSColor(hex: 0xF7A19B))
     static let redChip = Color(light: NSColor(hex: 0xE5534B, alpha: 0.10), dark: NSColor(hex: 0xE5534B, alpha: 0.14))

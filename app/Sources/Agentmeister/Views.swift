@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftTerm
 import SwiftUI
 import UniformTypeIdentifiers
@@ -1037,7 +1038,6 @@ struct DetailView: View {
                     let subtasks = workspace.subtasks(of: root)
                     SubtaskRowHost(root: root, subtasks: subtasks)
                     InfoBar(tab: tab)
-                        .background { SubAgentPoller(root: root) }
                     TabAlert(tab: tab)
                         .id(tab.id)
                 }
@@ -1234,10 +1234,11 @@ struct TabStrip: View {
                     let current = workspace.current.map { workspace.root(of: $0).id }
                     ForEach(workspace.roots) { tab in
                         let isDragged = tab.id == dragged
-                        TabChip(tab: tab, selected: tab.id == current, subtasks: workspace.subtasks(of: tab).count, lifted: tab.id == lifted)
+                        TabChip(tab: tab, selected: tab.id == current, lifted: tab.id == lifted)
                             .background(GeometryReader { proxy in
                                 Color.clear.preference(key: TabFramesKey.self, value: [tab.id: proxy.frame(in: .named("tabstrip"))])
                             })
+                            .background { SubAgentPoller(root: tab, demo: tab.id == current) }
                             .offset(x: isDragged ? dragOffset : 0)
                             .zIndex(isDragged ? 1 : 0)
                             // место под курсором вкладка меняет без анимации, иначе она уезжала бы из-под него
@@ -1436,15 +1437,42 @@ struct TabChip: View {
     @EnvironmentObject var ui: UIState
     @ObservedObject var tab: TerminalTab
     let selected: Bool
-    /// Сколько у агента подзадач. Число стоит после имени, сами подзадачи в ряду под полосой.
-    var subtasks = 0
     /// Вкладку тащат: она идет поверх соседей на стекле, как в Finder, и их текст под ней размыт.
     var lifted = false
     @State private var hover = false
+    @Environment(\.colorScheme) private var scheme
+    /// Подзадачи, которые сейчас на кольце вокруг точки.
+    @State private var batch = SubtaskBatch()
+    /// Статус дочерней вкладки меняется в ней самой, а не в Workspace: по ее objectWillChange вкладка
+    /// пересчитывает кольцо.
+    @State private var childTick = 0
 
     var l: L { L(backend.state.lang) }
 
+    /// Подзадачи агента для кольца, те же, что в ряду под полосой: дочерние вкладки, фоновые агенты и фоновые
+    /// команды сессии. Дочерняя вкладка идет, пока процесс жив и агент в ней не свободен.
+    private func live(_ children: [TerminalTab]) -> [SubtaskBatch.Item] {
+        children.map { .init(id: $0.id.uuidString, running: $0.running && $0.status != "idle") }
+            + tab.agents.map { .init(id: "agent-" + $0.id, running: !$0.finished) }
+            + tab.shells.map { .init(id: "shell-" + $0.id, running: $0.status == nil) }
+    }
+
+    /// Точка в центре кольца: состояние самого агента, звонок или ничего.
+    @ViewBuilder private var ringCenter: some View {
+        if tab.running && (tab.status == "waiting" || tab.status == "busy" || (tab.status == "idle" && !(tab.rang && !selected))) {
+            SessionDot(status: tab.status, size: 6)
+        } else if tab.rang && !selected {
+            Image(systemName: "bell.fill").font(.system(size: 7)).foregroundStyle(Ink.amber)
+        }
+    }
+
     var body: some View {
+        // смена статуса дочерней вкладки пересчитывает кольцо
+        let _ = childTick
+        let children = workspace.subtasks(of: tab)
+        let subtasks = children.count
+        let live = live(children)
+        let ring = batch.segments(live)
         Button {
             workspace.selected = tab.id
             tab.rang = false
@@ -1496,7 +1524,17 @@ struct TabChip: View {
                     .foregroundStyle(selected ? Ink.label : Ink.faint)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if subtasks > 0 {
+                if !ring.isEmpty {
+                    let done = ring.filter { !$0 }.count
+                    ZStack {
+                        SubtaskRing(segments: ring, scheme: scheme)
+                        ringCenter
+                    }
+                    .frame(width: 20, height: 20)
+                    .help(l.t("Подзадачи агента: готово \(done) из \(ring.count)", "Agent's subtasks: \(done) of \(ring.count) done"))
+                    .accessibilityElement()
+                    .accessibilityLabel(l.t("подзадачи, готово \(done) из \(ring.count)", "subtasks, \(done) of \(ring.count) done"))
+                } else if subtasks > 0 {
                     Text("\(subtasks)")
                         .font(.system(size: 10, weight: .semibold))
                         .monospacedDigit()
@@ -1506,12 +1544,17 @@ struct TabChip: View {
                         .background(Capsule().fill(Ink.chip))
                         .help(l.t("Подзадач у агента: \(subtasks)", "Agent's subtasks: \(subtasks)"))
                 }
-                if tab.running && (tab.status == "waiting" || tab.status == "busy") {
+                if !ring.isEmpty {
+                    // точка уже в центре кольца
+                } else if tab.running && (tab.status == "waiting" || tab.status == "busy") {
                     SessionDot(status: tab.status)
                 } else if tab.rang && !selected {
                     Image(systemName: "bell.fill").font(.system(size: 9)).foregroundStyle(Ink.amber)
                 } else if !tab.running {
                     Image(systemName: "stop.circle").font(.system(size: 11)).foregroundStyle(Ink.faint)
+                } else if tab.status == "idle" {
+                    // свободный агент тоже с точкой, зеленой, как в боковой панели
+                    SessionDot(status: "idle")
                 }
             }
             .font(.system(size: 12))
@@ -1550,6 +1593,14 @@ struct TabChip: View {
         // полное имя сессии, если в вкладку оно не влезло, и под ним проект
         .help(tab.title + "\n" + tab.spec.projectName)
         .contextMenu { TabMenu(tab: tab) }
+        .onChange(of: live, initial: true) { _, now in batch.update(now) }
+        .onReceive(Publishers.MergeMany(children.map(\.objectWillChange))) { _ in childTick &+= 1 }
+        // все подзадачи пачки закончились: кольцо стоит залитым и гаснет
+        .task(id: batch.hideAt) {
+            guard let at = batch.hideAt else { return }
+            guard (try? await Task.sleep(for: .seconds(max(0, at.timeIntervalSinceNow)))) != nil else { return }
+            batch.expire()
+        }
     }
 }
 
@@ -1563,17 +1614,18 @@ struct SubtaskRowHost: View {
     }
 }
 
-/// Опрос фоновых агентов сессии. Висит на фоне InfoBar, который виден всегда: модификатор на пустом ряду
-/// подзадач достается только его детям, и без подзадач-вкладок опрос не запускался бы вовсе. Агентов
-/// перечитывает раз в 3 секунды из папки переписки сессии.
+/// Опрос фоновых агентов сессии. Висит на фоне каждой вкладки в полосе: кольцо подзадач нужно видеть и
+/// у невыбранных. Агентов перечитывает раз в 3 секунды из папки переписки сессии.
 struct SubAgentPoller: View {
     @ObservedObject var root: TerminalTab
+    /// В демо фоновые агенты и команды только у выбранной вкладки.
+    var demo = true
 
     var body: some View {
         Color.clear.task(id: root.sessionId) {
             if Demo.subtasks {
-                root.agents = Demo.subAgents()
-                root.shells = Demo.shells()
+                root.agents = demo ? Demo.subAgents() : []
+                root.shells = demo ? Demo.shells() : []
                 return
             }
             guard let sid = root.sessionId, root.spec.agent == .claude, root.spec.utility == nil else {
