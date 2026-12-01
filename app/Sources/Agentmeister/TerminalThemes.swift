@@ -90,7 +90,7 @@ enum TerminalThemes {
     private static let solarized = ["#073642", "#dc322f", "#859900", "#b58900", "#268bd2", "#d33682", "#2aa198", "#eee8d5",
                                     "#002b36", "#cb4b16", "#586e75", "#657b83", "#839496", "#6c71c4", "#93a1a1", "#fdf6e3"]
 
-    /// Свои темы, импортированные из iTerm2 или Ghostty: по файлу JSON на тему.
+    /// Свои темы, собранные в редакторе или импортированные из iTerm2 и Ghostty: по файлу JSON на тему.
     static var userDir: String { (AppDirs.config as NSString).appendingPathComponent("terminal-themes") }
 
     /// Свои темы читаются с диска один раз: resolve зовется при каждой отрисовке вкладки. Импорт и удаление
@@ -138,17 +138,36 @@ enum TerminalThemes {
             let slot = windowDark ? TerminalPrefs.darkColors : TerminalPrefs.lightColors
             if slot != "window" { return resolve(slot, windowDark: windowDark) }
         }
-        // "window", "dark" и "light" не темы из списка: папку тем ради них не читаем
-        if id != "window", id != "dark", id != "light", let t = theme(id), let bg = color(t.background), let fg = color(t.foreground) {
-            let ansi = (t.ansi ?? []).compactMap(termColor)
-            return Resolved(key: id, background: bg, foreground: fg, cursor: t.cursor.flatMap(color) ?? fg,
-                            selection: t.selection.flatMap(color), ansi: ansi.count == 16 ? ansi : SwiftTerm.Color.terminalAppColors)
-        }
+        // пока открыт редактор, вкладки с правленой темой показывают черновик
+        if let draft, draft.source == id, let r = resolved(draft.theme, key: "draft|" + fingerprint(draft.theme)) { return r }
+        // "window", "dark" и "light" не темы из списка: папку тем ради них не читаем.
+        // У своей темы цвета меняются под тем же id, поэтому в ключ входят и они: иначе вкладка не перекрасится.
+        if id != "window", id != "dark", id != "light", let t = theme(id),
+           let r = resolved(t, key: id.hasPrefix("user-") ? id + "|" + fingerprint(t) : id) { return r }
         let dark = id == "dark" || (id != "light" && windowDark)
         return Resolved(key: dark ? "dark" : "light", background: dark ? NSColor(hex: 0x08090B) : .white,
                         foreground: dark ? NSColor(hex: 0xD9DBE1) : NSColor(hex: 0x24262B),
                         cursor: dark ? .white : .black, selection: nil, ansi: SwiftTerm.Color.terminalAppColors)
     }
+
+    /// Цвета темы как есть, без подмены черновиком. nil, если фон или текст не читаются.
+    static func resolved(_ t: TerminalTheme, key: String) -> Resolved? {
+        guard let bg = color(t.background), let fg = color(t.foreground) else { return nil }
+        let ansi = (t.ansi ?? []).compactMap(termColor)
+        return Resolved(key: key, background: bg, foreground: fg, cursor: t.cursor.flatMap(color) ?? fg,
+                        selection: t.selection.flatMap(color), ansi: ansi.count == 16 ? ansi : SwiftTerm.Color.terminalAppColors)
+    }
+
+    /// Все цвета темы одной строкой: по ней видно, что тема поменялась.
+    static func fingerprint(_ t: TerminalTheme) -> String {
+        ([t.background, t.foreground, t.cursor ?? "", t.selection ?? ""] + (t.ansi ?? [])).joined(separator: ",")
+    }
+
+    /// Тема в редакторе: source, id которой она подменяет во вкладках, пока ее правят. nil, когда редактор закрыт.
+    static var draft: (source: String, theme: TerminalTheme)?
+
+    /// Цвета SwiftTerm по умолчанию: ставятся, когда у темы нет своего выделения.
+    private static let defaultSelection = NSColor(srgbRed: 0, green: 166.0 / 255.0, blue: 178.0 / 255.0, alpha: 1)
 
     /// Какая тема уже стоит во вкладке: палитру ставим заново только при смене темы.
     private static var applied: [ObjectIdentifier: String] = [:]
@@ -160,7 +179,8 @@ enum TerminalThemes {
         term.nativeBackgroundColor = r.background
         term.nativeForegroundColor = r.foreground
         term.caretColor = r.cursor
-        if let selection = r.selection { term.selectedTextBackgroundColor = selection }
+        // у темы без выделения свое выделение прошлой темы не остается
+        term.selectedTextBackgroundColor = r.selection ?? defaultSelection
         term.installColors(r.ansi)
     }
 
@@ -190,18 +210,81 @@ enum TerminalThemes {
         } else {
             throw ImportError.unreadable
         }
+        try save(theme)
+        return theme
+    }
+
+    /// Пишет свою тему в userDir под ее id. Тема с тем же id перезаписывается.
+    static func save(_ theme: TerminalTheme) throws {
+        guard theme.id.hasPrefix("user-") else { return }
         try FileManager.default.createDirectory(atPath: userDir, withIntermediateDirectories: true)
-        let out = (userDir as NSString).appendingPathComponent(theme.id.dropFirst("user-".count) + ".json")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(theme).write(to: URL(fileURLWithPath: out), options: .atomic)
+        try encoder.encode(theme).write(to: URL(fileURLWithPath: path(theme.id)), options: .atomic)
         cached = nil
-        return theme
+    }
+
+    private static func path(_ id: String) -> String {
+        (userDir as NSString).appendingPathComponent(id.dropFirst("user-".count) + ".json")
+    }
+
+    /// id для новой своей темы: из названия, с номером, если такой файл уже есть.
+    static func newId(_ name: String) -> String {
+        let base = "user-" + slug(name)
+        var id = base
+        var n = 2
+        while FileManager.default.fileExists(atPath: path(id)) {
+            id = "\(base)-\(n)"
+            n += 1
+        }
+        return id
+    }
+
+    // MARK: Редактор
+
+    /// Тема как набор строк "#rrggbb" для правки: из готовой, своей или цветов приложения.
+    static func editable(_ id: String, name: String, windowDark: Bool) -> TerminalTheme {
+        if let t = theme(id), id != "dark", id != "light", t.ansi?.count == 16 { return t }
+        let r = resolve(id, windowDark: windowDark)
+        return TerminalTheme(id: id, name: name, background: hex(r.background), foreground: hex(r.foreground),
+                             cursor: hex(r.cursor), selection: hex(r.selection ?? defaultSelection), ansi: r.ansi.map(hex))
+    }
+
+    static func hex(_ c: NSColor) -> String {
+        let s = c.usingColorSpace(.sRGB) ?? c
+        func b(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", b(s.redComponent), b(s.greenComponent), b(s.blueComponent))
+    }
+
+    static func hex(_ c: SwiftTerm.Color) -> String {
+        String(format: "#%02x%02x%02x", Int(c.red) >> 8, Int(c.green) >> 8, Int(c.blue) >> 8)
+    }
+
+    /// Контраст двух цветов по WCAG 2: от 1 (одинаковые) до 21 (черный на белом).
+    static func contrast(_ a: String, _ b: String) -> Double? {
+        guard let la = luminance(a), let lb = luminance(b) else { return nil }
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    private static func luminance(_ hex: String) -> Double? {
+        guard let h = normalized(hex), let v = Int(h.dropFirst(), radix: 16) else { return nil }
+        func lin(_ c: Int) -> Double {
+            let x = Double(c) / 255
+            return x <= 0.03928 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * lin((v >> 16) & 0xff) + 0.7152 * lin((v >> 8) & 0xff) + 0.0722 * lin(v & 0xff)
+    }
+
+    /// Яркий вариант цвета для нижнего ряда ANSI: на четверть ближе к белому.
+    static func brighter(_ hex: String) -> String {
+        guard let h = normalized(hex), let v = Int(h.dropFirst(), radix: 16) else { return hex }
+        func up(_ c: Int) -> Int { c + Int((Double(255 - c) * 0.25).rounded()) }
+        return String(format: "#%02x%02x%02x", up((v >> 16) & 0xff), up((v >> 8) & 0xff), up(v & 0xff))
     }
 
     static func remove(_ id: String) {
         guard id.hasPrefix("user-") else { return }
-        try? FileManager.default.removeItem(atPath: (userDir as NSString).appendingPathComponent(id.dropFirst(5) + ".json"))
+        try? FileManager.default.removeItem(atPath: path(id))
         cached = nil
     }
 

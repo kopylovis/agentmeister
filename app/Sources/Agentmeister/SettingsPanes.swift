@@ -879,7 +879,9 @@ enum TerminalPrefs {
     static var lightColors: String { UserDefaults.standard.string(forKey: lightColorsKey) ?? "light" }
     static var darkColors: String { UserDefaults.standard.string(forKey: darkColorsKey) ?? "dark" }
     /// Все, от чего зависит тема вкладки, одной строкой.
-    static var themeSelection: String { [colors, lightColors, darkColors].joined(separator: "|") }
+    static var themeSelection: String { [colors, lightColors, darkColors, String(themeRevision)].joined(separator: "|") }
+    /// Растет, когда меняются цвета темы под тем же id: правка своей темы, черновик редактора. Вкладки перерисуются.
+    nonisolated(unsafe) static var themeRevision = 0
     /// Тема для демо-сцены theme-*: только в памяти, чтобы не попасть в следующие снимки.
     nonisolated(unsafe) static var demoColors: String? = Demo.active && Demo.scene.hasPrefix("theme-")
         ? String(Demo.scene.dropFirst("theme-".count)) : nil
@@ -942,6 +944,8 @@ struct TerminalPane: View {
     /// Какой слот окна правится в режиме "Как у окна". Пока не выбран, тот, что у окна сейчас.
     @State private var slot: String?
     @State private var filter = "all"
+    /// Открытый редактор темы.
+    @State private var editor: ThemeEditorStart?
     @AppStorage(TerminalPrefs.codexHistoryKey) private var codexHistory = true
     @AppStorage(TerminalPrefs.classicKey) private var classic = true
 
@@ -981,7 +985,17 @@ struct TerminalPane: View {
             }
             historySection
         }
-        .onAppear { userThemes = TerminalThemes.reloadUser() }
+        .onAppear {
+            userThemes = TerminalThemes.reloadUser()
+            if Demo.active && Demo.scene == "settings-theme-editor" { edit(currentId, copy: true) }
+        }
+        .sheet(item: $editor) { start in
+            ThemeEditorSheet(l: l, start: start, source: currentId, font: font, size: size, cursor: cursor,
+                             refresh: { workspace.objectWillChange.send() }) { saved in
+                userThemes = TerminalThemes.user()
+                pickSaved(saved.id)
+            }
+        }
         .onChange(of: [font, cursor, links, colors, lightColors, darkColors]) { applyAll() }
         .onChange(of: size) { applyAll() }
         .onChange(of: optionMeta) { applyAll() }
@@ -1013,7 +1027,7 @@ struct TerminalPane: View {
                 filterChip("all", l.t("Все", "All"), all.count)
                 filterChip("dark", l.t("Темные", "Dark"), all.filter { $0.colors.isDark }.count)
                 filterChip("light", l.t("Светлые", "Light"), all.filter { !$0.colors.isDark }.count)
-                filterChip("user", l.t("Свои", "Imported"), all.filter(\.user).count)
+                filterChip("user", l.t("Свои", "Custom"), all.filter(\.user).count)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
                 ForEach(all.filter(shown)) { entry in
@@ -1021,22 +1035,23 @@ struct TerminalPane: View {
                               badge: badge(entry.id)) { pick(entry.id) }
                         .contextMenu {
                             if entry.user {
+                                Button(l.t("Изменить", "Edit")) { edit(entry.id, copy: false) }
+                            }
+                            Button(l.t("Изменить копию", "Edit a copy")) { edit(entry.id, copy: true) }
+                            if entry.user {
+                                Divider()
                                 Button(l.t("Удалить тему", "Delete theme"), role: .destructive) { delete(entry.id) }
                             }
                         }
                 }
-                Button { importTheme() } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: "plus").font(.system(size: 16, weight: .regular))
-                        Text(l.t("Импорт темы", "Import theme")).font(.system(size: 12, weight: .medium))
-                        Text(l.t(".itermcolors или Ghostty", ".itermcolors or Ghostty")).font(.system(size: 10)).foregroundStyle(Ink.faint)
-                    }
-                    .foregroundStyle(Ink.text2)
-                    .frame(maxWidth: .infinity, minHeight: 104)
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.buttonBorder, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
-                    .contentShape(RoundedRectangle(cornerRadius: 12))
+                addCard("paintpalette", l.t("Новая тема", "New theme"), l.t("копия выбранной", "a copy of the selected one")) {
+                    edit(currentId, copy: true)
                 }
-                .buttonStyle(.plain)
+                .help(l.t("Своя тема из выбранной: фон, текст, курсор, выделение и 16 цветов ANSI. Правый клик по теме правит ее копию, свою тему правит или удаляет.",
+                          "Your own theme from the selected one: background, text, cursor, selection and 16 ANSI colors. Right-click a theme to edit a copy; your own themes can be edited or deleted there."))
+                addCard("square.and.arrow.down", l.t("Импорт темы", "Import theme"), l.t(".itermcolors или Ghostty", ".itermcolors or Ghostty")) {
+                    importTheme()
+                }
                 .help(l.t("Файл .itermcolors из iTerm2 или тема Ghostty (строки background, foreground и palette). Свою тему удаляет правый клик.",
                           "An .itermcolors file from iTerm2 or a Ghostty theme (background, foreground and palette lines). Right-click your theme to delete it."))
             }
@@ -1044,6 +1059,34 @@ struct TerminalPane: View {
                 Text(themeNote).font(.system(size: 11)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// Пунктирная карточка действия в конце сетки тем.
+    private func addCard(_ symbol: String, _ title: String, _ detail: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 16, weight: .regular))
+                Text(title).font(.system(size: 12, weight: .medium))
+                Text(detail).font(.system(size: 10)).foregroundStyle(Ink.faint).multilineTextAlignment(.center)
+            }
+            .foregroundStyle(Ink.text2)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 104)
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.buttonBorder, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Открывает редактор. Копия получает новый id при сохранении, своя тема правится под своим.
+    private func edit(_ id: String, copy: Bool) {
+        let title = name(id)
+        var theme = TerminalThemes.editable(id, name: title, windowDark: activeSlot == "dark")
+        if copy {
+            theme.id = ""
+            theme.name = l.t("\(title), копия", "\(title) copy")
+        }
+        editor = ThemeEditorStart(theme: theme)
     }
 
     private func shown(_ entry: Entry) -> Bool {
@@ -1133,11 +1176,17 @@ struct TerminalPane: View {
         userThemes = TerminalThemes.user()
     }
 
+    /// Свою тему пересохранили под тем же id: выбор в настройках тот же, а вкладкам и сетке нужны новые цвета.
+    private func pickSaved(_ id: String) {
+        TerminalPrefs.themeRevision += 1
+        pick(id)
+        applyAll()
+    }
+
     // MARK: Пример
 
     private var previewSection: some View {
         let theme = TerminalThemes.resolve(currentId, windowDark: activeSlot == "dark")
-        let mono = Font(TerminalPrefs.font(name: font, size: size))
         func ansi(_ i: Int) -> Color { theme.color(i) }
         return GlassSection(spacing: 12) {
             HStack(spacing: 8) {
@@ -1145,27 +1194,7 @@ struct TerminalPane: View {
                 Spacer(minLength: 6)
                 Text(name(currentId)).font(.system(size: 12)).foregroundStyle(Ink.text2).lineLimit(1)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                (Text("❯ ").foregroundStyle(ansi(5)) + Text(l.t("собери debug", "build debug")))
-                (Text("● ").foregroundStyle(ansi(2)) + Text("Bash(./gradlew :app:assembleDebug)"))
-                Text("  ⎿  BUILD SUCCESSFUL in 41s").foregroundStyle(ansi(8))
-                (Text("● ").foregroundStyle(ansi(2)) + Text("Update(") + Text("Theme.kt").foregroundStyle(ansi(6)) + Text(")"))
-                Text("  -  val theme = Dracula").foregroundStyle(ansi(1))
-                Text("  +  val theme = Mocha").foregroundStyle(ansi(2))
-                (Text("✻ Thinking… ").foregroundStyle(ansi(3)) + Text("(esc)").foregroundStyle(ansi(8)))
-                (Text("██▏").foregroundStyle(ansi(4)) + Text(" 42% · ") + Text("███▏").foregroundStyle(ansi(3)) + Text(" 63%"))
-                HStack(spacing: 0) {
-                    Text("❯ ").foregroundStyle(ansi(5))
-                    PreviewCaret(style: cursor, color: Color(nsColor: theme.cursor), size: size)
-                }
-            }
-            .font(mono)
-            .lineLimit(1)
-            .foregroundStyle(Color(nsColor: theme.foreground))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: theme.background)))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.hairline))
+            TerminalSample(theme: theme, font: font, size: size, cursor: cursor, l: l)
             Grid(horizontalSpacing: 4, verticalSpacing: 4) {
                 ForEach(0..<2, id: \.self) { row in
                     GridRow {

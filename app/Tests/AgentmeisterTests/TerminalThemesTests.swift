@@ -75,4 +75,43 @@ final class TerminalThemesTests: XCTestCase {
         XCTAssertNil(TerminalThemes.normalized("#12345"))
         XCTAssertNil(TerminalThemes.normalized("zzzzzz"))
     }
+
+    func testDraftReplacesSourceTheme() throws {
+        defer { TerminalThemes.draft = nil }
+        var draft = try XCTUnwrap(TerminalThemes.theme("nord"))
+        draft.id = ""
+        draft.background = "#123456"
+        TerminalThemes.draft = ("nord", draft)
+        let shown = TerminalThemes.resolve("nord", windowDark: true)
+        XCTAssertTrue(shown.key.hasPrefix("draft|"))
+        XCTAssertEqual(TerminalThemes.hex(shown.background), "#123456")
+        // другие темы черновик не трогает
+        XCTAssertEqual(TerminalThemes.resolve("dracula", windowDark: true).key, "dracula")
+        TerminalThemes.draft = nil
+        XCTAssertEqual(TerminalThemes.resolve("nord", windowDark: true).key, "nord")
+    }
+
+    func testFingerprintFollowsColors() throws {
+        var theme = try XCTUnwrap(TerminalThemes.theme("nord"))
+        let before = TerminalThemes.fingerprint(theme)
+        theme.ansi?[3] = "#000000"
+        XCTAssertNotEqual(TerminalThemes.fingerprint(theme), before)
+    }
+
+    func testEditableAppTheme() {
+        let dark = TerminalThemes.editable("dark", name: "Agentmeister Dark", windowDark: true)
+        XCTAssertEqual(dark.background, "#08090b")
+        XCTAssertEqual(dark.foreground, "#d9dbe1")
+        XCTAssertEqual(dark.ansi?.compactMap(TerminalThemes.normalized).count, 16)
+        XCTAssertNotNil(dark.selection)
+        XCTAssertEqual(TerminalThemes.editable("dracula", name: "Dracula", windowDark: true).ansi?.first, "#21222c")
+    }
+
+    func testContrastAndBrighter() throws {
+        XCTAssertEqual(try XCTUnwrap(TerminalThemes.contrast("#000000", "#ffffff")), 21, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(TerminalThemes.contrast("#777777", "#777777")), 1, accuracy: 0.01)
+        XCTAssertNil(TerminalThemes.contrast("nope", "#ffffff"))
+        XCTAssertEqual(TerminalThemes.brighter("#000000"), "#404040")
+        XCTAssertEqual(TerminalThemes.brighter("#ffffff"), "#ffffff")
+    }
 }
