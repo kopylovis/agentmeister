@@ -95,12 +95,12 @@ enum BackgroundShells {
     }
 
     private static func parse(_ line: Data, into cursor: Cursor) {
-        guard let raw = String(data: line, encoding: .utf8) else { return }
-        let hasCall = raw.contains("run_in_background")
-        let hasStart = raw.contains("running in background with ID")
-        let hasNotice = raw.contains("<task-notification>")
-        let hasStop = raw.contains("Successfully stopped task") || raw.contains("Successfully killed shell")
-        guard hasCall || hasStart || hasNotice || hasStop,
+        // поиск по байтам: String из каждой строки переписки (а они бывают в мегабайты) стоил дороже самого поиска
+        let hasCall = TranscriptBytes.contains(line, "run_in_background")
+        let hasStart = TranscriptBytes.contains(line, "running in background with ID")
+        let hasNotice = TranscriptBytes.contains(line, "<task-notification>")
+        let hasStop = TranscriptBytes.contains(line, "Successfully stopped task") || TranscriptBytes.contains(line, "Successfully killed shell")
+        guard hasCall || hasStart || hasNotice || hasStop, let raw = String(data: line, encoding: .utf8),
               let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
         let time = (o["timestamp"] as? String).flatMap { iso.date(from: $0) } ?? Date()
         let content = (o["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []

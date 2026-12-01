@@ -1,5 +1,16 @@
 import Foundation
 
+/// Поиск подстроки в байтах строки переписки, до разбора JSON и без String: строки бывают по мегабайту (картинки,
+/// вывод команд), а нужны из них единицы.
+enum TranscriptBytes {
+    static func contains(_ line: Data, _ needle: StaticString) -> Bool {
+        line.withUnsafeBytes { hay in
+            guard let base = hay.baseAddress, hay.count >= needle.utf8CodeUnitCount else { return false }
+            return memmem(base, hay.count, needle.utf8Start, needle.utf8CodeUnitCount) != nil
+        }
+    }
+}
+
 /// Сколько токенов в контексте сессии Claude Code, по ее переписке в ~/.claude/projects. Та же логика, что у
 /// claude_slim.context_tokens: последний ответ модели (вход вместе с кэшем) или граница /compact.
 enum SessionContext {
@@ -8,21 +19,49 @@ enum SessionContext {
 
     /// Файл переписки по id сессии. Папка проекта зависит от cwd сессии, поэтому ищем по всем и запоминаем.
     nonisolated(unsafe) private static var paths: [String: String] = [:]
+    /// Когда файл не нашелся. У новой сессии переписки еще нет, а спрашивают ее каждые 150 мс: папки проектов
+    /// заново обходим не чаще раза в 2 секунды.
+    nonisolated(unsafe) private static var misses: [String: Date] = [:]
     private static let lock = NSLock()
 
     static func file(_ sessionId: String) -> String? {
         lock.lock(); defer { lock.unlock() }
         let fm = FileManager.default
         if let known = paths[sessionId], fm.fileExists(atPath: known) { return known }
+        if let missed = misses[sessionId], Date().timeIntervalSince(missed) < 2 { return nil }
         let root = (LoginEnvironment.claudeHome as NSString).appendingPathComponent("projects")
         for dir in (try? fm.contentsOfDirectory(atPath: root)) ?? [] {
             let path = "\(root)/\(dir)/\(sessionId).jsonl"
             if fm.fileExists(atPath: path) {
                 paths[sessionId] = path
+                misses[sessionId] = nil
                 return path
             }
         }
+        misses[sessionId] = Date()
         return nil
+    }
+
+    /// Последняя подходящая строка с конца файла. Сначала читаются последние 256 КБ, и только если там ничего
+    /// нет, хвост в limit байт: нужная строка почти всегда в самом конце, а опрос идет каждые 10 секунд.
+    static func lastMatch<T>(in path: String, limit: UInt64, _ match: (Data) -> T?) -> T? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd() else { return nil }
+        var tail: UInt64 = 256 << 10
+        while true {
+            let take = min(tail, limit)
+            try? handle.seek(toOffset: size > take ? size - take : 0)
+            guard let data = try? handle.readToEnd() else { return nil }
+            var lines = data.split(separator: UInt8(ascii: "\n"))[...]
+            // первая строка неполного хвоста обрезана
+            if size > take, !lines.isEmpty { lines = lines.dropFirst() }
+            for line in lines.reversed() {
+                if let found = match(Data(line)) { return found }
+            }
+            if take >= limit || take >= size { return nil }
+            tail = limit
+        }
     }
 
     /// Токены в контексте и размер окна, если он известен.
@@ -47,23 +86,16 @@ enum SessionContext {
 
     /// Контекст треда Codex из его rollout: последнее событие token_count, в нем и токены, и окно модели.
     static func codex(_ threadId: String) -> Usage? {
-        guard let path = codexFile(threadId), let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
-        let tail: UInt64 = 4 << 20
-        guard let size = try? handle.seekToEnd() else { return nil }
-        try? handle.seek(toOffset: size > tail ? size - tail : 0)
-        guard let data = try? handle.readToEnd() else { return nil }
-        for line in data.split(separator: UInt8(ascii: "\n")).reversed() {
-            let raw = Data(line)
-            guard raw.range(of: Data("\"token_count\"".utf8)) != nil,
+        guard let path = codexFile(threadId) else { return nil }
+        return lastMatch(in: path, limit: 4 << 20) { raw in
+            guard TranscriptBytes.contains(raw, "\"token_count\""),
                   let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
                   let payload = o["payload"] as? [String: Any], payload["type"] as? String == "token_count",
                   let info = payload["info"] as? [String: Any],
-                  let used = (info["last_token_usage"] as? [String: Any])?["total_tokens"] as? Int else { continue }
+                  let used = (info["last_token_usage"] as? [String: Any])?["total_tokens"] as? Int else { return nil }
             let window = info["model_context_window"] as? Int
             return Usage(used: used, size: window.flatMap { $0 > 0 ? $0 : nil })
         }
-        return nil
     }
 
     nonisolated(unsafe) private static var codexPaths: [String: String] = [:]
@@ -97,27 +129,23 @@ enum SessionContext {
     }
 
     static func tokens(_ sessionId: String) -> Int? {
-        guard let path = file(sessionId), let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
-        let tail: UInt64 = 8 << 20
-        guard let size = try? handle.seekToEnd() else { return nil }
-        try? handle.seek(toOffset: size > tail ? size - tail : 0)
-        guard let data = try? handle.readToEnd() else { return nil }
-        for line in data.split(separator: UInt8(ascii: "\n")).reversed() {
-            let raw = Data(line)
-            guard raw.range(of: Data("\"usage\"".utf8)) != nil || raw.range(of: Data("\"compact_boundary\"".utf8)) != nil,
+        guard let path = file(sessionId) else { return nil }
+        // граница /compact без postTokens тоже конец поиска, поэтому найденное значение само бывает nil
+        let found: Int?? = lastMatch(in: path, limit: 8 << 20) { raw -> Int?? in
+            guard TranscriptBytes.contains(raw, "\"usage\"") || TranscriptBytes.contains(raw, "\"compact_boundary\""),
                   let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
-                  o["isSidechain"] as? Bool != true else { continue }
+                  o["isSidechain"] as? Bool != true else { return nil }
             if o["type"] as? String == "system", o["subtype"] as? String == "compact_boundary" {
-                return (o["compactMetadata"] as? [String: Any])?["postTokens"] as? Int
+                return .some((o["compactMetadata"] as? [String: Any])?["postTokens"] as? Int)
             }
             if o["type"] as? String == "assistant",
                let usage = (o["message"] as? [String: Any])?["usage"] as? [String: Any] {
                 let total = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
                     .reduce(0) { $0 + ((usage[$1] as? Int) ?? 0) }
-                if total > 0 { return total }
+                if total > 0 { return .some(total) }
             }
+            return nil
         }
-        return nil
+        return found ?? nil
     }
 }

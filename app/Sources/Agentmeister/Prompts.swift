@@ -215,7 +215,15 @@ enum SessionPrompts {
         let complete = data[data.startIndex...lastNewline]
         cursor.offset += UInt64(complete.count)
         for line in complete.split(separator: UInt8(ascii: "\n")) {
-            guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+            let raw = Data(line)
+            // запросы пользователя: до JSON отсеиваем по байтам ответы модели, вывод инструментов и картинки.
+            // Строка переписки бывает в мегабайты, а при первом открытии большой сессии читается весь файл
+            if agent == .codex {
+                guard TranscriptBytes.contains(raw, "\"user_message\"") || TranscriptBytes.contains(raw, "\"UserMessage\"") else { continue }
+            } else {
+                guard TranscriptBytes.contains(raw, "\"user\""), !TranscriptBytes.contains(raw, "\"tool_result\"") else { continue }
+            }
+            guard let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else { continue }
             let content = agent == .codex ? codexText(o) : claudeText(o)
             guard let text = content?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { continue }
             let date = (o["timestamp"] as? String).flatMap { iso.date(from: $0) } ?? Date()
