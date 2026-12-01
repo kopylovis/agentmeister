@@ -18,18 +18,13 @@ final class AgentUpdates: ObservableObject {
         var id: String { agent.rawValue }
     }
 
-    enum Phase: Equatable {
-        case updating
-        case done(String)
-        case failed(String)
-    }
-
     /// Агенты с новой версией, по порядку LaunchSpec.Agent.
     @Published private(set) var offer: [Item] = []
     /// Установленные агенты без новой версии, для строки "уже последняя".
     @Published private(set) var current: [Item] = []
     @Published var chosen: Set<String> = []
-    @Published private(set) var phases: [String: Phase] = [:]
+    /// Обновление запущено из листа: галочки сменились состояниями, внизу одна кнопка "Готово".
+    @Published private(set) var begun = false
     @Published var showing = false
     private var started = false
 
@@ -38,9 +33,7 @@ final class AgentUpdates: ObservableObject {
 
     static func skipped(_ agent: LaunchSpec.Agent) -> String? { UserDefaults.standard.string(forKey: skippedKey(agent)) }
 
-    var updating: Bool { phases.values.contains(.updating) }
-    /// Обновление запущено: галочки сменились состояниями, внизу одна кнопка "Готово".
-    var begun: Bool { !phases.isEmpty }
+    var updating: Bool { offer.contains { AgentUpdateRunner.shared.state($0.agent)?.active == true } }
 
     func start(proxied: Bool) {
         guard !started, !Demo.active, Self.atLaunch else { return }
@@ -71,36 +64,27 @@ final class AgentUpdates: ObservableObject {
         offer = found
         current = fine
         chosen = Set(found.map(\.id))
-        phases = [:]
+        begun = false
         showing = true
     }
 
     /// Демо-сцена agent-updates: лист с выдуманными версиями, без проверки.
     func demo(updating: Bool) {
-        present([Item(agent: .claude, current: "2.1.326", latest: "2.1.331", via: "installer"),
-                 Item(agent: .codex, current: "0.172.0", latest: "0.173.0", via: "homebrew")],
-                [Item(agent: .agy, current: "1.5.20", latest: "1.5.20", via: "homebrew")])
+        present([Item(agent: .claude, current: "2.1.326", latest: "2.1.330", via: "homebrew"),
+                 Item(agent: .agy, current: "1.5.20", latest: "1.5.21", via: "homebrew")],
+                [Item(agent: .codex, current: "0.172.0", latest: "0.172.0", via: "homebrew")])
         if updating {
-            phases = ["claude": .done("Claude Code 2.1.326 → 2.1.331"), "codex": .updating]
+            begun = true
+            AgentUpdateRunner.shared.demo()
         }
     }
 
-    /// Обновить отмеченных по одному: два brew upgrade сразу спорили бы за блокировку Homebrew.
+    /// Обновить отмеченных: очередь у AgentUpdateRunner общая с карточками, агенты идут по одному.
     func update(proxied: Bool) {
-        let items = offer.filter { chosen.contains($0.id) && phases[$0.id] != .updating }
+        let items = offer.filter { chosen.contains($0.id) }
         guard !items.isEmpty else { return }
-        for item in items { phases[item.id] = .updating }
-        Task.detached(priority: .userInitiated) {
-            for item in items {
-                // весь вывод, чтобы код выхода был кодом обновления, а не tail
-                let (code, raw) = TerminalTab.shell(TerminalTab.updateCommand(direct: !proxied, agent: item.agent, tail: false))
-                let last = raw.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").last.map(String.init) ?? ""
-                await MainActor.run {
-                    self.phases[item.id] = code == 0 ? .done(last) : .failed(last)
-                    UpdateCheck.cache[item.agent.rawValue] = nil
-                }
-            }
-        }
+        begun = true
+        for item in items { AgentUpdateRunner.shared.enqueue(item.agent, proxied: proxied) }
     }
 
     /// Пропустить показанные версии: лист вернется со следующей версией.
@@ -120,6 +104,7 @@ struct AgentUpdatesSheet: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
     @ObservedObject var model = AgentUpdates.shared
+    @ObservedObject private var runner = AgentUpdateRunner.shared
     @AppStorage(AgentUpdates.atLaunchKey) private var atLaunch = true
 
     private var l: L { L(backend.state.lang) }
@@ -176,15 +161,17 @@ struct AgentUpdatesSheet: View {
 
     @ViewBuilder
     private func row(_ item: AgentUpdates.Item) -> some View {
-        let phase = model.phases[item.id]
+        let state = runner.state(item.agent)
         let open = tabs(item.agent)
         HStack(spacing: 12) {
-            switch phase {
-            case .updating:
+            switch state {
+            case .running:
                 ProgressView().controlSize(.small).frame(width: 16)
+            case .queued:
+                Image(systemName: "clock").foregroundStyle(Ink.muted).frame(width: 16)
             case .done:
                 Image(systemName: "checkmark.circle").foregroundStyle(Ink.tealDot).frame(width: 16)
-            case .failed:
+            case .failed, .stopped:
                 Image(systemName: "exclamationmark.circle").foregroundStyle(Ink.amberDot).frame(width: 16)
             case nil:
                 Toggle(item.agent.name, isOn: Binding(get: { model.chosen.contains(item.id) },
@@ -194,34 +181,39 @@ struct AgentUpdatesSheet: View {
                     .disabled(model.begun)
             }
             AgentBadge(agent: item.agent, size: 32)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(item.agent.name).font(.system(size: 13, weight: .semibold))
-                    if case .done = phase {
+                    if case .done = state {
                         Text(item.latest).font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.teal)
                     } else {
                         (Text(item.current + " → ").foregroundStyle(Ink.muted) + Text(item.latest).foregroundStyle(Ink.amber))
                             .font(.system(size: 12, design: .monospaced))
                     }
                 }
-                Group {
-                    switch phase {
-                    case .updating:
-                        Text(l.t("Обновляется…", "Updating…")).foregroundStyle(Ink.muted)
-                    case .done(let line):
-                        Text(line.isEmpty ? tabsNote(open.count) : line + " · " + tabsNote(open.count)).foregroundStyle(Ink.teal)
-                    case .failed(let line):
-                        Text(line.isEmpty ? l.t("Обновление не удалось", "The update failed") : line).foregroundStyle(Ink.amber)
-                    case nil:
-                        Text(viaName(item) + " · " + tabsNote(open.count)).foregroundStyle(Ink.muted)
-                    }
+                switch state {
+                case .running:
+                    AgentUpdateBar(progress: runner.progress[item.agent])
+                    Text(runner.progress[item.agent].map { AgentUpdateRunner.describe($0, l: l) } ?? l.t("Обновляется…", "Updating…"))
+                        .font(.system(size: 11.5)).foregroundStyle(Ink.text2).lineLimit(1)
+                case .queued:
+                    Text(runner.running.map { l.t("Ждет, пока обновится \($0.name)", "Waits for \($0.name) to finish") }
+                         ?? l.t("Следующий в очереди", "Next in line"))
+                        .font(.system(size: 11.5)).foregroundStyle(Ink.muted)
+                case .some(let finished) where AgentUpdateRunner.outcome(finished, l: l) != nil:
+                    let text = AgentUpdateRunner.outcome(finished, l: l) ?? ""
+                    let ok = { if case .done = finished { return true }; return false }()
+                    Text(ok ? text + " · " + tabsNote(open.count) : text)
+                        .font(.system(size: 11.5)).foregroundStyle(ok ? Ink.teal : Ink.amber).lineLimit(2)
+                        .help(text)
+                case nil:
+                    Text(viaName(item) + " · " + tabsNote(open.count)).font(.system(size: 11.5)).foregroundStyle(Ink.muted)
+                default:
+                    EmptyView()
                 }
-                .font(.system(size: 11.5))
-                .lineLimit(2)
-                .help(failure(phase) ?? "")
             }
-            Spacer(minLength: 8)
-            if case .done = phase {
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if case .done = state {
                 let idle = open.filter { $0.status == "idle" }
                 if !idle.isEmpty {
                     PillButton(title: l.t("Перезапустить \(idle.count)", "Restart \(idle.count)"), small: true) {
@@ -229,17 +221,16 @@ struct AgentUpdatesSheet: View {
                     }
                     .help(l.t("Перезапустить ту же сессию во вкладках, где агент сейчас свободен", "Restart the same session in tabs where the agent is idle"))
                 }
-            } else if case .failed = phase {
-                PillButton(title: l.t("Повторить", "Try again"), small: true) { model.update(proxied: proxied) }
+            } else if state.map(AgentUpdateRunner.canRetry) == true {
+                PillButton(title: l.t("Повторить", "Try again"), small: true) { runner.enqueue(item.agent, proxied: proxied) }
+            } else if runner.canStop(item.agent) {
+                PillButton(title: l.t("Остановить", "Stop"), small: true) { runner.cancel(item.agent) }
+            } else if state == .queued {
+                PillButton(title: l.t("Убрать", "Remove"), small: true) { runner.cancel(item.agent) }
             }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.card))
-    }
-
-    private func failure(_ phase: AgentUpdates.Phase?) -> String? {
-        if case .failed(let line) = phase { return line }
-        return nil
     }
 
     private var footer: some View {
@@ -263,5 +254,23 @@ struct AgentUpdatesSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
+    }
+}
+
+/// Полоса хода обновления: с процентом, когда известен размер файла, иначе бегущая.
+struct AgentUpdateBar: View {
+    let progress: AgentUpdateRunner.Progress?
+
+    var body: some View {
+        Group {
+            if let fraction = progress?.fraction, progress?.phase == .downloading {
+                ProgressView(value: fraction)
+            } else {
+                ProgressView()
+            }
+        }
+        .progressViewStyle(.linear)
+        .controlSize(.small)
+        .tint(Color.accentColor)
     }
 }
