@@ -129,9 +129,13 @@ final class HeadsUpStore: ObservableObject {
 
     func entries(session: String) -> [HeadsUpData.Entry] { entries.filter { $0.session == session } }
 
-    func isNew(_ e: HeadsUpData.Entry) -> Bool { (e.ts ?? 0) > seen }
+    /// Новая: показана после последнего открытия листа и ее не открывали в Claude Code. Пояснение Learn more
+    /// сохраняется, только когда на карточке нажали Learn more, значит заметку уже прочли.
+    func isNew(_ e: HeadsUpData.Entry) -> Bool { e.detail == nil && (e.ts ?? 0) > seen }
 
-    func isNew(_ e: HeadsUpData.Entry, session: String) -> Bool { (e.ts ?? 0) > max(sessionSeen[session] ?? 0, since) }
+    func isNew(_ e: HeadsUpData.Entry, session: String) -> Bool {
+        e.detail == nil && (e.ts ?? 0) > max(sessionSeen[session] ?? 0, since)
+    }
 
     func markSeen() {
         let newest = entries.compactMap(\.ts).max() ?? 0
