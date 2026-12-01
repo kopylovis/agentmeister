@@ -104,6 +104,10 @@ struct ChangesWindow: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var snapshot: GitChanges.Snapshot?
     @State private var diffs: [String: [DiffLine]] = [:]
+    /// По какому состоянию файла посчитан его дифф (GitChanges.changeKey). Неизменившийся файл git заново не диффит.
+    @State private var diffKeys: [String: String] = [:]
+    /// Окно впереди. За ним опрос стоит: git раз в 5 секунд для окна, на которое не смотрят, только тратит время.
+    @Environment(\.appearsActive) private var appearsActive
     @State private var viewed: Set<String> = []
     @State private var selection: String?
     @State private var scrollTarget: String?
@@ -149,10 +153,12 @@ struct ChangesWindow: View {
         }
         .onChange(of: selection) { if let selection { scrollTarget = selection } }
         .onChange(of: focus.request) { take() }
-        .task(id: root) {
+        .task(id: "\(root)|\(appearsActive)") {
             take()
             while !Task.isCancelled {
                 await reload()
+                // окно позади: один свежий снимок, дальше опрос стоит до возврата окна вперед (task перезапустится)
+                if !appearsActive { return }
                 try? await Task.sleep(for: .seconds(5))
             }
         }
@@ -290,7 +296,8 @@ struct ChangesWindow: View {
             if lines.isEmpty {
                 Text(l.t("Изменений в тексте нет", "No text changes")).font(.system(size: 12)).foregroundStyle(Ink.muted).padding(12)
             } else {
-                VStack(spacing: 0) {
+                // ленивый: у большого файла до 4000 строк, и каждая с AttributedString и выделением текста
+                LazyVStack(spacing: 0) {
                     ForEach(lines.prefix(4000)) { line in DiffRow(line: line) }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -327,15 +334,34 @@ struct ChangesWindow: View {
     private func reload() async {
         let root = root
         let now = await Task.detached(priority: .utility) { GitChanges.snapshot(at: root) }.value
-        guard let now else { snapshot = GitChanges.Snapshot(root: root, files: []); return }
+        guard let now else {
+            let empty = GitChanges.Snapshot(root: root, files: [])
+            if snapshot != empty { snapshot = empty }
+            return
+        }
         let files = Array(now.files.prefix(60))
-        let parsed = await Task.detached(priority: .utility) {
+        let known = diffKeys, previous = diffs
+        // git diff только у файлов, которые изменились с прошлого раза, остальные берем готовыми
+        let (parsed, keys) = await Task.detached(priority: .utility) {
             var out: [String: [DiffLine]] = [:]
-            for file in files { out[file.path] = DiffParser.parse(GitChanges.diff(file, root: root)) }
-            return out
+            var keys: [String: String] = [:]
+            for file in files {
+                let key = GitChanges.changeKey(file, root: root)
+                keys[file.path] = key
+                if known[file.path] == key, let lines = previous[file.path] {
+                    out[file.path] = lines
+                } else {
+                    out[file.path] = DiffParser.parse(GitChanges.diff(file, root: root))
+                }
+            }
+            return (out, keys)
         }.value
-        snapshot = now
-        diffs = parsed
+        // без изменений ничего не присваиваем: иначе раз в 5 секунд перерисовывались бы все диффы
+        if snapshot != now { snapshot = now }
+        if keys != diffKeys {
+            diffs = parsed
+            diffKeys = keys
+        }
     }
 }
 
