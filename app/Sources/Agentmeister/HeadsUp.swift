@@ -230,7 +230,8 @@ struct HeadsUpSheet: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 8) {
-                        ForEach(Array(list.prefix(all ? list.count : Self.shown).enumerated()), id: \.offset) { _, e in
+                        // id по самой заметке: по номеру строки раскрытая заметка после смены фильтра оставалась на чужой
+                        ForEach(Array(list.prefix(all ? list.count : Self.shown)), id: \.self) { e in
                             HeadsUpRow(entry: e, fresh: store.isNew(e), l: l, showProject: true, action: action(e))
                         }
                     }
@@ -372,15 +373,28 @@ struct HeadsUpRow: View {
 
     private func when(_ ts: Double) -> String {
         let date = Date(timeIntervalSince1970: ts)
-        let f = DateFormatter()
-        f.locale = l.locale
+        let format: String
         if Calendar.current.isDateInToday(date) {
-            f.dateFormat = "HH:mm"
+            format = "HH:mm"
         } else {
             let thisYear = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
-            f.dateFormat = l.en ? (thisYear ? "MMM d, HH:mm" : "MMM d yyyy, HH:mm") : (thisYear ? "d MMM, HH:mm" : "d MMM yyyy, HH:mm")
+            format = l.en ? (thisYear ? "MMM d, HH:mm" : "MMM d yyyy, HH:mm") : (thisYear ? "d MMM, HH:mm" : "d MMM yyyy, HH:mm")
         }
-        return f.string(from: date)
+        return Self.formatter(format, l.locale).string(from: date)
+    }
+
+    /// Форматтеры на (локаль, формат): строк в листе до сотни, а DateFormatter дорогой, и лист перерисовывается
+    /// на каждую публикацию Backend и Workspace.
+    @MainActor private static var formatters: [String: DateFormatter] = [:]
+
+    @MainActor private static func formatter(_ format: String, _ locale: Locale) -> DateFormatter {
+        let key = locale.identifier + "|" + format
+        if let f = formatters[key] { return f }
+        let f = DateFormatter()
+        f.locale = locale
+        f.dateFormat = format
+        formatters[key] = f
+        return f
     }
 }
 
@@ -463,7 +477,7 @@ struct SessionHeadsUpChip: View {
             }
             ScrollView {
                 VStack(spacing: 8) {
-                    ForEach(Array(notes.enumerated()), id: \.offset) { _, e in
+                    ForEach(notes, id: \.self) { e in
                         HeadsUpRow(entry: e, fresh: store.isNew(e, session: sid), l: l, showProject: false, compact: true,
                                    action: tab.running ? HeadsUpRow.Action(
                                        title: l.t("В строку ввода", "Insert into input"),
