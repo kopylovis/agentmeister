@@ -85,11 +85,37 @@ enum GitChanges {
         return Snapshot(root: root, files: files.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending })
     }
 
-    /// Строки текстового файла до 2 МБ. Двоичный или большой файл дает nil, как "-" в numstat.
+    /// Состояние файла для кэша диффа: код git, числа строк, размер и дата изменения. Сменилось что-то из
+    /// этого, и дифф считается заново.
+    static func changeKey(_ change: GitChange, root: String) -> String {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: (root as NSString).appendingPathComponent(change.path))
+        let size = attrs?[.size] as? Int ?? -1
+        let modified = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(change.code)|\(change.added ?? -1)|\(change.removed ?? -1)|\(size)|\(modified)"
+    }
+
+    private static let lineCountLock = NSLock()
+    nonisolated(unsafe) private static var lineCounts: [String: (size: Int, modified: Date?, lines: Int?)] = [:]
+
+    /// Строки текстового файла до 2 МБ. Двоичный или большой файл дает nil, как "-" в numstat. Снимок берется
+    /// раз в 5 секунд, поэтому файл с теми же размером и датой заново не читается.
     private static func lineCount(_ path: String) -> Int? {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-              let size = attrs[.size] as? Int, size <= 2_000_000,
-              let data = FileManager.default.contents(atPath: path), !data.contains(0) else { return nil }
+              let size = attrs[.size] as? Int else { return nil }
+        let modified = attrs[.modificationDate] as? Date
+        lineCountLock.lock()
+        let cached = lineCounts[path]
+        lineCountLock.unlock()
+        if let cached, cached.size == size, cached.modified == modified { return cached.lines }
+        let lines = countLines(path, size: size)
+        lineCountLock.lock()
+        lineCounts[path] = (size, modified, lines)
+        lineCountLock.unlock()
+        return lines
+    }
+
+    private static func countLines(_ path: String, size: Int) -> Int? {
+        guard size <= 2_000_000, let data = FileManager.default.contents(atPath: path), !data.contains(0) else { return nil }
         guard !data.isEmpty else { return 0 }
         let newlines = data.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) }
         return data.last == 0x0A ? newlines : newlines + 1
