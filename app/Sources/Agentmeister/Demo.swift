@@ -17,6 +17,9 @@ enum Demo {
     static var active: Bool { dir != nil }
     static let scene = argument("--scene") ?? "main"
     static let lang = argument("--demo-lang")
+    /// --demo-churn: статусы сессий вкладок Claude меняются раз в 2 секунды, как у работающих агентов. Для замеров
+    /// производительности: без этого в демо Backend ничего не публикует, и перерисовки от смены статусов не видны.
+    static let churn = active && CommandLine.arguments.contains("--demo-churn")
 
     private static func argument(_ name: String) -> String? {
         let args = CommandLine.arguments

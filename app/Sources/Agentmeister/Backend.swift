@@ -478,7 +478,15 @@ final class Backend: ObservableObject {
     init() {
         Self.main = self
         refresh()
-        if Demo.active { return }  // в демо данные не меняются, опрашивать нечего
+        if Demo.active {
+            // в демо данные не меняются, опрашивать нечего. Только для замеров статусы меняются сами
+            if Demo.churn {
+                liveTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+                    Task { @MainActor in self?.churnDemo() }
+                }
+            }
+            return
+        }
         liveTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollLive() }
         }
@@ -514,6 +522,20 @@ final class Backend: ObservableObject {
             try? await Task.sleep(for: .seconds(seconds))
             self?.refreshSoon()
         }
+    }
+
+    private var churnTick = 0
+
+    /// --demo-churn: записи реестра для вкладок Claude, busy и waiting по очереди. Дальше тот же путь, что у pollLive:
+    /// новый live, sync вкладок и полный app-state через секунду.
+    private func churnDemo() {
+        churnTick += 1
+        let tabs = Workspace.main?.tabs.filter { $0.running && $0.spec.claudeSession } ?? []
+        state.live = tabs.enumerated().map { i, tab in
+            AppState.Live(sessionId: "demo-churn-\(i)", pid: tab.shellPid, cwd: tab.spec.projectPath,
+                          status: (i + churnTick) % 2 == 0 ? "busy" : "waiting", name: nil, bridgeSessionId: nil)
+        }
+        refreshSoon()
     }
 
     private func pollLive() {
@@ -572,6 +594,8 @@ final class Backend: ObservableObject {
                     do {
                         let previous = self.state.proxy
                         var state = try JSONDecoder().decode(AppState.self, from: data)
+                        // в демо live нет в app-state.json, его дает churnDemo
+                        if Demo.churn { state.live = self.state.live }
                         if let codex = state.codexSessions, !codex.isEmpty {
                             // один список на все окна, новые первыми, как у Claude Code
                             state.sessions = (state.sessions + codex).sorted { $0.mtime > $1.mtime }
