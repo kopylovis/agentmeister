@@ -439,45 +439,42 @@ struct AgentDetail: View {
         let set: (String, String) -> Void = { key, value in Task { _ = await backend.perform(["defaults", key, value]) } }
         return group(l.t("Сессии, которые открывает agentmeister", "Sessions agentmeister opens")) {
             VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Remote Control").font(.system(size: 12.5))
-                        Text(l.t("Сессию можно вести с телефона и на claude.ai", "The session can be driven from a phone and on claude.ai"))
-                            .font(.system(size: 11)).foregroundStyle(Ink.muted)
-                    }
-                    Spacer()
+                sessionRow("Remote Control", l.t("Сессию можно вести с телефона и на claude.ai", "The session can be driven from a phone and on claude.ai")) {
                     HeaderSwitch(label: "Remote Control", on: d.remoteControl) { set("remote-control", $0 ? "on" : "off") }
                 }
-                .padding(.horizontal, 12).frame(minHeight: 44)
                 Divider()
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(l.t("/restart сначала обновляет Claude Code", "/restart updates Claude Code first")).font(.system(size: 12.5))
-                        Text(l.t("Перед перезапуском выполняется claude update", "claude update runs before the restart"))
-                            .font(.system(size: 11)).foregroundStyle(Ink.muted)
-                    }
-                    Spacer()
+                sessionRow(l.t("/restart сначала обновляет Claude Code", "/restart updates Claude Code first"),
+                           l.t("Перед перезапуском выполняется claude update", "claude update runs before the restart")) {
                     HeaderSwitch(label: l.t("/restart обновляет Claude Code", "/restart updates Claude Code"), on: d.restartUpdate) {
                         set("restart-update", $0 ? "on" : "off")
                     }
                 }
-                .padding(.horizontal, 12).frame(minHeight: 44)
                 Divider()
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(l.t("Модель для /ask", "Model for /ask")).font(.system(size: 12.5))
-                        Text(l.t("Отдельный Claude, который отвечает про другой проект", "The separate Claude that answers about another project"))
-                            .font(.system(size: 11)).foregroundStyle(Ink.muted)
-                    }
-                    Spacer()
+                sessionRow(l.t("Модель для /ask", "Model for /ask"),
+                           l.t("Отдельный Claude, который отвечает про другой проект", "The separate Claude that answers about another project")) {
                     SegmentedCapsule(selection: Binding(get: { d.askModel }, set: { set("ask-model", $0) }),
                                      options: [("sonnet", "Sonnet", nil), ("opus", "Opus", nil), ("haiku", "Haiku", nil)], compact: true)
                         .fixedSize()
                 }
-                .padding(.horizontal, 12).frame(minHeight: 44)
             }
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.card))
         }
+    }
+
+    /// Строка группы сессий: заголовок и пояснение слева во всю оставшуюся ширину, переключатель справа по центру.
+    /// Отступы те же, что у строк аккаунта и установки выше: 12 по бокам, 10 сверху и снизу.
+    private func sessionRow<Control: View>(_ title: String, _ detail: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 12.5)).foregroundStyle(Ink.text)
+                Text(detail).font(.system(size: 11)).foregroundStyle(Ink.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            control()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 
     /// Вход в agy есть только в его собственном окне: вкладка agy в домашней папке маршрутом по умолчанию.
