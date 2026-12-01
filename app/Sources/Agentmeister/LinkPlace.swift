@@ -36,7 +36,17 @@ enum ChromeProfile {
         return list.first { $0.id == saved } ?? list.first
     }
 
-    static var app: URL? { chosen.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.id) } }
+    /// Путь к выбранному Chrome. Раздел Proxy спрашивает его по несколько раз за рендер, а запрос к LaunchServices
+    /// не бесплатный: ответ помнится на выбранный браузер 30 секунд.
+    private static var appCache: (id: String, at: Date, url: URL?)?
+
+    static var app: URL? {
+        guard let id = chosen?.id else { return nil }
+        if let cache = appCache, cache.id == id, Date().timeIntervalSince(cache.at) < 30 { return cache.url }
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+        appCache = (id, Date(), url)
+        return url
+    }
     static var name: String { chosen?.name ?? "Chrome" }
 
     /// Профили хранят входы на сайты, поэтому лежат в Application Support, а не в ~/.cache: кеш чистят программы
