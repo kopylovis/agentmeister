@@ -116,7 +116,33 @@ enum MarkdownBlocks {
     private static let listRe = try! NSRegularExpression(pattern: #"^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$"#)
     private static let headingRe = try! NSRegularExpression(pattern: #"^(#{1,6})\s+(.*?)\s*#*\s*$"#)
 
+    /// Разобранные тексты. MarkdownText разбирает текст в body, а body превью сессии и листа агента
+    /// перерисовывается от каждой смены статуса сессий, хотя сам текст тот же.
+    private final class Cached<Value> {
+        let value: Value
+        init(_ value: Value) { self.value = value }
+    }
+
+    private static let blockCache: NSCache<NSString, Cached<[Block]>> = {
+        let cache = NSCache<NSString, Cached<[Block]>>()
+        cache.countLimit = 1000
+        return cache
+    }()
+
+    private static let inlineCache: NSCache<NSString, Cached<AttributedString>> = {
+        let cache = NSCache<NSString, Cached<AttributedString>>()
+        cache.countLimit = 4000
+        return cache
+    }()
+
     static func parse(_ text: String) -> [Block] {
+        if let hit = blockCache.object(forKey: text as NSString) { return hit.value }
+        let blocks = parseBlocks(text)
+        blockCache.setObject(Cached(blocks), forKey: text as NSString)
+        return blocks
+    }
+
+    private static func parseBlocks(_ text: String) -> [Block] {
         var blocks: [Block] = []
         var paragraph: [String] = []
         var items: [Item] = []
@@ -207,6 +233,13 @@ enum MarkdownBlocks {
     /// Разметка внутри строки. Сломанная разметка остается как есть, текстом. Голые адреса Markdown ссылками
     /// не делает, их находит NSDataDetector.
     static func inline(_ text: String) -> AttributedString {
+        if let hit = inlineCache.object(forKey: text as NSString) { return hit.value }
+        let out = inlineFresh(text)
+        inlineCache.setObject(Cached(out), forKey: text as NSString)
+        return out
+    }
+
+    private static func inlineFresh(_ text: String) -> AttributedString {
         var out = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
         let plain = String(out.characters)

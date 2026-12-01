@@ -39,7 +39,9 @@ struct LibraryView: View {
     private var liveIds: Set<String> { Set(backend.state.live.compactMap(\.sessionId)) }
     private var goneIds: Set<String> { Set(backend.state.sessions.filter { $0.cwdExists == false }.map(\.id)) }
 
-    private var rows: [LibraryRow] {
+    /// Строки списка. Body считает их один раз: раньше это был проход по всем сессиям три раза на каждую букву
+    /// в поле поиска.
+    private func makeRows(live: Set<String>) -> [LibraryRow] {
         var all: [LibraryRow]
         let q = query.trimmingCharacters(in: .whitespaces)
         if q.isEmpty {
@@ -58,8 +60,10 @@ struct LibraryView: View {
         if agentFilter != "all" { all = all.filter { $0.agent.rawValue == agentFilter } }
         switch filter {
         case nil: return all
-        case "!open": return all.filter { liveIds.contains($0.id) }
-        case "!gone": return all.filter { goneIds.contains($0.id) }
+        case "!open": return all.filter { live.contains($0.id) }
+        case "!gone":
+            let gone = goneIds
+            return all.filter { gone.contains($0.id) }
         case let path?:
             let project = backend.state.projects.first { $0.path == path } ?? AppState.Project(name: "", path: path)
             return all.filter { project.contains($0.home) }
@@ -82,6 +86,9 @@ struct LibraryView: View {
     }
 
     var body: some View {
+        // множества и строки один раз на перерисовку: свойство liveIds строило Set заново для каждой строки
+        let live = liveIds
+        let rows = makeRows(live: live)
         NavigationSplitView {
             VStack(spacing: 0) {
                 List(selection: $filter) {
@@ -97,7 +104,7 @@ struct LibraryView: View {
                     } header: { SectionCaption(text: l.projects) }
                     Section {
                         Label(l.t("Открытые сейчас", "Open now"), systemImage: "dot.radiowaves.left.and.right")
-                            .badge(agentSessions.filter { liveIds.contains($0.id) }.count)
+                            .badge(agentSessions.filter { live.contains($0.id) }.count)
                             .tag("!open" as String?)
                         Label(l.t("Проекта больше нет", "Project folder gone"), systemImage: "folder.badge.questionmark")
                             .badge(agentSessions.filter { $0.cwdExists == false }.count)
@@ -147,7 +154,7 @@ struct LibraryView: View {
                     }
                 }
                 List(rows, selection: $selection) { row in
-                    LibraryRowView(row: row, query: query, open: liveIds.contains(row.id))
+                    LibraryRowView(row: row, query: query, open: live.contains(row.id))
                         .tag(row.id)
                 }
                 .overlay {
@@ -529,7 +536,7 @@ struct PreviewView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(preview.messages ?? []) { message in
-                        MessageView(message: message)
+                        MessageView(message: message, l: l)
                             .id(message.at)
                     }
                 }
@@ -628,11 +635,11 @@ struct RenameSessionSheet: View {
     }
 }
 
+/// Сообщение превью. Язык приходит значением: с Backend в окружении каждое сообщение перерисовывалось от смены
+/// статуса любой сессии.
 struct MessageView: View {
-    @EnvironmentObject var backend: Backend
     let message: SessionPreview.Message
-
-    var l: L { L(backend.state.lang) }
+    let l: L
 
     var body: some View {
         let (who, color): (String, Color) = {

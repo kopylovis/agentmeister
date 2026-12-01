@@ -730,11 +730,47 @@ final class Backend: ObservableObject {
         return ok
     }
 
+    /// Отмена задачи снимает и процесс agentmeister: поиск по мере набора отменяет прошлый запрос, а без этого
+    /// брошенные поиски по всем перепискам шли бы параллельно до конца.
     nonisolated static func json<T: Decodable>(_ args: [String]) async -> T? {
-        await Task.detached(priority: .userInitiated) {
-            guard case .success(let data) = run(args) else { return nil }
-            return try? JSONDecoder().decode(T.self, from: data)
-        }.value
+        let handle = RunHandle()
+        return await withTaskCancellationHandler {
+            await Task.detached(priority: .userInitiated) {
+                guard case .success(let data) = run(args, handle: handle) else { return nil }
+                return try? JSONDecoder().decode(T.self, from: data)
+            }.value
+        } onCancel: {
+            handle.cancel()
+        }
+    }
+
+    /// Процесс, который можно снять из другого потока. cancel до запуска не дает ему стартовать.
+    final class RunHandle: @unchecked Sendable {
+        private let lock = NSLock()
+        private var process: Process?
+        private var cancelled = false
+
+        /// Запомнить процесс. False, если отмена пришла раньше и запускать не нужно.
+        func attach(_ task: Process) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            process = task
+            return !cancelled
+        }
+
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let task = process
+            lock.unlock()
+            if let task, task.isRunning { task.terminate() }
+        }
     }
 
     /// Исполнитель host-run в фоне, как (agentmeister host-run serve &) в обычном терминале.
@@ -801,7 +837,7 @@ final class Backend: ObservableObject {
         }
     }
 
-    nonisolated static func run(_ args: [String]) -> Result<Data, Error> {
+    nonisolated static func run(_ args: [String], handle: RunHandle? = nil) -> Result<Data, Error> {
         if Demo.active { return Demo.response(args) }  // демо для скриншотов: готовые ответы, ничего не запускается
         guard LoginEnvironment.found else {
             return .failure(NSError(domain: "agentmeister", code: 127, userInfo: [NSLocalizedDescriptionKey:
@@ -815,8 +851,11 @@ final class Backend: ObservableObject {
         task.standardOutput = out
         task.standardError = FileHandle.nullDevice
         task.standardInput = FileHandle.nullDevice
+        if let handle, !handle.attach(task) { return .failure(CancellationError()) }
         do {
             try task.run()
+            // отмена могла прийти между attach и run, пока процесс еще не шел
+            if handle?.isCancelled == true { task.terminate() }
             let data = out.fileHandleForReading.readDataToEndOfFile()
             task.waitUntilExit()
             if task.terminationStatus != 0 {
