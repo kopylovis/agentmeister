@@ -364,8 +364,8 @@ struct SessionDot: View {
     let status: String?
     var open = true
     var size: CGFloat = 8
-    @State private var dim = false
     @Environment(\.sidebarHidden) private var hidden
+    @Environment(\.colorScheme) private var scheme
 
     static let idle = Color(hex: 0x3FB66A)
     static let busy = Color(hex: 0xF2C230)
@@ -382,24 +382,94 @@ struct SessionDot: View {
 
     var body: some View {
         let busy = open && status == "busy"
-        // в скрытой панели точка не пульсирует: repeatForever иначе перерисовывает ее без конца
-        let pulse = busy && !hidden
-        Circle()
-            .fill(color)
+        // в скрытой панели точка не мигает
+        DotLayer(color: NSColor(color), glow: open, pulse: busy && !hidden, scheme: scheme)
             .frame(width: size, height: size)
-            .shadow(color: open ? color.opacity(0.8) : .clear, radius: 4)
-            .opacity(busy && dim ? 0.35 : 1)
-            .onAppear { startPulse(pulse) }
-            .onChange(of: pulse) { startPulse(pulse) }
+            .accessibilityElement()
             .accessibilityLabel(!open ? "saved" : status == "waiting" ? "waiting for you" : status == "busy" ? "working" : "open")
     }
+}
 
-    private func startPulse(_ on: Bool) {
-        if on {
-            withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { dim = true }
-        } else {
-            withAnimation(.default) { dim = false }
+/// Сама точка слоем Core Animation. Мигание крутит сервер отрисовки, а не главный поток: анимация SwiftUI
+/// repeatForever пересчитывала раскладку всего окна на каждом кадре, пока хоть один агент работал, и это была
+/// большая часть нагрузки на процессор в простое.
+private struct DotLayer: NSViewRepresentable {
+    let color: NSColor
+    let glow: Bool
+    let pulse: Bool
+    /// Только чтобы SwiftUI звал updateNSView при смене темы: цвет серой точки зависит от нее.
+    let scheme: ColorScheme
+
+    final class DotView: NSView {
+        let dot = CALayer()
+        var color: NSColor = .clear { didSet { paint() } }
+
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+            layer?.masksToBounds = false
+            dot.shadowOffset = .zero
+            dot.shadowRadius = 4
+            layer?.addSublayer(dot)
         }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        /// Только картинка: клики идут к строке под ней.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            dot.frame = bounds
+            dot.cornerRadius = bounds.width / 2
+            dot.shadowPath = CGPath(ellipseIn: bounds, transform: nil)
+            CATransaction.commit()
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            paint()
+        }
+
+        /// Цвета слоя из NSColor под текущей темой вида: cgColor динамического цвета берется один раз.
+        func paint() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                dot.backgroundColor = color.cgColor
+                dot.shadowColor = color.withAlphaComponent(0.8).cgColor
+            }
+            CATransaction.commit()
+        }
+
+        func setPulse(_ on: Bool) {
+            if on, dot.animation(forKey: "pulse") == nil {
+                let blink = CABasicAnimation(keyPath: "opacity")
+                blink.fromValue = 1
+                blink.toValue = 0.35
+                blink.duration = 0.7
+                blink.autoreverses = true
+                blink.repeatCount = .infinity
+                blink.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                blink.isRemovedOnCompletion = false
+                dot.add(blink, forKey: "pulse")
+            } else if !on, dot.animation(forKey: "pulse") != nil {
+                dot.removeAnimation(forKey: "pulse")
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> DotView { DotView() }
+
+    func updateNSView(_ view: DotView, context: Context) {
+        view.color = color
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        view.dot.shadowOpacity = glow ? 1 : 0
+        CATransaction.commit()
+        view.setPulse(pulse)
     }
 }
 
