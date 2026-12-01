@@ -122,10 +122,9 @@ struct ProjectIconView: View {
     var body: some View {
         // домашнюю папку не обходим в поисках иконки: там все проекты и библиотеки
         if path == NSHomeDirectory() {
-            Image(systemName: "house")
-                .font(.system(size: size * 0.75))
-                .foregroundStyle(Ink.muted)
+            HomeIcon()
                 .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
         } else if let image = icons.icon(for: path) {
             Image(nsImage: image)
                 .resizable()
@@ -138,6 +137,42 @@ struct ProjectIconView: View {
                 .font(.system(size: size * 0.8))
                 .foregroundStyle(Ink.muted)
                 .frame(width: size, height: size)
+        }
+    }
+}
+
+/// Иконка домашней папки: дом с приглашением терминала в цветах иконки agentmeister. Рисуется в коде, а не берется
+/// из файла: так она одинаково четкая в 16 и 64 точках и не зависит от того, где лежат ресурсы приложения.
+/// Исходник с теми же координатами в share/agentmeister/home.svg.
+struct HomeIcon: View {
+    private static let navy = Color(hex: 0x0E2238)
+    private static let blue = Color(hex: 0x4DB8FF)
+
+    var body: some View {
+        Canvas { ctx, size in
+            let k = min(size.width, size.height) / 1024
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * k, y: y * k) }
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Self.navy))
+            var house = Path()
+            house.move(to: pt(512, 196))
+            house.addLine(to: pt(842, 470))
+            house.addQuadCurve(to: pt(842, 510), control: pt(866, 490))
+            house.addLine(to: pt(790, 510))
+            house.addLine(to: pt(790, 780))
+            house.addQuadCurve(to: pt(742, 828), control: pt(790, 828))
+            house.addLine(to: pt(282, 828))
+            house.addQuadCurve(to: pt(234, 780), control: pt(234, 828))
+            house.addLine(to: pt(234, 510))
+            house.addLine(to: pt(182, 510))
+            house.addQuadCurve(to: pt(182, 470), control: pt(158, 490))
+            house.closeSubpath()
+            ctx.fill(house, with: .color(Self.blue))
+            var chevron = Path()
+            chevron.move(to: pt(392, 570))
+            chevron.addLine(to: pt(502, 660))
+            chevron.addLine(to: pt(392, 750))
+            ctx.stroke(chevron, with: .color(Self.navy), style: StrokeStyle(lineWidth: 64 * k, lineCap: .square, lineJoin: .miter))
+            ctx.fill(Path(CGRect(x: 552 * k, y: 718 * k, width: 120 * k, height: 48 * k)), with: .color(Self.navy))
         }
     }
 }
