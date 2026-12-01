@@ -270,7 +270,7 @@ struct SessionDetail: View {
     var body: some View {
         Group {
             if case let (preview, id)? = shown {
-                PreviewView(preview: preview, sessionId: id, size: backend.state.sessions.first { $0.id == id }?.size,
+                PreviewView(preview: preview, sessionId: id, size: backend.state.session(id: id)?.size,
                             onMoveToClaude: { moveToClaude(id) },
                             onResume: { resume(awake: $0) }, onDelete: { confirmDelete = true },
                             onRename: { renaming = true }, onMove: move, onSlim: slim,
