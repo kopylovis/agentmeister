@@ -743,6 +743,8 @@ struct GeneralPane: View {
     @AppStorage(MenuBarPrefs.showKey) private var showMenuBar = true
     @AppStorage(MenuBarPrefs.keepRunningKey) private var keepRunning = false
     @AppStorage(BrewSync.enabledKey) private var brewSync = true
+    @AppStorage(AgentUpdates.atLaunchKey) private var agentUpdatesAtLaunch = true
+    @State private var skippedForgotten = false
     @AppStorage(SubAgentPrefs.keepKey) private var subagentMinutes = 15
     @ObservedObject private var updates = Updates.shared
 
@@ -821,6 +823,22 @@ struct GeneralPane: View {
                                 "After the app updates, if they're installed from kopylovis/tap. Log in ~/Library/Logs/Agentmeister/brew-upgrade.log.")) {
                     HeaderSwitch(label: l.t("Обновлять Homebrew", "Upgrade Homebrew"), on: brewSync) { brewSync = $0 }
                 }
+            }
+        }
+        GlassSection {
+            let skipped = LaunchSpec.Agent.allCases.compactMap { agent in AgentUpdates.skipped(agent).map { "\(agent.name) \($0)" } }
+            SettingsRow(l.t("Спрашивать об обновлениях агентов при запуске", "Ask about agent updates at launch"),
+                        l.t("Claude Code, Codex и Antigravity, через proxy, если он настроен.", "Claude Code, Codex and Antigravity, through the proxy when it's set up.")
+                        + (skipped.isEmpty || skippedForgotten ? "" : l.t(" Пропущены ", " Skipped: ") + skipped.joined(separator: ", ") + ".")) {
+                HeaderSwitch(label: l.t("Спрашивать об обновлениях агентов", "Ask about agent updates"), on: agentUpdatesAtLaunch) { agentUpdatesAtLaunch = $0 }
+            }
+            if !skipped.isEmpty && !skippedForgotten {
+                Button(l.t("Забыть пропущенные версии", "Forget skipped versions")) {
+                    AgentUpdates.forgetSkipped()
+                    skippedForgotten = true
+                }
+                .buttonStyle(.textLink)
+                .font(.system(size: 12))
             }
         }
         GlassSection {
