@@ -187,7 +187,9 @@ struct MainView: View {
         .ignoresSafeArea()
         .background(TrafficLightsInset())
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            ui.mainKey = (note.object as? NSWindow)?.identifier?.rawValue.hasPrefix("main") == true
+            // окно становится ключевым часто (поповеры, листы), а смена mainKey перестраивает меню
+            let main = (note.object as? NSWindow)?.identifier?.rawValue.hasPrefix("main") == true
+            if ui.mainKey != main { ui.mainKey = main }
         }
         .onChange(of: backend.state.lang) { UserDefaults.standard.set(backend.state.lang, forKey: "lastLang") }
         .commandSheets(.main)
