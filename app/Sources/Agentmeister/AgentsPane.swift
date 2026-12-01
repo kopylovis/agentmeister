@@ -1,0 +1,491 @@
+import AppKit
+import SwiftUI
+
+/// Проверки новых версий для раздела Агенты: по одной за раз, выбранный агент первым. Ответ живет 10 минут
+/// (UpdateCheck.cache, общий с листом при запуске), ошибку не повторяем минуту: без сети каждый вход в раздел
+/// иначе запускал бы три проверки через proxy.
+@MainActor
+final class AgentChecks: ObservableObject {
+    static let shared = AgentChecks()
+
+    @Published private(set) var results: [LaunchSpec.Agent: UpdateCheck] = [:]
+    @Published private(set) var checking: Set<LaunchSpec.Agent> = []
+    private var failedAt: [LaunchSpec.Agent: Date] = [:]
+    private var queue: [(agent: LaunchSpec.Agent, proxied: Bool)] = []
+    private var busy = false
+
+    func result(_ agent: LaunchSpec.Agent) -> UpdateCheck? { results[agent] ?? UpdateCheck.cache[agent.rawValue]?.result }
+
+    func request(_ agents: [LaunchSpec.Agent], proxied: Bool, force: Bool = false) {
+        for agent in agents {
+            if !force {
+                if let cached = UpdateCheck.cache[agent.rawValue], Date().timeIntervalSince(cached.at) < 600 {
+                    if results[agent] == nil { results[agent] = cached.result }
+                    continue
+                }
+                if let failed = failedAt[agent], Date().timeIntervalSince(failed) < 60 { continue }
+            }
+            guard !checking.contains(agent), !queue.contains(where: { $0.agent == agent }) else { continue }
+            queue.append((agent, proxied))
+        }
+        pump()
+    }
+
+    private func pump() {
+        guard !busy, !queue.isEmpty else { return }
+        let (agent, proxied) = queue.removeFirst()
+        busy = true
+        checking.insert(agent)
+        let command = TerminalTab.checkCommand(direct: !proxied, agent: agent)
+        Task.detached {
+            let out = TerminalTab.shell(command).1
+            let line = out.split(separator: "\n").last { $0.hasPrefix("{") }.map(String.init) ?? ""
+            let result = (try? JSONDecoder().decode(UpdateCheck.self, from: Data(line.utf8)))
+                ?? UpdateCheck(current: nil, latest: nil, update: false, error: out.isEmpty ? "no answer" : String(out.suffix(300)))
+            await MainActor.run {
+                self.busy = false
+                self.checking.remove(agent)
+                self.results[agent] = result
+                if result.error == nil {
+                    UpdateCheck.cache[agent.rawValue] = (Date(), result)
+                    self.failedAt[agent] = nil
+                } else {
+                    self.failedAt[agent] = Date()
+                }
+                self.pump()
+            }
+        }
+    }
+}
+
+/// Агент по умолчанию и флаги запуска для новых сессий.
+enum AgentPrefs {
+    static let defaultKey = "agent.default"
+    static func flagsKey(_ agent: LaunchSpec.Agent) -> String { "agent.flags." + agent.rawValue }
+
+    static var defaultAgent: String { UserDefaults.standard.string(forKey: defaultKey) ?? "claude" }
+
+    static var preferredAgent: LaunchSpec.Agent { LaunchSpec.Agent(rawValue: defaultAgent) ?? .claude }
+
+    static func flags(_ agent: LaunchSpec.Agent) -> [String] {
+        shellWords(UserDefaults.standard.string(forKey: flagsKey(agent)) ?? "")
+    }
+}
+
+/// Раздел Агенты по макету Agents settings redesign: наверху общее для всех агентов, ниже слева список агентов
+/// с версией и состоянием, справа панель выбранного. Как в разделе Режимы, выбор помнится в agents.selected.
+/// Настройки, которые работают только с Claude Code (Heads up, Remote Control, /restart, /ask), живут в его панели.
+struct AgentsPane: View {
+    @EnvironmentObject var backend: Backend
+    let data: SettingsData?
+    let reload: () async -> Void
+    @AppStorage(AgentPrefs.defaultKey) private var defaultAgent = "claude"
+    @AppStorage("agents.selected") private var selected = "claude"
+    @ObservedObject private var checks = AgentChecks.shared
+    @ObservedObject private var runner = AgentUpdateRunner.shared
+
+    var l: L { L(backend.state.lang) }
+    private var proxied: Bool { backend.state.proxy?.configured == true }
+
+    /// В демо панель берется из сцены, а не из настроек пользователя.
+    private var current: LaunchSpec.Agent {
+        if Demo.active { return Demo.scene == "settings-agents-codex" ? .codex : .claude }
+        return LaunchSpec.Agent(rawValue: selected) ?? .claude
+    }
+
+    private func info(_ agent: LaunchSpec.Agent) -> SettingsData.Agent? {
+        switch agent {
+        case .claude: return data?.claude
+        case .codex: return data?.codex
+        case .agy: return data?.agy
+        }
+    }
+
+    var body: some View {
+        PaneTitle(l.t("Агенты", "Agents"))
+        GlassSection(spacing: 0) {
+            SettingsRow(l.t("Агент для новых сессий", "Agent for new sessions")) {
+                SegmentedCapsule(selection: $defaultAgent, options: [("claude", "Claude Code", nil), ("codex", "Codex", nil),
+                                                                      ("agy", "Antigravity", nil), ("ask", l.t("Спрашивать", "Ask each time"), nil)],
+                                 compact: true)
+            }
+            if let d = backend.state.sessionDefaults {
+                Divider().padding(.vertical, 10)
+                SettingsRow(l.t("Сессии, которые открывает agentmeister", "Sessions agentmeister opens"),
+                            l.t("open_claude, /parallel и меню в терминале. caffeinate не дает Mac уснуть, пока идет сессия.",
+                                "open_claude, /parallel and the terminal menu. caffeinate keeps the Mac awake while the session runs.")) {
+                    SegmentedCapsule(selection: Binding(get: { d.mode }, set: { value in Task { _ = await backend.perform(["defaults", "mode", value]) } }),
+                                     options: [("caffeinate", "caffeinate", nil), ("normal", l.t("Обычный", "Normal"), nil)], compact: true)
+                }
+            }
+        }
+        if data != nil {
+            let agent = current
+            HStack(alignment: .top, spacing: 14) {
+                list(agent).frame(width: 236)
+                AgentDetail(agent: agent, info: info(agent), l: l, reload: reload)
+                    .id(agent)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .onAppear { requestChecks(first: agent) }
+            .onChange(of: selected) { requestChecks(first: current) }
+        } else {
+            ProgressView()
+        }
+    }
+
+    /// Выбранный агент первым, остальные установленные за ним, по одному.
+    private func requestChecks(first: LaunchSpec.Agent) {
+        let order = [first] + LaunchSpec.Agent.allCases.filter { $0 != first }
+        checks.request(order.filter { info($0)?.installed == true }, proxied: proxied)
+    }
+
+    // MARK: Список
+
+    private func list(_ current: LaunchSpec.Agent) -> some View {
+        VStack(spacing: 2) {
+            ForEach(LaunchSpec.Agent.allCases, id: \.self) { agent in
+                let picked = agent == current
+                Button { selected = agent.rawValue } label: {
+                    HStack(spacing: 10) {
+                        AgentBadge(agent: agent, size: 28)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(agent.name).font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(picked ? Color.white : Ink.text)
+                            Text(subtitle(agent))
+                                .font(.system(size: 11))
+                                .foregroundStyle(picked ? Color.white.opacity(0.85) : Ink.muted)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        if !picked, let dot = dot(agent) {
+                            Circle().fill(dot).frame(width: 7, height: 7)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(picked ? Color.accentColor : Color.clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.hover(10))
+                .accessibilityLabel(agent.name + ", " + subtitle(agent))
+                .accessibilityAddTraits(picked ? .isSelected : [])
+            }
+        }
+        .padding(6)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(l.t("Агенты", "Agents"))
+    }
+
+    /// Версия и короткое состояние под именем агента в списке.
+    private func subtitle(_ agent: LaunchSpec.Agent) -> String {
+        guard let info = info(agent), info.installed else { return l.t("не найден", "not found") }
+        let version = info.version ?? "?"
+        switch runner.state(agent) {
+        case .running:
+            if let fraction = runner.progress[agent]?.fraction, runner.progress[agent]?.phase == .downloading {
+                return version + l.t(" · скачивается \(Int(fraction * 100))%", " · downloading \(Int(fraction * 100))%")
+            }
+            return version + l.t(" · обновляется", " · updating")
+        case .queued:
+            return version + l.t(" · в очереди", " · queued")
+        default:
+            break
+        }
+        if checks.checking.contains(agent) && checks.result(agent) == nil { return version + l.t(" · проверяю", " · checking") }
+        if let check = checks.result(agent), check.update, let latest = check.latest { return version + l.t(" · вышла \(latest)", " · \(latest) out") }
+        if info.signedIn != true { return version + l.t(" · вход не выполнен", " · not signed in") }
+        if let check = checks.result(agent), check.error == nil { return version + l.t(" · последняя", " · up to date") }
+        return version
+    }
+
+    private func dot(_ agent: LaunchSpec.Agent) -> Color? {
+        guard let info = info(agent), info.installed else { return Ink.dotOff }
+        if runner.state(agent)?.active == true || checks.result(agent)?.update == true { return Ink.link }
+        if info.signedIn != true { return Ink.amberDot }
+        if let check = checks.result(agent), check.error == nil { return Ink.tealDot }
+        return nil
+    }
+}
+
+/// Панель выбранного агента: шапка с версией и обновлением, строки аккаунта, установки, модели, флагов и хуков.
+/// У Claude Code еще заметки Heads up и настройки сессий, которые открывает agentmeister.
+struct AgentDetail: View {
+    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var workspace: Workspace
+    let agent: LaunchSpec.Agent
+    let info: SettingsData.Agent?
+    let l: L
+    let reload: () async -> Void
+    @ObservedObject private var runner = AgentUpdateRunner.shared
+    @ObservedObject private var checks = AgentChecks.shared
+    @ObservedObject private var notes = HeadsUpStore.shared
+    @State private var flags = ""
+    @State private var signingIn: LaunchSpec.Agent?
+    @State private var choosingSteps = false
+
+    private var proxied: Bool { backend.state.proxy?.configured == true }
+    private var check: UpdateCheck? { checks.result(agent) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            if runner.state(agent) == .running {
+                AgentUpdateBar(progress: runner.progress[agent]).padding(.top, -6)
+            }
+            if let info, info.installed {
+                rows(info)
+                if agent == .claude {
+                    if !notes.entries.isEmpty {
+                        group(l.t("Заметки Claude Code", "Claude Code notes")) { HeadsUpCardChips(l: l) }
+                    }
+                    if let d = backend.state.sessionDefaults { sessions(d) }
+                }
+            } else {
+                Text(l.t("\(agent.name) не найден в PATH. Установка идет через proxy, если он настроен.",
+                         "\(agent.name) isn't in PATH. It installs through the proxy when one is set up."))
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                UtilityButton(title: l.t("Установить", "Install"), args: ["--harness", agent.rawValue, "install"],
+                              sheetTitle: l.t("Установить ", "Install ") + agent.name,
+                              onFinish: { await reload() })
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .onAppear {
+            flags = UserDefaults.standard.string(forKey: AgentPrefs.flagsKey(agent)) ?? ""
+            HeadsUpStore.shared.start()
+            // демо-сцена settings-setup-steps сразу открывает лист шагов setup
+            if Demo.active && Demo.scene == "settings-setup-steps" && agent == .claude { choosingSteps = true }
+        }
+        // обновление закончилось: версия и проверка заново
+        .onChange(of: runner.state(agent)) { _, now in
+            if let now, !now.active {
+                checks.request([agent], proxied: proxied, force: true)
+                Task { await reload() }
+            }
+        }
+        .sheet(item: $signingIn, onDismiss: { Task { await reload() } }) { agent in
+            AuthDialog(agent: agent)
+        }
+        .sheet(isPresented: $choosingSteps, onDismiss: { Task { await reload() } }) {
+            SetupStepsSheet()
+        }
+    }
+
+    // MARK: Шапка
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            AgentBadge(agent: agent, size: 40)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(agent.name).font(.system(size: 17, weight: .semibold))
+                    if let version = info?.version {
+                        Text(version).font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.muted)
+                    }
+                }
+                .lineLimit(1)
+                status.font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
+            }
+            Spacer(minLength: 8)
+            button
+        }
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if info?.installed != true {
+            Text(l.t("Не найден", "Not found")).foregroundStyle(Ink.amber)
+        } else if runner.state(agent) == .running {
+            Text(runner.progress[agent].map { AgentUpdateRunner.describe($0, l: l) } ?? l.t("Обновляется…", "Updating…"))
+                .foregroundStyle(Ink.text2)
+        } else if runner.state(agent) == .queued {
+            Text(runner.running.map { l.t("Ждет, пока обновится \($0.name)", "Waits for \($0.name) to finish") }
+                 ?? l.t("В очереди", "Queued")).foregroundStyle(Ink.muted)
+        } else if let state = runner.state(agent), let text = AgentUpdateRunner.outcome(state, l: l) {
+            let ok = { if case .done = state { return true }; return false }()
+            Text(text).foregroundStyle(ok ? Ink.teal : Ink.amber).help(text)
+        } else if checks.checking.contains(agent) && check == nil {
+            Text(l.t("Проверяю обновления…", "Checking for updates…")).foregroundStyle(Ink.muted)
+        } else if let check, check.update, let latest = check.latest {
+            Text(l.t("Вышла \(latest)", "\(latest) available")).foregroundStyle(Ink.amber)
+        } else if let check, check.error == nil {
+            Text(l.t("Последняя версия", "Up to date")).foregroundStyle(Ink.teal)
+        } else if let check, let error = check.error {
+            Text(l.t("Не удалось проверить", "Couldn't check")).foregroundStyle(Ink.muted).help(error)
+        }
+    }
+
+    @ViewBuilder
+    private var button: some View {
+        if info?.installed == true {
+            switch runner.state(agent) {
+            case .running:
+                // когда Homebrew уже ставит новую версию, обрыв может сломать агента: кнопки нет
+                if runner.canStop(agent) {
+                    PillButton(title: l.t("Остановить", "Stop"), small: true) { runner.cancel(agent) }
+                        .help(l.t("Остановить скачивание. Скачанное Homebrew докачает в следующий раз", "Stop the download. Homebrew resumes it next time"))
+                }
+            case .queued:
+                PillButton(title: l.t("Убрать", "Remove"), small: true) { runner.cancel(agent) }
+                    .help(l.t("Убрать из очереди обновлений", "Remove from the update queue"))
+            case .done:
+                EmptyView()
+            default:
+                if check?.update == true {
+                    PillButton(title: l.t("Обновить", "Update"), prominent: true, small: true) { runner.enqueue(agent, proxied: proxied) }
+                        .help(info?.installedVia == "homebrew"
+                              ? l.t("brew upgrade через proxy, агент стоит из Homebrew", "brew upgrade through the proxy, the agent is from Homebrew")
+                              : l.t("\(agent.rawValue) update через proxy", "\(agent.rawValue) update through the proxy"))
+                } else if !checks.checking.contains(agent) {
+                    PillButton(title: l.t("Проверить", "Check"), small: true) { checks.request([agent], proxied: proxied, force: true) }
+                        .help(l.t("Проверить новую версию сейчас", "Check for a new version now"))
+                }
+            }
+        }
+    }
+
+    // MARK: Строки
+
+    private func rows(_ info: SettingsData.Agent) -> some View {
+        VStack(spacing: 0) {
+            row(l.t("Аккаунт", "Account")) {
+                value(info.signedIn != true ? l.t("вход не выполнен", "not signed in")
+                      // почту agy не хранит у себя, видно только, что вход через аккаунт Google
+                      : agent == .agy ? (info.plan == "Google" ? l.t("аккаунт Google", "Google account") : info.plan ?? "")
+                      : [info.email, info.plan.map { $0 + l.t("", " plan") }].compactMap { $0 }.joined(separator: " · "),
+                      color: info.signedIn != true ? Ink.amber : Ink.text)
+                PillButton(title: info.signedIn == true ? l.t("Сменить", "Switch") : l.t("Войти", "Sign in"), small: true) {
+                    if agent == .agy { signInAgy() } else { signingIn = agent }
+                }
+                .help(agent == .agy ? l.t("Откроет agy во вкладке: вход в нем самом, сменить аккаунт можно через /logout и /login",
+                                          "Opens agy in a tab: sign in there, switch accounts with /logout and /login") : "")
+            }
+            Divider()
+            row(l.t("Установлен", "Installed with")) {
+                Text(via(info)).font(.system(size: 12.5)).foregroundStyle(Ink.text).fixedSize()
+                Text(tilde(info.path ?? ""))
+                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.text2)
+                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                Spacer(minLength: 0)
+            }
+            Divider()
+            row(l.t("Модель", "Model")) { value(info.model ?? l.t("по умолчанию", "default")) }
+            Divider()
+            row(l.t("Флаги запуска", "Launch flags")) {
+                TextField(agent == .claude ? "--model opus" : agent == .agy ? "--mode accept-edits" : "--model gpt-5", text: $flags)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .onSubmit { UserDefaults.standard.set(flags, forKey: AgentPrefs.flagsKey(agent)) }
+                    .onChange(of: flags) { UserDefaults.standard.set(flags, forKey: AgentPrefs.flagsKey(agent)) }
+                    .accessibilityLabel(l.t("Флаги запуска по умолчанию", "Default launch flags"))
+            }
+            Divider()
+            row(l.t("Хуки и MCP", "Hooks and MCP")) {
+                value(l.t("agentmeister setup для \(agent.name)", "agentmeister setup for \(agent.name)"), color: Ink.text2)
+                if agent == .claude {
+                    PillButton(title: l.t("Настроить", "Set up"), small: true) { choosingSteps = true }
+                        .help("agentmeister setup --steps …")
+                } else {
+                    UtilityButton(title: l.t("Настроить", "Set up"), args: ["--harness", agent.rawValue, "setup"],
+                                  small: true, mode: .inline, busyTitle: l.t("Ставлю хуки", "Installing hooks"),
+                                  onFinish: { await reload() })
+                }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.card))
+    }
+
+    private func via(_ info: SettingsData.Agent) -> String {
+        switch info.installedVia {
+        case "homebrew": return "Homebrew ·"
+        case "installer": return (agent == .agy ? l.t("установщик Google", "Google installer") : l.t("установщик Anthropic", "Anthropic installer")) + " ·"
+        case "npm": return "npm ·"
+        default: return l.t("свой путь ·", "custom path ·")
+        }
+    }
+
+    private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 12) {
+            Text(title).font(.system(size: 12)).foregroundStyle(Ink.faint).frame(width: 110, alignment: .leading)
+            content()
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 38)
+    }
+
+    private func value(_ text: String, color: Color = Ink.text) -> some View {
+        Text(text).font(.system(size: 12.5)).foregroundStyle(color)
+            .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 11)).foregroundStyle(Ink.faint)
+            content()
+        }
+    }
+
+    /// Умолчания для сессий, которые agentmeister открывает сам: open_claude, /parallel, меню в терминале.
+    /// Все три работают только с Claude Code. Вкладки приложения берут их из листа новой сессии.
+    private func sessions(_ d: AppState.SessionDefaults) -> some View {
+        let set: (String, String) -> Void = { key, value in Task { _ = await backend.perform(["defaults", key, value]) } }
+        return group(l.t("Сессии, которые открывает agentmeister", "Sessions agentmeister opens")) {
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Remote Control").font(.system(size: 12.5))
+                        Text(l.t("Сессию можно вести с телефона и на claude.ai", "The session can be driven from a phone and on claude.ai"))
+                            .font(.system(size: 11)).foregroundStyle(Ink.muted)
+                    }
+                    Spacer()
+                    HeaderSwitch(label: "Remote Control", on: d.remoteControl) { set("remote-control", $0 ? "on" : "off") }
+                }
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                Divider()
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(l.t("/restart сначала обновляет Claude Code", "/restart updates Claude Code first")).font(.system(size: 12.5))
+                        Text(l.t("Перед перезапуском выполняется claude update", "claude update runs before the restart"))
+                            .font(.system(size: 11)).foregroundStyle(Ink.muted)
+                    }
+                    Spacer()
+                    HeaderSwitch(label: l.t("/restart обновляет Claude Code", "/restart updates Claude Code"), on: d.restartUpdate) {
+                        set("restart-update", $0 ? "on" : "off")
+                    }
+                }
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                Divider()
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(l.t("Модель для /ask", "Model for /ask")).font(.system(size: 12.5))
+                        Text(l.t("Отдельный Claude, который отвечает про другой проект", "The separate Claude that answers about another project"))
+                            .font(.system(size: 11)).foregroundStyle(Ink.muted)
+                    }
+                    Spacer()
+                    SegmentedCapsule(selection: Binding(get: { d.askModel }, set: { set("ask-model", $0) }),
+                                     options: [("sonnet", "Sonnet", nil), ("opus", "Opus", nil), ("haiku", "Haiku", nil)], compact: true)
+                        .fixedSize()
+                }
+                .padding(.horizontal, 12).frame(minHeight: 44)
+            }
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.card))
+        }
+    }
+
+    /// Вход в agy есть только в его собственном окне: вкладка agy в домашней папке маршрутом по умолчанию.
+    /// Проверку входа настройки покажут после возврата, по записи agy в связке ключей.
+    private func signInAgy() {
+        let state = backend.state
+        let home = NSHomeDirectory()
+        workspace.open(LaunchSpec(projectName: (home as NSString).lastPathComponent, projectPath: home, agent: .agy,
+                                  direct: state.proxy?.configured != true || state.proxy?.defaultRoute == "direct",
+                                  subscription: state.defaultSubscription))
+        Workspace.bringMainWindowForward()
+    }
+}
