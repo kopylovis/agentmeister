@@ -253,10 +253,20 @@ struct UsageView: View {
 
     /// "24.11" / "Nov 24".
     private func shortDate(_ t: Double) -> String {
+        Self.shortFormatter(l).string(from: Date(timeIntervalSince1970: t))
+    }
+
+    /// Форматтер на язык: строка таблицы зовет shortDate на каждой перерисовке, а DateFormatter создавать дорого.
+    private static var shortFormatters: [String: DateFormatter] = [:]
+
+    private static func shortFormatter(_ l: L) -> DateFormatter {
+        let key = l.en ? "en" : "ru"
+        if let known = shortFormatters[key] { return known }
         let f = DateFormatter()
         f.locale = l.locale
         f.dateFormat = l.en ? "MMM d" : "dd.MM"
-        return f.string(from: Date(timeIntervalSince1970: t))
+        shortFormatters[key] = f
+        return f
     }
 
     private func projectTable(_ d: UsageData) -> some View {

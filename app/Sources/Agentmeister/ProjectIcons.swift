@@ -30,8 +30,11 @@ final class ProjectIcons: ObservableObject {
                 guard let file = Self.find(in: path), let loaded = NSImage(contentsOfFile: file) else { return }
                 image = Self.trimmed(loaded)
             }
+            // в списке иконка 16-32 точки, а исходник бывает 1024 px: уменьшаем и раскодируем здесь, вне главного потока,
+            // иначе PNG раскодировался бы целиком при первой отрисовке
+            let small = Self.downsampled(image)
             await MainActor.run {
-                if self.generation == generation { self.icons[path] = image }
+                if self.generation == generation { self.icons[path] = small }
             }
         }
         return icons[path]
@@ -64,6 +67,21 @@ final class ProjectIcons: ObservableObject {
                           width: Double(side) * scaleX, height: Double(side) * scaleY).integral
         guard let crop = cg.cropping(to: rect) else { return image }
         return NSImage(cgImage: crop, size: NSSize(width: crop.width, height: crop.height))
+    }
+
+    /// Готовый битмап 128 px (64 точки на Retina): больше в интерфейсе иконка не бывает.
+    nonisolated static func downsampled(_ image: NSImage, side: Int = 128) -> NSImage {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil), cg.width > side || cg.height > side,
+              let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return image }
+        ctx.interpolationQuality = .high
+        // не квадратный исходник вписываем по центру, как aspectRatio(.fill) в ProjectIconView
+        let scale = Double(side) / Double(min(cg.width, cg.height))
+        let w = Double(cg.width) * scale, h = Double(cg.height) * scale
+        ctx.draw(cg, in: CGRect(x: (Double(side) - w) / 2, y: (Double(side) - h) / 2, width: w, height: h))
+        guard let small = ctx.makeImage() else { return image }
+        return NSImage(cgImage: small, size: NSSize(width: side, height: side))
     }
 
     private nonisolated static let skip: Set<String> = ["node_modules", ".git", "build", ".build", "Pods", "DerivedData", ".gradle",

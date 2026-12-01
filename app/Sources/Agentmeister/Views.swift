@@ -2153,7 +2153,8 @@ struct TerminalHost: NSViewRepresentable {
         }
         // пока открыта панель поиска, фокус у ее поля, а не у терминала; пока агент обновляется, ни у кого
         if tab?.finding != true && tab?.updatingAgent != true {
-            DispatchQueue.main.async { term.window?.makeFirstResponder(term) }
+            // updateNSView идет на каждую перерисовку родителя: фокус ставим, только если его у терминала нет
+            DispatchQueue.main.async { if term.window?.firstResponder !== term { term.window?.makeFirstResponder(term) } }
         }
     }
 }
