@@ -109,6 +109,28 @@ enum MenuBarGlyph {
     }
 }
 
+/// Экран включен и сессия пользователя активна. Пока дисплей спит или Mac заблокирован, значок никто не видит,
+/// и спиннер в строке меню незачем крутить.
+@MainActor
+final class ScreenAwake: ObservableObject {
+    static let shared = ScreenAwake()
+    @Published private(set) var awake = true
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        let center = NSWorkspace.shared.notificationCenter
+        let pairs: [(Notification.Name, Bool)] = [(NSWorkspace.screensDidSleepNotification, false), (NSWorkspace.screensDidWakeNotification, true),
+                                                  (NSWorkspace.sessionDidResignActiveNotification, false), (NSWorkspace.sessionDidBecomeActiveNotification, true)]
+        for (name, value) in pairs {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    if ScreenAwake.shared.awake != value { ScreenAwake.shared.awake = value }
+                }
+            })
+        }
+    }
+}
+
 /// Значок в строке меню. Свой вид с наблюдаемыми объектами: метка MenuBarExtra иначе не узнает о смене статуса.
 struct MenuBarLabel: View {
     @ObservedObject var backend: Backend
@@ -117,14 +139,15 @@ struct MenuBarLabel: View {
     /// значок на каждом мониторе, при 8 кадрах это было около 5% времени главного потока.
     @State private var frame = 0
     @State private var ticker: AnyCancellable?
+    @ObservedObject private var screen = ScreenAwake.shared
 
     var body: some View {
         let status = MenuBarStatus.of(workspace, backend.state)
         let l = L(backend.state.lang)
         Image(nsImage: status == .busy ? MenuBarGlyph.spinner[frame % MenuBarGlyph.spinner.count] : status.image)
             .accessibilityLabel("Agentmeister, " + (status == .waiting ? l.waiting : status == .busy ? l.working : l.idle))
-            .onAppear { spin(status == .busy) }
-            .onChange(of: status == .busy) { spin(status == .busy) }
+            .onAppear { spin(status == .busy && screen.awake) }
+            .onChange(of: status == .busy && screen.awake) { spin(status == .busy && screen.awake) }
     }
 
     private func spin(_ on: Bool) {
@@ -133,7 +156,8 @@ struct MenuBarLabel: View {
             return
         }
         guard ticker == nil else { return }
-        ticker = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect().sink { _ in
+        // допуск дает системе объединить пробуждения с другими таймерами, кадр на 50 мс позже не заметен
+        ticker = Timer.publish(every: 0.25, tolerance: 0.05, on: .main, in: .common).autoconnect().sink { _ in
             frame = (frame + 1) % MenuBarGlyph.spinner.count
         }
     }
