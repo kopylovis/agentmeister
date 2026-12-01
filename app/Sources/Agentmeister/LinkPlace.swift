@@ -6,7 +6,7 @@ enum LinkPlace: String, CaseIterable {
     case ask, builtin, chrome, system
 }
 
-/// Chrome с отдельным профилем в ~/.cache/agentmeister/app. С proxyPort он идет через mihomo (--proxy-server), без него
+/// Chrome с отдельным профилем в ~/Library/Application Support/Agentmeister/Browser. С proxyPort он идет через mihomo (--proxy-server), без него
 /// напрямую. Флаги Chrome берет только при первом запуске профиля, поэтому у маршрутов профили разные.
 /// 127.0.0.1 Chrome и с proxy открывает напрямую, туда агент принимает ответ входа.
 @MainActor
@@ -32,10 +32,41 @@ enum ChromeProfile {
     static var app: URL? { chosen.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.id) } }
     static var name: String { chosen?.name ?? "Chrome" }
 
+    /// Профили хранят входы на сайты, поэтому лежат в Application Support, а не в ~/.cache: кеш чистят программы
+    /// уборки, и вместе с ним пропадали входы в Google и другие сайты.
+    static var root: String {
+        (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/Agentmeister/Browser")
+    }
+
     /// Папка профиля: у Chrome прежние имена, у других браузеров свои, их профили между собой несовместимы.
     static func dir(_ profile: String) -> String {
         let suffix = (chosen?.id ?? "com.google.Chrome") == "com.google.Chrome" ? "" : "-" + name.lowercased()
-        return AppDirs.cache + "/app/" + profile + suffix
+        let folder = profile + suffix
+        let path = (root as NSString).appendingPathComponent(folder)
+        return moveFromCache(folder, to: path) ?? path
+    }
+
+    /// Профиль из прежнего места в кеше (~/.cache/agentmeister/app, до переименования ~/.cache/mnrh/app) переезжает
+    /// в root при первом открытии. Пока его держит запущенный браузер (SingletonLock в папке), он остается на месте
+    /// и открывается оттуда: переносить папку из-под работающего Chrome нельзя. Nil значит брать новое место.
+    static func moveFromCache(_ folder: String, to path: String, home: String = NSHomeDirectory(),
+                              cache: String = AppDirs.cache) -> String? {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: path) else { return nil }
+        let old = [(cache as NSString).appendingPathComponent("app/" + folder),
+                   (home as NSString).appendingPathComponent(".cache/mnrh/app/" + folder)]
+        guard let from = old.first(where: { fm.fileExists(atPath: $0) }) else { return nil }
+        // SingletonLock это ссылка в никуда, fileExists по ней false
+        if (try? fm.destinationOfSymbolicLink(atPath: (from as NSString).appendingPathComponent("SingletonLock"))) != nil {
+            return from
+        }
+        do {
+            try fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try fm.moveItem(atPath: from, toPath: path)
+            return nil
+        } catch {
+            return from
+        }
     }
 
     /// Без Chrome ссылка уходит браузеру системы. Без ссылки профиль открывается с новой вкладкой.

@@ -485,7 +485,8 @@ Sessions can't read subscription links or the downloaded server lists, and agent
 curl on stdin, so it doesn't show up in `ps`. A Claude Code session can't listen on mihomo's ports either, so it
 can't take a port over while mihomo restarts, and a launch checks that the ports it needs belong to mihomo.
 Pages the agent opens and links clicked in a tab go through that tab's subscription, each subscription in its
-own browser window and Chrome profile. Instead of Chrome the separate profile can be Brave, Edge, Vivaldi,
+own browser window and Chrome profile. The profiles keep their sign-ins in
+`~/Library/Application Support/Agentmeister/Browser`, out of `~/.cache` that cleaners empty. Instead of Chrome the separate profile can be Brave, Edge, Vivaldi,
 Chromium or Yandex Browser: with more than one installed, Settings → Proxy → Proxy browser lets you pick.
 The browser also opens without a link: ⇧⌘B, the "+" menu in the tab bar or the menu bar icon. The ⇧⌘B sheet
 picks the Agentmeister window or the Chrome profile and the route (the cascade, one subscription, or direct for
