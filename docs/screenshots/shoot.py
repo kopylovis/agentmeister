@@ -22,7 +22,7 @@ SCENES = {"main": ("main", 7), "new-session": ("sheet", 8), "new-tab": ("sheet",
           "inspector-scroll": ("main", 7), "settings-doctor": ("settings", 9), "settings-doctor-fixing": ("settings", 10), "settings-doctor-failed": ("settings", 10), "settings-doctor-fixed": ("settings", 10),
           "command-running": ("settings", 10), "command-done": ("settings", 10), "command-failed": ("settings", 10),
           "proxy-change": ("settings", 10), "proxy-add": ("settings", 10), "proxy-edit": ("settings", 10),
-          "sessions-clean": ("settings", 10), "agent-updates": ("sheet", 8), "agent-updates-progress": ("sheet", 8), "headsup-session": ("main", 9),
+          "sessions-clean": ("settings", 10), "agent-updates": ("sheet", 8), "agent-updates-progress": ("sheet", 8), "headsup-session": ("main", 9), "headsup-detail": ("main", 9),
           "telegram-token": ("settings", 10), "telegram-wait": ("settings", 10), "telegram-shared": ("settings", 10)}
 # сцены, которые показывает README
 README_SCENES = ["main", "new-session", "project", "settings"]

@@ -11,9 +11,21 @@ struct HeadsUpData: Decodable, Equatable {
         let session: String?
         let tag: String?
         let times: Int?
+        /// Пояснение с карточки, если на ней нажимали Learn more: жирная строка и пункты, markdown.
+        let detail: String?
 
         /// У старых записей тега нет, их показывал тот же плагин как Heads up.
         var isHeadsUp: Bool { tag != "You should know" }
+
+        /// Текст для строки ввода в том же виде, в каком Learn more присылает заметку в сессию.
+        var offerText: String {
+            var lines = ["Here is a note offered by a side agent:", "", "> " + (tag ?? "Heads up") + " · " + headline]
+            if let detail, !detail.isEmpty {
+                lines.append(">")
+                lines += detail.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? ">" : "> " + $0 }
+            }
+            return lines.joined(separator: "\n") + "\n\n"
+        }
     }
 
     let entries: [Entry]
@@ -163,6 +175,7 @@ struct HeadsUpSheet: View {
     }
 
     @EnvironmentObject var backend: Backend
+    @EnvironmentObject var workspace: Workspace
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = HeadsUpStore.shared
     @State private var filter: Filter
@@ -218,7 +231,7 @@ struct HeadsUpSheet: View {
                 ScrollView {
                     LazyVStack(spacing: 8) {
                         ForEach(Array(list.prefix(all ? list.count : Self.shown).enumerated()), id: \.offset) { _, e in
-                            HeadsUpRow(entry: e, fresh: store.isNew(e), l: l, showProject: true)
+                            HeadsUpRow(entry: e, fresh: store.isNew(e), l: l, showProject: true, action: action(e))
                         }
                     }
                 }
@@ -246,6 +259,22 @@ struct HeadsUpSheet: View {
         .onDisappear { store.markSeen() }
     }
 
+    /// Вкладка сессии заметки открыта и агент в ней работает: вставить туда. Иначе скопировать текст.
+    private func action(_ e: HeadsUpData.Entry) -> HeadsUpRow.Action {
+        if let sid = e.session, let tab = workspace.tabs.first(where: { $0.sessionId == sid && $0.running && $0.spec.utility == nil }) {
+            return HeadsUpRow.Action(title: l.t("Вставить во вкладку", "Insert into its tab"),
+                                     help: l.t("Вписать заметку в строку ввода этой сессии, не отправляя", "Type the note into this session's input without sending it")) {
+                dismiss()
+                tab.insertNote(e.offerText, workspace: workspace)
+            }
+        }
+        return HeadsUpRow.Action(title: l.t("Скопировать", "Copy"),
+                                 help: l.t("Сессия закрыта. Скопировать заметку в том виде, в каком ее присылает Learn more", "The session is closed. Copy the note the way Learn more sends it")) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(e.offerText, forType: .string)
+        }
+    }
+
     private func filterChip(_ title: String, _ count: Int, _ f: Filter) -> some View {
         let on = filter == f
         return Button { filter = f } label: {
@@ -267,15 +296,24 @@ struct HeadsUpSheet: View {
 }
 
 /// Одна заметка: заголовок, под ним время, проект, тег и сколько раз показана. Новая отмечена точкой.
+/// Пояснение Learn more, если оно сохранено, раскрывается стрелкой. Кнопка справа внизу вставляет или копирует заметку.
 struct HeadsUpRow: View {
+    struct Action {
+        let title: String
+        let help: String
+        let run: () -> Void
+    }
+
     let entry: HeadsUpData.Entry
     let fresh: Bool
     let l: L
     var showProject = true
     var compact = false
+    var action: Action? = nil
+    @State private var expanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Circle().fill(fresh ? Ink.amberDot : .clear).frame(width: 6, height: 6)
                     .accessibilityHidden(!fresh)
@@ -285,16 +323,42 @@ struct HeadsUpRow: View {
                     .foregroundStyle(Ink.text)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if entry.detail != nil {
+                    Button { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Ink.muted)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .frame(width: 18, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(expanded ? l.t("Свернуть пояснение", "Hide the explanation") : l.t("Пояснение из Learn more", "The Learn more explanation"))
+                    .accessibilityLabel(expanded ? l.t("Свернуть пояснение", "Hide the explanation") : l.t("Показать пояснение", "Show the explanation"))
+                }
             }
-            Text(meta)
-                .font(.system(size: 11))
-                .foregroundStyle(Ink.faint)
-                .padding(.leading, 14)
-                .help(entry.cwd.map(tilde) ?? "")
+            if expanded, let detail = entry.detail {
+                HeadsUpDetail(text: detail)
+                    .padding(.leading, 14)
+            }
+            HStack(spacing: 8) {
+                Text(meta)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Ink.faint)
+                    .help(entry.cwd.map(tilde) ?? "")
+                Spacer(minLength: 8)
+                if let action {
+                    PillButton(title: action.title, small: true, action: action.run)
+                        .help(action.help)
+                }
+            }
+            .padding(.leading, 14)
         }
         .padding(compact ? 10 : 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: compact ? 10 : 12).fill(Ink.card))
+        .onAppear { if Demo.active && Demo.scene == "headsup-detail" && entry.detail != nil { expanded = true } }
     }
 
     private var meta: String {
@@ -302,6 +366,7 @@ struct HeadsUpRow: View {
         if showProject, let project = entry.project { parts.append(project) }
         if let tag = entry.tag, tag != "Heads up" { parts.append(tag) }
         if let n = entry.times, n > 1 { parts.append(l.t("показана ", "shown ") + l.count(n, "раз", "раза", "раз", "time", "times")) }
+        if entry.detail != nil { parts.append("Learn more") }
         return parts.joined(separator: " · ")
     }
 
@@ -319,10 +384,44 @@ struct HeadsUpRow: View {
     }
 }
 
+/// Пояснение Learn more: строки markdown, пункты "- " с маркером, жирное и код внутри строки как есть.
+struct HeadsUpDetail: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(text.split(separator: "\n").enumerated()), id: \.offset) { _, raw in
+                let line = String(raw)
+                if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("•").foregroundStyle(Ink.muted)
+                        inline(String(line.dropFirst(2)))
+                    }
+                } else {
+                    inline(line)
+                }
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(Ink.text2)
+        .textSelection(.enabled)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.18)))
+    }
+
+    private func inline(_ line: String) -> some View {
+        let parsed = try? AttributedString(markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        return Text(parsed ?? AttributedString(line)).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// Чип заметок сессии во вкладке Claude Code, после чипа proxy. Появляется с первой заметкой этой сессии.
 /// Янтарный с точкой, пока новую заметку не открыли. Клик открывает поповер с заметками сессии.
 struct SessionHeadsUpChip: View {
     @EnvironmentObject var backend: Backend
+    @EnvironmentObject var workspace: Workspace
     @ObservedObject var tab: TerminalTab
     @ObservedObject private var store = HeadsUpStore.shared
     @State private var open = false
@@ -348,7 +447,7 @@ struct SessionHeadsUpChip: View {
                 .onChange(of: open) { if !open { store.markSeen(session: sid) } }
                 .sheet(item: $sheet) { filter in HeadsUpSheet(initial: filter) }
                 .onAppear {
-                    if Demo.active && Demo.scene == "headsup-session" { open = true }
+                    if Demo.active && (Demo.scene == "headsup-session" || Demo.scene == "headsup-detail") { open = true }
                 }
             }
         }
@@ -365,11 +464,17 @@ struct SessionHeadsUpChip: View {
             ScrollView {
                 VStack(spacing: 8) {
                     ForEach(Array(notes.enumerated()), id: \.offset) { _, e in
-                        HeadsUpRow(entry: e, fresh: store.isNew(e, session: sid), l: l, showProject: false, compact: true)
+                        HeadsUpRow(entry: e, fresh: store.isNew(e, session: sid), l: l, showProject: false, compact: true,
+                                   action: tab.running ? HeadsUpRow.Action(
+                                       title: l.t("В строку ввода", "Insert into input"),
+                                       help: l.t("Вписать заметку в строку ввода, не отправляя. Enter нажмешь сам", "Type the note into the input without sending it. You press Enter yourself")) {
+                                           open = false
+                                           tab.insertNote(e.offerText, workspace: workspace)
+                                       } : nil)
                     }
                 }
             }
-            .frame(maxHeight: 360)
+            .frame(maxHeight: 460)
             HStack {
                 let project = (tab.spec.projectPath as NSString).lastPathComponent
                 Button(l.t("Все заметки \(project)", "All notes for \(project)")) {

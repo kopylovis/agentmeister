@@ -258,3 +258,79 @@ class Cli(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+OFFER = ("Here is a note offered by a side agent:\n\n"
+         "> Heads up · Point 2 says \"these\" without naming the settings.\n>\n"
+         "> **The agent picks the settings itself**\n"
+         "> - The request asks to move \"these\" out of settings.\n"
+         "> - A wrong guess means redoing the mockup.\n\n"
+         "my own words after the quote")
+
+
+class Detail(Base):
+    def payload(self, prompt, sid=SID):
+        return {"hook_event_name": "UserPromptSubmit", "session_id": sid, "cwd": "/w/proj", "prompt": prompt}
+
+    def test_parse(self):
+        tag, headline, detail = headsup.parse_offer(OFFER)
+        self.assertEqual(tag, "Heads up")
+        self.assertEqual(headline, "Point 2 says \"these\" without naming the settings.")
+        self.assertTrue(detail.startswith("**The agent picks the settings itself**\n- The request"))
+        self.assertNotIn("my own words", detail)
+        for text in (None, "", "hello", "Here is a note offered by a side agent:\n\n> no separator\n> body",
+                     "Here is a note offered by a side agent:\n\n> Heads up · only a headline"):
+            self.assertIsNone(headsup.parse_offer(text))
+
+    def test_learn_more_fills_the_shown_note(self):
+        self.write_store([])
+        headsup.capture()
+        self.write_store(["Point 2 says \"these\" without naming the settings."], [{"id": SID, "offeredTurn": "t1", "tag": "Heads up"}])
+        headsup.from_hook({"hook_event_name": "Stop", "session_id": SID, "cwd": "/w/proj"})
+        headsup.from_hook(self.payload(OFFER))
+        rows = self.history()
+        self.assertEqual(len(rows), 1)
+        self.assertIn("**The agent picks", rows[0]["detail"])
+        self.assertEqual(rows[0]["session"], SID)
+
+    def test_detail_survives_reshow(self):
+        self.write_store([])
+        headsup.capture()
+        h = "Point 2 says \"these\" without naming the settings."
+        self.write_store([h])
+        headsup.from_hook(self.payload("hi"))
+        headsup.from_hook(self.payload(OFFER))
+        self.write_store(["other", h])
+        self.write_store(["other"])
+        headsup.capture()
+        self.write_store(["other", h])
+        headsup.capture()
+        rows = [r for r in self.history() if r["headline"] == h]
+        self.assertEqual(len(rows), 1)
+        self.assertIn("**The agent picks", rows[0].get("detail") or "")
+
+    def test_unknown_note_is_added(self):
+        headsup.from_hook(self.payload(OFFER, sid=OTHER))
+        rows = self.history()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["session"], rows[0]["tag"], rows[0]["source"]), (OTHER, "Heads up", "learn-more"))
+
+    def test_backfill_once_from_transcripts(self):
+        folder = os.path.join(self.claude, "projects", "-w-proj")
+        os.makedirs(folder)
+        lines = [{"type": "user", "sessionId": SID, "cwd": "/w/proj", "timestamp": "2026-11-30T10:00:00.000Z",
+                  "message": {"role": "user", "content": OFFER}},
+                 {"type": "assistant", "message": {"content": [{"type": "text", "text": OFFER}]}},
+                 {"type": "user", "sessionId": SID, "message": {"role": "user", "content": [{"type": "text", "text": "plain"}]}}]
+        with open(os.path.join(folder, SID + ".jsonl"), "w") as f:
+            for line in lines:
+                f.write(json.dumps(line) + "\n")
+        self.assertEqual(headsup.backfill(), 1)
+        rows = self.history()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["ts"], 1796032800.0)
+        self.assertEqual(headsup.backfill(), 0)
+
+    def test_prompt_without_offer_changes_nothing(self):
+        headsup.from_hook(self.payload("just a prompt"))
+        self.assertEqual(self.history(), [])

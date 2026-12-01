@@ -4,16 +4,17 @@
  "max": 500,
  "entries": [
   {
-   "ts": 1796135324.286788,
+   "ts": 1796135718.528416,
    "headline": "The new retry test waits for real seconds between tries, so the suite gets slower with every retry case.",
    "project": "ledger-api",
    "cwd": "/Users/demo/Developer/ledger-api",
    "session": "0c1d2e3f-4a5b-4c6d-8e7f-000000000001",
    "tag": "Heads up",
-   "times": 1
+   "times": 1,
+   "detail": "**Retry tests sleep for real**\n- Each retry case waits 0.5, 1, 2 and 4 seconds, so five cases add about 40 seconds.\n- A fake timer (`vi.useFakeTimers`) keeps the same checks and runs them instantly."
   },
   {
-   "ts": 1796134304.286788,
+   "ts": 1796134698.528416,
    "headline": "The retry loop resends webhooks with the same idempotency key, so a partner that ignores the key will book the payment twice.",
    "project": "ledger-api",
    "cwd": "/Users/demo/Developer/ledger-api",
@@ -22,7 +23,7 @@
    "times": 1
   },
   {
-   "ts": 1796125004.286788,
+   "ts": 1796125398.528416,
    "headline": "Dark mode reads the theme from a cookie that the CDN caches for an hour, so some users will see the old theme after switching.",
    "project": "atlas-web",
    "cwd": "/Users/demo/Developer/atlas-web",
@@ -31,7 +32,7 @@
    "times": 1
   },
   {
-   "ts": 1796042204.286788,
+   "ts": 1796042598.528416,
    "headline": "The Postgres 17 plan drops the old replica before the new one has caught up, so reads go to the primary for a while.",
    "project": "infra",
    "cwd": "/Users/demo/Developer/infra",

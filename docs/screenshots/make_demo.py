@@ -340,6 +340,12 @@ def build(out):
         {"ts": ts, "headline": text, "project": proj, "cwd": f"{D}/{proj}" if proj else None,
          "session": session(1, "", "", "", 0, 0)["id"] if proj == "ledger-api" else None,
          "tag": tag, "times": times} for ts, proj, tag, times, text in notes]}
+    # у самой новой заметки нажимали Learn more: хук сохранил пояснение с карточки
+    headsup["entries"][0]["detail"] = t(
+        "**Retry tests sleep for real**\n- Each retry case waits 0.5, 1, 2 and 4 seconds, so five cases add about 40 seconds.\n"
+        "- A fake timer (`vi.useFakeTimers`) keeps the same checks and runs them instantly.",
+        "**Тесты повторов спят по-настоящему**\n- Каждый случай ждет 0,5, 1, 2 и 4 секунды, пять случаев добавляют около 40 секунд.\n"
+        "- Поддельный таймер (`vi.useFakeTimers`) оставит те же проверки и пройдет мгновенно.")
     # диагностика: одно замечание с "Исправить" в группе Mac, остальные группы в порядке и свернуты
     rows = [("install", "ok", t("agentmeister 1.32.1", "agentmeister 1.32.1")),
             ("install", "ok", "Claude Code 2.1.326"),

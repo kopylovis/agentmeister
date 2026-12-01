@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import time
+from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mnrhlib  # noqa: E402
@@ -29,6 +30,10 @@ MARK = os.path.join(STATE, "headsup-mark.json")
 LOCK = os.path.join(STATE, "headsup.lock")
 MAX_ENTRIES = 500
 MAX_HEADLINE = 2000
+# Learn more на карточке присылает в сессию сообщение с этой строкой и цитатой: тег и заголовок, потом пояснение.
+# Хук снимает пояснение отсюда, плагин его нигде не хранит.
+OFFER = "Here is a note offered by a side agent:"
+MAX_DETAIL = 8000
 
 
 def store_path():
@@ -202,6 +207,9 @@ def capture(sid=None, cwd=None, now=None):
                            "source": "hook" if sid else "scan"}
                     if old:
                         row["times"] = sum(int(r.get("times") or 1) for r in old) + 1
+                        detail = next((r["detail"] for r in reversed(old) if r.get("detail")), None)
+                        if detail:
+                            row["detail"] = detail
                     rows.append(row)
                     added += 1
         if added:
@@ -209,6 +217,130 @@ def capture(sid=None, cwd=None, now=None):
         mnrhlib.write_json(MARK, {"stamp": stamp, "seen": cur, "offered": now_offered}, mode=0o600,
                            ensure_ascii=False, separators=(",", ":"))
         return added
+
+
+def parse_offer(text):
+    """(тег, заголовок, пояснение) из сообщения Learn more, иначе None. Сообщение выглядит так:
+    Here is a note offered by a side agent:, пустая строка, "> Heads up · <заголовок>", ">", "> **...**", "> - ...".
+    Текст, который человек дописал после цитаты, в пояснение не идет."""
+    if not isinstance(text, str) or not text.startswith(OFFER):
+        return None
+    quoted = []
+    for line in text[len(OFFER):].lstrip("\n").split("\n"):
+        if line.startswith(">"):
+            quoted.append(line[2:] if line.startswith("> ") else line[1:])
+        elif quoted:
+            break
+    if not quoted or " · " not in quoted[0]:
+        return None
+    tag, headline = (x.strip() for x in quoted[0].split(" · ", 1))
+    detail = "\n".join(quoted[1:]).strip("\n")
+    if not tag or not headline or not detail:
+        return None
+    return tag, headline[:MAX_HEADLINE], detail[:MAX_DETAIL]
+
+
+def _same(a, b):
+    return " ".join(a.split()) == " ".join(b.split())
+
+
+def attach(rows, offer, sid=None, cwd=None, ts=None):
+    """Положить пояснение в заметку с тем же заголовком, своей сессии в первую очередь. Такой заметки нет
+    (ее сняли до истории или история обрезана): новая запись. True, если rows изменились."""
+    tag, headline, detail = offer
+    same = [r for r in rows if _same(r["headline"], headline)]
+    row = next((r for r in reversed(same) if sid and r.get("session") == sid), None) or (same[-1] if same else None)
+    if row is None:
+        rows.append({"ts": ts, "headline": headline, "session": sid, "cwd": cwd, "tag": tag, "source": "learn-more",
+                     "detail": detail})
+        return True
+    changed = row.get("detail") != detail
+    row["detail"] = detail
+    if not row.get("tag"):
+        row["tag"], changed = tag, True
+    if sid and not row.get("session"):
+        row["session"], row["cwd"], changed = sid, cwd or row.get("cwd"), True
+    return changed
+
+
+def _locked(fn):
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.open(LOCK, os.O_WRONLY | os.O_CREAT, 0o600), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return fn()
+
+
+def capture_detail(prompt, sid=None, cwd=None):
+    """Сообщение Learn more из UserPromptSubmit: пояснение в историю. Возвращает True, если записали."""
+    offer = parse_offer(prompt)
+    if not offer:
+        return False
+
+    def save():
+        rows = read_history()
+        if attach(rows, offer, sid, cwd, time.time()):
+            write_history(rows)
+            return True
+        return False
+    return _locked(save)
+
+
+def _transcript_offers():
+    """Сообщения Learn more из всех переписок Claude Code: (offer, сессия, папка, время)."""
+    marker = OFFER.encode()
+    out = []
+    for path in glob.glob(os.path.join(glob.escape(CLAUDE_HOME), "projects", "*", "*.jsonl")):
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        if marker not in data:
+            continue
+        for line in data.split(b"\n"):
+            if marker not in line:
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(d, dict) or d.get("type") != "user" or not isinstance(d.get("message"), dict):
+                continue
+            content = d["message"].get("content")
+            if isinstance(content, list):
+                content = "".join(x.get("text", "") for x in content if isinstance(x, dict) and x.get("type") == "text")
+            offer = parse_offer(content)
+            if not offer:
+                continue
+            sid = d.get("sessionId") if isinstance(d.get("sessionId"), str) and UUID_RE.fullmatch(d["sessionId"]) else None
+            cwd = d.get("cwd") if isinstance(d.get("cwd"), str) else None
+            ts = None
+            if isinstance(d.get("timestamp"), str):
+                try:
+                    ts = datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    pass
+            out.append((offer, sid, cwd, ts))
+    return sorted(out, key=lambda x: x[3] or 0)
+
+
+def backfill():
+    """Один раз: пояснения Learn more из переписок, которые были до того, как хук начал их снимать."""
+    done = os.path.join(STATE, "headsup-backfill.json")
+    if os.path.exists(done):
+        return 0
+    found = _transcript_offers()
+
+    def save():
+        rows = read_history()
+        n = sum(1 for offer, sid, cwd, ts in found if attach(rows, offer, sid, cwd, ts))
+        if n:
+            # записи из переписок старые: история идет по времени, без времени в начале
+            rows.sort(key=lambda r: r.get("ts") or 0)
+            write_history(rows)
+        mnrhlib.write_json(done, {"at": time.time(), "found": len(found), "attached": n}, mode=0o600)
+        return n
+    return _locked(save)
 
 
 def from_hook(payload):
@@ -219,17 +351,26 @@ def from_hook(payload):
         sid = payload.get("session_id")
         sid = sid if isinstance(sid, str) and UUID_RE.fullmatch(sid) else None
         cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
-        return capture(sid, cwd or None)
+        added = capture(sid, cwd or None)
+        if payload.get("hook_event_name") == "UserPromptSubmit":
+            capture_detail(payload.get("prompt"), sid, cwd or None)
+        return added
     except Exception:
         return 0
 
 
 def scan():
-    """Досмотреть то, что хуки пропустили: эти записи без сессии, если плагин не отметил ее сам."""
+    """Досмотреть то, что хуки пропустили: эти записи без сессии, если плагин не отметил ее сам. В первый раз
+    еще и пояснения Learn more из старых переписок."""
     try:
-        return capture()
+        added = capture()
     except Exception:
-        return 0
+        added = 0
+    try:
+        backfill()
+    except Exception:
+        pass
+    return added
 
 
 def forget(sid):
