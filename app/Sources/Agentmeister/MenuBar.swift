@@ -113,7 +113,8 @@ enum MenuBarGlyph {
 struct MenuBarLabel: View {
     @ObservedObject var backend: Backend
     @ObservedObject var workspace: Workspace
-    /// Кадр спиннера. Таймер идет, только пока агент пишет: в простое главный поток не просыпается 8 раз в секунду.
+    /// Кадр спиннера. Таймер идет, только пока агент пишет, и 4 раза в секунду: каждый кадр AppKit перерисовывает
+    /// значок на каждом мониторе, при 8 кадрах это было около 5% времени главного потока.
     @State private var frame = 0
     @State private var ticker: AnyCancellable?
 
@@ -132,7 +133,7 @@ struct MenuBarLabel: View {
             return
         }
         guard ticker == nil else { return }
-        ticker = Timer.publish(every: 0.125, on: .main, in: .common).autoconnect().sink { _ in
+        ticker = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect().sink { _ in
             frame = (frame + 1) % MenuBarGlyph.spinner.count
         }
     }
