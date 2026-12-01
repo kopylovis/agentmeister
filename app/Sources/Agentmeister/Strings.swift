@@ -79,7 +79,7 @@ struct L {
         switch status {
         case "waiting": return waiting
         case "busy": return working
-        case "idle": return idle
+        case "idle", "shell": return idle
         default: return starting
         }
     }
@@ -108,7 +108,7 @@ struct L {
         switch status {
         case "waiting": return t("ждет", "waiting")
         case "busy": return t("идет", "running")
-        case "idle": return t("открыта", "open")
+        case "idle", "shell": return t("открыта", "open")
         default: return starting
         }
     }
