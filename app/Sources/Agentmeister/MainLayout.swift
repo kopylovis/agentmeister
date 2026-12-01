@@ -7,9 +7,16 @@ import UniformTypeIdentifiers
 /// В узком окне сначала прячется панель сессии, потом проекты сворачиваются в рельсу.
 struct CardsLayout<Main: View>: View {
     @EnvironmentObject var ui: UIState
-    @AppStorage("layout.sidebarWidth") private var sidebarWidth = 250.0
-    @AppStorage("layout.inspectorWidth") private var inspectorWidth = 290.0
+    @AppStorage("layout.sidebarWidth") private var savedSidebarWidth = 250.0
+    @AppStorage("layout.inspectorWidth") private var savedInspectorWidth = 290.0
+    /// Ширины, пока полосу тянут. В @AppStorage они пишутся один раз, когда полосу отпустили: запись на каждое
+    /// движение мыши шла в UserDefaults и будила всех, кто следит за настройками.
+    @State private var draggedSidebar: Double?
+    @State private var draggedInspector: Double?
     @ViewBuilder var main: () -> Main
+
+    private var sidebarWidth: Double { draggedSidebar ?? savedSidebarWidth }
+    private var inspectorWidth: Double { draggedInspector ?? savedInspectorWidth }
 
     static var gap: CGFloat { 8 }
     static var railWidth: CGFloat { 76 }
@@ -49,14 +56,18 @@ struct CardsLayout<Main: View>: View {
                 .clipShape(.windowCard)
                 .glassEffect(.regular, in: .windowCard)
                 if showSidebar {
-                    ResizeHandle(width: $sidebarWidth, range: 200...380, sign: 1)
+                    ResizeHandle(width: sidebarWidth, range: 200...380, sign: 1) { width, done in
+                        if done { savedSidebarWidth = width; draggedSidebar = nil } else { draggedSidebar = width }
+                    }
                 } else {
                     Color.clear.frame(width: Self.gap)
                 }
                 main()
                     .frame(minWidth: Self.mainMin, maxWidth: .infinity, maxHeight: .infinity)
                 if showInspector {
-                    ResizeHandle(width: $inspectorWidth, range: 240...400, sign: -1)
+                    ResizeHandle(width: inspectorWidth, range: 240...400, sign: -1) { width, done in
+                        if done { savedInspectorWidth = width; draggedInspector = nil } else { draggedInspector = width }
+                    }
                     InspectorView()
                         .frame(width: inspectorWidth)
                         .frame(maxHeight: .infinity)
@@ -75,10 +86,12 @@ struct CardsLayout<Main: View>: View {
 
 /// Невидимая полоса 8 точек между карточками: тянется мышью и меняет ширину соседней карточки.
 struct ResizeHandle: View {
-    @Binding var width: Double
+    let width: Double
     let range: ClosedRange<Double>
     /// 1 для карточки слева от полосы, -1 для карточки справа.
     let sign: Double
+    /// Новая ширина. done приходит один раз, когда полосу отпустили.
+    let resize: (_ width: Double, _ done: Bool) -> Void
     @State private var start: Double?
     @State private var hovering = false
 
@@ -97,11 +110,17 @@ struct ResizeHandle: View {
                     .onChanged { value in
                         let base = start ?? width
                         if start == nil { start = width }
-                        width = min(max(base + sign * value.translation.width, range.lowerBound), range.upperBound)
+                        resize(clamped(base + sign * value.translation.width), false)
                     }
-                    .onEnded { _ in start = nil }
+                    .onEnded { value in
+                        let base = start ?? width
+                        start = nil
+                        resize(clamped(base + sign * value.translation.width), true)
+                    }
             )
     }
+
+    private func clamped(_ value: Double) -> Double { min(max(value, range.lowerBound), range.upperBound) }
 }
 
 /// Шапка средней карточки, как в макете: название и подзаголовок, поиск, proxy, новая сессия и панель сессии.
