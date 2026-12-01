@@ -19,9 +19,16 @@ enum ChromeProfile {
     /// Выбор в Настройках > Proxy > Браузер через proxy, по умолчанию первый установленный из known.
     static let key = "chromium.bundle"
 
+    /// Установленные браузеры. Панель Proxy и поле адреса спрашивают это на каждой перерисовке, а это запрос к
+    /// LaunchServices на каждый браузер из known: ответ держим 10 секунд.
     static var installed: [(id: String, name: String)] {
-        known.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.id) != nil }
+        if let cached = installedCache, Date().timeIntervalSince(cached.at) < 10 { return cached.list }
+        let list = known.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.id) != nil }
+        installedCache = (Date(), list)
+        return list
     }
+
+    private static var installedCache: (at: Date, list: [(id: String, name: String)])?
 
     static var chosen: (id: String, name: String)? {
         let list = installed
