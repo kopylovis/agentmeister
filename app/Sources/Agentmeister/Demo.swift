@@ -118,7 +118,9 @@ enum Demo {
     static func shells() -> [BackgroundShell] {
         let now = Date()
         func shell(_ id: String, _ text: String, _ status: String?, _ code: Int?, _ ago: Double) -> BackgroundShell {
-            BackgroundShell(id: id, description: text, command: text, output: nil, started: now.addingTimeInterval(-ago - 600),
+            // у законченной проверки есть вывод: сцена subtasks-shell открывает его листом
+            BackgroundShell(id: id, description: text, command: text, output: id == "demo-s7" ? file("terminal.txt") : nil,
+                            started: now.addingTimeInterval(-ago - 600),
                             status: status, exitCode: code, finishedAt: status == nil ? nil : now.addingTimeInterval(-ago))
         }
         return [
@@ -150,7 +152,7 @@ enum Demo {
     }
 
     /// Файл демо: из подпапки --demo-lang, если там есть, иначе из самой папки демо.
-    private static func file(_ name: String) -> String? {
+    static func file(_ name: String) -> String? {
         guard let dir else { return nil }
         if let lang {
             let local = ((dir as NSString).appendingPathComponent(lang) as NSString).appendingPathComponent(name)

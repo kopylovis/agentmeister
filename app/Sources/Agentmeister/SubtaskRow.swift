@@ -15,7 +15,8 @@ struct SubtaskRow: View {
     @State private var position = ScrollPosition(edge: .leading)
     @State private var scroll = Scroll()
     @State private var list: Closed.Kind? = Demo.scene == "subtasks-list" && Demo.active ? .bad : nil
-    @State private var shellSheet: BackgroundShell?
+    @State private var shellSheet: BackgroundShell? = Demo.scene == "subtasks-shell" && Demo.active
+        ? Demo.shells().first { $0.id == "demo-s7" } : nil
     @State private var agentSheet: SubAgent?
 
     private struct Scroll: Equatable {

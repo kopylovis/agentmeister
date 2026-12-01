@@ -365,22 +365,14 @@ struct ShellSheet: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
             Divider()
-            if let text {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(text.isEmpty ? l.t("Вывода пока нет", "No output yet") : text)
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(text.isEmpty ? Ink.faint : Ink.text)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Color.clear.frame(height: 1).id("end")
-                        }
-                        .padding(16)
-                    }
-                    .onChange(of: text) { proxy.scrollTo("end", anchor: .bottom) }
-                    .onAppear { proxy.scrollTo("end", anchor: .bottom) }
-                }
+            if let text, text.isEmpty {
+                Text(l.t("Вывода пока нет", "No output yet"))
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Ink.faint)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(16)
+            } else if let text {
+                LogTextView(text: text)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -397,5 +389,51 @@ struct ShellSheet: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+    }
+}
+
+/// Длинный вывод, который растет: NSTextView дописывает только новый хвост, а не раскладывает весь текст заново,
+/// как Text SwiftUI. Прокрутка держится у конца, пока ее не увели вверх.
+struct LogTextView: NSViewRepresentable {
+    let text: String
+
+    final class Coordinator {
+        var shown = ""
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        if let view = scroll.documentView as? NSTextView {
+            view.isEditable = false
+            view.isSelectable = true
+            view.drawsBackground = false
+            view.textContainerInset = NSSize(width: 12, height: 14)
+            view.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+            view.textColor = NSColor(Ink.text)
+        }
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? NSTextView, let storage = view.textStorage else { return }
+        let shown = context.coordinator.shown
+        guard text != shown else { return }
+        // у конца ли прокрутка до добавления: тогда держим ее у конца и после
+        let clip = scroll.contentView
+        let atEnd = clip.bounds.maxY >= view.bounds.height - 24
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+                                                         .foregroundColor: NSColor(Ink.text)]
+        if text.hasPrefix(shown) {
+            storage.append(NSAttributedString(string: String(text.dropFirst(shown.count)), attributes: attributes))
+        } else {
+            // хвост файла сдвинулся (старое начало обрезано): заменяем целиком
+            storage.setAttributedString(NSAttributedString(string: text, attributes: attributes))
+        }
+        context.coordinator.shown = text
+        if atEnd || shown.isEmpty { view.scrollToEndOfDocument(nil) }
     }
 }

@@ -81,12 +81,13 @@ final class CommandRun: ObservableObject, Identifiable {
         task.standardOutput = pipe
         task.standardError = pipe
         let decoder = UTF8Chunks()
+        let batch = OutputBatch()
         // конец потока приходит тем же обработчиком после всех данных, поэтому порядок вывода и итога сохраняется
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             if data.isEmpty {
                 handle.readabilityHandler = nil
-                let rest = decoder.flush()
+                let rest = batch.take() + decoder.flush()
                 task.waitUntilExit()
                 let status = task.terminationStatus
                 DispatchQueue.main.async {
@@ -98,9 +99,14 @@ final class CommandRun: ObservableObject, Identifiable {
                 return
             }
             let text = decoder.feed(data)
-            guard !text.isEmpty else { return }
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.append(text) }
+            guard !text.isEmpty, batch.add(text) else { return }
+            // вывод копится и уходит в окно не чаще 10 раз в секунду: на каждый кусок из канала лист заново
+            // раскладывал весь вывод, а многословная команда шлет их сотнями
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                MainActor.assumeIsolated {
+                    let pending = batch.take()
+                    if !pending.isEmpty { self?.append(pending) }
+                }
             }
         }
         do {
@@ -129,7 +135,10 @@ final class CommandRun: ObservableObject, Identifiable {
 
     private func append(_ text: String) {
         output += text.replacingOccurrences(of: "\u{1b}\\[[0-9;?]*[A-Za-z]", with: "", options: .regularExpression)
-        if output.count > Self.limit { output = String(output.suffix(Self.limit)) }
+        // предел в байтах: utf8.count не проходит строку, а count считал все буквы вывода при каждом куске
+        if output.utf8.count > Self.limit {
+            output = String(output[output.utf8.index(output.utf8.endIndex, offsetBy: -Self.limit)...])
+        }
     }
 
     private func finish(_ status: Int32) {
@@ -164,6 +173,28 @@ final class CommandRun: ObservableObject, Identifiable {
 }
 
 /// Разбор UTF-8 кусками: многобайтная буква может прийти разрезанной между двумя чтениями.
+/// Вывод, который еще не ушел в окно. add говорит, нужно ли назначить отправку: первая порция после пустого буфера.
+final class OutputBatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var text = ""
+
+    func add(_ more: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let first = text.isEmpty
+        text += more
+        return first
+    }
+
+    func take() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let out = text
+        text = ""
+        return out
+    }
+}
+
 final class UTF8Chunks: @unchecked Sendable {
     private var pending = Data()
 
