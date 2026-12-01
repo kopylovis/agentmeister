@@ -81,20 +81,45 @@ final class PromptIndex: @unchecked Sendable {
     private var cols = 0
     private var scanned = 0
     private var history: [PromptMark] = []
+    /// Новая ширина, которая еще не простояла settle, и с какого момента она держится.
+    private var pendingCols = 0
+    private var pendingSince = Date.distantPast
+    /// Сколько новая ширина должна простоять, прежде чем прокрутка перечитывается заново. Пока окно тянут или
+    /// панель выезжает, ширина меняется почти на каждом проходе, и полный проход по прокрутке (10 000 строк под
+    /// замком терминала) шел бы каждые 150 мс как раз тогда, когда интерфейс должен двигаться плавно.
+    static let settle: TimeInterval = 0.3
 
-    func update(_ ref: TerminalRef, agent: LaunchSpec.Agent) -> PromptScan? {
+    /// Итог прохода: запросы, ширина еще меняется (прошлый результат остается), или буфер сейчас не читается
+    /// (полноэкранный режим, терминала еще нет).
+    enum Pass {
+        case scan(PromptScan)
+        case settling
+        case unavailable
+    }
+
+    func update(_ ref: TerminalRef, agent: LaunchSpec.Agent, now: Date = Date()) -> Pass {
         lock.lock()
         defer { lock.unlock() }
         let view = ref.view
         guard view.terminalInputStateSnapshot()?.isAlternateBuffer == false,
               let viewport = view.terminalContentSnapshot(region: .viewport), viewport.bufferKind == .normal,
-              let origin = view.terminalContentSnapshot(region: .rows(0..<0)) else { return nil }
+              let origin = view.terminalContentSnapshot(region: .rows(0..<0)) else { return .unavailable }
         let linesTop = origin.capturedRange.lowerBound
         let liveTop = viewport.liveTopRow
         let rows = viewport.dimensions.rows
+        let width = viewport.dimensions.cols
+        if width != cols, cols != 0 {
+            if width != pendingCols {
+                pendingCols = width
+                pendingSince = now
+                return .settling
+            }
+            if now.timeIntervalSince(pendingSince) < Self.settle { return .settling }
+        }
+        pendingCols = 0
         // другая ширина или очищенная прокрутка: номера строк стали другими
-        if viewport.dimensions.cols != cols || liveTop < scanned {
-            cols = viewport.dimensions.cols
+        if width != cols || liveTop < scanned {
+            cols = width
             scanned = 0
             history = []
         }
@@ -109,9 +134,29 @@ final class PromptIndex: @unchecked Sendable {
             history += chunk.rows.compactMap(mark)
             scanned = end
         }
-        let live = view.terminalContentSnapshot(region: .rows(liveTop..<(liveTop + rows)))?.rows.compactMap(mark) ?? []
-        return PromptScan(marks: history + live, top: viewport.capturedRange.lowerBound, linesTop: linesTop, rows: rows,
-                          bottom: liveTop + rows)
+        // не прокручено назад: живой экран и есть видимая часть, второй снимок не нужен
+        let liveRows = viewport.capturedRange.lowerBound == liveTop && viewport.rows.count == rows ? viewport.rows
+            : view.terminalContentSnapshot(region: .rows(liveTop..<(liveTop + rows)))?.rows ?? []
+        let live = liveRows.compactMap(mark)
+        return .scan(PromptScan(marks: history + live, top: viewport.capturedRange.lowerBound, linesTop: linesTop, rows: rows,
+                                bottom: liveTop + rows))
+    }
+
+    private var mergedKey: (marks: [PromptMark], count: Int, last: String?)?
+    private var mergedValue: [PromptEntry] = []
+
+    /// SessionPrompts.merge, но только когда строки в выводе или запросы переписки изменились. Проход идет каждые
+    /// 150 мс, а меняется что-то редко, merge же приводит текст каждой строки заново.
+    func merged(_ marks: [PromptMark], _ prompts: [SessionPrompt], agent: LaunchSpec.Agent) -> [PromptEntry] {
+        lock.lock()
+        defer { lock.unlock() }
+        if let key = mergedKey, key.count == prompts.count, key.last == prompts.last?.text, key.marks == marks {
+            return mergedValue
+        }
+        let out = SessionPrompts.merge(marks, prompts, agent: agent)
+        mergedKey = (marks, prompts.count, prompts.last?.text)
+        mergedValue = out
+        return out
     }
 
     static func mark(_ row: TerminalContentRowSnapshot, agent: LaunchSpec.Agent) -> PromptMark? {
@@ -247,6 +292,18 @@ enum SessionPrompts {
     }
 }
 
+/// Запросы вкладки для закрепленной полосы, меток и списка. Меняется с каждой строкой вывода (сдвигаются top и
+/// bottom), поэтому живет отдельно от TerminalTab: иначе каждая строка перерисовывала бы все виды вкладки.
+@MainActor
+final class PromptModel: ObservableObject {
+    /// Закрепленный запрос над терминалом и то, из чего он посчитан.
+    @Published var sticky: StickyPrompt?
+    /// Все запросы вкладки для списка и меток на полосе прокрутки: из переписки и из вывода.
+    @Published var entries: [PromptEntry] = []
+    @Published var scan: PromptScan?
+    let index = PromptIndex()
+}
+
 extension TerminalTab {
     /// Высота закрепленной полосы и отступ терминала от верха контейнера (TerminalHost).
     static let stickyHeight: CGFloat = 34
@@ -255,32 +312,37 @@ extension TerminalTab {
     /// Перечитать запросы и пересчитать закрепленную полосу.
     func refreshPrompts() async {
         guard spec.claudeSession || spec.codexSession else {
-            if sticky != nil { sticky = nil }
+            if prompts.sticky != nil { prompts.sticky = nil }
             return
         }
         // во время перевода по ⌘⇧T Claude Code в редакторе и экран пуст: закрепленная строка остается прежней
         if inputTranslation != nil { return }
         let ref = TerminalRef(view: view)
-        let index = promptIndex
+        let index = prompts.index
         let sid = sessionId
         let agent = spec.agent
-        let (scan, entries) = await Task.detached(priority: .userInitiated) {
-            var scan = index.update(ref, agent: agent)
-            let prompts = scan == nil ? [] : sid.map { SessionPrompts.list($0, agent: agent) } ?? []
-            let entries = SessionPrompts.merge(scan?.marks ?? [], prompts, agent: agent)
+        let result: (scan: PromptScan?, entries: [PromptEntry])? = await Task.detached(priority: .userInitiated) {
+            var scan: PromptScan?
+            switch index.update(ref, agent: agent) {
+            case .settling: return nil
+            case .unavailable: scan = nil
+            case .scan(let found): scan = found
+            }
+            let list = scan == nil ? [] : sid.map { SessionPrompts.list($0, agent: agent) } ?? []
+            let entries = index.merged(scan?.marks ?? [], list, agent: agent)
             if agent == .codex { scan?.marks = entries.compactMap(\.mark) }
             return (scan, entries)
         }.value
-        guard !Task.isCancelled, sessionId == sid else { return }
-        if promptScan != scan { promptScan = scan }
-        if promptEntries != entries { promptEntries = entries }
+        guard let result, !Task.isCancelled, sessionId == sid else { return }
+        if prompts.scan != result.scan { prompts.scan = result.scan }
+        if prompts.entries != result.entries { prompts.entries = result.entries }
         let next = computeSticky()
-        if sticky != next { sticky = next }
+        if prompts.sticky != next { prompts.sticky = next }
     }
 
     /// Закреплен последний запрос, чья строка ушла под полосу. Следующий, подъезжая снизу, выталкивает полосу вверх.
     private func computeSticky() -> StickyPrompt? {
-        guard let scan = promptScan, scan.rows > 0, !scan.marks.isEmpty else { return nil }
+        guard let scan = prompts.scan, scan.rows > 0, !scan.marks.isEmpty else { return nil }
         let cell = view.bounds.height / CGFloat(scan.rows)
         guard cell > 0 else { return nil }
         let y = { (mark: PromptMark) in Self.terminalTopInset + CGFloat(mark.row - scan.top) * cell }
@@ -291,13 +353,13 @@ extension TerminalTab {
             offset = min(0, y(scan.marks[current + 1]) - Self.stickyHeight)
         }
         let mark = scan.marks[current]
-        let date = promptEntries.first { $0.mark == mark }?.date
+        let date = prompts.entries.first { $0.mark == mark }?.date
         return StickyPrompt(mark: mark, index: current + 1, total: scan.marks.count, offset: offset, date: date)
     }
 
     /// Прокрутить так, чтобы строка запроса встала первой, а ответ начался под полосой.
     func scrollToPrompt(_ mark: PromptMark) {
-        guard let scan = promptScan else { return }
+        guard let scan = prompts.scan else { return }
         view.scrollTo(row: mark.row - scan.linesTop)
         Task { await refreshPrompts() }
     }
@@ -305,9 +367,9 @@ extension TerminalTab {
     /// ⌘↑ и ⌘↓. Вверх сначала к началу текущего ответа, потом к предыдущему запросу. Вниз за последним запросом
     /// к концу вывода.
     func jumpPrompt(forward: Bool) {
-        guard let scan = promptScan, !scan.marks.isEmpty else { return }
+        guard let scan = prompts.scan, !scan.marks.isEmpty else { return }
         let marks = scan.marks
-        let current = sticky.map { $0.index - 1 }
+        let current = prompts.sticky.map { $0.index - 1 }
         let target: Int?
         if forward {
             target = current.map { $0 + 1 } ?? marks.firstIndex { $0.row > scan.top }
@@ -323,20 +385,33 @@ extension TerminalTab {
             Task { await refreshPrompts() }
         }
     }
+
+    /// Терминал вкладки сейчас виден: окно на экране, не свернуто и не закрыто другими окнами целиком.
+    var terminalVisible: Bool {
+        guard let window = view.window else { return false }
+        return window.isVisible && window.occlusionState.contains(.visible)
+    }
 }
 
-/// Закрепленный запрос над терминалом вкладки агента. Пока виден, раз в 150 мс перечитывает запросы.
+/// Закрепленный запрос над терминалом вкладки агента. Пока окно впереди, раз в 150 мс перечитывает запросы, за
+/// неактивным окном реже, а за скрытым не перечитывает.
 struct StickyPromptBar: View {
     @EnvironmentObject var backend: Backend
-    @ObservedObject var tab: TerminalTab
+    let tab: TerminalTab
+    @ObservedObject private var model: PromptModel
     @State private var listing = false
+
+    init(tab: TerminalTab) {
+        self.tab = tab
+        _model = ObservedObject(wrappedValue: tab.prompts)
+    }
 
     var l: L { L(backend.state.lang) }
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.clear.allowsHitTesting(false)
-            if let sticky = tab.sticky {
+            if let sticky = model.sticky {
                 bar(sticky)
                     .offset(y: sticky.offset)
             }
@@ -345,8 +420,8 @@ struct StickyPromptBar: View {
         .clipped()
         .task(id: tab.id) {
             while !Task.isCancelled {
-                await tab.refreshPrompts()
-                try? await Task.sleep(for: .milliseconds(150))
+                if tab.terminalVisible { await tab.refreshPrompts() }
+                try? await Task.sleep(for: .milliseconds(NSApp.isActive ? 150 : 600))
             }
         }
     }
@@ -421,21 +496,28 @@ struct StickyPromptBar: View {
 /// Метки запросов на правом краю терминала, как на полосе прокрутки: место каждого запроса во всем выводе.
 /// Текущая ярче. Наведение показывает текст запроса, клик переходит к нему.
 struct PromptTicks: View {
-    @ObservedObject var tab: TerminalTab
+    let tab: TerminalTab
     let l: L
+    @ObservedObject private var model: PromptModel
     @State private var hovered: PromptMark?
+
+    init(tab: TerminalTab, l: L) {
+        self.tab = tab
+        self.l = l
+        _model = ObservedObject(wrappedValue: tab.prompts)
+    }
 
     var body: some View {
         GeometryReader { geo in
-            if let scan = tab.promptScan, scan.bottom - scan.linesTop > scan.rows, !scan.marks.isEmpty {
+            if let scan = model.scan, scan.bottom - scan.linesTop > scan.rows, !scan.marks.isEmpty {
                 let top = TerminalTab.terminalTopInset
                 let height = max(1, geo.size.height - top - 6)
                 let total = CGFloat(scan.bottom - scan.linesTop)
-                let entries = tab.promptEntries
+                let entries = model.entries
                 ZStack(alignment: .topTrailing) {
                     ForEach(scan.marks, id: \.row) { mark in
                         let y = top + height * CGFloat(mark.row - scan.linesTop) / total
-                        let current = tab.sticky?.mark == mark
+                        let current = model.sticky?.mark == mark
                         Button { tab.scrollToPrompt(mark) } label: {
                             Capsule()
                                 .fill(current || hovered == mark ? Ink.modeOn : Ink.link.opacity(0.75))
@@ -476,15 +558,24 @@ struct PromptTicks: View {
 /// Список запросов вкладки с поиском: время и текст. Запросы, ушедшие из прокрутки терминала, бледнее, к ним
 /// не перейти. Текущий выделен.
 struct PromptList: View {
-    @ObservedObject var tab: TerminalTab
+    let tab: TerminalTab
     let l: L
     let close: () -> Void
+    @ObservedObject private var model: PromptModel
     @State private var query = ""
     @FocusState private var focused: Bool
 
+    init(tab: TerminalTab, l: L, close: @escaping () -> Void) {
+        self.tab = tab
+        self.l = l
+        self.close = close
+        _model = ObservedObject(wrappedValue: tab.prompts)
+    }
+
     var body: some View {
         let words = query.lowercased().split(separator: " ")
-        let shown = tab.promptEntries.filter { entry in words.allSatisfy { entry.text.lowercased().contains($0) } }
+        let shown = words.isEmpty ? model.entries
+            : model.entries.filter { entry in words.allSatisfy { entry.text.lowercased().contains($0) } }
         VStack(alignment: .leading, spacing: 6) {
             Text(l.t("Запросы в этой вкладке", "Prompts in this tab"))
                 .font(.system(size: 11))
@@ -503,7 +594,7 @@ struct PromptList: View {
                 }
                 .frame(height: min(CGFloat(max(shown.count, 1)) * 30, 360))
                 .onAppear {
-                    if let current = tab.promptEntries.first(where: { $0.mark != nil && $0.mark == tab.sticky?.mark }) {
+                    if let current = model.entries.first(where: { $0.mark != nil && $0.mark == model.sticky?.mark }) {
                         proxy.scrollTo(current.id, anchor: .center)
                     } else if let last = shown.last {
                         proxy.scrollTo(last.id, anchor: .bottom)
@@ -520,7 +611,7 @@ struct PromptList: View {
     }
 
     private func row(_ entry: PromptEntry) -> some View {
-        let current = entry.mark != nil && entry.mark == tab.sticky?.mark
+        let current = entry.mark != nil && entry.mark == model.sticky?.mark
         return Button {
             if let mark = entry.mark {
                 tab.scrollToPrompt(mark)
