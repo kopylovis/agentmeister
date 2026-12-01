@@ -307,7 +307,7 @@ struct SettingsView: View {
             // демо settings-notify-phone снимает каналы на телефон: прокрутить к ним, когда данные загрузились
             .onAppear {
                 // settings-agents так же прокручивает к карточкам агентов
-                let target = ["settings-notify-phone": "phone-channels", "settings-agents": "agent-cards"][Demo.scene]
+                let target = ["settings-notify-phone": "phone-channels", "settings-agents": "agent-cards", "settings-terminal-lower": "terminal-groups"][Demo.scene]
                 guard let target else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { scroller.scrollTo(target, anchor: .top) }
             }
