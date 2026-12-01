@@ -1697,7 +1697,7 @@ struct DoctorPane: View {
                 groupCard(g, items)
             }
         }
-        .task { await load() }
+        .task { await loadIfStale() }
         // демо settings-doctor-fixing, -failed, -fixed: строка крышки в каждом состоянии исправления
         .task {
             guard Demo.active, Demo.scene.hasPrefix("settings-doctor-fix") || Demo.scene == "settings-doctor-failed" else { return }
@@ -2003,12 +2003,29 @@ struct DoctorPane: View {
     }
 
     /// keepFixes: перечитать после исправления и оставить его плашку. Иначе ("Проверить снова") плашки уходят.
+    /// Последняя диагностика на время жизни приложения. @State раздела сбрасывается при каждом переходе между
+    /// разделами, а app-state doctor запускает версии трех агентов, два MCP-handshake и security: это секунды CPU.
+    @MainActor private static var last: (data: DoctorData?, at: Date)?
+
+    /// Вход в раздел: свежий ответ (до 5 минут) показывается сразу, иначе проверка заново. Кнопка "Проверить
+    /// снова" и исправления проверяют всегда.
+    private func loadIfStale() async {
+        if !Demo.active, let last = Self.last, Date().timeIntervalSince(last.at) < 300 {
+            data = last.data
+            checkedAt = last.at
+            return
+        }
+        await load()
+    }
+
     private func load(keepFixes: Bool = false) async {
         loading = true
         let fresh = await backend.doctor()
+        let now = Date()
+        Self.last = (fresh, now)
         withAnimation(.snappy(duration: 0.28)) {
             data = fresh
-            checkedAt = Date()
+            checkedAt = now
             if !keepFixes { fixes = fixes.filter { $0.value.phase == .running } }
         }
         loading = false
