@@ -8,15 +8,22 @@ agentmeister agent-update claude|codex|agy   обновить и сказать,
 agentmeister agent-update --print claude  только показать команду
 agentmeister agent-update --check claude  JSON с текущей и последней версией, ничего не ставит
 """
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import time
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import tr  # noqa: E402
+from mnrhlib import CACHE_HOME, app_dir, tr  # noqa: E402
+
+# Ход обновления для приложения: agent-update/<агент>.json. Приложение раз в секунду читает его и размер файла,
+# который скачивает Homebrew, и показывает прогресс. Вывод команды оно получает только в конце.
+STATUS_DIR = os.path.join(app_dir(CACHE_HOME), "app", "agent-update")
 
 AGENTS = ("claude", "codex", "agy")
 # откуда брать последнюю версию у установки не из Homebrew
@@ -111,6 +118,44 @@ def update_argv(agent, path=None):
     return [path, "update"]
 
 
+def write_status(agent, **fields):
+    """Записать ход обновления; ошибка записи обновлению не мешает."""
+    try:
+        os.makedirs(STATUS_DIR, exist_ok=True)
+        path = os.path.join(STATUS_DIR, agent + ".json")
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
+            json.dump(dict(fields, agent=agent, pid=os.getpid()), f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def cask_download(name):
+    """(путь, размер) файла, который Homebrew скачает для cask: downloads/<sha256 адреса>--<имя файла> в его кеше.
+    Размер по HEAD через тот же proxy. Чего не узнали, то None: прогресс тогда без процента."""
+    try:
+        out = subprocess.run([brew(), "info", "--json=v2", "--cask", name], capture_output=True, text=True, timeout=30).stdout
+        url = json.loads(out)["casks"][0]["url"]
+        cache = subprocess.run([brew(), "--cache"], capture_output=True, text=True, timeout=30).stdout.strip()
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError):
+        return None, None
+    if not isinstance(url, str) or not url.startswith("http"):
+        return None, None
+    cache = cache or os.path.expanduser("~/Library/Caches/Homebrew")
+    filename = os.path.basename(urllib.parse.urlparse(url).path) or "download"
+    path = os.path.join(cache, "downloads", hashlib.sha256(url.encode()).hexdigest() + "--" + filename)
+    size = None
+    try:
+        request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "agentmeister"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            length = response.headers.get("Content-Length")
+            size = int(length) if length and length.isdigit() and int(length) > 0 else None
+    except Exception:  # noqa: BLE001 — без размера прогресс просто без процента
+        pass
+    return path, size
+
+
 def version(path):
     try:
         out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=20).stdout.split()
@@ -135,20 +180,30 @@ def update(agent):
                  f"Agentmeister tab or {command} in a regular terminal"), file=sys.stderr)
         return 1
     before = version(path)
+    started = time.time()
+    command = " ".join([os.path.basename(argv[0])] + argv[1:])
+    download = total = None
+    if os.path.basename(argv[0]) == "brew" and "--cask" in argv:
+        write_status(agent, phase="preparing", started=started, command=command)
+        download, total = cask_download(argv[-1])
+    write_status(agent, phase="running", started=started, command=command, download=download, total=total)
     print("$ " + " ".join(argv), flush=True)
     try:
         code = subprocess.run(argv).returncode
     except OSError as e:
         print(tr(f"не запустил {argv[0]}: {e}", f"couldn't start {argv[0]}: {e}"), file=sys.stderr)
+        write_status(agent, phase="failed", started=started, command=command, code=127)
         return 127
     after = version(binary_path(agent) or path)
     if code != 0:
-        print(tr(f"{agent}: обновление не прошло (код {code}), осталась {before or '?'}",
-                 f"{agent}: update failed (exit {code}), still {before or '?'}"))
+        line = tr(f"{agent}: обновление не прошло (код {code}), осталась {before or '?'}",
+                  f"{agent}: update failed (exit {code}), still {before or '?'}")
     elif before and after and before != after:
-        print(tr(f"{agent}: обновлен с {before} до {after}", f"{agent}: updated from {before} to {after}"))
+        line = tr(f"{agent}: обновлен с {before} до {after}", f"{agent}: updated from {before} to {after}")
     else:
-        print(tr(f"{agent}: последняя версия {after or before or '?'}", f"{agent}: up to date, {after or before or '?'}"))
+        line = tr(f"{agent}: последняя версия {after or before or '?'}", f"{agent}: up to date, {after or before or '?'}")
+    print(line)
+    write_status(agent, phase="done" if code == 0 else "failed", started=started, command=command, code=code, line=line)
     return code
 
 

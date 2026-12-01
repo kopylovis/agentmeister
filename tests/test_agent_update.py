@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -104,3 +105,52 @@ class UpdateCommand(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Progress(unittest.TestCase):
+    def test_cask_download_path_and_size(self):
+        url = "https://downloads.claude.ai/claude-code-releases/2.1.330/darwin-arm64/claude"
+
+        def fake_run(argv, **kw):
+            out = json.dumps({"casks": [{"url": url}]}) if "info" in argv else "/cache/Homebrew\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+
+        class Resp:
+            headers = {"Content-Length": "363855808"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        with patch.object(agent_update.subprocess, "run", side_effect=fake_run), \
+                patch.object(agent_update, "brew", return_value="brew"), \
+                patch.object(agent_update.urllib.request, "urlopen", return_value=Resp()):
+            path, size = agent_update.cask_download("claude-code")
+        self.assertEqual(path, "/cache/Homebrew/downloads/9827d30e1ff3bb8bf3156c34241a3a6164dd3e29037569897dbfe4d7888970cb--claude")
+        self.assertEqual(size, 363855808)
+
+    def test_status_file_follows_the_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seen = []
+
+            def fake_run(argv, **kw):
+                with open(os.path.join(tmp, "claude.json")) as f:
+                    seen.append(json.load(f)["phase"])
+                return subprocess.CompletedProcess(argv, 0)
+
+            with patch.object(agent_update, "STATUS_DIR", tmp), \
+                    patch.object(agent_update, "binary_path", return_value="/x/Caskroom/claude-code/2.1.9/claude"), \
+                    patch.object(agent_update, "update_argv", return_value=["brew", "upgrade", "--cask", "claude-code"]), \
+                    patch.object(agent_update, "nested_sandbox_ok", return_value=True), \
+                    patch.object(agent_update, "version", side_effect=["2.1.9", "2.1.10"]), \
+                    patch.object(agent_update, "cask_download", return_value=("/c/d--claude", 100)), \
+                    patch.object(agent_update.subprocess, "run", side_effect=fake_run), \
+                    patch("sys.stdout"):
+                self.assertEqual(agent_update.update("claude"), 0)
+            with open(os.path.join(tmp, "claude.json")) as f:
+                final = json.load(f)
+        self.assertEqual(seen, ["running"])
+        self.assertEqual((final["phase"], final["code"]), ("done", 0))
+        self.assertIn("2.1.10", final["line"])

@@ -1438,11 +1438,8 @@ struct AgentCard: View {
     let l: L
     let reload: () async -> Void
     @State private var flags = ""
-    /// Итог последнего обновления из этой карточки, последняя строка agent-update.
-    @State private var update: String?
-    /// Последнее обновление из карточки упало: строка янтарная, кнопка остается.
-    @State private var updateFailed = false
-    @State private var updating = false
+    /// Обновления идут через общую очередь: прогресс, ожидание и итог видны и в листе при запуске.
+    @ObservedObject private var runner = AgentUpdateRunner.shared
     @State private var check: UpdateCheck?
     @State private var checking = false
     @State private var signingIn: LaunchSpec.Agent?
@@ -1454,6 +1451,9 @@ struct AgentCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
+            if runner.state(agent) == .running {
+                AgentUpdateBar(progress: runner.progress[agent]).padding(.top, -6)
+            }
             if let info, info.installed {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
                     gridRow(l.t("Путь", "Path"), tilde(info.path ?? ""), mono: true)
@@ -1502,6 +1502,13 @@ struct AgentCard: View {
             if Demo.active && Demo.scene == "settings-setup-steps" && agent == .claude { choosingSteps = true }
         }
         .onChange(of: info?.installed) { if info?.installed == true && check == nil { runCheck() } }
+        // обновление закончилось: версия и проверка заново
+        .onChange(of: runner.state(agent)) { _, now in
+            if let now, !now.active {
+                runCheck(force: true)
+                Task { await reload() }
+            }
+        }
         .sheet(item: $signingIn, onDismiss: { Task { await reload() } }) { agent in
             AuthDialog(agent: agent)
         }
@@ -1529,12 +1536,27 @@ struct AgentCard: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 8)
-            if info?.installed == true, check?.update == true, update == nil || updateFailed {
-                PillButton(title: l.t("Обновить", "Update"), prominent: true, small: true, busy: updating) { performUpdate() }
-                    .disabled(updating)
-                    .help(info?.installedVia == "homebrew"
-                          ? l.t("brew upgrade через proxy, агент стоит из Homebrew", "brew upgrade through the proxy, the agent is from Homebrew")
-                          : l.t("\(agent.rawValue) update через proxy", "\(agent.rawValue) update through the proxy"))
+            if info?.installed == true {
+                switch runner.state(agent) {
+                case .running:
+                    // когда Homebrew уже ставит новую версию, обрыв может сломать агента: кнопки нет
+                    if runner.canStop(agent) {
+                        PillButton(title: l.t("Остановить", "Stop"), small: true) { runner.cancel(agent) }
+                            .help(l.t("Остановить скачивание. Скачанное Homebrew докачает в следующий раз", "Stop the download. Homebrew resumes it next time"))
+                    }
+                case .queued:
+                    PillButton(title: l.t("Убрать", "Remove"), small: true) { runner.cancel(agent) }
+                        .help(l.t("Убрать из очереди обновлений", "Remove from the update queue"))
+                case .done:
+                    EmptyView()
+                default:
+                    if check?.update == true {
+                        PillButton(title: l.t("Обновить", "Update"), prominent: true, small: true) { runner.enqueue(agent, proxied: proxyReady) }
+                            .help(info?.installedVia == "homebrew"
+                                  ? l.t("brew upgrade через proxy, агент стоит из Homebrew", "brew upgrade through the proxy, the agent is from Homebrew")
+                                  : l.t("\(agent.rawValue) update через proxy", "\(agent.rawValue) update through the proxy"))
+                    }
+                }
             }
         }
         .frame(height: 40)
@@ -1544,10 +1566,15 @@ struct AgentCard: View {
     private var versionStatus: some View {
         if info?.installed != true {
             Text(l.t("Не найден", "Not found")).foregroundStyle(Ink.amber)
-        } else if updating {
-            Text(l.t("Обновляется…", "Updating…")).foregroundStyle(Ink.muted)
-        } else if let update {
-            Text(update).foregroundStyle(updateFailed ? Ink.amber : Ink.teal).help(update)
+        } else if runner.state(agent) == .running {
+            Text(runner.progress[agent].map { AgentUpdateRunner.describe($0, l: l) } ?? l.t("Обновляется…", "Updating…"))
+                .foregroundStyle(Ink.text2)
+        } else if runner.state(agent) == .queued {
+            Text(runner.running.map { l.t("Ждет, пока обновится \($0.name)", "Waits for \($0.name) to finish") }
+                 ?? l.t("В очереди", "Queued")).foregroundStyle(Ink.muted)
+        } else if let state = runner.state(agent), let text = AgentUpdateRunner.outcome(state, l: l) {
+            let ok = { if case .done = state { return true }; return false }()
+            Text(text).foregroundStyle(ok ? Ink.teal : Ink.amber).help(text)
         } else if checking && check == nil {
             Text(l.t("Проверяю обновления…", "Checking for updates…")).foregroundStyle(Ink.muted)
         } else if let check, check.update, let latest = check.latest {
@@ -1625,26 +1652,6 @@ struct AgentCard: View {
                 checking = false
                 check = result
                 if result.error == nil { UpdateCheck.cache[key] = (Date(), result) }
-            }
-        }
-    }
-
-    /// Обновление тем способом, каким агент установлен (agentmeister agent-update), через proxy, если он настроен.
-    /// Последняя строка вывода говорит, с какой версии на какую; потом версия проверяется заново.
-    private func performUpdate() {
-        updating = true
-        // весь вывод, чтобы код выхода был кодом обновления, а не tail
-        let command = TerminalTab.updateCommand(direct: !proxyReady, agent: agent, tail: false)
-        Task.detached {
-            let (code, raw) = TerminalTab.shell(command)
-            let out = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            await MainActor.run {
-                updating = false
-                updateFailed = code != 0
-                update = out.split(separator: "\n").last.map(String.init) ?? l.t("Команда ничего не вывела", "The command printed nothing")
-                UpdateCheck.cache[agent.rawValue] = nil
-                runCheck(force: true)
-                Task { await reload() }
             }
         }
     }
