@@ -87,6 +87,7 @@ struct MainView: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
+    @ObservedObject private var agentUpdates = AgentUpdates.shared
 
     var l: L { L(backend.state.lang) }
 
@@ -123,6 +124,8 @@ struct MainView: View {
                 // мастер первого запуска на шаге агентов, proxy или входа (с нуля 2, 3 и 4)
                 ui.onboardingStep = ["onboarding-agents": 2, "onboarding-signin": 4][Demo.scene] ?? 3
                 ui.showOnboarding = true
+            case "agent-updates", "agent-updates-progress":
+                AgentUpdates.shared.demo(updating: Demo.scene == "agent-updates-progress")
             case "about":
                 openWindow(id: "about")
             case "sessions-clean":
@@ -210,6 +213,11 @@ struct MainView: View {
         }
         .sheet(isPresented: $ui.showOnboarding) {
             OnboardingView()
+        }
+        // лист обновлений агентов ждет, пока закроются восстановление вкладок и мастер первого запуска
+        .sheet(isPresented: Binding(get: { agentUpdates.showing && workspace.pendingRestore == nil && !ui.showOnboarding },
+                                    set: { if !$0 { agentUpdates.showing = false } })) {
+            AgentUpdatesSheet()
         }
         .alert(l.t("Перезапустить без proxy?", "Restart without the proxy?"),
                isPresented: Binding(get: { ui.confirmingDirect != nil }, set: { if !$0 { ui.confirmingDirect = nil } }),
@@ -310,6 +318,10 @@ struct MainView: View {
             // мастер один раз, при первом запуске, и снова, если он сам перезапустил приложение ради разрешений
             if !UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.object(forKey: "onboardingResumeStep") != nil {
                 ui.showOnboarding = true
+            }
+            // при первом запуске агенты ставит мастер, проверять их рано
+            if !ui.showOnboarding {
+                AgentUpdates.shared.start(proxied: backend.state.proxy?.configured == true)
             }
         }
         .frame(minWidth: 900, minHeight: 560)

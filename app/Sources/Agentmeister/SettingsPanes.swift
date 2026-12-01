@@ -1763,6 +1763,9 @@ struct UpdateCheck: Decodable {
     let latest: String?
     let update: Bool
     let error: String?
+    /// false, если агент не установлен; способ установки: homebrew, installer, npm. Старый agentmeister их не пишет.
+    var installed: Bool? = nil
+    var via: String? = nil
 
     @MainActor static var cache: [String: (at: Date, result: UpdateCheck)] = [:]
 }
