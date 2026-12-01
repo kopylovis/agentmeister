@@ -632,8 +632,20 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     /// не переназначили в ~/.codex/config.toml (open_external_editor), а переназначенную понимаем только ctrl-<буква>.
     var editorKey: String? {
         guard spec.codexSession else { return "\u{07}" }
-        let config = (try? String(contentsOfFile: (LoginEnvironment.codexHome as NSString).appendingPathComponent("config.toml"), encoding: .utf8)) ?? ""
-        return Self.codexEditorKey(config)
+        return Self.codexConfigEditorKey()
+    }
+
+    /// Клавиша из ~/.codex/config.toml и дата файла, по которой она прочитана. Меню спрашивает ее при каждой
+    /// перерисовке, а файл меняется редко: перечитываем, только когда сменилась дата.
+    private static var codexKeyCache: (modified: Date?, key: String?)?
+
+    private static func codexConfigEditorKey() -> String? {
+        let path = (LoginEnvironment.codexHome as NSString).appendingPathComponent("config.toml")
+        let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
+        if let cache = codexKeyCache, cache.modified == modified { return cache.key }
+        let key = codexEditorKey((try? String(contentsOfFile: path, encoding: .utf8)) ?? "")
+        codexKeyCache = (modified, key)
+        return key
     }
 
     nonisolated static func codexEditorKey(_ config: String) -> String? {
@@ -865,7 +877,10 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
 
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespaces)
-        self.title = trimmed.isEmpty ? spec.projectName : trimmed
+        // агент может обновлять заголовок с каждым кадром спиннера: одинаковый не публикуем, иначе вкладка
+        // перерисовывается впустую
+        let next = trimmed.isEmpty ? spec.projectName : trimmed
+        if self.title != next { self.title = next }
     }
 
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}

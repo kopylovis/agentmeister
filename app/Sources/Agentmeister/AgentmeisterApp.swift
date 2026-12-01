@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -140,22 +141,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Объекты приложения. App держит их через этот объект, а не через @StateObject каждого: иначе любая публикация
+/// Backend (статус сессии меняется раз в несколько секунд, пока агенты работают) пересобирала бы все сцены и меню.
+/// Сцены зависят только от языка, поэтому App перерисовывается, только когда он сменился.
+@MainActor
+final class AppRoot: ObservableObject {
+    let backend = Backend()
+    let workspace = Workspace()
+    let ui = UIState()
+    private var languageWatch: AnyCancellable?
+
+    init() {
+        languageWatch = backend.$state.map(\.lang).removeDuplicates().dropFirst().sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
+}
+
 @main
 struct AgentmeisterApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    @StateObject private var backend = Backend()
-    @StateObject private var workspace = Workspace()
-    @StateObject private var ui = UIState()
-    /// Меню перестраивается, когда в настройках поменяли сочетание
-    @ObservedObject private var shortcuts = ShortcutStore.shared
+    @StateObject private var root = AppRoot()
     /// Значок в строке меню, выключается в Настройках > Основные.
     @AppStorage(MenuBarPrefs.showKey) private var showMenuBar = true
 
-    /// Есть ли куда переходить ⌘↑ и ⌘↓: впереди главное окно с вкладкой агента, а не экран проекта.
-    private var promptsReady: Bool {
-        guard let tab = workspace.current, ui.mainKey, !ui.screenOpen else { return false }
-        return tab.spec.claudeSession || (tab.spec.codexSession && tab.view.terminalInputStateSnapshot()?.isAlternateBuffer == false)
-    }
+    private var backend: Backend { root.backend }
+    private var workspace: Workspace { root.workspace }
+    private var ui: UIState { root.ui }
 
     var body: some Scene {
         Window("Agentmeister", id: "main") {
@@ -212,143 +224,163 @@ struct AgentmeisterApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
-            let l = L(backend.state.lang)
-            CommandGroup(replacing: .appInfo) {
-                AboutCommand(l: l)
+            AppCommands(backend: backend, workspace: workspace, ui: ui, l: L(backend.state.lang))
+        }
+    }
+}
+
+/// Меню приложения. Следит за вкладками, окном и сочетаниями клавиш, но не за Backend: состояние сессий меню
+/// читает в момент нажатия, а язык приходит от App.
+struct AppCommands: Commands {
+    let backend: Backend
+    @ObservedObject var workspace: Workspace
+    @ObservedObject var ui: UIState
+    let l: L
+    /// Меню перестраивается, когда в настройках поменяли сочетание
+    @ObservedObject private var shortcuts = ShortcutStore.shared
+
+    /// Есть ли куда переходить ⌘↑ и ⌘↓: впереди главное окно с вкладкой агента, а не экран проекта.
+    private var promptsReady: Bool {
+        guard let tab = workspace.current, ui.mainKey, !ui.screenOpen else { return false }
+        return tab.spec.claudeSession || (tab.spec.codexSession && tab.view.terminalInputStateSnapshot()?.isAlternateBuffer == false)
+    }
+
+    var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            AboutCommand(l: l)
+        }
+        CommandGroup(after: .appInfo) {
+            UpdateCommands(l: l)
+        }
+        CommandGroup(replacing: .newItem) {
+            Button(l.newSession + "…") {
+                ui.newSessionProject = workspace.current?.spec.projectPath
+                ui.showNewSession = true
             }
-            CommandGroup(after: .appInfo) {
-                UpdateCommands(l: l)
-            }
-            CommandGroup(replacing: .newItem) {
-                Button(l.newSession + "…") {
-                    ui.newSessionProject = workspace.current?.spec.projectPath
+            .shortcut(.newSession)
+            // лист с выбором агента и маршрута для проекта текущей вкладки. Без вкладок лист новой сессии
+            Button(l.newTab + "…") {
+                if workspace.current != nil && !ui.screenOpen {
+                    ui.showNewTab = true
+                } else {
+                    ui.newSessionProject = ui.projectScreen ?? workspace.current?.spec.projectPath
                     ui.showNewSession = true
                 }
-                .shortcut(.newSession)
-                // лист с выбором агента и маршрута для проекта текущей вкладки. Без вкладок лист новой сессии
-                Button(l.newTab + "…") {
-                    if workspace.current != nil && !ui.screenOpen {
-                        ui.showNewTab = true
-                    } else {
-                        ui.newSessionProject = ui.projectScreen ?? workspace.current?.spec.projectPath
-                        ui.showNewSession = true
-                    }
-                }
-                .shortcut(.newTab)
-                Button(l.newTerminal) {
-                    // терминал в проекте текущей вкладки берет ее маршрут, без вкладок спрашиваем, если так настроено
-                    if workspace.current == nil {
-                        let home = NSHomeDirectory()
-                        workspace.launchTerminal(name: (home as NSString).lastPathComponent, path: home, state: backend.state, ui: ui)
-                    } else {
-                        workspace.openTerminalHere(state: backend.state)
-                    }
-                }
-                    .shortcut(.newTerminal)
-                // окно браузера без ссылки: где и через какой маршрут, сначала каскад
-                Button(l.t("Браузер через proxy…", "Proxy browser…")) {
-                    Workspace.bringMainWindowForward()
-                    ui.showBrowser = true
-                }
-                .shortcut(.browser)
-                // только когда впереди главное окно: в Настройках, Сессиях и других окнах ⌘W закрывает само окно,
-                // а не вкладку с агентом. Пока открыт экран проекта, выбранная вкладка скрыта под ним,
-                // поэтому ⌘W закрывает сам экран и возвращает к вкладке, а ⌘R выключен, чтобы не перезапустить
-                // агента, которого не видно.
-                Button(ui.projectScreen != nil ? l.t("Закрыть экран проекта", "Close project screen")
-                       : ui.sessionPreview != nil ? l.t("Закрыть превью сессии", "Close session preview") : l.closeTab) {
-                    if ui.screenOpen { ui.projectScreen = nil } else { workspace.close(workspace.selected) }
-                }
-                    .shortcut(.closeTab)
-                    .disabled(!ui.mainKey || (!ui.screenOpen && workspace.current == nil))
-                Button(l.restart) { workspace.current?.restartPreferred(note: l.updating) }
-                    .shortcut(.restart)
-                    .disabled(workspace.current == nil || !ui.mainKey || ui.screenOpen)
-                // переход между запросами в выводе Claude Code, как метки в Terminal и iTerm2
-                Button(l.t("Предыдущий запрос", "Previous prompt")) { workspace.current?.jumpPrompt(forward: false) }
-                    .shortcut(.previousPrompt)
-                    .disabled(!promptsReady)
-                Button(l.t("Следующий запрос", "Next prompt")) { workspace.current?.jumpPrompt(forward: true) }
-                    .shortcut(.nextPrompt)
-                    .disabled(!promptsReady)
-                Divider()
-                Button(l.t("Параллельная задача…", "Parallel task…")) {
-                    ui.newSessionProject = workspace.current?.spec.projectPath
-                    ui.showParallel = true
-                }
-                .shortcut(.parallel)
-                Button(l.t("Спросить другой проект", "Ask another project")) { workspace.typeInClaude("/ask ") }
-                    .shortcut(.ask)
-                    .disabled(!workspace.hasClaudeTab)
-                Button(l.t("Снимок окна", "Window screenshot")) { workspace.typeInClaude("/shot ") }
-                    .shortcut(.shot)
-                    .disabled(!workspace.hasClaudeTab)
-                // на экране проекта и в листах с полем запроса переводит поле, иначе строку ввода вкладки
-                Button(l.t("Перевести ввод на английский", "Translate the input to English")) {
-                    if ui.composerShown { ui.translateComposer += 1 } else { workspace.current?.translateInput() }
-                }
-                .shortcut(.translateInput)
-                .disabled(!ui.composerShown && !(workspace.current?.canTranslateInput ?? false))
             }
-            // поиск по терминалу текущей вкладки: панель поиска SwiftTerm, ⌘G и ⇧⌘G по совпадениям
-            CommandGroup(after: .textEditing) {
-                let canFind = ui.mainKey && !ui.screenOpen && workspace.current != nil
-                Divider()
-                Button(l.t("Найти…", "Find…")) { workspace.current?.find(.showFindInterface) }
-                    .keyboardShortcut("f")
-                    .disabled(!canFind)
-                Button(l.t("Найти следующее", "Find Next")) { workspace.current?.find(.nextMatch) }
-                    .keyboardShortcut("g")
-                    .disabled(!canFind)
-                Button(l.t("Найти предыдущее", "Find Previous")) { workspace.current?.find(.previousMatch) }
-                    .keyboardShortcut("g", modifiers: [.command, .shift])
-                    .disabled(!canFind)
-                Button(l.t("Искать выделенное", "Use Selection for Find")) { workspace.current?.find(.setSearchString) }
-                    .keyboardShortcut("e")
-                    .disabled(!canFind)
-            }
-            CommandGroup(after: .windowList) {
-                OpenLibraryButton(title: l.t("Сессии", "Sessions"))
-                OpenUsageButton(title: l.t("Статистика", "Usage"))
-            }
-            CommandGroup(before: .sidebar) {
-                Button(l.t("Палитра команд", "Command palette")) { ui.showPalette = true }
-                    .shortcut(.palette)
-                Divider()
-            }
-            CommandGroup(after: .sidebar) {
-                Button(l.t("Свернуть или развернуть проекты", "Collapse or expand projects")) { ui.sidebarCollapsed.toggle() }
-                    .shortcut(.sidebar)
-                Button(l.inspector) { ui.showInspector.toggle() }
-                    .shortcut(.inspector)
-            }
-            CommandGroup(replacing: .help) {
-                Button(l.t("Мастер первого запуска", "First-run setup")) {
-                    ui.onboardingStep = 0
-                    ui.showOnboarding = true
+            .shortcut(.newTab)
+            Button(l.newTerminal) {
+                // терминал в проекте текущей вкладки берет ее маршрут, без вкладок спрашиваем, если так настроено
+                if workspace.current == nil {
+                    let home = NSHomeDirectory()
+                    workspace.launchTerminal(name: (home as NSString).lastPathComponent, path: home, state: backend.state, ui: ui)
+                } else {
+                    workspace.openTerminalHere(state: backend.state)
                 }
             }
-            CommandMenu(l.t("Вкладки", "Tabs")) {
-                ForEach(1..<10) { n in
-                    Button(l.t("Вкладка \(n)", "Tab \(n)")) {
-                        ui.projectScreen = nil
-                        workspace.select(number: n)
-                    }
-                        .keyboardShortcut(KeyEquivalent(Character(String(n))))
-                }
-                Divider()
-                Button(l.t("Следующая вкладка", "Next tab")) { ui.projectScreen = nil; workspace.selectNeighbor(1) }
-                    .shortcut(.nextTab)
-                Button(l.t("Предыдущая вкладка", "Previous tab")) { ui.projectScreen = nil; workspace.selectNeighbor(-1) }
-                    .shortcut(.previousTab)
-                Button(l.t("К вкладке, которая ждет", "Jump to the waiting tab")) {
-                    if let tab = workspace.tabs.first(where: { $0.status == "waiting" }) {
-                        ui.projectScreen = nil
-                        workspace.selected = tab.id
-                    }
-                }
-                .shortcut(.waitingTab)
+                .shortcut(.newTerminal)
+            // окно браузера без ссылки: где и через какой маршрут, сначала каскад
+            Button(l.t("Браузер через proxy…", "Proxy browser…")) {
+                Workspace.bringMainWindowForward()
+                ui.showBrowser = true
             }
+            .shortcut(.browser)
+            // только когда впереди главное окно: в Настройках, Сессиях и других окнах ⌘W закрывает само окно,
+            // а не вкладку с агентом. Пока открыт экран проекта, выбранная вкладка скрыта под ним,
+            // поэтому ⌘W закрывает сам экран и возвращает к вкладке, а ⌘R выключен, чтобы не перезапустить
+            // агента, которого не видно.
+            Button(ui.projectScreen != nil ? l.t("Закрыть экран проекта", "Close project screen")
+                   : ui.sessionPreview != nil ? l.t("Закрыть превью сессии", "Close session preview") : l.closeTab) {
+                if ui.screenOpen { ui.projectScreen = nil } else { workspace.close(workspace.selected) }
+            }
+                .shortcut(.closeTab)
+                .disabled(!ui.mainKey || (!ui.screenOpen && workspace.current == nil))
+            Button(l.restart) { workspace.current?.restartPreferred(note: l.updating) }
+                .shortcut(.restart)
+                .disabled(workspace.current == nil || !ui.mainKey || ui.screenOpen)
+            // переход между запросами в выводе Claude Code, как метки в Terminal и iTerm2
+            Button(l.t("Предыдущий запрос", "Previous prompt")) { workspace.current?.jumpPrompt(forward: false) }
+                .shortcut(.previousPrompt)
+                .disabled(!promptsReady)
+            Button(l.t("Следующий запрос", "Next prompt")) { workspace.current?.jumpPrompt(forward: true) }
+                .shortcut(.nextPrompt)
+                .disabled(!promptsReady)
+            Divider()
+            Button(l.t("Параллельная задача…", "Parallel task…")) {
+                ui.newSessionProject = workspace.current?.spec.projectPath
+                ui.showParallel = true
+            }
+            .shortcut(.parallel)
+            Button(l.t("Спросить другой проект", "Ask another project")) { workspace.typeInClaude("/ask ") }
+                .shortcut(.ask)
+                .disabled(!workspace.hasClaudeTab)
+            Button(l.t("Снимок окна", "Window screenshot")) { workspace.typeInClaude("/shot ") }
+                .shortcut(.shot)
+                .disabled(!workspace.hasClaudeTab)
+            // на экране проекта и в листах с полем запроса переводит поле, иначе строку ввода вкладки
+            Button(l.t("Перевести ввод на английский", "Translate the input to English")) {
+                if ui.composerShown { ui.translateComposer += 1 } else { workspace.current?.translateInput() }
+            }
+            .shortcut(.translateInput)
+            .disabled(!ui.composerShown && !(workspace.current?.canTranslateInput ?? false))
+        }
+        // поиск по терминалу текущей вкладки: панель поиска SwiftTerm, ⌘G и ⇧⌘G по совпадениям
+        CommandGroup(after: .textEditing) {
+            let canFind = ui.mainKey && !ui.screenOpen && workspace.current != nil
+            Divider()
+            Button(l.t("Найти…", "Find…")) { workspace.current?.find(.showFindInterface) }
+                .keyboardShortcut("f")
+                .disabled(!canFind)
+            Button(l.t("Найти следующее", "Find Next")) { workspace.current?.find(.nextMatch) }
+                .keyboardShortcut("g")
+                .disabled(!canFind)
+            Button(l.t("Найти предыдущее", "Find Previous")) { workspace.current?.find(.previousMatch) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(!canFind)
+            Button(l.t("Искать выделенное", "Use Selection for Find")) { workspace.current?.find(.setSearchString) }
+                .keyboardShortcut("e")
+                .disabled(!canFind)
+        }
+        CommandGroup(after: .windowList) {
+            OpenLibraryButton(title: l.t("Сессии", "Sessions"))
+            OpenUsageButton(title: l.t("Статистика", "Usage"))
+        }
+        CommandGroup(before: .sidebar) {
+            Button(l.t("Палитра команд", "Command palette")) { ui.showPalette = true }
+                .shortcut(.palette)
+            Divider()
+        }
+        CommandGroup(after: .sidebar) {
+            Button(l.t("Свернуть или развернуть проекты", "Collapse or expand projects")) { ui.sidebarCollapsed.toggle() }
+                .shortcut(.sidebar)
+            Button(l.inspector) { ui.showInspector.toggle() }
+                .shortcut(.inspector)
+        }
+        CommandGroup(replacing: .help) {
+            Button(l.t("Мастер первого запуска", "First-run setup")) {
+                ui.onboardingStep = 0
+                ui.showOnboarding = true
+            }
+        }
+        CommandMenu(l.t("Вкладки", "Tabs")) {
+            ForEach(1..<10) { n in
+                Button(l.t("Вкладка \(n)", "Tab \(n)")) {
+                    ui.projectScreen = nil
+                    workspace.select(number: n)
+                }
+                    .keyboardShortcut(KeyEquivalent(Character(String(n))))
+            }
+            Divider()
+            Button(l.t("Следующая вкладка", "Next tab")) { ui.projectScreen = nil; workspace.selectNeighbor(1) }
+                .shortcut(.nextTab)
+            Button(l.t("Предыдущая вкладка", "Previous tab")) { ui.projectScreen = nil; workspace.selectNeighbor(-1) }
+                .shortcut(.previousTab)
+            Button(l.t("К вкладке, которая ждет", "Jump to the waiting tab")) {
+                if let tab = workspace.tabs.first(where: { $0.status == "waiting" }) {
+                    ui.projectScreen = nil
+                    workspace.selected = tab.id
+                }
+            }
+            .shortcut(.waitingTab)
         }
     }
 }
