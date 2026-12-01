@@ -654,12 +654,16 @@ struct TranslateLine {
     }
 
     /// Только время для сегодняшних строк, иначе день и месяц.
-    var shortTime: String {
-        // журнал пишет местное время
+    /// Журнал пишет местное время. Один форматтер на все строки: их до сотни на каждый рендер журнала.
+    private static let day: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
-        let today = f.string(from: Date())
+        return f
+    }()
+
+    var shortTime: String {
+        let today = Self.day.string(from: Date())
         guard date != today, date.count == 10 else { return time }
         let p = date.split(separator: "-")
         return "\(p[2]).\(p[1]) \(time.prefix(5))"
@@ -699,8 +703,15 @@ struct TranslateLine {
 }
 
 /// Группы совпадения с начала строки, nil у группы, которая не участвовала.
+/// Скомпилированные регулярки журналов: разбор идет на каждый рендер раздела, по строке журнала за раз.
+private let logPatterns = NSCache<NSString, NSRegularExpression>()
+
 private func logMatch(_ pattern: String, _ text: String) -> [String?]? {
-    guard let rx = try? NSRegularExpression(pattern: pattern),
+    let rx = logPatterns.object(forKey: pattern as NSString) ?? (try? NSRegularExpression(pattern: pattern)).map {
+        logPatterns.setObject($0, forKey: pattern as NSString)
+        return $0
+    }
+    guard let rx,
           let m = rx.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
     return (1..<m.numberOfRanges).map { i in Range(m.range(at: i), in: text).map { String(text[$0]) } }
 }
@@ -919,7 +930,11 @@ struct TerminalPane: View {
     /// Импортированные темы. Читаются с диска при открытии панели, а не в инициализаторе: структуру панели SwiftUI
     /// создает заново на каждую перерисовку Настроек, и каждый раз папка тем читалась бы заново, а общий кэш тем
     /// вкладок сбрасывался.
-    @State private var userThemes: [TerminalTheme] = []
+    @State private var userThemes: [TerminalTheme] = [] {
+        didSet { themeEntries = Self.entries(userThemes) }
+    }
+    /// Темы с цветами для списка. resolve переводит цвета каждой темы, считать это на каждый рендер дорого.
+    @State private var themeEntries: [Entry] = []
     @State private var themeNote: String?
     /// Какой слот окна правится в режиме "Как у окна". Пока не выбран, тот, что у окна сейчас.
     @State private var slot: String?
@@ -937,10 +952,12 @@ struct TerminalPane: View {
     }
 
     /// Все темы для сетки: цвета приложения, готовые и импортированные.
-    private var entries: [Entry] {
+    private var entries: [Entry] { themeEntries.isEmpty ? Self.entries(userThemes) : themeEntries }
+
+    private static func entries(_ user: [TerminalTheme]) -> [Entry] {
         TerminalThemes.appThemes.map { Entry(id: $0.id, name: $0.name, colors: TerminalThemes.resolve($0.id, windowDark: false), user: false) }
             + TerminalThemes.builtins.map { Entry(id: $0.id, name: $0.name, colors: TerminalThemes.resolve($0.id, windowDark: false), user: false) }
-            + userThemes.map { Entry(id: $0.id, name: $0.name, colors: TerminalThemes.resolve($0.id, windowDark: false), user: true) }
+            + user.map { Entry(id: $0.id, name: $0.name, colors: TerminalThemes.resolve($0.id, windowDark: false), user: true) }
     }
 
     private var follow: Bool { colors == "window" }
