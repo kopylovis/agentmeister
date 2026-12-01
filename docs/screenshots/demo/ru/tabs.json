@@ -4,7 +4,8 @@
   "path": "/Users/demo/Developer/ledger-api",
   "agent": "claude",
   "screen": "claude.txt",
-  "selected": true
+  "selected": true,
+  "session": "0c1d2e3f-4a5b-4c6d-8e7f-000000000001"
  },
  {
   "project": "orbit-ios",

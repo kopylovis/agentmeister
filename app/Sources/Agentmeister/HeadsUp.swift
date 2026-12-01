@@ -1,0 +1,387 @@
+import AppKit
+import SwiftUI
+
+/// Ответ app-state headsup: заметки Heads up и You should know из Claude Code, новые первыми.
+struct HeadsUpData: Decodable, Equatable {
+    struct Entry: Decodable, Hashable {
+        let ts: Double?
+        let headline: String
+        let project: String?
+        let cwd: String?
+        let session: String?
+        let tag: String?
+        let times: Int?
+
+        /// У старых записей тега нет, их показывал тот же плагин как Heads up.
+        var isHeadsUp: Bool { tag != "You should know" }
+    }
+
+    let entries: [Entry]
+    let path: String
+    let plugin: Bool
+    let max: Int
+}
+
+/// Заметки Heads up для карточки Claude Code и вкладок. Заметки есть только у Claude Code. Первый раз список берется
+/// из agentmeister app-state headsup (он и досматривает файл плагина), потом раз в 5 секунд сверяется время
+/// изменения headsup.jsonl: его дописывает notify-hook, когда Claude Code показал заметку.
+@MainActor
+final class HeadsUpStore: ObservableObject {
+    static let shared = HeadsUpStore()
+    private static let seenKey = "headsup.seen"
+    private static let sessionSeenKey = "headsup.sessionSeen"
+    private static let sinceKey = "headsup.since"
+    private let since: Double
+
+    @Published private(set) var data: HeadsUpData?
+    /// Время самой новой заметки, когда лист заметок последний раз открывали.
+    @Published private(set) var seen: Double
+    /// То же для каждой сессии: поповер ее чипа во вкладке.
+    @Published private(set) var sessionSeen: [String: Double]
+    private var stamp: Date?
+    private var timer: Timer?
+    private var loading = false
+
+    private init() {
+        let defaults = UserDefaults.standard
+        if Demo.active {
+            // демо: новыми считаются заметки последнего часа, настройки пользователя не трогаем
+            since = Date().timeIntervalSince1970 - 3600
+            seen = since
+            sessionSeen = [:]
+            return
+        }
+        // до первого запуска с этой версией новых заметок нет: иначе вся старая история засветилась бы как новая
+        if defaults.object(forKey: Self.sinceKey) == nil { defaults.set(Date().timeIntervalSince1970, forKey: Self.sinceKey) }
+        since = defaults.double(forKey: Self.sinceKey)
+        seen = max(defaults.double(forKey: Self.seenKey), since)
+        sessionSeen = defaults.dictionary(forKey: Self.sessionSeenKey) as? [String: Double] ?? [:]
+    }
+
+    func start() {
+        guard timer == nil else { return }
+        Task { await reload() }
+        guard !Demo.active else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+            MainActor.assumeIsolated { HeadsUpStore.shared.checkFile() }
+        }
+    }
+
+    func reload() async {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+        let fresh: HeadsUpData? = await Backend.json(["app-state", "headsup"])
+        guard let fresh else { return }
+        stamp = Self.modified(fresh.path)
+        if fresh != data { data = fresh }
+    }
+
+    private func checkFile() {
+        guard let path = data?.path else { return }
+        let now = Self.modified(path)
+        if now != stamp { Task { await reload() } }
+    }
+
+    private static func modified(_ path: String) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+    }
+
+    var entries: [HeadsUpData.Entry] { data?.entries ?? [] }
+
+    func entries(session: String) -> [HeadsUpData.Entry] { entries.filter { $0.session == session } }
+
+    func isNew(_ e: HeadsUpData.Entry) -> Bool { (e.ts ?? 0) > seen }
+
+    func isNew(_ e: HeadsUpData.Entry, session: String) -> Bool { (e.ts ?? 0) > max(sessionSeen[session] ?? 0, since) }
+
+    func markSeen() {
+        let newest = entries.compactMap(\.ts).max() ?? 0
+        guard newest > seen else { return }
+        seen = newest
+        if !Demo.active { UserDefaults.standard.set(newest, forKey: Self.seenKey) }
+    }
+
+    func markSeen(session: String) {
+        let newest = entries(session: session).compactMap(\.ts).max() ?? 0
+        guard newest > sessionSeen[session] ?? 0 else { return }
+        sessionSeen[session] = newest
+        // словарь не растет бесконечно: остаются сессии, у которых еще есть заметки в истории
+        let alive = Set(entries.compactMap(\.session))
+        sessionSeen = sessionSeen.filter { alive.contains($0.key) }
+        if !Demo.active { UserDefaults.standard.set(sessionSeen, forKey: Self.sessionSeenKey) }
+    }
+
+}
+
+/// Чипы заметок в карточке Claude Code: Heads up и You should know с числом. Точка, пока есть заметки новее
+/// последнего открытия листа. Клик открывает лист с этим фильтром.
+struct HeadsUpCardChips: View {
+    @ObservedObject private var store = HeadsUpStore.shared
+    let l: L
+    @State private var sheet: HeadsUpSheet.Filter?
+
+    var body: some View {
+        let entries = store.entries
+        let headsUp = entries.filter(\.isHeadsUp)
+        let know = entries.filter { !$0.isHeadsUp }
+        if !entries.isEmpty {
+            HStack(spacing: 6) {
+                if !headsUp.isEmpty { chip("Heads up", headsUp, .tag("Heads up")) }
+                if !know.isEmpty { chip("You should know", know, .tag("You should know")) }
+            }
+            .sheet(item: $sheet) { filter in HeadsUpSheet(initial: filter) }
+            .onAppear {
+                // демо-сцена headsup сразу открывает лист заметок
+                if Demo.active && Demo.scene == "headsup" { sheet = .all }
+            }
+        }
+    }
+
+    private func chip(_ title: String, _ items: [HeadsUpData.Entry], _ filter: HeadsUpSheet.Filter) -> some View {
+        let fresh = items.contains(where: store.isNew)
+        return Chip(background: fresh ? Ink.claudeBadgeBg : Ink.chip, foreground: fresh ? Ink.claudeBadge : Ink.text2,
+                    action: { sheet = filter }) {
+            if fresh { Circle().fill(Ink.amberDot).frame(width: 6, height: 6) }
+            Text(title)
+            Text("\(items.count)").foregroundStyle(Ink.text)
+        }
+        .help(l.t("Заметки, которые показывал Claude Code, в том числе закрытые", "Notes Claude Code has shown, closed ones included"))
+        .accessibilityLabel(title + ", " + l.count(items.count, "заметка", "заметки", "заметок", "note", "notes")
+                            + (fresh ? l.t(", есть новые", ", new ones") : ""))
+    }
+}
+
+/// Лист заметок Claude Code: фильтры-чипы по тегу и проекту, список новыми первыми. Открытие отмечает заметки
+/// прочитанными. Claude Code хранит только заголовки, время и проект agentmeister записывает сам.
+struct HeadsUpSheet: View {
+    enum Filter: Hashable, Identifiable {
+        case all
+        case tag(String)
+        case project(String)
+        var id: String { "\(self)" }
+    }
+
+    @EnvironmentObject var backend: Backend
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var store = HeadsUpStore.shared
+    @State private var filter: Filter
+    @State private var all = false
+    private static let shown = 30
+
+    init(initial: Filter = .all) {
+        _filter = State(initialValue: initial)
+    }
+
+    private var l: L { L(backend.state.lang) }
+
+    private func matches(_ e: HeadsUpData.Entry, _ f: Filter) -> Bool {
+        switch f {
+        case .all: return true
+        case .tag(let tag): return tag == "You should know" ? !e.isHeadsUp : e.isHeadsUp
+        case .project(let p): return e.project == p
+        }
+    }
+
+    var body: some View {
+        let entries = store.entries
+        let list = entries.filter { matches($0, filter) }
+        // проекты по числу заметок, самые частые первыми; в ряд помещается пять
+        let projects = Dictionary(grouping: entries.compactMap(\.project), by: { $0 }).map { ($0.key, $0.value.count) }
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                AgentBadge(agent: .claude, size: 28)
+                Text(l.t("Заметки Claude Code", "Claude Code notes")).font(.system(size: 17, weight: .semibold))
+                Spacer()
+                Text(l.count(entries.count, "заметка", "заметки", "заметок", "note", "notes"))
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    filterChip(l.t("Все", "All"), entries.count, .all)
+                    filterChip("Heads up", entries.filter(\.isHeadsUp).count, .tag("Heads up"))
+                    let know = entries.filter { !$0.isHeadsUp }.count
+                    if know > 0 { filterChip("You should know", know, .tag("You should know")) }
+                    if !projects.isEmpty {
+                        Rectangle().fill(Ink.hairline).frame(width: 1, height: 18).padding(.horizontal, 4)
+                        ForEach(projects.prefix(5), id: \.0) { p in filterChip(p.0, p.1, .project(p.0)) }
+                    }
+                }
+            }
+            if list.isEmpty {
+                Text(store.data?.plugin == false ? l.t("Claude Code еще не показывал заметок", "Claude Code has not shown any notes yet")
+                                                 : l.t("Заметок нет", "No notes"))
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    .frame(maxWidth: .infinity, minHeight: 80)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(Array(list.prefix(all ? list.count : Self.shown).enumerated()), id: \.offset) { _, e in
+                            HeadsUpRow(entry: e, fresh: store.isNew(e), l: l, showProject: true)
+                        }
+                    }
+                }
+                .frame(maxHeight: 440)
+            }
+            HStack(spacing: 16) {
+                if list.count > Self.shown {
+                    Button(all ? l.t("Свернуть", "Show fewer") : l.t("Показать все", "Show all")) { all.toggle() }
+                        .buttonStyle(.textLink)
+                }
+                if let path = store.data?.path {
+                    Button(tilde(path)) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                        .buttonStyle(.textLink(Ink.muted))
+                        .help(l.t("Показать в Finder", "Show in Finder"))
+                }
+                Spacer()
+                PillButton(title: l.t("Готово", "Done"), prominent: true) { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .font(.system(size: 12))
+        }
+        .padding(22)
+        .frame(width: 640)
+        .task { await store.reload() }
+        .onDisappear { store.markSeen() }
+    }
+
+    private func filterChip(_ title: String, _ count: Int, _ f: Filter) -> some View {
+        let on = filter == f
+        return Button { filter = f } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                Text("\(count)").foregroundStyle(on ? Ink.modeOn : Ink.text)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(on ? Ink.modeOn : Ink.text2)
+            .padding(.horizontal, 12)
+            .frame(height: 26)
+            .background(Capsule().fill(on ? Ink.modeOnBg : Ink.chip))
+            .overlay(Capsule().strokeBorder(on ? Ink.modeOnBorder : .clear))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Одна заметка: заголовок, под ним время, проект, тег и сколько раз показана. Новая отмечена точкой.
+struct HeadsUpRow: View {
+    let entry: HeadsUpData.Entry
+    let fresh: Bool
+    let l: L
+    var showProject = true
+    var compact = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Circle().fill(fresh ? Ink.amberDot : .clear).frame(width: 6, height: 6)
+                    .accessibilityHidden(!fresh)
+                    .accessibilityLabel(l.t("новая", "new"))
+                Text(entry.headline)
+                    .font(.system(size: compact ? 12.5 : 13))
+                    .foregroundStyle(Ink.text)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(meta)
+                .font(.system(size: 11))
+                .foregroundStyle(Ink.faint)
+                .padding(.leading, 14)
+                .help(entry.cwd.map(tilde) ?? "")
+        }
+        .padding(compact ? 10 : 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: compact ? 10 : 12).fill(Ink.card))
+    }
+
+    private var meta: String {
+        var parts = [entry.ts.map(when) ?? l.t("раньше, время неизвестно", "earlier, time unknown")]
+        if showProject, let project = entry.project { parts.append(project) }
+        if let tag = entry.tag, tag != "Heads up" { parts.append(tag) }
+        if let n = entry.times, n > 1 { parts.append(l.t("показана ", "shown ") + l.count(n, "раз", "раза", "раз", "time", "times")) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func when(_ ts: Double) -> String {
+        let date = Date(timeIntervalSince1970: ts)
+        let f = DateFormatter()
+        f.locale = l.locale
+        if Calendar.current.isDateInToday(date) {
+            f.dateFormat = "HH:mm"
+        } else {
+            let thisYear = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
+            f.dateFormat = l.en ? (thisYear ? "MMM d, HH:mm" : "MMM d yyyy, HH:mm") : (thisYear ? "d MMM, HH:mm" : "d MMM yyyy, HH:mm")
+        }
+        return f.string(from: date)
+    }
+}
+
+/// Чип заметок сессии во вкладке Claude Code, после чипа proxy. Появляется с первой заметкой этой сессии.
+/// Янтарный с точкой, пока новую заметку не открыли. Клик открывает поповер с заметками сессии.
+struct SessionHeadsUpChip: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject var tab: TerminalTab
+    @ObservedObject private var store = HeadsUpStore.shared
+    @State private var open = false
+    @State private var sheet: HeadsUpSheet.Filter?
+
+    private var l: L { L(backend.state.lang) }
+
+    var body: some View {
+        if tab.spec.agent == .claude, tab.spec.utility == nil, let sid = tab.sessionId {
+            let notes = store.entries(session: sid)
+            if !notes.isEmpty {
+                let fresh = notes.contains { store.isNew($0, session: sid) }
+                Chip(background: fresh ? Ink.claudeBadgeBg : Ink.chip, foreground: fresh ? Ink.claudeBadge : Ink.text2,
+                     action: { open.toggle() }) {
+                    if fresh { Circle().fill(Ink.amberDot).frame(width: 6, height: 6) }
+                    Text("Heads up")
+                    Text("\(notes.count)").foregroundStyle(Ink.text)
+                }
+                .help(l.t("Заметки Heads up этой сессии", "Heads up notes from this session"))
+                .accessibilityLabel("Heads up, " + l.count(notes.count, "заметка", "заметки", "заметок", "note", "notes")
+                                    + (fresh ? l.t(", есть новые", ", new ones") : ""))
+                .popover(isPresented: $open, arrowEdge: .bottom) { popover(sid, notes) }
+                .onChange(of: open) { if !open { store.markSeen(session: sid) } }
+                .sheet(item: $sheet) { filter in HeadsUpSheet(initial: filter) }
+                .onAppear {
+                    if Demo.active && Demo.scene == "headsup-session" { open = true }
+                }
+            }
+        }
+    }
+
+    private func popover(_ sid: String, _ notes: [HeadsUpData.Entry]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(l.t("Heads up в этой сессии", "Heads up in this session")).font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Text(l.count(notes.count, "заметка", "заметки", "заметок", "note", "notes"))
+                    .font(.system(size: 11)).foregroundStyle(Ink.faint)
+            }
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(Array(notes.enumerated()), id: \.offset) { _, e in
+                        HeadsUpRow(entry: e, fresh: store.isNew(e, session: sid), l: l, showProject: false, compact: true)
+                    }
+                }
+            }
+            .frame(maxHeight: 360)
+            HStack {
+                let project = (tab.spec.projectPath as NSString).lastPathComponent
+                Button(l.t("Все заметки \(project)", "All notes for \(project)")) {
+                    open = false
+                    sheet = store.entries.contains { $0.project == project } ? .project(project) : .all
+                }
+                .buttonStyle(.textLink)
+                Spacer()
+            }
+            .font(.system(size: 12))
+        }
+        .padding(14)
+        .frame(width: 420)
+    }
+}

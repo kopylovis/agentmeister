@@ -293,7 +293,8 @@ def build(out):
         "agy": {"installed": True, "path": "/opt/homebrew/bin/agy", "version": "1.5.20", "installedVia": "homebrew",
                 "model": None, "signedIn": True, "email": None, "plan": "Google"}}
     tabs = [
-        {"project": "ledger-api", "path": D + "/ledger-api", "agent": "claude", "screen": "claude.txt", "selected": True},
+        {"project": "ledger-api", "path": D + "/ledger-api", "agent": "claude", "screen": "claude.txt", "selected": True,
+         "session": session(1, "", "", "", 0, 0)["id"]},
         {"project": "orbit-ios", "path": D + "/orbit-ios", "agent": "codex", "subscription": "work", "screen": "codex.txt"},
         {"project": "atlas-web", "path": D + "/atlas-web", "agent": "claude", "subscription": "backup", "screen": "claude2.txt"},
         {"project": "infra", "path": D + "/infra", "terminal": True, "screen": "terminal.txt"}]
@@ -315,7 +316,10 @@ def build(out):
         "parallel": [{"branch": "rate-limit-headers", "task": t("Return Retry-After on 429", "Отдавать Retry-After при 429"), "ahead": "2",
                       "dirty": 0, "running": True, "path": D + "/ledger-api/.worktrees/rate-limit-headers"}],
         "tools": {"releaseSince": "v2.4.0", "gradle": False}}
-    notes = [(NOW - 25 * 60, "ledger-api", "Heads up", 1,
+    notes = [(NOW - 8 * 60, "ledger-api", "Heads up", 1,
+              t("The new retry test waits for real seconds between tries, so the suite gets slower with every retry case.",
+                "Новый тест повторов ждет настоящие секунды между попытками, и с каждым таким случаем набор тестов идет дольше.")),
+             (NOW - 25 * 60, "ledger-api", "Heads up", 1,
               t("The retry loop resends webhooks with the same idempotency key, so a partner that ignores the key "
                 "will book the payment twice.",
                 "Цикл повторов шлет вебхук с тем же ключом идемпотентности, и партнер, который ключ не проверяет, "
@@ -333,7 +337,8 @@ def build(out):
              (None, None, None, 1, t("The force push guard is off for this project, so a rebase can overwrite main.",
                                     "Защита от force push в этом проекте выключена, rebase может переписать main."))]
     headsup = {"path": H + "/.local/state/mnrh/headsup.jsonl", "plugin": True, "max": 500, "entries": [
-        {"ts": ts, "headline": text, "project": proj, "cwd": f"{D}/{proj}" if proj else None, "session": None,
+        {"ts": ts, "headline": text, "project": proj, "cwd": f"{D}/{proj}" if proj else None,
+         "session": session(1, "", "", "", 0, 0)["id"] if proj == "ledger-api" else None,
          "tag": tag, "times": times} for ts, proj, tag, times, text in notes]}
     # диагностика: одно замечание с "Исправить" в группе Mac, остальные группы в порядке и свернуты
     rows = [("install", "ok", t("agentmeister 1.32.1", "agentmeister 1.32.1")),
