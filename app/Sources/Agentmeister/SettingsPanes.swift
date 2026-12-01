@@ -979,10 +979,8 @@ struct TerminalPane: View {
                 themeSection.frame(maxWidth: .infinity)
                 previewSection.frame(width: 280)
             }
-            HStack(alignment: .top, spacing: 16) {
-                textSection.frame(maxWidth: .infinity)
-                behaviorSection.frame(maxWidth: .infinity)
-            }
+            textSection.padding(.top, 6).id("terminal-groups")
+            behaviorSection
             historySection
         }
         .onAppear {
@@ -1023,59 +1021,58 @@ struct TerminalPane: View {
                                "Pick a window, then a theme below. Tabs switch themes along with the window."))
             }
             let all = entries
+            let mine = all.filter(\.user)
             HStack(spacing: 6) {
-                filterChip("all", l.t("Все", "All"), all.count)
-                filterChip("dark", l.t("Темные", "Dark"), all.filter { $0.colors.isDark }.count)
-                filterChip("light", l.t("Светлые", "Light"), all.filter { !$0.colors.isDark }.count)
-                filterChip("user", l.t("Свои", "Custom"), all.filter(\.user).count)
+                Text(l.t("Свои", "Custom")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.label)
+                Spacer(minLength: 8)
+                Button { edit(currentId, copy: true) } label: { Label(l.t("Новая", "New"), systemImage: "plus") }
+                    .buttonStyle(ChipStyle())
+                    .help(l.t("Своя тема из выбранной: фон, текст, курсор, выделение и 16 цветов ANSI.",
+                              "Your own theme from the selected one: background, text, cursor, selection and 16 ANSI colors."))
+                Button { importTheme() } label: { Label(l.t("Импорт", "Import"), systemImage: "square.and.arrow.down") }
+                    .buttonStyle(ChipStyle())
+                    .help(l.t("Файл .itermcolors из iTerm2 или тема Ghostty (строки background, foreground и palette).",
+                              "An .itermcolors file from iTerm2 or a Ghostty theme (background, foreground and palette lines)."))
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
-                ForEach(all.filter(shown)) { entry in
-                    ThemeCard(name: entry.name, colors: entry.colors, active: entry.id == currentId,
-                              badge: badge(entry.id)) { pick(entry.id) }
-                        .contextMenu {
-                            if entry.user {
-                                Button(l.t("Изменить", "Edit")) { edit(entry.id, copy: false) }
-                            }
-                            Button(l.t("Изменить копию", "Edit a copy")) { edit(entry.id, copy: true) }
-                            if entry.user {
-                                Divider()
-                                Button(l.t("Удалить тему", "Delete theme"), role: .destructive) { delete(entry.id) }
-                            }
-                        }
-                }
-                addCard("paintpalette", l.t("Новая тема", "New theme"), l.t("копия выбранной", "a copy of the selected one")) {
-                    edit(currentId, copy: true)
-                }
-                .help(l.t("Своя тема из выбранной: фон, текст, курсор, выделение и 16 цветов ANSI. Правый клик по теме правит ее копию, свою тему правит или удаляет.",
-                          "Your own theme from the selected one: background, text, cursor, selection and 16 ANSI colors. Right-click a theme to edit a copy; your own themes can be edited or deleted there."))
-                addCard("square.and.arrow.down", l.t("Импорт темы", "Import theme"), l.t(".itermcolors или Ghostty", ".itermcolors or Ghostty")) {
-                    importTheme()
-                }
-                .help(l.t("Файл .itermcolors из iTerm2 или тема Ghostty (строки background, foreground и palette). Свою тему удаляет правый клик.",
-                          "An .itermcolors file from iTerm2 or a Ghostty theme (background, foreground and palette lines). Right-click your theme to delete it."))
+            if mine.isEmpty {
+                Note(text: l.t("Своих тем пока нет. Новая начинается с копии выбранной, импорт берет файл iTerm2 или Ghostty.",
+                               "No custom themes yet. A new one starts as a copy of the selected theme; import takes an iTerm2 or Ghostty file."))
+            } else {
+                themeGrid(mine)
+                Note(text: l.t("Правый клик по теме правит ее, копию или удаляет.", "Right-click a theme to edit it, edit a copy or delete it."))
             }
+            Divider().padding(.vertical, 2)
+            HStack(spacing: 6) {
+                Text(l.t("Готовые", "Built-in")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.label)
+                Spacer(minLength: 8)
+                filterChip("all", l.t("Все", "All"))
+                filterChip("dark", l.t("Темные", "Dark"))
+                filterChip("light", l.t("Светлые", "Light"))
+            }
+            themeGrid(all.filter { !$0.user && shown($0) })
             if let themeNote {
                 Text(themeNote).font(.system(size: 11)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    /// Пунктирная карточка действия в конце сетки тем.
-    private func addCard(_ symbol: String, _ title: String, _ detail: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 16, weight: .regular))
-                Text(title).font(.system(size: 12, weight: .medium))
-                Text(detail).font(.system(size: 10)).foregroundStyle(Ink.faint).multilineTextAlignment(.center)
+    private func themeGrid(_ list: [Entry]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
+            ForEach(list) { entry in
+                ThemeCard(name: entry.name, colors: entry.colors, active: entry.id == currentId,
+                          badge: badge(entry.id)) { pick(entry.id) }
+                    .contextMenu {
+                        if entry.user {
+                            Button(l.t("Изменить", "Edit")) { edit(entry.id, copy: false) }
+                        }
+                        Button(l.t("Изменить копию", "Edit a copy")) { edit(entry.id, copy: true) }
+                        if entry.user {
+                            Divider()
+                            Button(l.t("Удалить тему", "Delete theme"), role: .destructive) { delete(entry.id) }
+                        }
+                    }
             }
-            .foregroundStyle(Ink.text2)
-            .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, minHeight: 104)
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.buttonBorder, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
-            .contentShape(RoundedRectangle(cornerRadius: 12))
         }
-        .buttonStyle(.plain)
     }
 
     /// Открывает редактор. Копия получает новый id при сохранении, своя тема правится под своим.
@@ -1093,19 +1090,12 @@ struct TerminalPane: View {
         switch filter {
         case "dark": return entry.colors.isDark
         case "light": return !entry.colors.isDark
-        case "user": return entry.user
         default: return true
         }
     }
 
-    private func filterChip(_ key: String, _ title: String, _ count: Int) -> some View {
-        Button { filter = key } label: {
-            HStack(spacing: 5) {
-                Text(title)
-                Text("\(count)").foregroundStyle(Ink.faint).monospacedDigit()
-            }
-        }
-        .buttonStyle(ChipStyle(on: filter == key))
+    private func filterChip(_ key: String, _ title: String) -> some View {
+        Button(title) { filter = key }.buttonStyle(ChipStyle(on: filter == key))
     }
 
     private func slotButton(_ key: String, _ title: String, _ themeId: String) -> some View {
@@ -1222,8 +1212,7 @@ struct TerminalPane: View {
     }
 
     private var textSection: some View {
-        GlassSection(spacing: 0) {
-            Text(l.t("Текст и курсор", "Text and cursor")).font(.system(size: 14, weight: .semibold)).padding(.bottom, 6)
+        SettingsGroup(title: l.t("Текст и курсор", "Text and cursor")) {
             row(l.t("Шрифт", "Font")) {
                 Picker("", selection: $font) {
                     ForEach(TerminalPrefs.installedFonts.contains(font) ? TerminalPrefs.installedFonts : TerminalPrefs.installedFonts + [font],
@@ -1235,66 +1224,78 @@ struct TerminalPane: View {
                 Stepper(value: $size, in: 9...24, step: 1) { Text("\(Int(size)) pt").monospacedDigit() }
             }
             Divider()
-            row(l.t("Курсор", "Cursor")) {
-                HStack(spacing: 6) {
-                    ForEach([("Bar", l.t("Черта", "Bar")), ("Block", l.t("Блок", "Block")), ("Underline", l.t("Линия", "Underline"))],
-                            id: \.0) { shape, title in
-                        let on = cursorShape == shape
-                        Button { cursor = (blink.wrappedValue ? "blink" : "steady") + shape } label: {
-                            VStack(spacing: 3) {
-                                HStack(alignment: .bottom, spacing: 1) {
-                                    Text("a").font(.system(size: 12, design: .monospaced))
-                                    CaretShape(shape: shape, color: on ? Ink.modeOn : Ink.text2, height: 14)
-                                }
-                                .frame(height: 16)
-                                Text(title).font(.system(size: 10))
-                            }
-                            .foregroundStyle(on ? Ink.modeOn : Ink.muted)
-                            .frame(width: 58, height: 44)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(on ? Ink.modeOnBg : Ink.card))
-                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Ink.modeOnBorder : Ink.hairline))
-                            .contentShape(RoundedRectangle(cornerRadius: 9))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(title)
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                    }
-                }
-            }
+            row(l.t("Курсор", "Cursor")) { cursorPicker }
             Divider()
-            row(l.t("Мигает", "Blinks")) {
+            row(l.t("Курсор мигает", "Cursor blinks")) {
                 Toggle("", isOn: blink).toggleStyle(.switch).labelsHidden()
             }
         }
     }
 
+    /// Форма курсора: капсула как SegmentedCapsule, в каждом сегменте буква с курсором этой формы.
+    private var cursorPicker: some View {
+        HStack(spacing: 2) {
+            ForEach([("Bar", l.t("черта", "bar")), ("Block", l.t("блок", "block")), ("Underline", l.t("линия", "underline"))],
+                    id: \.0) { shape, title in
+                let on = cursorShape == shape
+                Button { cursor = (blink.wrappedValue ? "blink" : "steady") + shape } label: {
+                    HStack(spacing: 6) {
+                        HStack(alignment: .bottom, spacing: 1) {
+                            Text("a").font(.system(size: 12, design: .monospaced))
+                            CaretShape(shape: shape, color: on ? Ink.strong : Ink.muted, height: 12)
+                        }
+                        .frame(height: 14)
+                        Text(title).fontWeight(.medium)
+                    }
+                    .foregroundStyle(on ? Ink.strong : Ink.muted)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Capsule().fill(on ? Ink.thumb : .clear).shadow(color: .black.opacity(on ? 0.2 : 0), radius: 3, y: 1))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.hoverCapsule())
+                .accessibilityLabel(title)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(Ink.chip))
+        .fixedSize()
+    }
+
     // MARK: Поведение
 
     private var behaviorSection: some View {
-        GlassSection(spacing: 0) {
-            Text(l.t("Поведение", "Behavior")).font(.system(size: 14, weight: .semibold)).padding(.bottom, 6)
-            row(l.t("Ссылки", "Links")) {
+        SettingsGroup(title: l.t("Поведение", "Behavior")) {
+            SettingsRow(l.t("Ссылки", "Links"),
+                        l.t("Адреса в выводе терминала. По ⌘-клику ссылка подсвечивается, пока зажат ⌘, а обычный клик выделяет текст. Всегда, и ссылки подчеркнуты и открываются обычным кликом.",
+                            "Web addresses in terminal output. With ⌘-click a link lights up while ⌘ is held and a plain click selects text. Always, links are underlined and open on a plain click."),
+                        titleFont: .system(size: 13)) {
                 SegmentedCapsule(selection: $links, options: [("modifier", l.t("по ⌘-клику", "⌘-click"), nil),
                                                               ("always", l.t("всегда", "always"), nil)], compact: true)
-                    .fixedSize()
             }
-            .help(l.t("Всегда: ссылки подчеркнуты и открываются обычным кликом.", "Always: links are underlined and open on a plain click."))
+            .padding(.vertical, 11)
             Divider()
-            row(l.t("Звонок", "Bell")) {
+            SettingsRow(l.t("Звонок", "Bell"),
+                        l.t("Сигнал, который подает программа во вкладке (символ BEL). Вкладка подсвечивается, пока на нее не перейти, звук играет системный сигнал macOS.",
+                            "The signal a program in the tab sends (the BEL character). Tab highlights the tab until you switch to it; sound plays the macOS alert."),
+                        titleFont: .system(size: 13)) {
                 SegmentedCapsule(selection: $bell, options: [("tab", l.t("вкладка", "tab"), nil), ("sound", l.t("звук", "sound"), nil),
                                                              ("off", l.t("нет", "off"), nil)], compact: true)
-                    .fixedSize()
             }
-            .help(l.t("Вкладка: подсветить вкладку, где прозвенело.", "Tab: highlight the tab that rang."))
+            .padding(.vertical, 11)
             Divider()
-            row(l.t("Прокрутка назад", "Scrollback")) {
+            SettingsRow(l.t("Прокрутка назад", "Scrollback"),
+                        l.t("Сколько строк вывода терминал хранит выше экрана: к ним можно прокрутить и найти их через ⌘F. Больше строк занимает больше памяти. Действует для новых вкладок.",
+                            "How many lines of output the terminal keeps above the screen, to scroll back to and find with ⌘F. More lines use more memory. Applies to new tabs."),
+                        titleFont: .system(size: 13)) {
                 Picker("", selection: $scrollback) {
                     ForEach([2_000, 10_000, 50_000, 100_000], id: \.self) { n in
                         Text(l.t("\(n.formatted()) строк", "\(n.formatted()) lines")).tag(n)
                     }
-                }.labelsHidden().fixedSize()
+                }.labelsHidden()
             }
-            .help(l.t("Действует для новых вкладок.", "Applies to new tabs."))
+            .padding(.vertical, 11)
             Divider()
             SettingsRow("Option " + l.t("как Meta", "as Meta"),
                         l.t("⌥B и ⌥F прыгают по словам. Выключено, и ⌥ печатает символы вроде ∫ и ƒ.",
@@ -1302,26 +1303,21 @@ struct TerminalPane: View {
                         titleFont: .system(size: 13)) {
                 Toggle("", isOn: $optionMeta).toggleStyle(.switch).labelsHidden()
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, 11)
         }
     }
 
     // MARK: История агентов
 
     private var historySection: some View {
-        GlassSection(spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(l.t("История агентов", "Agent history")).font(.system(size: 14, weight: .semibold))
-                Text(l.t("для новых и перезапущенных вкладок", "new and restarted tabs")).font(.system(size: 12)).foregroundStyle(Ink.faint)
-            }
-            .padding(.bottom, 6)
+        SettingsGroup(title: l.t("История агентов", "Agent history"), subtitle: l.t("для новых и перезапущенных вкладок", "new and restarted tabs")) {
             SettingsRow(l.t("Claude Code в прокрутке", "Claude Code in the scrollback"),
                         l.t("Вся переписка остается в прокрутке терминала, и ⌘F находит ее целиком. Выключено, и Claude Code рисует полноэкранный интерфейс, где ⌘F видит только экран.",
                             "The whole conversation stays in the terminal scrollback and ⌘F finds all of it. Off, Claude Code draws its fullscreen interface and ⌘F sees only the screen."),
                         titleFont: .system(size: 13)) {
                 Toggle("", isOn: $classic).toggleStyle(.switch).labelsHidden()
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, 11)
             Divider()
             SettingsRow(l.t("Codex в прокрутке", "Codex in the scrollback"),
                         l.t("Текущий запрос закреплен над ответом. Выключено, и Codex работает в полноэкранном режиме.",
@@ -1329,7 +1325,7 @@ struct TerminalPane: View {
                         titleFont: .system(size: 13)) {
                 Toggle("", isOn: $codexHistory).toggleStyle(.switch).labelsHidden()
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, 11)
         }
     }
 
@@ -2197,6 +2193,28 @@ extension TerminalThemes.Resolved {
     func color(_ i: Int) -> Color {
         let c = ansi[min(max(i, 0), ansi.count - 1)]
         return Color(red: Double(c.red) / 65535, green: Double(c.green) / 65535, blue: Double(c.blue) / 65535)
+    }
+}
+
+/// Группа настроек как в Системных настройках macOS: заголовок над блоком, ряды внутри разделены линиями.
+struct SettingsGroup<Content: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.label)
+                if let subtitle { Text(subtitle).font(.system(size: 12)).foregroundStyle(Ink.faint) }
+            }
+            .padding(.leading, 4)
+            VStack(alignment: .leading, spacing: 0, content: content)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Ink.card))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.hairline))
+        }
     }
 }
 
