@@ -169,6 +169,11 @@ struct AgentmeisterApp: App {
     private var workspace: Workspace { root.workspace }
     private var ui: UIState { root.ui }
 
+    init() {
+        // до AppRoot: Backend и вкладки еще не созданы
+        Demo.refuseIfUnavailable()
+    }
+
     var body: some Scene {
         Window("Agentmeister", id: "main") {
             MainView()

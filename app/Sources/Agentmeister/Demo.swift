@@ -3,18 +3,27 @@ import Foundation
 
 /// Демо для скриншотов README: Agentmeister --demo <папка> [--scene main|new-session|project|settings]
 /// [--demo-lang ru]. С --demo-lang файлы сначала ищутся в подпапке языка (ru/app-state.json и т. п.).
-/// Только в отладочной сборке. Вместо agentmeister ответы берутся из JSON в папке: app-state.json (проекты,
+/// В отладочной сборке, а в release только собранной с -Xswiftc -DDEMO_IN_RELEASE (для замеров
+/// производительности, host-run agentmeister-app-bench-build). Вместо agentmeister ответы берутся из JSON в папке: app-state.json (проекты,
 /// сессии, proxy с выдуманными данными), app-state-settings.json и т. п. по первым двум аргументам команды.
 /// Вкладки описаны в tabs.json, вместо агента в каждой печатается текст из своего файла. Настоящие ~/.claude и
 /// ~/.config/agentmeister не читаются, tabs.json, front.json и focus.json настоящего приложения не пишутся, обновления,
 /// горячая клавиша и мастер первого запуска выключены. Снимки делает docs/screenshots/shoot.py.
 enum Demo {
-    #if DEBUG
+    #if DEBUG || DEMO_IN_RELEASE
     static let dir: String? = argument("--demo").map { ($0 as NSString).expandingTildeInPath }
     #else
     static let dir: String? = nil
     #endif
     static var active: Bool { dir != nil }
+
+    /// --demo у сборки, где демо нет: выходим сразу. Иначе приложение пошло бы как настоящее, прочитало и
+    /// переписало бы tabs.json и открыло бы сессии, которые идут в настоящем окне рядом.
+    static func refuseIfUnavailable() {
+        guard dir == nil, CommandLine.arguments.contains("--demo") else { return }
+        FileHandle.standardError.write(Data("Agentmeister: --demo works only in a Debug build or one built with -DDEMO_IN_RELEASE\n".utf8))
+        exit(2)
+    }
     static let scene = argument("--scene") ?? "main"
     static let lang = argument("--demo-lang")
     /// --demo-churn: статусы сессий вкладок Claude меняются раз в 2 секунды, как у работающих агентов. Для замеров
