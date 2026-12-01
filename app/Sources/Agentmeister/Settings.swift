@@ -245,11 +245,12 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 /// Значения берутся из agentmeister app-state settings, изменения идут теми же командами, что в CLI. Шаги, которым
 /// нужен терминал (подписка proxy, sudo для lid, токен бота), открываются служебной вкладкой в главном окне.
 struct SettingsView: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @State private var data: SettingsData?
     @AppStorage("settingsSection") private var section = SettingsSection.general.rawValue
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
 
     var body: some View {
         let current = SettingsSection(rawValue: section) ?? .proxy
@@ -461,7 +462,8 @@ struct UtilityButton: View {
     enum Mode { case sheet, inline, terminal }
 
     @EnvironmentObject var workspace: Workspace
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @Environment(\.openWindow) private var openWindow
     @Environment(\.utilityRunner) private var runner
     @Environment(\.commandHost) private var host
@@ -491,13 +493,13 @@ struct UtilityButton: View {
         VStack(alignment: expand ? .center : .leading, spacing: 6) {
             button
             if mode == .inline, let run = current, run.phase == .failed {
-                Text(run.stopped ? L(backend.state.lang).t("Остановлено", "Stopped")
-                                 : run.reason ?? L(backend.state.lang).t("Команда не прошла", "The command failed"))
+                Text(run.stopped ? L(settings.state.lang).t("Остановлено", "Stopped")
+                                 : run.reason ?? L(settings.state.lang).t("Команда не прошла", "The command failed"))
                     .font(.system(size: 12))
                     .foregroundStyle(Ink.red)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                Button(L(backend.state.lang).t("Весь вывод", "Full output")) { CommandRuns.shared.show(run) }
+                Button(L(settings.state.lang).t("Весь вывод", "Full output")) { CommandRuns.shared.show(run) }
                     .buttonStyle(.link).font(.system(size: 12))
             }
         }
@@ -562,7 +564,8 @@ struct UtilityButton: View {
 /// Кнопка, которая выполняет команду agentmeister в фоне, без вкладки терминала, и перечитывает настройки.
 /// Пока команда идет, на кнопке индикатор. Если она не прошла, под кнопкой конец ее вывода.
 struct CommandButton: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     let title: String
     let args: [String]
     let reload: () async -> Void
@@ -614,7 +617,7 @@ struct CommandButton: View {
             busy = false
             if !result.ok {
                 problem = Self.reason(result.text)
-                    ?? L(backend.state.lang).t("Команда не прошла и ничего не вывела", "The command failed and printed nothing")
+                    ?? L(settings.state.lang).t("Команда не прошла и ничего не вывела", "The command failed and printed nothing")
             }
         }
     }
@@ -632,20 +635,21 @@ struct CommandButton: View {
 /// подпапки. У каждой видно, сколько в ней проектов, можно добавить еще и убрать лишнюю. Общий для мастера первого
 /// запуска и Настроек, пишет то же, что agentmeister projects-dir.
 struct ProjectsFolderPicker: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     let l: L
     @State private var busy = false
     @State private var error: String?
 
     private var folders: [String] {
-        let list = backend.state.projectsDirs ?? []
-        return list.isEmpty ? [backend.state.projectsDir].filter { !$0.isEmpty } : list
+        let list = settings.state.projectsDirs ?? []
+        return list.isEmpty ? [settings.state.projectsDir].filter { !$0.isEmpty } : list
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(folders, id: \.self) { folder in
-                let count = backend.state.projects.filter { ($0.path as NSString).deletingLastPathComponent == folder }.count
+                let count = settings.state.projects.filter { ($0.path as NSString).deletingLastPathComponent == folder }.count
                 HStack(spacing: 12) {
                     Image(systemName: "folder").font(.system(size: 18)).foregroundStyle(Ink.muted)
                     VStack(alignment: .leading, spacing: 2) {
@@ -729,14 +733,15 @@ struct ProjectsFolderPicker: View {
             return
         }
         // первая настройка: ~/Developer по умолчанию заменяется выбранной папкой, если в нем нет проектов
-        let replaceDefault = folders == [NSHomeDirectory() + "/Developer"] && backend.state.projects.allSatisfy(\.isHome)
+        let replaceDefault = folders == [NSHomeDirectory() + "/Developer"] && settings.state.projects.allSatisfy(\.isHome)
         run(["projects-dir"] + (replaceDefault ? [] : ["add"]) + [url.path])
     }
 }
 
 /// Язык и вид. Язык общий с CLI (agentmeister lang), вид хранит само приложение.
 struct GeneralPane: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @EnvironmentObject var ui: UIState
     @Environment(\.openWindow) private var openWindow
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
@@ -748,7 +753,7 @@ struct GeneralPane: View {
     @AppStorage(SubAgentPrefs.keepKey) private var subagentMinutes = 15
     @ObservedObject private var updates = Updates.shared
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
 
     var body: some View {
         PaneTitle(l.t("Основные", "General"))
@@ -757,7 +762,7 @@ struct GeneralPane: View {
                         l.t("Язык общий для приложения и agentmeister в терминале, это agentmeister lang. Как в системе значит русский, только если он стоит первым в macOS, иначе английский.",
                             "The app and agentmeister in a terminal share it, same as agentmeister lang. System means Russian only when it comes first in macOS, English otherwise.")) {
                 SegmentedCapsule(selection: Binding(
-                    get: { backend.state.langSetting ?? "auto" },
+                    get: { settings.state.langSetting ?? "auto" },
                     set: { value in Task { _ = await backend.perform(["lang", value]) } }
                 ), options: [("auto", l.t("Как в системе", "System"), nil), ("ru", "Русский", nil), ("en", "English", nil)], compact: true)
             }
@@ -843,7 +848,7 @@ struct GeneralPane: View {
         }
         GlassSection {
             Text(l.t("Дополнительно", "Advanced")).font(.system(size: 13, weight: .semibold))
-            if let hint = backend.state.sessionDefaults?.compactHintK {
+            if let hint = settings.state.sessionDefaults?.compactHintK {
                 SettingsRow(l.t("Подсказка о /compact", "/compact hint"),
                             l.t("Когда контекст сессии больше этого, счетчик контекста и /slim советуют /compact.",
                                 "Above this context size the context meter and /slim suggest /compact.")) {
@@ -1043,7 +1048,8 @@ struct ThemeMiniature: View {
 
 /// Proxy и host-run одним разделом, как в макете Settings.dc.html.
 struct ProxyHostRunPane: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @EnvironmentObject var workspace: Workspace
     let data: SettingsData?
     let reload: () async -> Void
@@ -1054,7 +1060,7 @@ struct ProxyHostRunPane: View {
     @State private var settingUp = false
     @State private var adding = false
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
 
     var body: some View {
         let p = data?.proxy
@@ -1268,7 +1274,8 @@ struct HostRunTable: View {
 
 /// Добавить команду в белый список host-run. Запрос идет через исполнитель, на Mac появится окно подтверждения.
 struct AddHostRunSheet: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @Environment(\.dismiss) private var dismiss
     let l: L
     let done: () -> Void
@@ -1371,7 +1378,8 @@ func shellWords(_ text: String) -> [String] {
 /// Действия с proxy плитками: значок, название и что произойдет. Общие для настроек и всплывающего окна
 /// у значка proxy в шапке.
 struct ProxyActions: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @Environment(\.commandHost) private var host
     @ObservedObject private var runs = CommandRuns.shared
     var columns = 2
@@ -1379,7 +1387,7 @@ struct ProxyActions: View {
     @State private var restarting = false
     @State private var changing = false
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
@@ -1455,7 +1463,8 @@ struct ProxyActions: View {
 /// Подписки proxy: основная из proxy setup и добавленные через proxy add. Добавление и удаление идут во
 /// вкладке-утилите, как proxy test: mihomo перезапускается и проверяет выход, это видно в выводе.
 struct ProxySubscriptions: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @Environment(\.commandHost) private var host
     let subscriptions: [AppState.Proxy.Subscription]
     let mainCountry: String?
@@ -1470,7 +1479,7 @@ struct ProxySubscriptions: View {
     @State private var settingCountry = false
     @State private var problem: String?
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
     /// У main нет страны, а подписок больше одной: в очередь идут все, и запасная может вывести сессию в другую страну.
     private var countryMissing: Bool { mainCountry == nil && subscriptions.count > 1 }
 
@@ -1634,7 +1643,8 @@ struct ProxySubscriptions: View {
 /// Правка подписки без удаления: страна, отбор серверов и новая ссылка (у основной ссылку меняет "Сменить
 /// подписку"). Запускает agentmeister proxy edit, ссылка уходит через stdin. Неизмененное поле не передается.
 struct EditSubscriptionSheet: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @Environment(\.dismiss) private var dismiss
     let sub: AppState.Proxy.Subscription
     let mainCountry: String?
@@ -1644,7 +1654,7 @@ struct EditSubscriptionSheet: View {
     @State private var secret = ""
     @State private var ready = false
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
     private var isMain: Bool { sub.name == "main" }
     private var own: Bool { sub.own == true }
     /// Страна из настройки: у основной из конфига, у остальных из subs.json.
@@ -1728,7 +1738,8 @@ struct EditSubscriptionSheet: View {
 /// Новая подписка: имя, страна выхода и отбор серверов. Запускает agentmeister proxy add во вкладке-утилите, а
 /// ссылку спрашивает уже она, скрытым вводом: в аргументах ее видно в ps и в заголовке вкладки.
 struct AddSubscriptionSheet: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @Environment(\.dismiss) private var dismiss
     let mainCountry: String?
     let taken: [String]
@@ -1740,7 +1751,7 @@ struct AddSubscriptionSheet: View {
     @State private var only = ""
     @State private var ownProxy = false
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
 
     private var nameError: String? {
         if name.isEmpty { return nil }
@@ -1832,13 +1843,14 @@ extension AppState.Proxy.Subscription: Identifiable {
 /// Подписка новых сессий в настройках proxy: по очереди, одна подписка или "спрашивать каждый раз".
 /// Значения как у agentmeister proxy remember: vps, vps:<имя>, ask.
 private struct DefaultSubscriptionPicker: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     let proxy: SettingsData.Proxy
     let subscriptions: [AppState.Proxy.Subscription]
     let onChange: (String) -> Void
 
     var body: some View {
-        let l = L(backend.state.lang)
+        let l = L(settings.state.lang)
         let cascade = subscriptions.filter { $0.inCascade != false }.map(\.name)
         let current = proxy.defaultRoute == "ask" ? "ask" : proxy.defaultSubscription.map { "vps:" + $0 } ?? "vps"
         Picker(l.t("Подписка", "Subscription"), selection: Binding(get: { current }, set: { if $0 != current { onChange($0) } })) {

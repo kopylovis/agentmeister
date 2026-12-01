@@ -21,7 +21,8 @@ struct HeaderSwitch: View {
 /// Режимы по макету MasterDetail.dc.html: слева список режимов с точкой состояния и строкой из настоящих данных,
 /// справа выбранный режим с описанием, переключателем и его настройками. Выбор помнится в modes.selected.
 struct ModesPane: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @EnvironmentObject var workspace: Workspace
     let data: SettingsData?
     let reload: () async -> Void
@@ -34,7 +35,7 @@ struct ModesPane: View {
 
     static let order = ["guard", "humanize", "translate", "buildlog", "lid"]
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
     private var info: SettingsData.ModesInfo? { data?.modesInfo }
 
     private func run(_ args: [String]) {
@@ -348,7 +349,7 @@ struct ModesPane: View {
     private func check() {
         let command = test
         // проверяем как будто из проекта, иначе относительный rm -r выглядит как удаление в корне диска
-        let cwd = workspace.current?.spec.projectPath ?? backend.state.projectsDir
+        let cwd = workspace.current?.spec.projectPath ?? settings.state.projectsDir
         Task { result = await Backend.json(["app-state", "guard-test", "--cwd", cwd.isEmpty ? NSHomeDirectory() : cwd, command]) }
     }
 
@@ -727,12 +728,13 @@ struct GuardTest: Decodable {
 
 /// Уведомления по макету Notify.dc.html: Mac и каналы на телефон (NotifyChannels.swift).
 struct NotifyPane: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     let data: SettingsData?
     let reload: () async -> Void
     @AppStorage(DockAttention.key) private var dock = true
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
 
     private func run(_ args: [String]) {
         Task {
@@ -914,7 +916,8 @@ enum TerminalPrefs {
 }
 
 struct TerminalPane: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @EnvironmentObject var workspace: Workspace
     @AppStorage(TerminalPrefs.fontKey) private var font = "SF Mono"
     @AppStorage(TerminalPrefs.sizeKey) private var size = 13.0
@@ -942,7 +945,7 @@ struct TerminalPane: View {
     @AppStorage(TerminalPrefs.codexHistoryKey) private var codexHistory = true
     @AppStorage(TerminalPrefs.classicKey) private var classic = true
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
 
     private struct Entry: Identifiable {
         let id: String
@@ -1380,13 +1383,14 @@ struct CardActionStyle: ButtonStyle {
 /// Нажатие на клавишу записывает новое сочетание, Esc отменяет, Delete убирает. Системные сочетания и ⌘1…9
 /// показаны тусклыми, их не меняют.
 struct ShortcutsPane: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @AppStorage(HotKey.enabledKey) private var showHotKey = true
     @AppStorage(HotKey.takenKey) private var hotKeyTaken = false
     @ObservedObject private var store = ShortcutStore.shared
     @StateObject private var recorder = ShortcutRecorder()
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
 
     private enum Row {
         case action(ShortcutAction)
@@ -1513,7 +1517,8 @@ private struct Keycap: View {
 /// В группе сначала проблемы, каждая подсвечена и с "Исправить", потом плотные строки в порядке в две колонки.
 /// Группа, где все в порядке, свернута в одну строку "Claude Code · 9 проверок в порядке" и раскрывается по клику.
 struct DoctorPane: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @State private var data: DoctorData?
     @State private var loading = false
     @State private var checkedAt: Date?
@@ -1524,7 +1529,7 @@ struct DoctorPane: View {
     @State private var showOutput: Set<String> = []
     @AppStorage("settingsSection") private var section = SettingsSection.general.rawValue
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
 
     fileprivate enum CheckGroup: Int, CaseIterable { case claude, codex, agy, network, mac }
 
@@ -1624,7 +1629,7 @@ struct DoctorPane: View {
     /// Строки agentmeister doctor и строка исполнителя host-run из состояния приложения.
     private var allRows: [DoctorData.Row] {
         guard var rows = data?.rows else { return [] }
-        if let h = backend.state.hostRun {
+        if let h = settings.state.hostRun {
             rows.append(DoctorData.Row(check: "hostrun", level: h.running ? "ok" : "warn",
                                        text: h.running ? l.t("исполнитель host-run работает, команд в списке \(h.commands)", "host-run runner running, \(h.commands) commands allowed")
                                                        : l.t("исполнитель host-run не запущен", "host-run runner isn't running")))
@@ -2064,13 +2069,14 @@ struct FlowChips: View {
 
 /// Что ставит agentmeister setup для Claude Code, по шагам. Выбранные уходят в setup --steps, остальные не трогаются.
 struct SetupStepsSheet: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @Environment(\.commandHost) private var host
     @Environment(\.dismiss) private var dismiss
     @AppStorage("settingsSection") private var section = SettingsSection.general.rawValue
     @State private var chosen: Set<String> = ["commands", "hooks", "zsh", "mcp", "notify-app", "promptsill"]
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
 
     private var steps: [(String, String, String)] {
         [("commands", l.t("Слэш-команды", "Slash commands"),
@@ -2109,7 +2115,7 @@ struct SetupStepsSheet: View {
             }
             Note(text: l.t("Невыбранные шаги не трогаются, уже поставленное остается. Убрать все: agentmeister setup --remove.",
                            "Unchecked steps are left as they are, anything already installed stays. To remove everything: agentmeister setup --remove."))
-            if backend.state.proxy?.configured != true {
+            if settings.state.proxy?.configured != true {
                 HStack(spacing: 6) {
                     Note(text: l.t("Proxy для сессий настраивается отдельно.", "The session proxy is set up separately."))
                     Button(l.t("Открыть раздел Proxy", "Open the Proxy section")) {

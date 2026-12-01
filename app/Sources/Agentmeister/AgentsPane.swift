@@ -76,7 +76,8 @@ enum AgentPrefs {
 /// с версией и состоянием, справа панель выбранного. Как в разделе Режимы, выбор помнится в agents.selected.
 /// Настройки, которые работают только с Claude Code (Heads up, Remote Control, /restart, /ask), живут в его панели.
 struct AgentsPane: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     let data: SettingsData?
     let reload: () async -> Void
     @AppStorage(AgentPrefs.defaultKey) private var defaultAgent = "claude"
@@ -84,8 +85,8 @@ struct AgentsPane: View {
     @ObservedObject private var checks = AgentChecks.shared
     @ObservedObject private var runner = AgentUpdateRunner.shared
 
-    var l: L { L(backend.state.lang) }
-    private var proxied: Bool { backend.state.proxy?.configured == true }
+    var l: L { L(settings.state.lang) }
+    private var proxied: Bool { settings.state.proxy?.configured == true }
 
     /// В демо панель берется из сцены, а не из настроек пользователя.
     private var current: LaunchSpec.Agent {
@@ -109,7 +110,7 @@ struct AgentsPane: View {
                                                                       ("agy", "Antigravity", nil), ("ask", l.t("Спрашивать", "Ask each time"), nil)],
                                  compact: true)
             }
-            if let d = backend.state.sessionDefaults {
+            if let d = settings.state.sessionDefaults {
                 Divider().padding(.vertical, 10)
                 SettingsRow(l.t("Сессии, которые открывает agentmeister", "Sessions agentmeister opens"),
                             l.t("open_claude, /parallel и меню в терминале. caffeinate не дает Mac уснуть, пока идет сессия.",
@@ -212,7 +213,8 @@ struct AgentsPane: View {
 /// Панель выбранного агента: шапка с версией и обновлением, строки аккаунта, установки, модели, флагов и хуков.
 /// У Claude Code еще заметки Heads up и настройки сессий, которые открывает agentmeister.
 struct AgentDetail: View {
-    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
     @EnvironmentObject var workspace: Workspace
     let agent: LaunchSpec.Agent
     let info: SettingsData.Agent?
@@ -225,7 +227,7 @@ struct AgentDetail: View {
     @State private var signingIn: LaunchSpec.Agent?
     @State private var choosingSteps = false
 
-    private var proxied: Bool { backend.state.proxy?.configured == true }
+    private var proxied: Bool { settings.state.proxy?.configured == true }
     private var check: UpdateCheck? { checks.result(agent) }
 
     var body: some View {
@@ -240,7 +242,7 @@ struct AgentDetail: View {
                     if !notes.entries.isEmpty {
                         group(l.t("Заметки Claude Code", "Claude Code notes")) { HeadsUpCardChips(l: l) }
                     }
-                    if let d = backend.state.sessionDefaults { sessions(d) }
+                    if let d = settings.state.sessionDefaults { sessions(d) }
                 }
             } else {
                 Text(l.t("\(agent.name) не найден в PATH. Установка идет через proxy, если он настроен.",
