@@ -89,6 +89,44 @@ class BannerText(unittest.TestCase):
             ("Нужен ответ", "Claude задаёт вопрос"), ("Ждёт тебя", "Claude ждёт ответа")])
 
 
+class QuestionNotPermission(unittest.TestCase):
+    """AskUserQuestion и ExitPlanMode приходят как permission_prompt, но это вопрос и план, а не разрешение."""
+
+    def note(self, tool, transcript=None):
+        return notify.message_for({"hook_event_name": "Notification", "notification_type": "permission_prompt",
+                                   "message": f"Claude needs your permission to use {tool}",
+                                   "transcript_path": transcript}, {})
+
+    def transcript(self, *questions):
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False)
+        self.addCleanup(os.remove, tmp.name)
+        ask = {"type": "tool_use", "id": "t1", "name": "AskUserQuestion",
+               "input": {"questions": [{"question": q, "header": "h", "options": []} for q in questions]}}
+        for row in ({"type": "user", "message": {"role": "user", "content": "hi"}},
+                    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "x"}, ask]}}):
+            tmp.write(json.dumps(row) + "\n")
+        tmp.close()
+        return tmp.name
+
+    def test_question_shows_its_text(self):
+        pin_lang(self, "en")
+        self.assertEqual(self.note("AskUserQuestion", self.transcript("Which library?")), ("Answer needed", "Which library?"))
+        self.assertEqual(self.note("AskUserQuestion", self.transcript("A?", "B?", "C?")), ("Answer needed", "A? (+2 more)"))
+
+    def test_question_without_transcript(self):
+        pin_lang(self, "ru")
+        self.assertEqual(self.note("AskUserQuestion"), ("Нужен ответ", "Claude задаёт вопрос"))
+        self.assertEqual(self.note("AskUserQuestion", "/nonexistent.jsonl"), ("Нужен ответ", "Claude задаёт вопрос"))
+
+    def test_plan(self):
+        pin_lang(self, "en")
+        self.assertEqual(self.note("ExitPlanMode"), ("Plan needs approval", "Claude proposes a plan"))
+
+    def test_real_permission_unchanged(self):
+        pin_lang(self, "en")
+        self.assertEqual(self.note("Bash"), ("Permission needed", "Bash"))
+
+
 class TosslingPush(unittest.TestCase):
     def test_completion_uses_agent_name_and_project_icon(self):
         pin_lang(self, "en")

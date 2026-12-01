@@ -524,6 +524,38 @@ def codex_cli_session(path):
         return False
 
 
+def pending_question(transcript, tail=262144):
+    """Текст вопроса AskUserQuestion, который ждет ответа: последний такой вызов в конце переписки. Если вопросов
+    несколько, первый и сколько еще. None, если не нашелся."""
+    if not isinstance(transcript, str) or not transcript:
+        return None
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - tail))
+            lines = f.read().split(b"\n")
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if b'"AskUserQuestion"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        content = d.get("message", {}).get("content") if isinstance(d, dict) and d.get("type") == "assistant" else None
+        for part in reversed(content if isinstance(content, list) else []):
+            if not (isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == "AskUserQuestion"):
+                continue
+            qs = [q.get("question") for q in (part.get("input") or {}).get("questions") or []
+                  if isinstance(q, dict) and isinstance(q.get("question"), str) and q["question"].strip()]
+            if not qs:
+                return None
+            more = len(qs) - 1
+            return qs[0] + (tr(f" (и еще {more})", f" (+{more} more)") if more else "")
+    return None
+
+
 def message_for(payload, st, codex=False):
     event = payload.get("hook_event_name")
     if event == "Stop":
@@ -543,7 +575,14 @@ def message_for(payload, st, codex=False):
     kind, msg = payload.get("notification_type"), payload.get("message") or ""
     if kind == "permission_prompt":
         m = re.search(r"permission to use (.+?)\.?$", msg)
-        return tr("Нужно разрешение", "Permission needed"), (m.group(1) if m else plain(msg))
+        tool = m.group(1) if m else ""
+        # вопрос и план Claude Code тоже проводит через запрос разрешения на инструмент, но это не разрешение
+        if tool == "AskUserQuestion":
+            return (tr("Нужен ответ", "Answer needed"),
+                    plain(pending_question(payload.get("transcript_path")) or "") or tr("Claude задаёт вопрос", "Claude has a question"))
+        if tool == "ExitPlanMode":
+            return tr("Нужно одобрить план", "Plan needs approval"), tr("Claude предлагает план", "Claude proposes a plan")
+        return tr("Нужно разрешение", "Permission needed"), (tool or plain(msg))
     if kind in ("elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"):
         return tr("Нужен ответ", "Answer needed"), plain(msg) or tr("Claude задаёт вопрос", "Claude has a question")
     if kind == "idle_prompt" and not st.get("notified"):
