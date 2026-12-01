@@ -916,7 +916,10 @@ struct TerminalPane: View {
     @AppStorage(TerminalPrefs.lightColorsKey) private var lightColors = "light"
     @AppStorage(TerminalPrefs.darkColorsKey) private var darkColors = "dark"
     @Environment(\.colorScheme) private var colorScheme
-    @State private var userThemes = TerminalThemes.reloadUser()
+    /// Импортированные темы. Читаются с диска при открытии панели, а не в инициализаторе: структуру панели SwiftUI
+    /// создает заново на каждую перерисовку Настроек, и каждый раз папка тем читалась бы заново, а общий кэш тем
+    /// вкладок сбрасывался.
+    @State private var userThemes: [TerminalTheme] = []
     @State private var themeNote: String?
     /// Какой слот окна правится в режиме "Как у окна". Пока не выбран, тот, что у окна сейчас.
     @State private var slot: String?
@@ -958,6 +961,7 @@ struct TerminalPane: View {
             }
             historySection
         }
+        .onAppear { userThemes = TerminalThemes.reloadUser() }
         .onChange(of: [font, cursor, links, colors, lightColors, darkColors]) { applyAll() }
         .onChange(of: size) { applyAll() }
         .onChange(of: optionMeta) { applyAll() }
@@ -2644,10 +2648,17 @@ struct PreviewCaret: View {
 
     var body: some View {
         let shape = style.hasSuffix("Block") ? "Block" : style.hasSuffix("Underline") ? "Underline" : "Bar"
-        TimelineView(.periodic(from: .now, by: 0.55)) { context in
-            let on = !style.hasPrefix("blink") || Int(context.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0
-            CaretShape(shape: shape, color: color, height: size * 1.2)
-                .opacity(on ? 1 : 0)
+        Group {
+            // таймер только у мигающего курсора: неподвижному перерисовываться незачем
+            if style.hasPrefix("blink") {
+                TimelineView(.periodic(from: .now, by: 0.55)) { context in
+                    let on = Int(context.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0
+                    CaretShape(shape: shape, color: color, height: size * 1.2)
+                        .opacity(on ? 1 : 0)
+                }
+            } else {
+                CaretShape(shape: shape, color: color, height: size * 1.2)
+            }
         }
         .frame(height: size * 1.2, alignment: .bottom)
     }
