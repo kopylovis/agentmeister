@@ -1719,7 +1719,7 @@ struct RenameSheet: View {
         .padding(22)
         .frame(width: 420)
         .onAppear {
-            title = backend.state.sessions.first { $0.id == tab.sessionId }?.title ?? tab.title
+            title = backend.state.session(id: tab.sessionId)?.title ?? tab.title
         }
     }
 
@@ -1838,7 +1838,7 @@ struct InfoBar: View {
 
     var body: some View {
         // ветка из истории сессии осталась бы той, на которой она началась, поэтому сначала .git/HEAD
-        let branch = head ?? backend.state.sessions.first { $0.id == tab.sessionId }?.branch ?? ""
+        let branch = head ?? backend.state.session(id: tab.sessionId)?.branch ?? ""
         // порт этой вкладки: у вкладки только через одну подписку он свой
         let port = backend.state.proxy?.port(for: tab.spec.subscription) ?? backend.state.proxy?.port ?? 17890
         // куда вкладка выходит в конце маршрута: " → GE, vless 185.163.203.91", пусто, если выход неизвестен
@@ -2600,7 +2600,7 @@ struct TabInspector: View {
     var l: L { L(backend.state.lang) }
 
     var body: some View {
-        let saved = backend.state.sessions.first { $0.id == tab.sessionId }
+        let saved = backend.state.session(id: tab.sessionId)
         let claude = tab.spec.utility == nil && tab.spec.agent == .claude
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {

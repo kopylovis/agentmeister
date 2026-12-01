@@ -164,7 +164,7 @@ struct PaletteView: View {
     private var items: [PaletteItem] {
         var out: [PaletteItem] = []
         for (i, tab) in workspace.tabs.enumerated() {
-            let saved = backend.state.sessions.first { $0.id == tab.sessionId }
+            let saved = backend.state.session(id: tab.sessionId)
             out.append(PaletteItem(id: "tab-\(tab.id)", group: .sessions,
                                    title: saved?.title.isEmpty == false ? saved!.title : tab.title,
                                    detail: tab.spec.projectName + " · " + l.t("открыта", "open"),
@@ -348,7 +348,7 @@ struct PaletteView: View {
         for result in found {
             let tab = workspace.tabs.first { $0.sessionId == result.id }
             if shown.contains("s-\(result.id)") || tab.map({ shown.contains("tab-\($0.id)") }) == true { continue }
-            let session = backend.state.sessions.first { $0.id == result.id }
+            let session = backend.state.session(id: result.id)
             let project = session.flatMap { backend.state.project(containing: $0.cwd) }
             guard tab != nil || project != nil else { continue }
             let snippet = result.hits.first?.snippet.split(whereSeparator: \.isNewline).joined(separator: " ")

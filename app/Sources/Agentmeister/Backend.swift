@@ -225,7 +225,7 @@ enum LoginEnvironment {
 }
 
 /// Ответ agentmeister app-state.
-struct AppState: Decodable {
+struct AppState: Decodable, Equatable {
     struct Project: Decodable, Hashable, Identifiable {
         let name: String
         let path: String
@@ -237,7 +237,12 @@ struct AppState: Decodable {
         /// Лежит ли путь в проекте. Домашней папке принадлежит только она сама: иначе в нее попали бы все проекты
         /// и все сессии.
         func contains(_ other: String) -> Bool {
-            other == path || (!isHome && other.hasPrefix(path + "/"))
+            if other == path { return true }
+            guard !isHome else { return false }
+            // без path + "/": боковая панель зовет это для каждой пары проект и сессия, новая строка на каждый вызов
+            let mine = path.utf8, theirs = other.utf8
+            guard theirs.count > mine.count, theirs.starts(with: mine) else { return false }
+            return theirs[theirs.index(theirs.startIndex, offsetBy: mine.count)] == UInt8(ascii: "/")
         }
     }
 
@@ -391,15 +396,71 @@ struct AppState: Decodable {
     var models: [String: String?]?
     var errors: [String: String] = [:]
 
+    /// Индексы сессий, их строит Backend после разбора ответа. В app-state такого поля нет.
+    var index: Index?
+
     init() {}
 
     /// Проект, в папке которого лежит путь. Из вложенных проектов берется самый глубокий.
     func project(containing path: String) -> Project? {
+        if let index, let known = index.projectOfPath[path] { return known }
+        return Self.deepestProject(containing: path, in: projects)
+    }
+
+    static func deepestProject(containing path: String, in projects: [Project]) -> Project? {
         projects.filter { $0.contains(path) }.max { $0.path.count < $1.path.count }
     }
 
     func sessions(in project: Project, agent: LaunchSpec.Agent? = nil) -> [Session] {
-        sessions.filter { project.contains($0.cwd) && (agent == nil || $0.kind == agent) }
+        let all = index?.sessionsByProject[project.path] ?? sessions.filter { project.contains($0.cwd) }
+        return agent.map { agent in all.filter { $0.kind == agent } } ?? all
+    }
+
+    /// Сохраненная сессия по id.
+    func session(id: String?) -> Session? {
+        guard let id else { return nil }
+        if let index { return index.sessionById[id] }
+        return sessions.first { $0.id == id }
+    }
+
+    /// Построить индексы. Боковая панель, палитра и Сессии спрашивают сессии проекта и проект пути на каждой
+    /// перерисовке, а без индекса это проход по всем сессиям для каждого проекта.
+    mutating func buildIndex() {
+        var byProject: [String: [Session]] = [:]
+        var byId: [String: Session] = [:]
+        var projectOf: [String: Project] = [:]
+        for session in sessions {
+            if byId[session.id] == nil { byId[session.id] = session }
+            for project in projects where project.contains(session.cwd) {
+                byProject[project.path, default: []].append(session)
+            }
+            if projectOf[session.cwd] == nil, let project = Self.deepestProject(containing: session.cwd, in: projects) {
+                projectOf[session.cwd] = project
+            }
+        }
+        for project in projects where projectOf[project.path] == nil {
+            projectOf[project.path] = Self.deepestProject(containing: project.path, in: projects)
+        }
+        index = Index(sessionsByProject: byProject, sessionById: byId, projectOfPath: projectOf)
+    }
+
+    /// Производные данные. В сравнении состояний не участвуют: они целиком следуют из сессий и проектов.
+    final class Index: Decodable, Equatable {
+        let sessionsByProject: [String: [Session]]
+        let sessionById: [String: Session]
+        let projectOfPath: [String: Project]
+
+        init(sessionsByProject: [String: [Session]], sessionById: [String: Session], projectOfPath: [String: Project]) {
+            self.sessionsByProject = sessionsByProject
+            self.sessionById = sessionById
+            self.projectOfPath = projectOfPath
+        }
+
+        required init(from decoder: Decoder) throws {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "index is built locally"))
+        }
+
+        static func == (a: Index, b: Index) -> Bool { true }
     }
 }
 
@@ -586,45 +647,34 @@ final class Backend: ObservableObject {
         guard !loading else { return }
         loading = true
         Task.detached(priority: .utility) {
-            let result = Self.run(["app-state"])
+            let result = Self.run(["app-state"]).flatMap { data in Result { try Self.decodeState(data) } }
             await MainActor.run {
                 self.loading = false
                 switch result {
-                case .success(let data):
-                    do {
-                        let previous = self.state.proxy
-                        var state = try JSONDecoder().decode(AppState.self, from: data)
-                        // в демо live нет в app-state.json, его дает churnDemo
-                        if Demo.churn { state.live = self.state.live }
-                        if let codex = state.codexSessions, !codex.isEmpty {
-                            // один список на все окна, новые первыми, как у Claude Code
-                            state.sessions = (state.sessions + codex).sorted { $0.mtime > $1.mtime }
-                        }
-                        // домашняя папка первой, как в меню CLI. В боковой панели она встает после проектов с вкладками
-                        let home = NSHomeDirectory()
-                        if !state.projects.contains(where: { $0.path == home }) {
-                            state.projects.insert(AppState.Project(name: L(state.lang).t("Домашняя папка", "Home"), path: home), at: 0)
-                        }
-                        self.state = state
-                        if let k = state.sessionDefaults?.compactHintK { SessionContext.compactHint = k * 1000 }
-                        let watching = Workspace.main?.tabs.contains { $0.running && $0.spec.proxied } ?? false
-                        self.proxyMisses = watching && state.proxy?.running == false ? self.proxyMisses + 1 : 0
-                        if self.proxyDown != (self.proxyMisses >= 2) { self.proxyDown = self.proxyMisses >= 2 }
-                        // первый промах проверяем через 10 секунд, а не через минуту: настоящий сбой виден сразу
-                        if self.proxyMisses == 1 { self.refreshLater(10) }
-                        if let from = previous?.exit, let to = self.state.proxy?.exit, from != to,
-                           previous?.running == true, self.state.proxy?.running == true {
-                            self.exitChange = (from, to)
-                        }
-                        self.lastError = nil
-                        ProxyBrowser.shared.port = self.state.proxy?.port ?? 17890
-                        ProxyBrowser.shared.lang = self.state.lang
-                        ProxyBrowser.shared.proxy = self.state.proxy
-                    } catch {
-                        self.lastError = "app-state: \(error.localizedDescription)"
+                case .success(var state):
+                    let previous = self.state.proxy
+                    // в демо live нет в app-state.json, его дает churnDemo
+                    if Demo.churn { state.live = self.state.live }
+                    // Каждая публикация перерисовывает все, что следит за Backend. Ответ раз в минуту и после каждой
+                    // смены статуса чаще всего такой же, как прошлый
+                    if state != self.state { self.state = state }
+                    if let k = state.sessionDefaults?.compactHintK { SessionContext.compactHint = k * 1000 }
+                    let watching = Workspace.main?.tabs.contains { $0.running && $0.spec.proxied } ?? false
+                    self.proxyMisses = watching && state.proxy?.running == false ? self.proxyMisses + 1 : 0
+                    if self.proxyDown != (self.proxyMisses >= 2) { self.proxyDown = self.proxyMisses >= 2 }
+                    // первый промах проверяем через 10 секунд, а не через минуту: настоящий сбой виден сразу
+                    if self.proxyMisses == 1 { self.refreshLater(10) }
+                    if let from = previous?.exit, let to = self.state.proxy?.exit, from != to,
+                       previous?.running == true, self.state.proxy?.running == true {
+                        self.exitChange = (from, to)
                     }
+                    if self.lastError != nil { self.lastError = nil }
+                    ProxyBrowser.shared.port = self.state.proxy?.port ?? 17890
+                    ProxyBrowser.shared.lang = self.state.lang
+                    ProxyBrowser.shared.proxy = self.state.proxy
                 case .failure(let error):
-                    self.lastError = error.localizedDescription
+                    let text = error is DecodingError ? "app-state: \(error.localizedDescription)" : error.localizedDescription
+                    if self.lastError != text { self.lastError = text }
                 }
                 if !self.ready { self.ready = true }
                 if self.projectsRefreshQueued {
@@ -633,6 +683,23 @@ final class Backend: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Ответ app-state в том виде, в каком его видят окна: треды Codex в общем списке, домашняя папка среди
+    /// проектов, индексы построены. Идет вне главного потока.
+    nonisolated static func decodeState(_ data: Data) throws -> AppState {
+        var state = try JSONDecoder().decode(AppState.self, from: data)
+        if let codex = state.codexSessions, !codex.isEmpty {
+            // один список на все окна, новые первыми, как у Claude Code
+            state.sessions = (state.sessions + codex).sorted { $0.mtime > $1.mtime }
+        }
+        // домашняя папка первой, как в меню CLI. В боковой панели она встает после проектов с вкладками
+        let home = NSHomeDirectory()
+        if !state.projects.contains(where: { $0.path == home }) {
+            state.projects.insert(AppState.Project(name: L(state.lang).t("Домашняя папка", "Home"), path: home), at: 0)
+        }
+        state.buildIndex()
+        return state
     }
 
     /// Переключить режим так же, как это делает меню: agentmeister <режим> on|off.

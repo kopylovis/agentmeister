@@ -1285,8 +1285,16 @@ final class Workspace: ObservableObject {
         selected = roots[number - 1].id
     }
 
+    private var syncedLive: [AppState.Live]?
+    private var syncedTabs: [String] = []
+
     /// Сопоставить открытые сессии Claude Code с вкладками по дереву процессов и обновить статусы.
     func sync(with live: [AppState.Live]) {
+        // зовется на каждую публикацию Backend, а реестр и вкладки меняются куда реже
+        let signature = tabs.map { "\($0.id)\($0.running)\($0.shellPid)\($0.sessionId ?? "")" }
+        guard live != syncedLive || signature != syncedTabs else { return }
+        syncedLive = live
+        syncedTabs = signature
         defer {
             let mine = Set(tabs.filter(\.running).compactMap(\.sessionId))
             let elsewhere = Set(live.compactMap(\.sessionId)).subtracting(mine)
@@ -1295,11 +1303,9 @@ final class Workspace: ObservableObject {
         // реестр знает только Claude Code: Codex во вкладке мог запустить claude, и тот не сессия вкладки
         for tab in tabs where tab.running && tab.spec.agent == .claude {
             let root = tab.shellPid
-            let match = live.first { record in
-                guard let pid = record.pid else { return false }
-                if let sid = tab.sessionId, record.sessionId == sid { return true }
-                return isDescendant(pid, of: root)
-            }
+            // сначала по id сессии: обход дерева процессов это до 32 sysctl на каждую запись
+            let match = tab.sessionId.flatMap { sid in live.first { $0.pid != nil && $0.sessionId == sid } }
+                ?? live.first { record in record.pid.map { isDescendant($0, of: root) } ?? false }
             if let match {
                 if tab.sessionId != match.sessionId {
                     tab.sessionId = match.sessionId

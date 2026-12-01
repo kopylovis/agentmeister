@@ -274,7 +274,7 @@ struct MenuBarPanel: View {
     /// Сессия в iTerm2, Terminal или другом окне: вкладки у нее здесь нет, клик открывает экран ее проекта.
     private func liveRow(_ live: AppState.Live) -> some View {
         let project = live.cwd.flatMap { backend.state.project(containing: $0) }
-        let saved = live.sessionId.flatMap { sid in backend.state.sessions.first { $0.id == sid } }
+        let saved = backend.state.session(id: live.sessionId)
         let title = saved?.title.isEmpty == false ? saved!.title : (live.name?.isEmpty == false ? live.name! : l.untitled)
         return MenuBarRow(status: live.status, agent: .claude, title: title,
                           detail: [project?.name ?? live.cwd.map(tilde), l.statusTitle(live.status)].compactMap { $0 }.joined(separator: " · "),
@@ -413,7 +413,7 @@ private struct MenuBarTabRow: View {
 
     var body: some View {
         let l = L(backend.state.lang)
-        let saved = backend.state.sessions.first { $0.id == tab.sessionId }
+        let saved = backend.state.session(id: tab.sessionId)
         MenuBarRow(status: tab.status, agent: tab.spec.agent,
                    title: saved?.title.isEmpty == false ? saved!.title : tab.title,
                    detail: tab.spec.projectName + " · " + (tab.spec.agent != .claude && tab.status == nil ? l.t("открыта", "open") : l.statusTitle(tab.status)),
