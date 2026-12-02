@@ -162,6 +162,16 @@ struct NewTabSheet: View {
         }
         if routeDirect { return l.directWarning }
         let proxy = backend.state.proxy
+        // важнее, через какой сервер выйдет вкладка, чем локальный порт mihomo. Порт только пока выход неизвестен
+        if let exit = proxy?.exitShort(for: routeSubscription) {
+            let out = l.t("выход \(exit)", "exit \(exit)")
+            switch agent {
+            case .codex?: return l.t("строгий профиль, ", "strict profile, ") + out
+            case .agy?: return l.t("песочница agy, ", "agy sandbox, ") + out
+            case nil: return l.t("Выход \(exit)", "Exit \(exit)")
+            default: return "sandbox-exec, " + out
+            }
+        }
         let port = proxy?.port(for: routeSubscription) ?? proxy?.port ?? 17890
         if agent == .codex { return l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo") }
         if agent == .agy { return l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)") }

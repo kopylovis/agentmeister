@@ -1942,20 +1942,25 @@ struct InfoBar: View {
                     }
                     // до чипа proxy: его длинная строка увела бы заметки за край ряда
                     SessionHeadsUpChip(tab: tab)
+                    // в чипе песочница и выход ("sandbox · GE 185.163.203.91"), полный маршрут с портом в подсказке
+                    let short = backend.state.proxy?.exitShort(for: tab.spec.subscription)
                     if tab.spec.utility != nil {
+                        let full = tab.spec.proxied ? l.t("proxy run, сеть через 127.0.0.1:\(port)", "proxy run, network via 127.0.0.1:\(port)") + exit
+                                                    : l.t("команда agentmeister", "agentmeister command")
                         Chip(foreground: Ink.muted, action: { openProxySettings() }) {
-                            Text(tab.spec.proxied ? l.t("proxy run, сеть через 127.0.0.1:\(port)", "proxy run, network via 127.0.0.1:\(port)") + exit
-                                                  : l.t("команда agentmeister", "agentmeister command"))
+                            Text(tab.spec.proxied ? short.map { "proxy run · " + $0 } ?? full : full)
                         }
+                        .help(full)
                     } else if tab.spec.proxied {
+                        let (kind, full) = tab.spec.agent == .agy
+                            ? (l.t("песочница agy", "agy sandbox"), l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)") + exit)
+                            : tab.spec.agent != .claude
+                            ? (l.t("строгий профиль", "strict profile"), l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo") + exit)
+                            : ("sandbox", l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)") + exit)
                         Chip(background: Ink.tealChip, foreground: Ink.teal, action: { openProxySettings() }) {
-                            Text(tab.spec.agent == .agy && tab.spec.utility == nil
-                                 ? l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)") + exit
-                                 : tab.spec.agent != .claude
-                                 ? l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo") + exit
-                                 : l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)") + exit)
+                            Text(short.map { kind + " · " + $0 } ?? full)
                         }
-                        .help(l.t("Настройки proxy и host-run", "Proxy and host-run settings"))
+                        .help(full + "\n" + l.t("Клик открывает настройки proxy и host-run", "Click to open proxy and host-run settings"))
                     } else {
                         Chip(foreground: Ink.direct, action: { openProxySettings() }) {
                             Text(l.t("напрямую, без sandbox-exec", "direct, no sandbox-exec"))
