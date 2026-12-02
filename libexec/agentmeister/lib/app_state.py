@@ -5,6 +5,7 @@
 (ждет, работает, свободна), состояние proxy и режимов. Каждая часть собирается отдельно: если одна упала,
 остальные приходят как обычно, а в errors остается причина.
 """
+import base64
 import collections
 import glob
 import json
@@ -592,11 +593,62 @@ def agent_info(binary):
         out = []
     version = next((w for w in out if w[:1].isdigit()), None)
     via = agent_update.installed_via(binary, path)
+    account = signed_in(binary)
+    if binary == "agy" and account.get("plan") == "Google":
+        account["email"] = agy_email()
     return {"installed": True, "path": path, "version": version, "installedVia": via, "model": agent_model(binary),
-            **signed_in(binary)}
+            **account}
 
 
 PLANS = {"claude_max": "Max", "claude_pro": "Pro", "claude_team": "Team", "claude_enterprise": "Enterprise"}
+# chatgpt_plan_type из id_token Codex
+CODEX_PLANS = {"free": "Free", "go": "Go", "plus": "Plus", "pro": "Pro", "prolite": "Pro Lite", "team": "Team",
+               "business": "Business", "enterprise": "Enterprise", "edu": "Edu"}
+
+
+def claude_plan(account):
+    """Тариф Claude: Max с уровнем из rate limit tier (default_claude_max_5x -> Max 5x), иначе по типу организации."""
+    org = account.get("organizationType")
+    plan = PLANS.get(org, org.replace("_", " ") if isinstance(org, str) else None)
+    tier = account.get("userRateLimitTier") or account.get("organizationRateLimitTier")
+    level = re.search(r"_(\d+x)$", tier) if isinstance(tier, str) else None
+    return f"{plan} {level.group(1)}" if plan and level else plan
+
+
+def codex_claims(auth):
+    """Почта и тариф из полезной нагрузки id_token Codex. Подпись не проверяем, токен никуда не уходит, берем
+    только два поля. Без id_token или при другой форме (None, None)."""
+    try:
+        payload = auth["tokens"]["id_token"].split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        email = claims.get("email")
+        kind = (claims.get("https://api.openai.com/auth") or {}).get("chatgpt_plan_type")
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError):
+        return None, None
+    plan = CODEX_PLANS.get(kind, kind.replace("_", " ").title()) if isinstance(kind, str) and kind else None
+    return (email if isinstance(email, str) and email else None), plan
+
+
+AGY_SIGNED_IN = re.compile(rb"authenticated successfully as (\S+@\S+)")
+
+
+def agy_email(logs=None, files=10):
+    """Почту agy хранит только на сервере, но при входе пишет ее в свой лог. Берем из самого свежего лога, где она
+    есть, смотрим не больше files последних. Логи удалили, будет None."""
+    logs = logs or os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "log")
+    try:
+        paths = sorted(glob.glob(os.path.join(logs, "*.log")), key=os.path.getmtime, reverse=True)[:files]
+    except OSError:
+        return None
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                found = AGY_SIGNED_IN.findall(f.read())
+        except OSError:
+            continue
+        if found:
+            return found[-1].decode(errors="replace").rstrip(".,;")
+    return None
 
 
 def agent_model(binary):
@@ -630,16 +682,15 @@ def signed_in(binary):
         if binary == "claude":
             with open(os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or home, ".claude.json")) as f:
                 account = json.load(f).get("oauthAccount") or {}
-            org = account.get("organizationType")
-            return {"signedIn": bool(account), "email": account.get("emailAddress"),
-                    "plan": PLANS.get(org, org.replace("_", " ") if isinstance(org, str) else None)}
+            return {"signedIn": bool(account), "email": account.get("emailAddress"), "plan": claude_plan(account)}
         if binary == "codex":
             with open(os.path.join(os.environ.get("CODEX_HOME") or os.path.join(home, ".codex"), "auth.json")) as f:
                 auth = json.load(f)
             mode = auth.get("auth_mode")
-            # email и тариф Codex лежат только внутри id_token, а токены мы не читаем
-            return {"signedIn": bool(auth.get("tokens") or auth.get("OPENAI_API_KEY")), "email": None,
-                    "plan": {"chatgpt": "ChatGPT", "apikey": "API key"}.get(mode, mode)}
+            # email и тариф Codex лежат только в id_token: читаем из него эти два поля, остальные токены не трогаем
+            email, plan = codex_claims(auth) if mode == "chatgpt" else (None, None)
+            return {"signedIn": bool(auth.get("tokens") or auth.get("OPENAI_API_KEY")), "email": email,
+                    "plan": plan or {"chatgpt": "ChatGPT", "apikey": "API key"}.get(mode, mode)}
         if binary == "agy":
             # токен agy лежит в Keychain (gemini / antigravity): проверяем, что запись есть, сам секрет не читаем.
             # Почту agy с собой не хранит, он берет ее с сервера

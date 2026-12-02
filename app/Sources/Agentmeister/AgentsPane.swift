@@ -353,13 +353,26 @@ struct AgentDetail: View {
 
     // MARK: Строки
 
+    /// Почта аккаунта. Без нее то, как выполнен вход: аккаунт Google у agy, ключ API или аккаунт ChatGPT.
+    private func account(_ info: SettingsData.Agent) -> String {
+        if let email = info.email, !email.isEmpty { return email }
+        switch info.plan {
+        case "Google": return l.t("аккаунт Google", "Google account")
+        case "API key": return l.t("ключ API", "API key")
+        default: return agent == .codex ? l.t("аккаунт ChatGPT", "ChatGPT account") : ""
+        }
+    }
+
+    /// Тариф: Max 5x, Pro, Plus. У agy и при старом входе Codex без id_token его нет, тогда nil.
+    private func plan(_ info: SettingsData.Agent) -> String? {
+        guard info.signedIn == true, let plan = info.plan, !["Google", "ChatGPT", "API key"].contains(plan) else { return nil }
+        return plan
+    }
+
     private func rows(_ info: SettingsData.Agent) -> some View {
         VStack(spacing: 0) {
             row(l.t("Аккаунт", "Account")) {
-                value(info.signedIn != true ? l.t("вход не выполнен", "not signed in")
-                      // почту agy не хранит у себя, видно только, что вход через аккаунт Google
-                      : agent == .agy ? (info.plan == "Google" ? l.t("аккаунт Google", "Google account") : info.plan ?? "")
-                      : [info.email, info.plan.map { $0 + l.t("", " plan") }].compactMap { $0 }.joined(separator: " · "),
+                value(info.signedIn != true ? l.t("вход не выполнен", "not signed in") : account(info),
                       color: info.signedIn != true ? Ink.amber : Ink.text)
                 PillButton(title: info.signedIn == true ? l.t("Сменить", "Switch") : l.t("Войти", "Sign in"), small: true) {
                     if agent == .agy { signInAgy() } else { signingIn = agent }
@@ -376,7 +389,15 @@ struct AgentDetail: View {
                 Spacer(minLength: 0)
             }
             Divider()
-            row(l.t("Модель", "Model")) { value(info.model ?? l.t("по умолчанию", "default")) }
+            row(l.t("Тариф", "Plan")) {
+                if let plan = plan(info) {
+                    value(plan)
+                } else {
+                    value(info.signedIn == true && info.plan != "API key" ? l.t("неизвестен", "unknown") : "—", color: Ink.text2)
+                        .help(agent == .agy && info.signedIn == true
+                              ? l.t("agy не хранит тариф у себя, он есть только на сервере Google", "agy doesn't keep the plan locally, only Google's server has it") : "")
+                }
+            }
             Divider()
             row(l.t("Флаги запуска", "Launch flags")) {
                 TextField(agent == .claude ? "--model opus" : agent == .agy ? "--mode accept-edits" : "--model gpt-5", text: $flags)
