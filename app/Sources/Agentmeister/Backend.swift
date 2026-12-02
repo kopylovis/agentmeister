@@ -99,7 +99,7 @@ enum LoginEnvironment {
     }
 
     /// Файл рядом с тем agentmeister, который запускают вкладки, или nil, если в этой версии CLI его нет.
-    private static func besideCLI(_ relative: String) -> String? {
+    static func besideCLI(_ relative: String) -> String? {
         let real = (agentmeister as NSString).resolvingSymlinksInPath
         let root = ((real as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
         let path = (root as NSString).appendingPathComponent(relative)
