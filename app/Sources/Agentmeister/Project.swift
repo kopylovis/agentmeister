@@ -47,6 +47,38 @@ struct ProjectData: Decodable {
     let tools: Tools?
 }
 
+/// Недописанный первый запрос с экрана проекта, по пути проекта: ушли в другой проект и вернулись, текст и картинки
+/// на месте. Хранится в UserDefaults и переживает перезапуск. Демо пишет только в память.
+@MainActor
+enum ProjectDrafts {
+    struct Draft: Codable, Equatable {
+        var text = ""
+        var images: [String] = []
+    }
+
+    private static let key = "projectDrafts"
+    private static var cache: [String: Draft] = {
+        guard !Demo.active, let data = UserDefaults.standard.data(forKey: key),
+              let drafts = try? JSONDecoder().decode([String: Draft].self, from: data) else { return [:] }
+        return drafts
+    }()
+
+    /// Картинки из временной папки могли пропасть после перезагрузки, такие не возвращаем.
+    static func get(_ path: String) -> (text: String, images: [URL]) {
+        let draft = cache[path] ?? Draft()
+        let images = draft.images.filter { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+        return (draft.text, images)
+    }
+
+    static func set(_ path: String, text: String, images: [URL]) {
+        let draft = Draft(text: text, images: images.map(\.path))
+        guard cache[path, default: Draft()] != draft else { return }
+        cache[path] = draft.text.isEmpty && draft.images.isEmpty ? nil : draft
+        guard !Demo.active, let data = try? JSONEncoder().encode(cache) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+}
+
 /// Экран проекта. Слева поле новой сессии и список сессий, справа действия и инструменты, бэклог,
 /// параллельные задачи и коммиты. Открывается кликом по проекту в боковой панели и закрывается
 /// при переходе к вкладке.
@@ -107,8 +139,7 @@ struct ProjectView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
         .task(id: path) {
-            prompt = ""
-            images = []
+            (prompt, images) = ProjectDrafts.get(path)
             startError = nil
             asParallel = false
             agent = AgentPrefs.preferredAgent
@@ -117,6 +148,10 @@ struct ProjectView: View {
             routePicked = false
             await reload()
         }
+        // черновик пишется под текущий путь. При смене проекта поле меняет .task выше, уже после смены path,
+        // поэтому текст одного проекта не попадает в черновик другого
+        .onChange(of: prompt) { ProjectDrafts.set(path, text: prompt, images: images) }
+        .onChange(of: images) { ProjectDrafts.set(path, text: prompt, images: images) }
         // Esc закрывает экран проекта и возвращает вкладки. Листы и поповеры живут в своих окнах,
         // так что там Esc закрывает их, а не этот экран.
         .background {
@@ -345,6 +380,8 @@ struct ProjectView: View {
             workspace.openTerminal(name: project.name, path: project.path, direct: direct, state: backend.state, command: prompt,
                                    subscription: subscription)
             prompt = ""
+            // экран закрывается в той же транзакции, onChange может не успеть, поэтому черновик стираем сами
+            ProjectDrafts.set(path, text: "", images: [])
             ui.projectScreen = nil
             return
         }
@@ -359,16 +396,23 @@ struct ProjectView: View {
             workspace.open(spec)
             prompt = ""
             images = []
+            ProjectDrafts.set(path, text: "", images: [])
             ui.projectScreen = nil
             return
         }
         starting = true
+        let from = path
         Task {
             startError = await workspace.openParallel(spec, project: project, task: task, state: backend.state, l: l)
             starting = false
             if startError == nil {
-                prompt = ""
-                images = []
+                // пока шел запуск, могли уйти в другой проект: стираем черновик того, откуда начинали
+                ProjectDrafts.set(from, text: "", images: [])
+                // self здесь копия с прежним path, текущий проект на экране знает только ui
+                if ui.projectScreen == from {
+                    prompt = ""
+                    images = []
+                }
                 ui.projectScreen = nil
             }
         }
