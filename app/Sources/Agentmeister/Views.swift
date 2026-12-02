@@ -1167,8 +1167,8 @@ private struct ProjectLaunchActions: View {
         if let agent {
             var spec = LaunchSpec(projectName: project.name, projectPath: project.path, agent: agent,
                                   direct: direct, subscription: subscription)
-            // как в листе новой сессии и на экране проекта: Claude сразу доступен с телефона
-            spec.remoteControl = agent == .claude
+            // Remote Control как в настройке на карточке Claude Code, так же, как в листе новой сессии и на экране проекта
+            spec.remoteControl = agent == .claude && state.remoteControlDefault
             workspace.open(spec)
         } else {
             workspace.openTerminal(name: project.name, path: project.path, direct: direct,
@@ -3194,6 +3194,7 @@ struct NewSessionSheet: View {
                     HStack(spacing: 8) {
                         Text(mode == .parallel ? l.t("Задача", "Task") : l.firstPrompt).foregroundStyle(Ink.muted)
                         Spacer(minLength: 8)
+                        if mode != .resume { PromptAttachButton(images: $images, l: l) }
                         TranslateFieldButton(text: $prompt)
                     }
                     TextEditor(text: $prompt)
@@ -3259,6 +3260,7 @@ struct NewSessionSheet: View {
             agent = AgentPrefs.preferredAgent
             direct = backend.state.proxy?.defaultRoute == "direct"
             subscription = backend.state.defaultSubscription
+            remoteControl = backend.state.remoteControlDefault
         }
         // "спрашивать каждый раз": выбранный маршрут в те же direct и subscription, что открытие ниже
         .onChange(of: asked) {
@@ -3465,7 +3467,7 @@ struct ParallelSheet: View {
         guard let project else { return }
         var spec = LaunchSpec(projectName: project.name, projectPath: project.path, agent: .claude, direct: direct,
                               subscription: direct ? nil : subscription)
-        spec.remoteControl = true
+        spec.remoteControl = backend.state.remoteControlDefault
         busy = true
         error = nil
         let forkSid = fork ? forkSource : nil

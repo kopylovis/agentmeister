@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Картинки в поле первого запроса. TextEditor картинку из буфера не принимает, поэтому ⌘V ловит монитор клавиш
 /// приложения (AppTerminalView.handleImagePaste) и отдает файл полю, у которого сейчас фокус.
@@ -11,7 +12,9 @@ enum PromptPaste {
 
     /// ⌘V в поле запроса. true, если в буфере была картинка и ее забрало поле.
     static func handle(_ event: NSEvent) -> Bool {
-        guard let target, let view = event.window?.firstResponder as? NSTextView, !view.isFieldEditor else { return false }
+        // isFieldEditor не проверяем: на новых macOS у TextEditor первым респондером стоит редактор поля SwiftUI
+        // (SystemTextFieldFieldEditor). Чужое поле картинку не получит и так, target ставит только поле запроса с фокусом
+        guard let target, event.window?.firstResponder is NSTextView else { return false }
         let board = NSPasteboard.general
         let types = board.types ?? []
         // текст из буфера важнее картинки рядом с ним: так копируют из Notes и браузера
@@ -70,6 +73,46 @@ struct PromptImageStrip: View {
             .buttonStyle(.plain)
             .offset(x: 6, y: -6)
             .help(l.t("Убрать картинку", "Remove the image"))
+        }
+    }
+}
+
+/// Кнопка над полем запроса: выбрать картинки в Finder. То же, что ⌘V, для файлов, которых нет в буфере.
+struct PromptAttachButton: View {
+    @Binding var images: [URL]
+    let l: L
+
+    var body: some View {
+        Button(action: pick) {
+            HStack(spacing: 5) {
+                Image(systemName: "paperclip")
+                Text(l.t("Картинка", "Image"))
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Ink.text2)
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background(Capsule().fill(Ink.chip))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.hoverCapsule(.overlay))
+        .fixedSize()
+        .help(l.t("Приложить картинку к первому запросу. Можно и вставить ее из буфера по ⌘V",
+                  "Attach an image to the first prompt. You can also paste one with ⌘V"))
+    }
+
+    private func pick() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        // те же форматы, что Claude Code прикладывает по пути (AppTerminalView.isImageFile)
+        panel.allowedContentTypes = [.png, .jpeg, .gif, .webP]
+        panel.prompt = l.t("Приложить", "Attach")
+        panel.begin { response in
+            guard response == .OK else { return }
+            for url in panel.urls where AppTerminalView.isImageFile(url) && !images.contains(url) {
+                images.append(url)
+            }
         }
     }
 }

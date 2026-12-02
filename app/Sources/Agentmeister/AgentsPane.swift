@@ -455,12 +455,13 @@ struct AgentDetail: View {
     }
 
     /// Умолчания для сессий, которые agentmeister открывает сам: open_claude, /parallel, меню в терминале.
-    /// Все три работают только с Claude Code. Вкладки приложения берут их из листа новой сессии.
+    /// Все три работают только с Claude Code. Remote Control отсюда берут и новые вкладки приложения.
     private func sessions(_ d: AppState.SessionDefaults) -> some View {
         let set: (String, String) -> Void = { key, value in Task { _ = await backend.perform(["defaults", key, value]) } }
         return group(l.t("Сессии, которые открывает agentmeister", "Sessions agentmeister opens")) {
             VStack(spacing: 0) {
-                sessionRow("Remote Control", l.t("Сессию можно вести с телефона и на claude.ai", "The session can be driven from a phone and on claude.ai")) {
+                sessionRow("Remote Control", l.t("Сессию можно вести с телефона и на claude.ai. Касается и новых вкладок приложения",
+                                                  "The session can be driven from a phone and on claude.ai. Applies to new app tabs too")) {
                     HeaderSwitch(label: "Remote Control", on: d.remoteControl) { set("remote-control", $0 ? "on" : "off") }
                 }
                 Divider()

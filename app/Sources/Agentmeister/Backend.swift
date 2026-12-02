@@ -372,6 +372,9 @@ struct AppState: Decodable, Equatable {
         var compactHintK: Int?
     }
     var sessionDefaults: SessionDefaults?
+    /// Remote Control новых сессий Claude из настройки на карточке Claude Code. Выключен, как и в agentmeister defaults,
+    /// если старый app-state ее не прислал.
+    var remoteControlDefault: Bool { sessionDefaults?.remoteControl ?? false }
     var projects: [Project] = []
     var sessions: [Session] = []
     /// Треды Codex. app-state отдает их отдельно, Backend сливает их в sessions.

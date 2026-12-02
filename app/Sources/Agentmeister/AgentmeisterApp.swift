@@ -24,11 +24,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                                 queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.guardCloseButtons() }
         }
+        // вставка картинок по ⌘V ловится только внутри приложения, поэтому работает и в демо
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: AppTerminalView.handleImagePaste)
         // демо для скриншотов не трогает систему: ни горячей клавиши, ни команды в PATH, ни обновлений
         if Demo.active { return }
         // ⌃⌥Space (или свое сочетание из настроек) из любого приложения показывает Agentmeister
         HotKey.shared.apply()
-        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: AppTerminalView.handleImagePaste)
         // команда agentmeister в терминале из встроенного CLI, если ее еще нигде нет
         DispatchQueue.global(qos: .utility).async { LoginEnvironment.linkCommand() }
         Updates.shared.start()
