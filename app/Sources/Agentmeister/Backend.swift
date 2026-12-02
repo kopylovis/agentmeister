@@ -342,6 +342,17 @@ struct AppState: Decodable, Equatable {
             return (title, address.flatMap { $0.isEmpty ? nil : $0 })
         }
 
+        /// Выход для коротких подписей: страна и IP сервера без протокола, "GE 185.163.203.91". Nil, если неизвестен.
+        func exitShort(for subscription: String?) -> String? {
+            var country = exit, address = ip
+            if let subscription {
+                guard let sub = subscriptions?.first(where: { $0.name == subscription }) else { return nil }
+                (country, address) = (sub.exit ?? sub.country, sub.ip)
+            }
+            let parts = [country, address].compactMap { $0 }.filter { !$0.isEmpty }
+            return parts.isEmpty ? nil : parts.joined(separator: " ")
+        }
+
         /// Из чего выбирать подписку: только когда их больше одной.
         var choices: [Subscription] { (subscriptions?.count ?? 0) > 1 ? subscriptions ?? [] : [] }
     }
