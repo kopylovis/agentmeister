@@ -169,10 +169,8 @@ struct NewTabSheet: View {
         return l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)")
     }
 
-    /// Remote Control нового Claude как у текущей вкладки Claude, а без нее как в настройке на карточке Claude Code.
-    private var claudeRemote: Bool {
-        base.flatMap { $0.claudeSession ? $0.remoteControl : nil } ?? backend.state.remoteControlDefault
-    }
+    /// Remote Control нового Claude всегда из настройки на карточке Claude Code, даже когда вкладка повторяет текущую.
+    private var claudeRemote: Bool { backend.state.remoteControlDefault }
 
     /// Подписка текущей вкладки, если она шла через proxy, иначе подписка по умолчанию.
     private var subscription: String? {
@@ -234,13 +232,14 @@ struct NewTabSheet: View {
                                    subscription: subscription)
             return
         }
-        // та же вкладка, что текущая: повторяем ее целиком, с подпиской, Remote Control и флагами
+        // та же вкладка, что текущая: повторяем ее с подпиской и флагами, а Remote Control берем из настройки
         if pending == nil, baseRepeatable, !base.terminal, base.agent == agent, base.proxied == !direct,
            asking ? base.subscription == subscription : true {
             var spec = base
             spec.resumeId = nil
             spec.firstPrompt = ""
             spec.images = []
+            spec.remoteControl = agent == .claude && claudeRemote
             workspace.open(spec)
             return
         }
