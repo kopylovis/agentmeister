@@ -733,6 +733,7 @@ struct NotifyPane: View {
     let data: SettingsData?
     let reload: () async -> Void
     @AppStorage(DockAttention.key) private var dock = true
+    @AppStorage(SubtaskSound.key) private var subtaskSound = true
 
     var l: L { L(settings.state.lang) }
 
@@ -776,6 +777,16 @@ struct NotifyPane: View {
                 } else {
                     row(l.t("Звук Prompt", "Prompt sound"), l.t("Без него уведомления приходят беззвучно", "Without it notifications arrive silently")) {
                         HeaderSwitch(label: "sound", on: n.sound) { run(["notify", "sound", $0 ? "on" : "off"]) }
+                    }
+                }
+                row(l.t("Звук конца подзадачи", "Subtask sound"),
+                    l.t("Короткий сигнал, когда у сессии заканчивается фоновый агент или команда в фоне. Выше и тише Prompt.",
+                        "A short chime when a session's background agent or background command finishes. Higher and quieter than Prompt.")) {
+                    HStack(spacing: 8) {
+                        Button { SubtaskSound.play(force: true) } label: { Image(systemName: "speaker.wave.2") }
+                            .buttonStyle(.borderless)
+                            .help(l.t("Прослушать", "Play"))
+                        Toggle("", isOn: $subtaskSound).toggleStyle(.switch).labelsHidden()
                     }
                 }
                 row(l.t("Значок в Dock", "Dock icon"),

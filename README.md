@@ -999,6 +999,9 @@ They're shown by a small app, `~/Library/Application Support/agentmeister/agentm
 first click, whether it may control Terminal or iTerm2. `agentmeister notify test` sends a test notification,
 `notify off` and `on` turn them off and on, and `notify sound off` mutes the Prompt chime.
 
+The desktop app also plays a shorter, higher and quieter chime when a session's background agent or background
+command finishes. It's a separate switch in Settings, Notifications, Subtask sound.
+
 #### Phone channels
 
 The same notifications can also go to your phone through one or more channels. Each channel is set up on its own

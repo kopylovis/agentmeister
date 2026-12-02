@@ -1636,6 +1636,10 @@ struct SubAgentPoller: View {
             }
             while !Task.isCancelled {
                 let (agents, shells) = await Task.detached(priority: .utility) { (SubAgents.list(sid), BackgroundShells.list(sid)) }.value
+                // первый опрос сессии сравнивать не с чем: то, что закончилось до него, не звучит
+                if root.sessionId == sid {
+                    SubtaskSound.check(oldAgents: root.agents, newAgents: agents, oldShells: root.shells, newShells: shells)
+                }
                 if root.agents != agents { root.agents = agents }
                 if root.shells != shells { root.shells = shells }
                 try? await Task.sleep(for: .seconds(3))
