@@ -108,6 +108,7 @@ struct ProjectView: View {
         }
         .task(id: path) {
             prompt = ""
+            images = []
             startError = nil
             asParallel = false
             agent = AgentPrefs.preferredAgent
@@ -183,7 +184,10 @@ struct ProjectView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Ink.muted)
                 Spacer(minLength: 8)
-                if !terminal { TranslateFieldButton(text: $prompt) }
+                if !terminal {
+                    PromptAttachButton(images: $images, l: l)
+                    TranslateFieldButton(text: $prompt)
+                }
             }
             TextEditor(text: $prompt)
                 .font(terminal ? .system(size: 13, design: .monospaced) : .system(size: 14))
@@ -346,7 +350,7 @@ struct ProjectView: View {
         }
         var spec = LaunchSpec(projectName: project.name, projectPath: project.path, agent: agent, direct: direct,
                               subscription: direct ? nil : subscription)
-        spec.remoteControl = agent == .claude
+        spec.remoteControl = agent == .claude && backend.state.remoteControlDefault
         spec.images = images.map(\.path)
         let task = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         startError = nil

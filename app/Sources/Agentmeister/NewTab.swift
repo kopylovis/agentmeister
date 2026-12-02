@@ -169,8 +169,10 @@ struct NewTabSheet: View {
         return l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)")
     }
 
-    /// Remote Control нового Claude как у текущей вкладки Claude, а без нее включен, как в листе новой сессии.
-    private var claudeRemote: Bool { base.map { $0.claudeSession ? $0.remoteControl : true } ?? true }
+    /// Remote Control нового Claude как у текущей вкладки Claude, а без нее как в настройке на карточке Claude Code.
+    private var claudeRemote: Bool {
+        base.flatMap { $0.claudeSession ? $0.remoteControl : nil } ?? backend.state.remoteControlDefault
+    }
 
     /// Подписка текущей вкладки, если она шла через proxy, иначе подписка по умолчанию.
     private var subscription: String? {
