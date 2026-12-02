@@ -1551,10 +1551,12 @@ struct ProxySubscriptions: View {
 
     private func row(_ s: AppState.Proxy.Subscription) -> some View {
         let ordered = s.inCascade != false
-        let place = [s.exit ?? s.country, s.port.map { "127.0.0.1:\($0)" }].compactMap { $0 }.joined(separator: " · ")
+        // сервер выхода, как в плитке "Выход"; локальный порт mihomo только в подсказке
+        let place = [s.exit ?? s.country, s.protocol, s.ip].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return HStack(spacing: 10) {
             Text(s.name).font(.system(size: 13, weight: .medium, design: .monospaced))
             Text(place).font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.muted)
+                .help(s.port.map { l.t("Локальный порт mihomo 127.0.0.1:\($0)", "Local mihomo port 127.0.0.1:\($0)") } ?? "")
             Text(ordered ? l.t("в очереди", "in order") : l.t("только отдельно", "on its own only"))
                 .font(.system(size: 11))
                 .foregroundStyle(ordered ? Ink.teal : Ink.direct)
@@ -1691,20 +1693,18 @@ struct EditSubscriptionSheet: View {
                             .textFieldStyle(.roundedBorder)
                     }
                 }
-                if !isMain {
-                    GridRow {
-                        Text(own ? l.t("Адрес", "Address") : l.t("Ссылка", "Link")).foregroundStyle(Ink.muted)
-                        VStack(alignment: .leading, spacing: 4) {
-                            SecureField(l.t("пусто, оставить прежнюю", "empty keeps the current one"), text: $secret)
-                                .textFieldStyle(.roundedBorder)
-                            if let linkProblem { Text(linkProblem).font(.system(size: 11)).foregroundStyle(Ink.red) }
-                        }
+                GridRow {
+                    Text(own ? l.t("Адрес", "Address") : l.t("Ссылка", "Link")).foregroundStyle(Ink.muted)
+                    VStack(alignment: .leading, spacing: 4) {
+                        SecureField(l.t("пусто, оставить прежнюю", "empty keeps the current one"), text: $secret)
+                            .textFieldStyle(.roundedBorder)
+                        if let linkProblem { Text(linkProblem).font(.system(size: 11)).foregroundStyle(Ink.red) }
                     }
                 }
             }
             Note(text: isMain
-                 ? l.t("От страны основной зависит очередь: подписки с другой страной в нее не входят. Запуск через main проверяет, что выход в этой стране. Ссылку основной меняет \"Сменить подписку\".",
-                       "The order depends on the main country: subscriptions with another country don't join it. Starting through main checks that the exit is in that country. The main link changes with \"Change subscription\".")
+                 ? l.t("От страны основной зависит очередь: подписки с другой страной в нее не входят. Запуск через main проверяет, что выход в этой стране. Новую ссылку можно сохранить, только когда через proxy не идет ни одна сессия.",
+                       "The order depends on the main country: subscriptions with another country don't join it. Starting through main checks that the exit is in that country. A new link can be saved only while no session goes through the proxy.")
                  : l.t("Если страна задана, а выход через подписку окажется в другой стране, изменения не сохранятся. Новая ссылка уходит через stdin.",
                        "If a country is set and the subscription exits elsewhere, nothing is saved. A new link goes through stdin."))
             Note(text: l.t("mihomo перезапустится, сессии через proxy переждут несколько секунд.",
@@ -1713,6 +1713,15 @@ struct EditSubscriptionSheet: View {
                 Spacer()
                 Button(l.cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(l.t("Сохранить", "Save")) {
+                    // ссылку основной proxy edit не меняет, это proxy setup; страну и отбор он пишет заново, передаем текущие
+                    if isMain && !clean.isEmpty {
+                        var args = ["proxy", "setup"] + (own ? ["--upstream", "-"] : ["-"])
+                        if !code.isEmpty { args += ["--country", code] }
+                        if !own && !only.isEmpty { args += ["--only", only] }
+                        run(args, clean)
+                        dismiss()
+                        return
+                    }
                     var args = ["proxy", "edit", sub.name]
                     if code != savedCountry { args += ["--country", code.isEmpty ? "-" : code] }
                     if only != savedOnly { args += ["--only", only.isEmpty ? "-" : only] }
