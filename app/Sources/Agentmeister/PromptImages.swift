@@ -1,27 +1,53 @@
 import AppKit
+import OSLog
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// Картинки в поле первого запроса. TextEditor картинку из буфера не принимает, поэтому ⌘V ловит монитор клавиш
-/// приложения (AppTerminalView.handleImagePaste) и отдает файл полю, у которого сейчас фокус.
+/// приложения (AppTerminalView.handleImagePaste) и отдает файл полю, в котором сейчас курсор.
+///
+/// Поле узнаем по месту, а не по @FocusState: на macOS 27 SwiftUI не всегда переводит FocusState в true, когда
+/// в TextEditor кликают мышью, и первым респондером стоит общий редактор поля SwiftUI, а не NSTextView самого
+/// поля. Поэтому каждое поле держит под собой пустой NSView, и ⌘V ищет поле, на которое попадает редактор с курсором.
 @MainActor
 enum PromptPaste {
-    /// Куда положить картинку. Поле ставит себя сюда, пока у него фокус, и снимает, когда фокус уходит.
-    static var target: ((URL) -> Void)?
-    static var owner: UUID?
+    struct Field {
+        weak var anchor: NSView?
+        let add: (URL) -> Void
+    }
+
+    static var fields: [UUID: Field] = [:]
+
+    /// Поле, в котором сейчас курсор: в том же окне и пересекается с первым респондером.
+    static func field(for window: NSWindow?) -> Field? {
+        guard let window, let responder = window.firstResponder as? NSTextView else { return nil }
+        let rect = responder.convert(responder.visibleRect, to: nil)
+        return fields.values.first { field in
+            guard let anchor = field.anchor, anchor.window === window else { return false }
+            return anchor.convert(anchor.bounds, to: nil).intersects(rect)
+        }
+    }
 
     /// ⌘V в поле запроса. true, если в буфере была картинка и ее забрало поле.
+    private static let log = Logger(subsystem: "com.agentmeister.app", category: "paste")
+
     static func handle(_ event: NSEvent) -> Bool {
-        // isFieldEditor не проверяем: на новых macOS у TextEditor первым респондером стоит редактор поля SwiftUI
-        // (SystemTextFieldFieldEditor). Чужое поле картинку не получит и так, target ставит только поле запроса с фокусом
-        guard let target, event.window?.firstResponder is NSTextView else { return false }
         let board = NSPasteboard.general
         let types = board.types ?? []
+        guard let field = field(for: event.window) else {
+            // картинка в буфере, а поле не нашлось: в логе видно, что держало курсор
+            // (log show --last 5m --predicate 'subsystem == "com.agentmeister.app"')
+            if !fields.isEmpty, types.contains(where: { UTType($0.rawValue)?.conforms(to: .image) == true }) {
+                let responder = event.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+                log.notice("⌘V with an image but no prompt field under \(responder, privacy: .public), \(fields.count) fields")
+            }
+            return false
+        }
         // текст из буфера важнее картинки рядом с ним: так копируют из Notes и браузера
         if !types.contains(.fileURL) && types.contains(.string) { return false }
         do {
             guard let url = try AppTerminalView.imageURL(from: board), AppTerminalView.isImageFile(url) else { return false }
-            target(url)
+            field.add(url)
         } catch {
             NSApp.presentError(error)
         }
@@ -118,32 +144,56 @@ struct PromptAttachButton: View {
 }
 
 extension View {
-    /// Поле запроса с фокусом принимает картинки по ⌘V в images.
-    func acceptsPastedImages(_ images: Binding<[URL]>, focused: Bool) -> some View {
-        modifier(PastedImagesTarget(images: images, focused: focused))
+    /// Поле запроса принимает картинки по ⌘V в images, пока в нем курсор.
+    func acceptsPastedImages(_ images: Binding<[URL]>, enabled: Bool = true) -> some View {
+        modifier(PastedImagesTarget(images: images, enabled: enabled))
     }
 }
 
 private struct PastedImagesTarget: ViewModifier {
     @Binding var images: [URL]
-    let focused: Bool
+    let enabled: Bool
     @State private var id = UUID()
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: focused, initial: true) { _, now in
-                if now {
-                    PromptPaste.owner = id
-                    PromptPaste.target = { url in
+            .background(PasteAnchor { anchor in
+                if enabled, let anchor {
+                    PromptPaste.fields[id] = .init(anchor: anchor) { url in
                         if !images.contains(url) { images.append(url) }
                     }
-                } else if PromptPaste.owner == id {
-                    // фокус мог уже перейти в другое поле, тогда оно и забирает картинки
-                    PromptPaste.target = nil
+                } else {
+                    PromptPaste.fields[id] = nil
                 }
-            }
-            .onDisappear {
-                if PromptPaste.owner == id { PromptPaste.target = nil }
-            }
+            }.id(enabled))
+            .onDisappear { PromptPaste.fields[id] = nil }
+    }
+}
+
+/// Пустой NSView на месте поля: по нему PromptPaste узнает, в какое поле вставляют.
+private struct PasteAnchor: NSViewRepresentable {
+    let update: (NSView?) -> Void
+
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        view.onWindow = update
+        return view
+    }
+
+    func updateNSView(_ view: AnchorView, context: Context) {
+        view.onWindow = update
+        update(view.window == nil ? nil : view)
+    }
+
+    final class AnchorView: NSView {
+        var onWindow: ((NSView?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindow?(window == nil ? nil : self)
+        }
+
+        // клики идут в поле под ним
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }

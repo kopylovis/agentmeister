@@ -228,7 +228,7 @@ struct ProjectView: View {
                 .font(terminal ? .system(size: 13, design: .monospaced) : .system(size: 14))
                 .scrollContentBackground(.hidden)
                 .focused($promptFocused)
-                .acceptsPastedImages($images, focused: promptFocused && !terminal)
+                .acceptsPastedImages($images, enabled: !terminal)
                 .frame(height: 64)
                 .overlay(alignment: .topLeading) {
                     if prompt.isEmpty {

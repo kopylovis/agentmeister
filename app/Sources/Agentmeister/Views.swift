@@ -3210,7 +3210,7 @@ struct NewSessionSheet: View {
                         .font(.system(size: 12, design: .monospaced))
                         .scrollContentBackground(.hidden)
                         .focused($promptFocused)
-                        .acceptsPastedImages($images, focused: promptFocused && mode != .resume)
+                        .acceptsPastedImages($images, enabled: mode != .resume)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .frame(height: 84)
