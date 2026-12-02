@@ -287,11 +287,11 @@ def build(out):
                       "translateLogPath": H + "/Library/Logs/mnrh-translate.log"},
         "proxy": dict(proxy, country="KZ"), "modes": modes,
         "claude": {"installed": True, "path": "/opt/homebrew/bin/claude", "version": "2.3.1", "installedVia": "brew",
-                   "model": "opus", "signedIn": True, "email": "dev@example.com", "plan": "Max"},
+                   "model": "opus", "signedIn": True, "email": "dev@example.com", "plan": "Max 5x"},
         "codex": {"installed": True, "path": "/opt/homebrew/bin/codex", "version": "0.98.0", "installedVia": "brew",
-                  "model": "gpt-5.5", "signedIn": True, "email": None, "plan": "Pro"},
+                  "model": "gpt-5.5", "signedIn": True, "email": "dev@example.com", "plan": "Pro"},
         "agy": {"installed": True, "path": "/opt/homebrew/bin/agy", "version": "1.5.20", "installedVia": "homebrew",
-                "model": None, "signedIn": True, "email": None, "plan": "Google"}}
+                "model": None, "signedIn": True, "email": "dev@example.com", "plan": "Google"}}
     tabs = [
         {"project": "ledger-api", "path": D + "/ledger-api", "agent": "claude", "screen": "claude.txt", "selected": True,
          "session": session(1, "", "", "", 0, 0)["id"]},

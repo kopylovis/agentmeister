@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import subprocess
@@ -269,6 +270,33 @@ class SignedIn(unittest.TestCase):
                 with open(os.path.join(home, ".codex", "auth.json"), "w") as f:
                     json.dump({"auth_mode": "chatgpt", "tokens": {"id_token": "x"}}, f)
                 self.assertEqual(app_state.signed_in("codex"), {"signedIn": True, "email": None, "plan": "ChatGPT"})
+
+    def test_claude_max_level_comes_from_the_rate_limit_tier(self):
+        self.assertEqual(app_state.claude_plan({"organizationType": "claude_max",
+                                                "organizationRateLimitTier": "default_claude_max_5x"}), "Max 5x")
+        self.assertEqual(app_state.claude_plan({"organizationType": "claude_pro"}), "Pro")
+
+    def test_codex_email_and_plan_come_from_the_id_token_payload(self):
+        claims = {"email": "me@example.com", "https://api.openai.com/auth": {"chatgpt_plan_type": "prolite"}}
+        payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+        with tempfile.TemporaryDirectory() as home:
+            os.makedirs(os.path.join(home, ".codex"))
+            with open(os.path.join(home, ".codex", "auth.json"), "w") as f:
+                json.dump({"auth_mode": "chatgpt", "tokens": {"id_token": f"h.{payload}.s"}}, f)
+            with patch.dict(os.environ, {"CODEX_HOME": os.path.join(home, ".codex")}):
+                self.assertEqual(app_state.signed_in("codex"), {"signedIn": True, "email": "me@example.com", "plan": "Pro Lite"})
+
+    def test_agy_email_comes_from_the_newest_log_with_a_sign_in(self):
+        with tempfile.TemporaryDirectory() as logs:
+            for name, text, at in (("old.log", "OAuth: authenticated successfully as old@example.com\n", 1),
+                                   ("mid.log", "I1130 x] OAuth: authenticated successfully as me@example.com I1130\n", 2),
+                                   ("new.log", "no sign-in here\n", 3)):
+                with open(os.path.join(logs, name), "w") as f:
+                    f.write(text)
+                os.utime(os.path.join(logs, name), (at, at))
+            self.assertEqual(app_state.agy_email(logs), "me@example.com")
+        with tempfile.TemporaryDirectory() as logs:
+            self.assertIsNone(app_state.agy_email(logs))
 
 
 class Models(unittest.TestCase):
