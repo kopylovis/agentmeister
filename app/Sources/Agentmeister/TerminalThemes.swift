@@ -169,13 +169,12 @@ enum TerminalThemes {
     /// Цвета SwiftTerm по умолчанию: ставятся, когда у темы нет своего выделения.
     private static let defaultSelection = NSColor(srgbRed: 0, green: 166.0 / 255.0, blue: 178.0 / 255.0, alpha: 1)
 
-    /// Какая тема уже стоит во вкладке: палитру ставим заново только при смене темы.
-    private static var applied: [ObjectIdentifier: String] = [:]
-
-    static func apply(_ r: Resolved, to term: LocalProcessTerminalView) {
-        let key = ObjectIdentifier(term)
-        guard applied[key] != r.key else { return }
-        applied[key] = r.key
+    /// Палитру ставим заново только при смене темы. Какая тема уже стоит, помнит сам терминал. Раньше это лежало
+    /// в словаре по ObjectIdentifier, и новая вкладка на адресе закрытой считалась уже покрашенной: оставалась
+    /// с серым текстом и черным фоном SwiftTerm.
+    static func apply(_ r: Resolved, to term: AppTerminalView) {
+        guard term.themeKey != r.key else { return }
+        term.themeKey = r.key
         term.nativeBackgroundColor = r.background
         term.nativeForegroundColor = r.foreground
         term.caretColor = r.cursor

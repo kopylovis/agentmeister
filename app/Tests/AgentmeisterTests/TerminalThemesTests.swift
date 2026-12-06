@@ -114,4 +114,17 @@ final class TerminalThemesTests: XCTestCase {
         XCTAssertEqual(TerminalThemes.brighter("#000000"), "#404040")
         XCTAssertEqual(TerminalThemes.brighter("#ffffff"), "#ffffff")
     }
+
+    /// Каждый новый терминал получает тему, даже если такую же только что поставили другому
+    /// (раньше кеш по адресу вида оставлял новую вкладку с цветами SwiftTerm по умолчанию).
+    func testApplyPaintsEveryNewTerminal() throws {
+        let r = TerminalThemes.resolve("github-dark", windowDark: true)
+        for _ in 0..<3 {
+            let term = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+            TerminalThemes.apply(r, to: term)
+            XCTAssertEqual(term.themeKey, "github-dark")
+            XCTAssertEqual(TerminalThemes.hex(term.nativeBackgroundColor), "#0d1117")
+            XCTAssertEqual(TerminalThemes.hex(term.nativeForegroundColor), "#e6edf3")
+        }
+    }
 }
