@@ -1788,6 +1788,8 @@ enum TranslateKey {
 /// место берется из настройки, по умолчанию приложение спрашивает (LinkPlaceSheet).
 final class AppTerminalView: LocalProcessTerminalView {
     weak var tab: TerminalTab?
+    /// Ключ темы, которую TerminalThemes.apply уже поставила этому терминалу. nil, пока не ставила.
+    var themeKey: String?
 
     /// Звонок: по настройке подсветить вкладку, проиграть звук или ничего.
     nonisolated override func bell(source: Terminal) {
