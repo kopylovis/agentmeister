@@ -63,11 +63,11 @@ def subscribe_url():
     return f"{server()}/{topic()}" if configured() else ""
 
 
-def send(title, message, priority=3):
+def send(title, message, priority=3, markdown=False):
     if not configured():
         raise ntfy_alert.AlertError(tr("ntfy не подключен: agentmeister notify ntfy setup",
                                        "ntfy isn't connected: agentmeister notify ntfy setup"))
-    return ntfy_alert.post(server(), token(), ntfy_alert.payload(topic(), message, title, priority,
+    return ntfy_alert.post(server(), token(), ntfy_alert.payload(topic(), message, title, priority, markdown=markdown,
                                                                  icon=ntfy_alert.AGENTMEISTER_ICON))
 
 
