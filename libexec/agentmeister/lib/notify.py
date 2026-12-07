@@ -458,6 +458,24 @@ def plain(text, n=180):
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+# ntfy и Tossling принимают сообщение до 4096 байт, длиннее сервер превращает его во вложение.
+# Запас оставлен на "Нужен ответ. " перед текстом.
+FULL_BYTES = 3800
+
+
+def full_text(text, limit=FULL_BYTES):
+    """Текст для ленты Tossling и ntfy: Markdown как есть, обрезан по байтам UTF-8. Открытый блок кода закрывается,
+    чтобы обрезка не превратила в код весь остаток сообщения."""
+    text = (text or "").strip()
+    data = text.encode()
+    if len(data) <= limit:
+        return text
+    text = data[: limit - 8].decode(errors="ignore").rstrip() + "…"
+    if text.count("```") % 2:
+        text += "\n```"
+    return text
+
+
 def own_terminal():
     from claude_proc import RestartError, find_claude, ps
     try:
@@ -556,7 +574,9 @@ def pending_question(transcript, tail=262144):
     return None
 
 
-def message_for(payload, st, codex=False):
+def message_for(payload, st, codex=False, text=plain):
+    """Что случилось и текст уведомления. text сжимает текст для баннера (plain) или оставляет полным для ленты
+    на телефоне (full_text)."""
     event = payload.get("hook_event_name")
     if event == "Stop":
         started = st.get("prompt_at")
@@ -566,10 +586,10 @@ def message_for(payload, st, codex=False):
         m, sec = divmod(took, 60)
         took = tr(f"{m} мин {sec} с", f"{m}m {sec}s") if took >= 60 else tr(f"{took} с", f"{took}s")
         return (tr(f"Готово за {took}", f"Done in {took}"),
-                plain(payload.get("last_assistant_message")) or tr("Ход закончен", "Turn finished"))
+                text(payload.get("last_assistant_message")) or tr("Ход закончен", "Turn finished"))
     if codex and event == "PermissionRequest":
         return (tr("Нужно разрешение", "Permission needed"),
-                plain(payload.get("tool_name")) or tr("Codex ждет разрешения", "Codex is waiting for permission"))
+                text(payload.get("tool_name")) or tr("Codex ждет разрешения", "Codex is waiting for permission"))
     if event != "Notification":
         return None
     kind, msg = payload.get("notification_type"), payload.get("message") or ""
@@ -579,15 +599,15 @@ def message_for(payload, st, codex=False):
         # вопрос и план Claude Code тоже проводит через запрос разрешения на инструмент, но это не разрешение
         if tool == "AskUserQuestion":
             return (tr("Нужен ответ", "Answer needed"),
-                    plain(pending_question(payload.get("transcript_path")) or "") or tr("Claude задаёт вопрос", "Claude has a question"))
+                    text(pending_question(payload.get("transcript_path")) or "") or tr("Claude задаёт вопрос", "Claude has a question"))
         if tool == "ExitPlanMode":
             return tr("Нужно одобрить план", "Plan needs approval"), tr("Claude предлагает план", "Claude proposes a plan")
-        return tr("Нужно разрешение", "Permission needed"), (tool or plain(msg))
+        return tr("Нужно разрешение", "Permission needed"), (tool or text(msg))
     if kind in ("elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"):
-        return tr("Нужен ответ", "Answer needed"), plain(msg) or tr("Claude задаёт вопрос", "Claude has a question")
+        return tr("Нужен ответ", "Answer needed"), text(msg) or tr("Claude задаёт вопрос", "Claude has a question")
     if kind == "idle_prompt" and not st.get("notified"):
         return (tr("Ждёт тебя", "Waiting for you"),
-                plain(st.get("last") or "") or tr("Claude ждёт ответа", "Claude is waiting for your reply"))
+                text(st.get("last") or "") or tr("Claude ждёт ответа", "Claude is waiting for your reply"))
     return None
 
 
@@ -647,7 +667,7 @@ def hook(codex=False, agy=False):
         prune_states()
         return 0
     if event == "Stop" and not codex and payload.get("last_assistant_message"):
-        st["last"] = payload["last_assistant_message"][:2000]
+        st["last"] = payload["last_assistant_message"][:FULL_BYTES * 2]
         save_state(sid, st)
     what = message_for(payload, st, codex)
     if not what:
@@ -695,7 +715,9 @@ def hook(codex=False, agy=False):
         sent = result == "ok"
         if not sent:
             log_error(result)
-    msg = channels.Message(agent, head, project if cwd else "", title, body, urgent=event != "Stop")
+    long = message_for(payload, st, codex, text=full_text) if phone else None
+    msg = channels.Message(agent, head, project if cwd else "", title, body, urgent=event != "Stop",
+                           full=long[1] if long else "")
     for ch in phone:
         try:
             ch.send(msg)

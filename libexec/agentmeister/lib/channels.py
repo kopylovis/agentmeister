@@ -27,8 +27,9 @@ class Message(NamedTuple):
     head: str       # "Нужно разрешение", "Готово за 2 мин"
     project: str    # имя папки проекта, пусто, если хук не знает cwd
     title: str      # название сессии
-    body: str
+    body: str       # коротко, как в баннере на Mac
     urgent: bool    # вопрос или запрос, а не "готово"
+    full: str = ""  # полный текст в Markdown для ленты Tossling и ntfy, пусто, если хук его не собирал
 
 
 class SendError(Exception):
@@ -70,19 +71,18 @@ class Telegram(Channel):
             raise SendError(str(e)) from None
 
 
-def push_text(msg, body="full"):
-    """Заголовок и текст пуша: "Агент: проект" и "Сессия: сообщение". У вопроса и запроса разрешения сообщение
-    начинается с того, что случилось ("Нужно разрешение. Bash"), у "Готово" это последний ответ агента.
-    В режиме title на сервер уходит только "Агент: проект" и что случилось: без названия сессии, текста вопроса
-    и команды."""
-    title = f"{msg.agent}: {msg.project}" if msg.project else msg.agent
+def push_text(msg, body="full", long=False):
+    """Заголовок и текст пуша: "Проект: Сессия" и сообщение. У вопроса и запроса разрешения сообщение начинается
+    с того, что случилось ("Нужно разрешение. Bash"), у "Готово" это последний ответ агента без времени хода.
+    long берет полный текст (msg.full) вместо короткого. В режиме title на сервер уходит только проект и что
+    случилось: без названия сессии, текста вопроса и команды."""
     if body == "title":
-        return title, msg.head
-    if msg.urgent and msg.body:
-        message = f"{msg.head}. {msg.body}"
-    else:
-        message = msg.body or msg.head
-    return title, f"{msg.title}: {message}" if msg.title else message
+        return msg.project or msg.agent, msg.head
+    title = ": ".join(part for part in (msg.project, msg.title) if part) or msg.agent
+    text = (msg.full if long else "") or msg.body
+    if msg.urgent and text:
+        return title, f"{msg.head}. {text}"
+    return title, text or msg.head
 
 
 class Tossling(Channel):
@@ -97,9 +97,11 @@ class Tossling(Channel):
         return ntfy_alert.phone_mode() if self.configured() else "off"
 
     def send(self, msg):
-        title, text = push_text(msg, ntfy_alert.body_mode())
+        mode = ntfy_alert.body_mode()
+        title, text = push_text(msg, mode, long=True)
         try:
-            ntfy_alert.publish(ntfy_alert.AGENTMEISTER_TOPIC, text, title=title, priority=4 if msg.urgent else 3)
+            ntfy_alert.publish(ntfy_alert.AGENTMEISTER_TOPIC, text, title=title, priority=4 if msg.urgent else 3,
+                               markdown=bool(msg.full) and mode != "title")
         except ntfy_alert.AlertError as e:
             raise SendError(str(e)) from None
 
@@ -115,9 +117,10 @@ class Ntfy(Channel):
         return ntfy_channel.mode()
 
     def send(self, msg):
-        title, text = push_text(msg, ntfy_channel.body_mode())
+        mode = ntfy_channel.body_mode()
+        title, text = push_text(msg, mode, long=True)
         try:
-            ntfy_channel.send(title, text, priority=4 if msg.urgent else 3)
+            ntfy_channel.send(title, text, priority=4 if msg.urgent else 3, markdown=bool(msg.full) and mode != "title")
         except ntfy_alert.AlertError as e:
             raise SendError(str(e)) from None
 

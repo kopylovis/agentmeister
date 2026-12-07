@@ -128,7 +128,7 @@ class QuestionNotPermission(unittest.TestCase):
 
 
 class TosslingPush(unittest.TestCase):
-    def test_completion_uses_agent_name_and_project_icon(self):
+    def test_completion_uses_project_title_full_text_and_icon(self):
         pin_lang(self, "en")
         sid = "a812d4fa-e535-463a-8369-f1433fa25652"
         payload = {"session_id": sid, "hook_event_name": "Stop", "cwd": "/work/agentmeister",
@@ -153,7 +153,7 @@ class TosslingPush(unittest.TestCase):
                     expected_token = "test" if codex else "project-token"
                     self.assertEqual(send.call_args.args[0].get_header("Authorization"), f"Bearer {expected_token}")
                     self.assertEqual(json.loads(send.call_args.args[0].data), {
-                        "topic": "agentmeister", "title": f"{agent}: agentmeister", "message": "Finished the build",
+                        "topic": "agentmeister", "title": "agentmeister", "message": "Finished the build", "markdown": True,
                         "priority": 3, "icon": notify.ntfy_alert.AGENTMEISTER_ICON,
                     })
 
@@ -342,7 +342,35 @@ class NtfyChannel(unittest.TestCase):
             self.assertEqual(notify.hook(), 0)
         data = json.loads(urlopen.call_args.args[0].data)
         self.assertEqual((data["title"], data["message"], data["priority"]),
-                         ("Claude Code: secret-project", "Permission needed", 4))
+                         ("secret-project", "Permission needed", 4))
+        self.assertNotIn("markdown", data)
+
+    def test_hook_sends_full_answer_in_markdown(self):
+        """Баннер на Mac короткий, а в ленту ntfy и Tossling уходит весь ответ с Markdown, без времени хода."""
+        pin_lang(self, "en")
+        self.cli("setup", "--server", "https://ntfy.example.com", "--topic", "ag")
+        self.cli("always")
+        sid = "c812d4fa-e535-463a-8369-f1433fa25652"
+        answer = "Merged the PR.\n\n" + "\n".join(f"- step {i} done and checked" for i in range(20))
+        payload = {"session_id": sid, "hook_event_name": "Stop", "last_assistant_message": answer, "cwd": "/work/app"}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(notify, "STATE", tmp), \
+                mock.patch.object(notify, "enabled", return_value=True), \
+                mock.patch.object(notify, "after", return_value=0), \
+                mock.patch.object(notify, "app_tab", return_value=sid), \
+                mock.patch.object(notify, "watching", return_value=False), \
+                mock.patch.object(notify, "ensure_app", return_value=True), \
+                mock.patch.object(notify, "post", return_value="ok") as post, \
+                mock.patch.object(notify, "session_title", return_value="Fix picker"), \
+                mock.patch.object(notify.telegram, "configured", return_value=False), \
+                mock.patch.object(notify.ntfy_alert, "endpoint", return_value=None), \
+                mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), \
+                mock.patch("urllib.request.urlopen") as urlopen:
+            notify.save_state(sid, {"prompt_at": time.time() - 90})
+            self.assertEqual(notify.hook(), 0)
+        banner = post.call_args.args[2]
+        self.assertTrue(banner.endswith("…") and len(banner) == 180 and "\n" not in banner)
+        data = json.loads(urlopen.call_args.args[0].data)
+        self.assertEqual((data["title"], data["message"], data["markdown"]), ("app: Fix picker", answer, True))
 
 
 class BarkChannel(unittest.TestCase):
@@ -655,12 +683,23 @@ class TosslingPreset(unittest.TestCase):
 
     def test_title_only_body(self):
         msg = notify.channels.Message("Codex", "Answer needed", "app", "Session", "Which branch?", True)
-        self.assertEqual(notify.channels.push_text(msg, "title"), ("Codex: app", "Answer needed"))
-        self.assertEqual(notify.channels.push_text(msg, "full"), ("Codex: app", "Session: Answer needed. Which branch?"))
-        done = notify.channels.Message("Claude Code", "Done in 2 min", "app", "Fix picker", "Merged the PR.", False)
-        self.assertEqual(notify.channels.push_text(done), ("Claude Code: app", "Fix picker: Merged the PR."))
+        self.assertEqual(notify.channels.push_text(msg, "title"), ("app", "Answer needed"))
+        self.assertEqual(notify.channels.push_text(msg, "full"), ("app: Session", "Answer needed. Which branch?"))
+        done = notify.channels.Message("Claude Code", "Done in 2 min", "app", "Fix picker", "Merged the PR.", False,
+                                       full="Merged the PR.\n\n- tests pass")
+        self.assertEqual(notify.channels.push_text(done), ("app: Fix picker", "Merged the PR."))
+        self.assertEqual(notify.channels.push_text(done, long=True), ("app: Fix picker", "Merged the PR.\n\n- tests pass"))
+        self.assertEqual(notify.channels.push_text(done, "title", long=True), ("app", "Done in 2 min"))
         bare = notify.channels.Message("Codex", "Permission needed", "", "", "Bash", True)
-        self.assertEqual(notify.channels.push_text(bare), ("Codex", "Permission needed. Bash"))
+        self.assertEqual(notify.channels.push_text(bare, long=True), ("Codex", "Permission needed. Bash"))
+
+    def test_full_text_fits_ntfy_limit(self):
+        self.assertEqual(notify.full_text("  # Title\n\ntext  "), "# Title\n\ntext")
+        long = "Ответ\n```\n" + "строка кода\n" * 400
+        out = notify.full_text(long)
+        self.assertLessEqual(len(out.encode()), notify.FULL_BYTES)
+        self.assertTrue(out.endswith("…\n```"))
+        self.assertEqual(out.count("```"), 2)
 
 
 class HelpText(unittest.TestCase):
@@ -1117,8 +1156,8 @@ class CodexNotify(unittest.TestCase):
             self.assertEqual(done[2], "Проверки прошли.")
             self.assertIsNone(done[-1])
             telegram_approval, telegram_done = [call.args for call in send.call_args_list]
-            self.assertEqual(telegram_approval, ("Codex: project", "", "Нужно разрешение. Bash"))
-            self.assertEqual(telegram_done, ("Codex: project", "", done[2]))
+            self.assertEqual(telegram_approval, ("project", "", "Нужно разрешение. Bash"))
+            self.assertEqual(telegram_done, ("project", "", done[2]))
 
 
 if __name__ == "__main__":
