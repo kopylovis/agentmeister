@@ -23,6 +23,7 @@ struct TabAlert: View {
         let body: String
         let primary: (String, () -> Void)?
         let secondary: (String, () -> Void)?
+        var onDismiss: (() -> Void)? = nil
     }
 
     private var agentName: String { tab.spec.agent.name }
@@ -106,11 +107,15 @@ struct TabAlert: View {
                               secondary: (l.t("Скрыть", "Dismiss"), { backend.exitChange = nil })))
         }
         if let file = tab.downloadedImage {
+            let dismiss = {
+                if tab.downloadedImage == file { tab.downloadedImage = nil }
+            }
             items.append(Item(id: "download-" + file.path, tone: .teal, icon: "arrow.down.circle",
                               title: l.t("Копия сохранена в Загрузках", "Saved to Downloads"),
                               body: file.lastPathComponent, primary: (l.t("Показать в Finder", "Show in Finder"), {
+                                  dismiss()
                                   NSWorkspace.shared.activateFileViewerSelecting([file])
-                              }), secondary: nil))
+                              }), secondary: nil, onDismiss: dismiss))
         }
         return items.first { !dismissed.contains($0.id) }
     }
@@ -138,7 +143,11 @@ struct TabAlert: View {
                 }
                 Spacer(minLength: 0)
                 Button {
-                    dismissed.insert(item.id)
+                    if let onDismiss = item.onDismiss {
+                        onDismiss()
+                    } else {
+                        dismissed.insert(item.id)
+                    }
                 } label: {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.muted)
                         .frame(width: 20, height: 20)
