@@ -1,0 +1,70 @@
+name: Desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Signed release tag
+        required: true
+      stage:
+        description: Release stage
+        type: choice
+        options:
+          - build
+          - publish
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && inputs.stage == 'build'
+    runs-on: macos-26
+    steps:
+      - name: Validate release tag
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - name: Test and build for Apple Silicon and Intel
+        working-directory: app
+        run: |
+          test "v$(cat ../VERSION)" = "$TAG"
+          swift test
+          swift build -c release --arch arm64 --arch x86_64
+          binary="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Agentmeister"
+          lipo -verify_arch arm64 x86_64 "$binary"
+          tar -czf "$RUNNER_TEMP/Agentmeister.tar.gz" -C "$(dirname "$binary")" Agentmeister
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Agentmeister-${{ inputs.tag }}
+          path: ${{ runner.temp }}/Agentmeister.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.ref == 'refs/heads/main' && inputs.stage == 'publish'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the signed DMG and Sparkle feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release view "$TAG" --json isDraft,assets |
+            jq -e --arg dmg "Agentmeister-${TAG#v}.dmg" '
+              .isDraft and
+              ([.assets[].name] | sort == ([$dmg, "appcast.xml"] | sort)) and
+              all(.assets[]; .state == "uploaded" and .size > 0)'
+          gh release edit "$TAG" --draft=false --latest
