@@ -38,6 +38,7 @@ jobs:
         working-directory: app
         run: |
           test "v$(cat ../VERSION)" = "$TAG"
+          make -C .. install
           swift test
           swift build -c release --arch arm64 --arch x86_64
           binary="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Agentmeister"
