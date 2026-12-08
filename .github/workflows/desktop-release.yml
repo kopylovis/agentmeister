@@ -34,15 +34,19 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
-      - name: Test and build for Apple Silicon and Intel
+      - name: Run desktop tests
         working-directory: app
         run: |
           test "v$(cat ../VERSION)" = "$TAG"
           make -C .. install
           swift test
+      - name: Build for Apple Silicon and Intel
+        working-directory: app
+        run: |
           swift build -c release --arch arm64 --arch x86_64
           binary="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Agentmeister"
-          lipo -verify_arch arm64 x86_64 "$binary"
+          lipo "$binary" -verify_arch arm64
+          lipo "$binary" -verify_arch x86_64
           tar -czf "$RUNNER_TEMP/Agentmeister.tar.gz" -C "$(dirname "$binary")" Agentmeister
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
