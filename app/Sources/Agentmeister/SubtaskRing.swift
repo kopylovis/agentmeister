@@ -9,6 +9,12 @@ struct SubtaskBatch: Equatable {
     struct Item: Equatable {
         let id: String
         let running: Bool
+        /// Подзадача закончилась ошибкой. Известно только для фоновых команд.
+        var failed = false
+    }
+
+    enum Segment: Equatable {
+        case running, done, failed
     }
 
     /// Больше сегментов на кольце 20 pt не различить.
@@ -37,25 +43,27 @@ struct SubtaskBatch: Equatable {
         self.hideAt = nil
     }
 
-    /// Сегменты по порядку запуска, true значит подзадача еще идет. Пропавшая из списка считается законченной.
-    func segments(_ live: [Item]) -> [Bool] {
-        ids.suffix(Self.limit).map { id in live.first { $0.id == id }?.running ?? false }
+    /// Сегменты по порядку запуска. Пропавшая из списка подзадача считается законченной.
+    func segments(_ live: [Item]) -> [Segment] {
+        ids.suffix(Self.limit).map { id in
+            guard let item = live.first(where: { $0.id == id }) else { return .done }
+            return item.running ? .running : item.failed ? .failed : .done
+        }
     }
 }
 
-/// Кольцо подзадач вокруг точки состояния: сегмент на подзадачу, законченные залиты, идущие пульсируют
-/// яркостью и размером вразнобой. Слоями Core Animation по той же причине, что и SessionDot: анимация SwiftUI
+/// Кольцо подзадач вокруг точки состояния: сегмент на подзадачу. Идущие пульсируют яркостью и размером
+/// вразнобой цветом подзадач, законченные стоят бирюзовыми, упавшие красными. Слоями Core Animation по той же причине, что и SessionDot: анимация SwiftUI
 /// пересчитывала бы раскладку окна на каждом кадре.
 struct SubtaskRing: NSViewRepresentable {
-    /// true значит подзадача идет.
-    let segments: [Bool]
+    let segments: [SubtaskBatch.Segment]
     /// Только чтобы SwiftUI звал updateNSView при смене темы: цвет кольца зависит от нее.
     let scheme: ColorScheme
 
     final class RingView: NSView {
         private var layers: [CAShapeLayer] = []
-        private var segments: [Bool] = []
-        var color: NSColor = .clear { didSet { paint() } }
+        private var segments: [SubtaskBatch.Segment] = []
+        var colors: [SubtaskBatch.Segment: NSColor] = [:] { didSet { paint() } }
 
         init() {
             super.init(frame: .zero)
@@ -78,7 +86,7 @@ struct SubtaskRing: NSViewRepresentable {
             paint()
         }
 
-        func set(_ now: [Bool]) {
+        func set(_ now: [SubtaskBatch.Segment]) {
             guard now != segments else { return }
             segments = now
             rebuild()
@@ -98,7 +106,8 @@ struct SubtaskRing: NSViewRepresentable {
             let gap = count > 1 ? min(slot * 0.5, 4.8 / radius) : 0
             let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             var pulsing = 0
-            for (index, running) in segments.enumerated() {
+            for (index, segment) in segments.enumerated() {
+                let running = segment == .running
                 // от верхней точки по часовой стрелке: у слоя ось y вверх, поэтому угол убывает
                 let start = CGFloat.pi / 2 - CGFloat(index) * slot - gap / 2
                 let path = CGMutablePath()
@@ -152,7 +161,7 @@ struct SubtaskRing: NSViewRepresentable {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             effectiveAppearance.performAsCurrentDrawingAppearance {
-                for shape in layers { shape.strokeColor = color.cgColor }
+                for (shape, segment) in zip(layers, segments) { shape.strokeColor = colors[segment]?.cgColor }
             }
             CATransaction.commit()
         }
@@ -161,7 +170,7 @@ struct SubtaskRing: NSViewRepresentable {
     func makeNSView(context: Context) -> RingView { RingView() }
 
     func updateNSView(_ view: RingView, context: Context) {
-        view.color = NSColor(Ink.subtask)
+        view.colors = [.running: NSColor(Ink.subtask), .done: NSColor(Ink.tealDot), .failed: NSColor(Ink.red)]
         view.set(segments)
     }
 }
