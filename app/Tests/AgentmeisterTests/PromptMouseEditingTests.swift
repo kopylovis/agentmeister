@@ -60,34 +60,66 @@ import Testing
     (0, 13, 13, 0, 51, nil), (30, 2, 2, 0, 51, nil), (9, 999, 999, 0, 51, nil), (9, 20, 20, 3, 51, nil),
 ] as [(Int, Int, Int, Int, Int, String?)])
 func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, Int, Int, String?)) throws {
-    _ = NSApplication.shared
-    let tab = TerminalTab(spec: LaunchSpec(projectName: "test", projectPath: "/tmp", agent: .codex,
-                                          direct: true, demoScreen: "/dev/null"))
-    let view = tab.view
-    let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-    window.contentView = view
-    window.makeFirstResponder(view)
-    defer { tab.terminate(); window.orderOut(nil) }
-    view.feed(text: "\u{1b}[1m›\u{1b}[0m начало фыв  фыв конец")
+    let codex = try CodexPrompt("\u{1b}[1m›\u{1b}[0m начало фыв  фыв конец")
+    defer { codex.close() }
+    let (start, end, release, row, key, highlight) = drag
+    try codex.drag(from: (start, 0), to: (end, row), release: (release, row))
+    let selected = try #require(codex.view.getSelection())
+    if let highlight { try #require(selected == highlight) }
+    #expect(AppTerminalView.handleTerminalKey(try codex.delete(key)) == nil)
+    #expect(!codex.view.selectionActive)
+}
 
-    func mouse(_ type: NSEvent.EventType, column: Int, row: Int = 0, clicks: Int) throws -> NSEvent {
+@MainActor @Test func deleteKeepsTheInputWhenTheHighlightIsNotOneRowOfIt() throws {
+    let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m first row\r\n  second")
+    defer { codex.close() }
+    // across two rows of a long prompt: Delete does nothing instead of erasing the character before the cursor
+    try codex.drag(from: (4, 1), to: (5, 2), release: (5, 2))
+    #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) == nil)
+    #expect(codex.view.selectionActive)
+    // a highlight in the agent output above lets Delete through
+    try codex.drag(from: (0, 0), to: (6, 0), release: (6, 0))
+    #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) != nil)
+}
+
+@MainActor private struct CodexPrompt {
+    let tab: TerminalTab
+    let window: NSWindow
+    var view: AppTerminalView { tab.view }
+
+    init(_ screen: String) throws {
+        _ = NSApplication.shared
+        tab = TerminalTab(spec: LaunchSpec(projectName: "test", projectPath: "/tmp", agent: .codex,
+                                           direct: true, demoScreen: "/dev/null"))
+        window = NSWindow(contentRect: tab.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = tab.view
+        window.makeFirstResponder(tab.view)
+        tab.view.feed(text: screen)
+    }
+
+    func close() {
+        tab.terminate()
+        window.orderOut(nil)
+    }
+
+    func mouse(_ type: NSEvent.EventType, _ at: (column: Int, row: Int), clicks: Int) throws -> NSEvent {
         let size = view.caretFrame.size
-        let point = NSPoint(x: min((CGFloat(column) + 0.3) * size.width, view.bounds.maxX - 1),
-                            y: view.bounds.maxY - (CGFloat(row) + 0.4) * size.height)
+        let point = NSPoint(x: min((CGFloat(at.column) + 0.3) * size.width, view.bounds.maxX - 1),
+                            y: view.bounds.maxY - (CGFloat(at.row) + 0.4) * size.height)
         return try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
                                                timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                                eventNumber: 1, clickCount: clicks, pressure: 1))
     }
 
-    let (start, end, release, row, key, highlight) = drag
-    view.mouseDown(with: try mouse(.leftMouseDown, column: start, clicks: 1))
-    view.mouseDragged(with: try mouse(.leftMouseDragged, column: end, row: row, clicks: 0))
-    view.mouseUp(with: try mouse(.leftMouseUp, column: release, row: row, clicks: 0))
-    let selected = try #require(view.getSelection())
-    if let highlight { try #require(selected == highlight) }
-    let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                              windowNumber: window.windowNumber, context: nil, characters: "\u{7f}",
-                                              charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: UInt16(key)))
-    #expect(AppTerminalView.handleTerminalKey(event) == nil)
-    #expect(!view.selectionActive)
+    func drag(from start: (Int, Int), to end: (Int, Int), release: (Int, Int)) throws {
+        view.mouseDown(with: try mouse(.leftMouseDown, start, clicks: 1))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, end, clicks: 0))
+        view.mouseUp(with: try mouse(.leftMouseUp, release, clicks: 0))
+    }
+
+    func delete(_ key: Int) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                      windowNumber: window.windowNumber, context: nil, characters: "\u{7f}",
+                                      charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: UInt16(key)))
+    }
 }
