@@ -245,6 +245,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 /// Значения берутся из agentmeister app-state settings, изменения идут теми же командами, что в CLI. Шаги, которым
 /// нужен терминал (подписка proxy, sudo для lid, токен бота), открываются служебной вкладкой в главном окне.
 struct SettingsView: View {
+    @Environment(\.openWindow) private var openWindow
     @EnvironmentObject var settings: SettingsState
     private var backend: Backend { Backend.main! }
     @State private var data: SettingsData?
@@ -257,19 +258,11 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(SettingsSection.allCases) { item in
-                    Button {
-                        section = item.rawValue
-                    } label: {
-                        Text(item.title(l))
-                            .fontWeight(item == current ? .medium : .regular)
-                            .foregroundStyle(item == current ? Ink.strong : Ink.text2)
-                            .padding(.horizontal, 12)
-                            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(item == current ? Ink.thumb : .clear))
-                            .contentShape(Rectangle())
+                    if item == .doctor {
+                        sidebarButton(l.t("Статистика", "Usage")) { openWindow(id: "usage") }
+                            .help(l.t("Открыть окно статистики", "Open the Usage window"))
                     }
-                    .buttonStyle(.hover(10))
-                    .accessibilityAddTraits(item == current ? .isSelected : [])
+                    sidebarButton(item.title(l), selected: item == current) { section = item.rawValue }
                 }
                 Spacer()
             }
@@ -282,6 +275,7 @@ struct SettingsView: View {
             .frame(maxHeight: .infinity)
             .glassEffect(.regular, in: .windowCard)
             .padding(8)
+            .accessibilityElement(children: .contain)
             .accessibilityLabel(l.t("Разделы настроек", "Settings sections"))
 
             // сверху полоса, которая тянет окно. Прокрутка обрезается ровно под ней, без размытия: размытая полоса
@@ -333,6 +327,20 @@ struct SettingsView: View {
         .frame(minWidth: 960, idealWidth: 1080, minHeight: 640, idealHeight: 740)
         .commandSheets(.settings)
         .task { await reload() }
+    }
+
+    private func sidebarButton(_ title: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .fontWeight(selected ? .medium : .regular)
+                .foregroundStyle(selected ? Ink.strong : Ink.text2)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(selected ? Ink.thumb : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.hover(10))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     func reload() async {
