@@ -2073,7 +2073,8 @@ final class AppTerminalView: LocalProcessTerminalView {
 
     private var downloadPress: (point: NSPoint, label: String?)?
 
-    private var promptPress: (line: PromptMouseLine, offset: Int)?
+    private var promptPress: (line: PromptMouseLine, offset: Int, clicks: Int)?
+    private var lastPromptDrag: NSEvent?
     private var promptSelection: (line: PromptMouseLine, range: Range<Int>, text: String)?
 
     private func promptLine() -> (line: PromptMouseLine, top: Int)? {
@@ -2081,12 +2082,11 @@ final class AppTerminalView: LocalProcessTerminalView {
               tab.spec.claudeSession || tab.spec.codexSession,
               let screen = terminalContentSnapshot(region: .viewport),
               let line = PromptMouseLine(screen, agent: tab.spec.agent) else { return nil }
-        return (line, screen.liveTopRow)
+        return (line, screen.capturedRange.lowerBound)
     }
 
     private func promptHit(_ event: NSEvent) -> (line: PromptMouseLine, offset: Int)? {
-        guard event.clickCount == 1 || event.clickCount == 2,
-              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
               bounds.contains(convert(event.locationInWindow, from: nil)), let (line, top) = promptLine() else { return nil }
         let index = characterIndex(for: event.locationInWindow)
         guard line.columns > 0, index >= 0, top + index / line.columns == line.row,
@@ -2095,13 +2095,18 @@ final class AppTerminalView: LocalProcessTerminalView {
     }
 
     private func finishPromptGesture(_ event: NSEvent) {
-        defer { promptPress = nil }
-        guard let press = promptPress, let hit = promptHit(event), hit.line == press.line else { return }
+        defer {
+            promptPress = nil
+            lastPromptDrag = nil
+        }
+        // SwiftTerm keeps the last drag endpoint when the button is released.
+        guard let press = promptPress, let hit = promptHit(lastPromptDrag ?? event),
+              hit.line == press.line else { return }
         if let text = getSelection() {
-            if let range = hit.line.selection(from: press.offset, to: hit.offset, word: event.clickCount == 2, selected: text) {
+            if let range = hit.line.selection(from: press.offset, to: hit.offset, word: press.clicks == 2, selected: text) {
                 promptSelection = (hit.line, range, text)
             }
-        } else if event.clickCount == 1, press.offset == hit.offset {
+        } else if lastPromptDrag == nil, press.clicks == 1, press.offset == hit.offset {
             let keys = hit.line.movement(to: hit.offset)
             if !keys.isEmpty { send(txt: keys) }
         }
@@ -2120,6 +2125,7 @@ final class AppTerminalView: LocalProcessTerminalView {
 
     override func mouseDown(with event: NSEvent) {
         promptPress = nil
+        lastPromptDrag = nil
         promptSelection = nil
         downloadPress = nil
         imagePressTaken = false
@@ -2139,13 +2145,18 @@ final class AppTerminalView: LocalProcessTerminalView {
                 downloadPress = (event.locationInWindow, label)
             }
         }
-        promptPress = promptHit(event)
+        if (1...2).contains(event.clickCount), let hit = promptHit(event) {
+            promptPress = (hit.line, hit.offset, event.clickCount)
+        }
         super.mouseDown(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
         downloadPress = nil
-        if !imagePressTaken { super.mouseDragged(with: event) }
+        if !imagePressTaken {
+            super.mouseDragged(with: event)
+            if promptPress != nil, selectionActive { lastPromptDrag = event }
+        }
     }
 
     override func mouseUp(with event: NSEvent) {

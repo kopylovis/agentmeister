@@ -36,3 +36,35 @@ import Testing
     let suggested = try promptScreen(prefix + "ab\u{1b}[2mghost\u{1b}[5G")
     #expect(PromptMouseLine(suggested, agent: .codex)?.offset(at: 15) == 2)
 }
+
+@MainActor @Test(arguments: [false, true])
+func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(backwards: Bool) throws {
+    _ = NSApplication.shared
+    let tab = TerminalTab(spec: LaunchSpec(projectName: "test", projectPath: "/tmp", agent: .codex,
+                                          direct: true, demoScreen: "/dev/null"))
+    let view = tab.view
+    let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = view
+    window.makeFirstResponder(view)
+    defer { tab.terminate(); window.orderOut(nil) }
+    view.feed(text: "\u{1b}[1m›\u{1b}[0m начало фыв  фыв конец")
+
+    func mouse(_ type: NSEvent.EventType, column: Int, clicks: Int) throws -> NSEvent {
+        let size = view.caretFrame.size
+        let point = NSPoint(x: (CGFloat(column) + 0.3) * size.width, y: view.bounds.maxY - 0.4 * size.height)
+        return try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
+                                               timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                               eventNumber: 1, clickCount: clicks, pressure: 1))
+    }
+
+    let (start, end, release, key) = backwards ? (17, 9, 8, 117) : (9, 17, 18, 51)
+    view.mouseDown(with: try mouse(.leftMouseDown, column: start, clicks: 1))
+    view.mouseDragged(with: try mouse(.leftMouseDragged, column: end, clicks: 0))
+    view.mouseUp(with: try mouse(.leftMouseUp, column: release, clicks: 0))
+    try #require(view.getSelection() == "фыв  фыв")
+    let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                              windowNumber: window.windowNumber, context: nil, characters: "\u{7f}",
+                                              charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: UInt16(key)))
+    #expect(AppTerminalView.handleTerminalKey(event) == nil)
+    #expect(!view.selectionActive)
+}

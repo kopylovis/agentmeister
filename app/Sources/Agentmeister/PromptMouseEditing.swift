@@ -10,7 +10,7 @@ struct PromptMouseLine: Equatable {
     private let characters: [Character]
 
     init?(_ screen: TerminalContentSnapshot, agent: LaunchSpec.Agent) {
-        guard screen.inputState.mouseMode == .off, screen.liveTopRow == screen.capturedRange.lowerBound,
+        guard screen.inputState.mouseMode == .off,
               let line = screen.rows.first(where: { $0.absoluteRow == screen.cursorRow }),
               !line.isWrapped, line.cells.count >= 2, screen.cursorColumn >= 2,
               screen.cursorColumn <= line.cells.count else { return nil }
