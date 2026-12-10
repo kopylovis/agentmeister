@@ -80,4 +80,6 @@ def exec_session(cmd, cwd, mode, net, *, sandbox=True):
                      "http_proxy", "https_proxy", "all_proxy", "no_proxy", "MNRH_PROXY", "MNRH_PROXY_SUB",
                      "PROMPTSILL_PROXY_LABEL", "PROMPTSILL_PROXY_DETAIL", "PROMPTSILL_PROXY_URL", "PROMPTSILL_PROXY_FILE"):
             env.pop(name, None)
+    if net == "direct" and env.get("AGENTMEISTER_METER_AGENT") == "1":
+        cmd = [sys.executable, str(Path(__file__).with_name("agent_traffic.py")), "direct", *cmd]
     os.execvpe(cmd[0], cmd, env)

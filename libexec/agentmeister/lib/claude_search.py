@@ -230,6 +230,8 @@ _HOMES = {}
 
 
 def home_of(data):
+    if data.get("agent") == "codex":
+        return data.get("cwd") or ""
     pdir = os.path.basename(os.path.dirname(data["path"]))
     if pdir not in _HOMES:
         from session_store import decode
