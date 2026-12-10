@@ -1845,7 +1845,7 @@ final class AppTerminalView: LocalProcessTerminalView {
         frozen = nil
     }
 
-    static func handleImagePaste(_ event: NSEvent) -> NSEvent? {
+    static func handleTerminalKey(_ event: NSEvent) -> NSEvent? {
         // во время перевода строки ввода клавиши во вкладку не идут, Esc отменяет перевод; сочетания с ⌘ работают
         if let view = event.window?.firstResponder as? AppTerminalView, let tab = view.tab, tab.inputTranslation != nil,
            !event.modifierFlags.contains(.command) {
@@ -1853,6 +1853,8 @@ final class AppTerminalView: LocalProcessTerminalView {
             return nil
         }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if let view = event.window?.firstResponder as? AppTerminalView,
+           view.handlePromptDelete(event, modifiers: modifiers) { return nil }
         // картинка в поле первого запроса, там вставка только по ⌘V
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "v", PromptPaste.handle(event) {
             return nil
@@ -2070,7 +2072,54 @@ final class AppTerminalView: LocalProcessTerminalView {
 
     private var downloadPress: (point: NSPoint, label: String?)?
 
+    private var promptPress: (line: PromptMouseLine, offset: Int)?
+    private var promptSelection: (line: PromptMouseLine, range: Range<Int>, text: String)?
+
+    private func promptLine() -> (line: PromptMouseLine, top: Int)? {
+        guard let tab, tab.running, tab.inputTranslation == nil, !hasMarkedText(),
+              tab.spec.claudeSession || tab.spec.codexSession,
+              let screen = terminalContentSnapshot(region: .viewport),
+              let line = PromptMouseLine(screen, agent: tab.spec.agent) else { return nil }
+        return (line, screen.liveTopRow)
+    }
+
+    private func promptHit(_ event: NSEvent) -> (line: PromptMouseLine, offset: Int)? {
+        guard event.clickCount == 1 || event.clickCount == 2,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              bounds.contains(convert(event.locationInWindow, from: nil)), let (line, top) = promptLine() else { return nil }
+        let index = characterIndex(for: event.locationInWindow)
+        guard line.columns > 0, index >= 0, top + index / line.columns == line.row,
+              let offset = line.offset(at: index % line.columns) else { return nil }
+        return (line, offset)
+    }
+
+    private func finishPromptGesture(_ event: NSEvent) {
+        defer { promptPress = nil }
+        guard let press = promptPress, let hit = promptHit(event), hit.line == press.line else { return }
+        if let text = getSelection() {
+            if let range = hit.line.selection(from: press.offset, to: hit.offset, word: event.clickCount == 2, selected: text) {
+                promptSelection = (hit.line, range, text)
+            }
+        } else if event.clickCount == 1, press.offset == hit.offset {
+            let keys = hit.line.movement(to: hit.offset)
+            if !keys.isEmpty { send(txt: keys) }
+        }
+    }
+
+    private func handlePromptDelete(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard modifiers.isEmpty, event.keyCode == 51 || event.keyCode == 117,
+              tab?.spec.claudeSession == true || tab?.spec.codexSession == true,
+              !hasMarkedText(), selectionActive else { return false }
+        defer { promptSelection = nil }
+        guard let edit = promptSelection, getSelection() == edit.text, promptLine()?.line == edit.line else { return true }
+        selectNone()
+        send(txt: edit.line.movement(to: edit.range.lowerBound) + String(repeating: "\u{1b}[3~", count: edit.range.count))
+        return true
+    }
+
     override func mouseDown(with event: NSEvent) {
+        promptPress = nil
+        promptSelection = nil
         downloadPress = nil
         imagePressTaken = false
         if event.clickCount == 1, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
@@ -2089,6 +2138,7 @@ final class AppTerminalView: LocalProcessTerminalView {
                 downloadPress = (event.locationInWindow, label)
             }
         }
+        promptPress = promptHit(event)
         super.mouseDown(with: event)
     }
 
@@ -2108,6 +2158,7 @@ final class AppTerminalView: LocalProcessTerminalView {
             downloadPress = nil
         }
         super.mouseUp(with: event)
+        finishPromptGesture(event)
         if let label = downloadPress?.label, let tab, let session = tab.sessionId {
             let project = URL(fileURLWithPath: tab.spec.projectPath, isDirectory: true)
             saveClickedImage {
@@ -2134,6 +2185,7 @@ final class AppTerminalView: LocalProcessTerminalView {
     }
 
     override func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+        promptPress = nil
         if downloadPress != nil, let tab {
             downloadPress = nil
             let project = URL(fileURLWithPath: tab.spec.projectPath, isDirectory: true)
