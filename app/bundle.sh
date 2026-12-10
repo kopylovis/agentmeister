@@ -51,8 +51,8 @@ fi
 
 # promptsill, строка состояния Claude Code, тоже едет внутри: ссылку ~/.local/bin/promptsill приложение ставит
 # при первом запуске, если promptsill еще нигде нет. Версия закреплена, файл проверяется по sha256 и кэшируется.
-promptsill_ref=v0.12.0
-promptsill_sha256=9c00a6d0f46410143579288530550868cdb0017dbd4de38273778f58014bdd72
+promptsill_ref=v0.12.1
+promptsill_sha256=0a56bc2ce4a037bcaf749c08e786ce92225c4c3becf513cba9303c393990a272
 cached=$here/build/cache/promptsill-$promptsill_ref
 if [[ ! -f $cached/promptsill ]]; then
   mkdir -p "$cached"
