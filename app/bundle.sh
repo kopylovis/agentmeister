@@ -51,16 +51,16 @@ fi
 
 # promptsill, строка состояния Claude Code, тоже едет внутри: ссылку ~/.local/bin/promptsill приложение ставит
 # при первом запуске, если promptsill еще нигде нет. Версия закреплена, файл проверяется по sha256 и кэшируется.
-promptsill_version=0.11.0
-promptsill_sha256=1c01827548a5c648027d2dd6cc06841a7425c20a5c3ad5ad5f2e0a118d30c558
-cached=$here/build/cache/promptsill-$promptsill_version
+promptsill_ref=85f328ed787c16642248d6336507cd2341113353
+promptsill_sha256=028f172200272a3c1fa16c2227209a7115286f22f26d61596383d5a2670265dd
+cached=$here/build/cache/promptsill-$promptsill_ref
 if [[ ! -f $cached/promptsill ]]; then
   mkdir -p "$cached"
-  base=https://raw.githubusercontent.com/kopylovis/promptsill/v$promptsill_version
+  base=https://raw.githubusercontent.com/kopylovis/promptsill/$promptsill_ref
   curl -fsSL "$base/promptsill" -o "$cached/promptsill.part" && curl -fsSL "$base/LICENSE" -o "$cached/LICENSE" \
-    || { echo "bundle.sh: не скачал promptsill $promptsill_version" >&2; exit 1; }
+    || { echo "bundle.sh: не скачал promptsill $promptsill_ref" >&2; exit 1; }
   [[ $(shasum -a 256 "$cached/promptsill.part" | cut -d' ' -f1) == "$promptsill_sha256" ]] \
-    || { rm -f "$cached/promptsill.part"; echo "bundle.sh: promptsill $promptsill_version не сошелся по sha256" >&2; exit 1; }
+    || { rm -f "$cached/promptsill.part"; echo "bundle.sh: promptsill $promptsill_ref не сошелся по sha256" >&2; exit 1; }
   mv "$cached/promptsill.part" "$cached/promptsill"
 fi
 mkdir -p "$stage/Contents/Resources/promptsill"

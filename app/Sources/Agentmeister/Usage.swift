@@ -91,6 +91,7 @@ struct UsageView: View {
                     tiles(data)
                     UsageTokens(models: data.models, l: l)
                 }
+                ClaudeWeeklyUsage(l: l)
                 TrafficUsage(days: days, l: l)
                 if let data {
                     HStack(alignment: .top, spacing: 16) {
@@ -377,5 +378,65 @@ struct OpenUsageButton: View {
     var body: some View {
         Button(title) { openWindow(id: "usage") }
             .shortcut(.usage)
+    }
+}
+
+private struct ClaudeWeeklyUsage: View {
+    private struct Limits: Decodable {
+        struct Window: Decodable {
+            let used_percentage: Double
+            let resets_at: Double
+        }
+        let seven_day: Window?
+        let seven_day_fable: Window?
+        let fetched_at: Double?
+    }
+
+    let l: L
+    @State private var limits: Limits?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(l.t("Недельные лимиты Claude", "Claude weekly limits")).font(.system(size: 15, weight: .semibold))
+                Spacer()
+                if let fetched = limits?.fetched_at {
+                    Text(l.t("Данные на ", "As of ") + timestamp(fetched)).foregroundStyle(Ink.faint)
+                }
+            }
+            if let all = limits?.seven_day { row(l.t("Все модели", "All models"), all) }
+            if let fable = limits?.seven_day_fable { row("Fable", fable) }
+            if limits?.seven_day == nil && limits?.seven_day_fable == nil {
+                Text(l.t("Открой /usage в Claude Code, чтобы обновить лимиты.", "Open /usage in Claude Code to refresh your limits."))
+                    .foregroundStyle(Ink.muted)
+            }
+        }
+        .font(.system(size: 12))
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .task {
+            while !Task.isCancelled {
+                let snapshot: Limits? = await Backend.json(["app-state", "claude-limits"])
+                guard !Task.isCancelled else { return }
+                limits = snapshot
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    private func timestamp(_ seconds: Double) -> String {
+        Date(timeIntervalSince1970: seconds).formatted(.dateTime.locale(l.locale).day().month(.abbreviated).hour().minute())
+    }
+
+    private func row(_ label: String, _ window: Limits.Window) -> some View {
+        HStack(spacing: 12) {
+            Text(label).frame(width: 100, alignment: .leading)
+            ProgressView(value: window.used_percentage, total: 100)
+            Text((window.used_percentage / 100).formatted(.percent.locale(l.locale))).monospacedDigit()
+                .frame(width: 54, alignment: .trailing)
+            Text(l.t("Сброс ", "Resets ") + timestamp(window.resets_at)).foregroundStyle(Ink.muted)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
