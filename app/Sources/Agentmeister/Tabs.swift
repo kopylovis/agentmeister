@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import notify
 import Quartz
 import SwiftTerm
 import UniformTypeIdentifiers
@@ -216,6 +217,16 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     @Published var remoteConnected = false
     /// В терминале прозвенел звонок, пока вкладка не была выбрана. Сбрасывается при выборе.
     @Published var rang = false
+    private var completionToken: Int32 = -1
+
+    func markCompletion() {
+        if Workspace.main?.selected != id && TerminalPrefs.bell != "off" { rang = true }
+    }
+
+    deinit {
+        if completionToken >= 0 { notify_cancel(completionToken) }
+    }
+
     /// Вызывается, когда процесс вкладки завершился. Мастер по нему перечитывает состояние.
     var onExit: (() -> Void)?
     /// Подсказка ⌘R после выхода. В мастере ее нет: там перезапуск этой клавишей не работает.
@@ -241,6 +252,13 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
         self.sessionId = spec.resumeId
         view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 960, height: 640))
         super.init()
+        let event = "com.agentmeister.tab.complete." + self.id.uuidString.lowercased()
+        var token: Int32 = -1
+        if notify_register_dispatch(event, &token, .main, { [weak self] _ in
+            MainActor.assumeIsolated { self?.markCompletion() }
+        }) == NOTIFY_STATUS_OK {
+            completionToken = token
+        }
         view.tab = self
         view.processDelegate = self
         view.registerForDraggedTypes([.fileURL])
@@ -959,7 +977,12 @@ final class Workspace: ObservableObject {
     init() { Workspace.main = self }
 
     @Published var tabs: [TerminalTab] = [] { didSet { save() } }
-    @Published var selected: UUID? { didSet { save() } }
+    @Published var selected: UUID? {
+        didSet {
+            if current?.rang == true { current?.rang = false }
+            save()
+        }
+    }
     private var restored = false
     /// Вкладки прошлого запуска уже открыты (или их не было). До этого запрос фокуса ждет.
     var restoredTabs: Bool { restored }
