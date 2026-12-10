@@ -542,9 +542,9 @@ def codex_cli_session(path):
         return False
 
 
-def pending_question(transcript, tail=262144):
-    """Текст вопроса AskUserQuestion, который ждет ответа: последний такой вызов в конце переписки. Если вопросов
-    несколько, первый и сколько еще. None, если не нашелся."""
+def pending_tool(transcript, name, tail=262144):
+    """input последнего вызова инструмента name в конце переписки: вопрос AskUserQuestion или план ExitPlanMode,
+    который ждет ответа. None, если не нашелся."""
     if not isinstance(transcript, str) or not transcript:
         return None
     try:
@@ -554,8 +554,9 @@ def pending_question(transcript, tail=262144):
             lines = f.read().split(b"\n")
     except OSError:
         return None
+    needle = f'"{name}"'.encode()
     for line in reversed(lines):
-        if b'"AskUserQuestion"' not in line:
+        if needle not in line:
             continue
         try:
             d = json.loads(line)
@@ -563,15 +564,52 @@ def pending_question(transcript, tail=262144):
             continue
         content = d.get("message", {}).get("content") if isinstance(d, dict) and d.get("type") == "assistant" else None
         for part in reversed(content if isinstance(content, list) else []):
-            if not (isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == "AskUserQuestion"):
-                continue
-            qs = [q.get("question") for q in (part.get("input") or {}).get("questions") or []
-                  if isinstance(q, dict) and isinstance(q.get("question"), str) and q["question"].strip()]
-            if not qs:
-                return None
-            more = len(qs) - 1
-            return qs[0] + (tr(f" (и еще {more})", f" (+{more} more)") if more else "")
+            if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == name:
+                inp = part.get("input")
+                return inp if isinstance(inp, dict) else None
     return None
+
+
+def questions(transcript):
+    """Вопросы AskUserQuestion, которые ждут ответа: [(вопрос, [(вариант, пояснение)], несколько ли)]."""
+    inp = pending_tool(transcript, "AskUserQuestion") or {}
+    out = []
+    for q in inp.get("questions") or []:
+        if not (isinstance(q, dict) and isinstance(q.get("question"), str) and q["question"].strip()):
+            continue
+        options = [(o["label"].strip(), o.get("description").strip() if isinstance(o.get("description"), str) else "")
+                   for o in q.get("options") or [] if isinstance(o, dict) and isinstance(o.get("label"), str) and o["label"].strip()]
+        out.append((q["question"].strip(), options, q.get("multiSelect") is True))
+    return out
+
+
+def pending_question(transcript, tail=262144):
+    """Вопрос AskUserQuestion для баннера и короткого пуша: первый вопрос и его варианты через косую черту, если
+    вопросов несколько, сколько еще. None, если не нашелся."""
+    qs = questions(transcript)
+    if not qs:
+        return None
+    text, options, _ = qs[0]
+    if options:
+        text += " " + " / ".join(label for label, _ in options)
+    more = len(qs) - 1
+    return text + (tr(f" (и еще {more})", f" (+{more} more)") if more else "")
+
+
+def question_details(transcript):
+    """Все вопросы AskUserQuestion с вариантами ответа, Markdown для ленты Tossling и ntfy."""
+    blocks = []
+    for text, options, multi in questions(transcript):
+        lines = [f"**{text}**" + (tr(" _(можно несколько)_", " _(pick any)_") if multi else "")]
+        lines += [f"{i}. {label}" + (f" — {desc}" if desc else "") for i, (label, desc) in enumerate(options, 1)]
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks) or None
+
+
+def pending_plan(transcript):
+    """План ExitPlanMode, который ждет одобрения."""
+    plan = (pending_tool(transcript, "ExitPlanMode") or {}).get("plan")
+    return plan.strip() if isinstance(plan, str) and plan.strip() else None
 
 
 def message_for(payload, st, codex=False, text=plain):
@@ -597,11 +635,15 @@ def message_for(payload, st, codex=False, text=plain):
         m = re.search(r"permission to use (.+?)\.?$", msg)
         tool = m.group(1) if m else ""
         # вопрос и план Claude Code тоже проводит через запрос разрешения на инструмент, но это не разрешение
+        # в ленту Tossling и ntfy (text=full_text) уходят все вопросы с вариантами и сам план, в баннер коротко
+        transcript = payload.get("transcript_path")
+        full = text is full_text
         if tool == "AskUserQuestion":
-            return (tr("Нужен ответ", "Answer needed"),
-                    text(pending_question(payload.get("transcript_path")) or "") or tr("Claude задаёт вопрос", "Claude has a question"))
+            body = question_details(transcript) if full else pending_question(transcript)
+            return tr("Нужен ответ", "Answer needed"), text(body or "") or tr("Claude задаёт вопрос", "Claude has a question")
         if tool == "ExitPlanMode":
-            return tr("Нужно одобрить план", "Plan needs approval"), tr("Claude предлагает план", "Claude proposes a plan")
+            plan = pending_plan(transcript) if full else None
+            return tr("Нужно одобрить план", "Plan needs approval"), text(plan or "") or tr("Claude предлагает план", "Claude proposes a plan")
         return tr("Нужно разрешение", "Permission needed"), (tool or text(msg))
     if kind in ("elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"):
         return tr("Нужен ответ", "Answer needed"), text(msg) or tr("Claude задаёт вопрос", "Claude has a question")
