@@ -2108,13 +2108,22 @@ final class AppTerminalView: LocalProcessTerminalView {
         return (line, screen.capturedRange.lowerBound)
     }
 
-    private func promptHit(_ event: NSEvent) -> (line: PromptMouseLine, offset: Int)? {
+    /// Where the pointer is in the input row. A drag may end above or below it, or out of the view: then the end
+    /// counts from the row start or the row end, and `inRow` is false.
+    private func promptHit(_ event: NSEvent, drag: Bool = false) -> (line: PromptMouseLine, offset: Int, inRow: Bool)? {
         guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-              bounds.contains(convert(event.locationInWindow, from: nil)), let (line, top) = promptLine() else { return nil }
-        let index = characterIndex(for: event.locationInWindow)
-        guard line.columns > 0, index >= 0, top + index / line.columns == line.row,
-              let offset = line.offset(at: index % line.columns) else { return nil }
-        return (line, offset)
+              let (line, top) = promptLine(), line.columns > 0 else { return nil }
+        var point = convert(event.locationInWindow, from: nil)
+        // SwiftTerm counts the strip right of the last column as the next row
+        let width = caretFrame.width
+        if width > 0 { point.x = min(max(point.x, 0), CGFloat(line.columns) * width - width / 2) }
+        let index = bounds.contains(point) ? characterIndex(for: convert(point, to: nil)) : -1
+        if index >= 0, top + index / line.columns == line.row, let offset = line.offset(at: index % line.columns) {
+            return (line, offset, true)
+        }
+        guard drag else { return nil }
+        let above = index >= 0 ? top + index / line.columns < line.row : point.y > bounds.maxY
+        return (line, above ? 0 : line.length, false)
     }
 
     private func finishPromptGesture(_ event: NSEvent) {
@@ -2123,13 +2132,15 @@ final class AppTerminalView: LocalProcessTerminalView {
             lastPromptDrag = nil
         }
         // SwiftTerm keeps the last drag endpoint when the button is released.
-        guard let press = promptPress, let hit = promptHit(lastPromptDrag ?? event),
+        guard let press = promptPress, let hit = promptHit(lastPromptDrag ?? event, drag: true),
               hit.line == press.line else { return }
-        if let text = getSelection() {
+        if let text = getSelection(), !text.isEmpty {
             if let range = hit.line.selection(from: press.offset, to: hit.offset, word: press.clicks == 2, selected: text) {
                 promptSelection = (hit.line, range, text)
             }
-        } else if lastPromptDrag == nil, press.clicks == 1, press.offset == hit.offset {
+        } else if press.clicks == 1, hit.inRow, press.offset == hit.offset {
+            // the hand shook a little during the click: SwiftTerm may keep an empty selection
+            if selectionActive { selectNone() }
             let keys = hit.line.movement(to: hit.offset)
             if !keys.isEmpty { send(txt: keys) }
         }
@@ -2138,9 +2149,10 @@ final class AppTerminalView: LocalProcessTerminalView {
     private func handlePromptDelete(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) -> Bool {
         guard modifiers.isEmpty, event.keyCode == 51 || event.keyCode == 117,
               tab?.spec.claudeSession == true || tab?.spec.codexSession == true,
-              !hasMarkedText(), selectionActive else { return false }
+              !hasMarkedText(), selectionActive, let edit = promptSelection else { return false }
         defer { promptSelection = nil }
-        guard let edit = promptSelection, getSelection() == edit.text, promptLine()?.line == edit.line else { return true }
+        // the screen changed since the drag: the highlight no longer matches the input
+        guard getSelection() == edit.text, promptLine()?.line == edit.line else { return true }
         selectNone()
         send(txt: edit.line.movement(to: edit.range.lowerBound) + String(repeating: "\u{1b}[3~", count: edit.range.count))
         return true
@@ -2168,7 +2180,7 @@ final class AppTerminalView: LocalProcessTerminalView {
                 downloadPress = (event.locationInWindow, label)
             }
         }
-        if (1...2).contains(event.clickCount), let hit = promptHit(event) {
+        if (1...2).contains(event.clickCount), let hit = promptHit(event), hit.inRow {
             promptPress = (hit.line, hit.offset, event.clickCount)
         }
         super.mouseDown(with: event)
