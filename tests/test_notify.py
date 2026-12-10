@@ -856,6 +856,26 @@ class AppTab(unittest.TestCase):
         with open(notify.APP_FRONT, "w") as f:
             json.dump({"tab": tab, "active": active}, f)
 
+    def test_completion_posts_only_to_its_background_claude_tab(self):
+        for event, result, watching, codex, expected in (
+                ("Stop", "ok", False, False, True), ("idle_prompt", "ok", False, False, True),
+                ("Stop", "failed", False, False, False), ("Stop", "ok", True, False, False),
+                ("permission_prompt", "ok", False, False, False), ("Stop", "ok", False, True, False)):
+            with self.subTest(event=event, result=result, watching=watching, codex=codex), contextlib.ExitStack() as stack:
+                data = {"session_id": self.TAB, "hook_event_name": "Stop" if event == "Stop" else "Notification",
+                        "notification_type": event, "cwd": "/tmp"}
+                for fn, value in (("app_tab", self.TAB), ("enabled", True), ("after", 0), ("ensure_app", True),
+                                  ("watching", watching), ("cm_path", ""), ("session_title", ""), ("post", result)):
+                    stack.enter_context(mock.patch.object(notify, fn, return_value=value))
+                stack.enter_context(mock.patch.object(notify, "STATE", self.tmp.name))
+                stack.enter_context(mock.patch.object(notify.channels, "targets", return_value=[]))
+                stack.enter_context(mock.patch.object(sys, "stdin", io.StringIO(json.dumps(data))))
+                run = stack.enter_context(mock.patch.object(notify.subprocess, "run"))
+                notify.save_state(self.TAB, {"prompt_at": time.time() - 90})
+                self.assertEqual(notify.hook(codex=codex), 0)
+                signals = [call.args[0] for call in run.call_args_list if call.args[0][0] == "/usr/bin/notifyutil"]
+                self.assertEqual(signals, [["/usr/bin/notifyutil", "-p", "com.agentmeister.tab.complete." + self.TAB]] if expected else [])
+
     def test_tab_id_comes_from_env_and_must_be_a_uuid(self):
         with mock.patch.dict(os.environ, {notify.APP_TAB_ENV: self.TAB.upper()}):
             self.assertEqual(notify.app_tab(), self.TAB)

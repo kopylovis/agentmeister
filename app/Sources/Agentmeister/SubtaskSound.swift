@@ -14,11 +14,6 @@ enum SubtaskSound {
         .flatMap { NSSound(contentsOfFile: $0, byReference: true) }
     private static var lastPlayed = Date.distantPast
 
-    /// Опрос нашел новые списки агентов и команд. Звук, если что-то из того, что раньше шло, закончилось.
-    static func check(oldAgents: [SubAgent], newAgents: [SubAgent], oldShells: [BackgroundShell], newShells: [BackgroundShell]) {
-        if ended(oldAgents: oldAgents, newAgents: newAgents, oldShells: oldShells, newShells: newShells) { play() }
-    }
-
     /// Закончилась ли подзадача, которую прошлый опрос застал идущей. Остановленные из приложения или убитые
     /// команды не считаются: их остановили руками.
     nonisolated static func ended(oldAgents: [SubAgent], newAgents: [SubAgent], oldShells: [BackgroundShell],

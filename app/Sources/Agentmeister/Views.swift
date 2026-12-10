@@ -1459,10 +1459,10 @@ struct TabChip: View {
 
     /// Точка в центре кольца: состояние самого агента, звонок или ничего.
     @ViewBuilder private var ringCenter: some View {
-        if tab.running && (tab.status == "waiting" || tab.status == "busy" || (tab.idle && !(tab.rang && !selected))) {
-            SessionDot(status: tab.idle ? "idle" : tab.status, size: 6)
-        } else if tab.rang && !selected {
+        if tab.rang && !selected {
             Image(systemName: "bell.fill").font(.system(size: 7)).foregroundStyle(Ink.amber)
+        } else if tab.running && (tab.status == "waiting" || tab.status == "busy" || tab.idle) {
+            SessionDot(status: tab.idle ? "idle" : tab.status, size: 6)
         }
     }
 
@@ -1545,10 +1545,10 @@ struct TabChip: View {
                         .help(l.t("Подзадачи агента: готово \(done) из \(ring.count)", "Agent's subtasks: \(done) of \(ring.count) done"))
                         .accessibilityElement()
                         .accessibilityLabel(l.t("подзадачи, готово \(done) из \(ring.count)", "subtasks, \(done) of \(ring.count) done"))
-                    } else if tab.running && (tab.status == "waiting" || tab.status == "busy") {
-                        SessionDot(status: tab.status)
                     } else if tab.rang && !selected {
                         Image(systemName: "bell.fill").font(.system(size: 9)).foregroundStyle(Ink.amber)
+                    } else if tab.running && (tab.status == "waiting" || tab.status == "busy") {
+                        SessionDot(status: tab.status)
                     } else if !tab.running {
                         Image(systemName: "stop.circle").font(.system(size: 11)).foregroundStyle(Ink.faint)
                     } else if tab.idle {
@@ -1637,8 +1637,10 @@ struct SubAgentPoller: View {
             while !Task.isCancelled {
                 let (agents, shells) = await Task.detached(priority: .utility) { (SubAgents.list(sid), BackgroundShells.list(sid)) }.value
                 // первый опрос сессии сравнивать не с чем: то, что закончилось до него, не звучит
-                if root.sessionId == sid {
-                    SubtaskSound.check(oldAgents: root.agents, newAgents: agents, oldShells: root.shells, newShells: shells)
+                if root.sessionId == sid, SubtaskSound.ended(oldAgents: root.agents, newAgents: agents,
+                                                            oldShells: root.shells, newShells: shells) {
+                    root.markCompletion()
+                    SubtaskSound.play()
                 }
                 if root.agents != agents { root.agents = agents }
                 if root.shells != shells { root.shells = shells }

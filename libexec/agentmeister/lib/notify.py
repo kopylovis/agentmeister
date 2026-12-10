@@ -713,6 +713,12 @@ def hook(codex=False, agy=False):
         else:
             result = fallback_post(f"{project}: {head}", title, body)
         sent = result == "ok"
+        if sent and tab and not codex and not agy and (event == "Stop" or payload.get("notification_type") == "idle_prompt"):
+            try:
+                subprocess.run(["/usr/bin/notifyutil", "-p", "com.agentmeister.tab.complete." + tab],
+                               capture_output=True, timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
         if not sent:
             log_error(result)
     long = message_for(payload, st, codex, text=full_text) if phone else None
