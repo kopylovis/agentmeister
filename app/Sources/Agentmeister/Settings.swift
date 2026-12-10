@@ -755,7 +755,7 @@ struct GeneralPane: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage(Appearance.key) private var appearance = Appearance.system.rawValue
     @AppStorage(MenuBarPrefs.showKey) private var showMenuBar = true
-    @AppStorage(MenuBarPrefs.keepRunningKey) private var keepRunning = false
+    @AppStorage(MenuBarPrefs.keepRunningKey) private var keepRunning = true
     @AppStorage(BrewSync.enabledKey) private var brewSync = true
     @AppStorage(AgentUpdates.atLaunchKey) private var agentUpdatesAtLaunch = true
     @State private var skippedForgotten = false
@@ -812,8 +812,8 @@ struct GeneralPane: View {
             }
             Divider()
             SettingsRow(l.t("Оставаться в строке меню после закрытия окна", "Keep running in the menu bar when the window closes"),
-                        l.t("Иначе закрытое окно завершает приложение и всех агентов во вкладках. Окно вернет значок в строке меню или Dock.",
-                            "Otherwise closing the window quits the app and every agent in its tabs. The menu bar icon or the Dock brings the window back.")) {
+                        l.t("Агенты во вкладках работают дальше, значок из Dock уходит, пока окно закрыто. Окно вернет кнопка Окно в строке меню. Выключено: закрытое окно завершает приложение и всех агентов.",
+                            "Agents in tabs keep running and the Dock icon goes away while the window is closed. Window in the menu bar brings it back. Off: closing the window quits the app and every agent.")) {
                 HeaderSwitch(label: l.t("Оставаться в строке меню", "Keep running in the menu bar"), on: keepRunning && showMenuBar) { keepRunning = $0 }
                     .disabled(!showMenuBar)
             }

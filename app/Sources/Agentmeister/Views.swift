@@ -134,6 +134,17 @@ struct MainView: View {
                 openWindow(id: "library")
             case "rail":
                 ui.sidebarCollapsed = true
+            case "menubar":
+                // панель строки меню в обычном окне: в демо значка в строке меню нет
+                let panel = NSHostingView(rootView: MenuBarPanel().environmentObject(backend).environmentObject(workspace)
+                    .environmentObject(ui).frame(width: 340))
+                let window = NSWindow(contentRect: NSRect(origin: .zero, size: panel.fittingSize),
+                                      styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+                window.title = "Menu bar"
+                window.titlebarAppearsTransparent = true
+                window.contentView = panel
+                window.center()
+                window.makeKeyAndOrderFront(nil)
             case "modes-toggle":
                 ui.sidebarCollapsed = false
             case "project":
