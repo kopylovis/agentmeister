@@ -1454,7 +1454,7 @@ struct TabChip: View {
     private func live(_ children: [TerminalTab]) -> [SubtaskBatch.Item] {
         children.map { .init(id: $0.id.uuidString, running: $0.running && $0.status != "idle") }
             + tab.agents.map { .init(id: "agent-" + $0.id, running: !$0.finished) }
-            + tab.shells.map { .init(id: "shell-" + $0.id, running: $0.status == nil) }
+            + tab.shells.map { .init(id: "shell-" + $0.id, running: $0.status == nil, failed: $0.failed) }
     }
 
     /// Точка в центре кольца: состояние самого агента, звонок или ничего.
@@ -1537,7 +1537,7 @@ struct TabChip: View {
                 // место под кольцо есть всегда: когда оно появляется вокруг точки, название не сдвигается
                 ZStack {
                     if !ring.isEmpty {
-                        let done = ring.filter { !$0 }.count
+                        let done = ring.filter { $0 != .running }.count
                         ZStack {
                             SubtaskRing(segments: ring, scheme: scheme)
                             ringCenter

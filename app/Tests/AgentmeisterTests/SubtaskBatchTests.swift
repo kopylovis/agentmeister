@@ -9,7 +9,7 @@ private func item(_ id: String, _ running: Bool) -> SubtaskBatch.Item { .init(id
     batch.update([item("old", false)])
     #expect(batch.isEmpty)
     batch.update([item("old", false), item("a", true)])
-    #expect(batch.segments([item("old", false), item("a", true)]) == [true])
+    #expect(batch.segments([item("old", false), item("a", true)]) == [.running])
 }
 
 @Test func subtaskBatchKeepsStartOrderAndMarksDone() {
@@ -18,9 +18,9 @@ private func item(_ id: String, _ running: Bool) -> SubtaskBatch.Item { .init(id
     batch.update([item("a", true), item("b", true)])
     let now = [item("a", false), item("b", true), item("c", true)]
     batch.update(now)
-    #expect(batch.segments(now) == [false, true, true])
+    #expect(batch.segments(now) == [.done, .running, .running])
     // пропавшая из списка подзадача считается законченной
-    #expect(batch.segments([item("b", true)]) == [false, true, false])
+    #expect(batch.segments([item("b", true)]) == [.done, .running, .done])
 }
 
 @Test func subtaskBatchHoldsFullRingThenHides() {
@@ -44,7 +44,7 @@ private func item(_ id: String, _ running: Bool) -> SubtaskBatch.Item { .init(id
     batch.update([item("a", false)], now: start)
     batch.update([item("a", false), item("b", true)], now: start.addingTimeInterval(3))
     #expect(batch.hideAt == nil)
-    #expect(batch.segments([item("a", false), item("b", true)]) == [false, true])
+    #expect(batch.segments([item("a", false), item("b", true)]) == [.done, .running])
 }
 
 @Test func subtaskBatchShowsAtMostLimitSegments() {
@@ -52,4 +52,11 @@ private func item(_ id: String, _ running: Bool) -> SubtaskBatch.Item { .init(id
     let live = (0..<12).map { item("a\($0)", true) }
     batch.update(live)
     #expect(batch.segments(live).count == SubtaskBatch.limit)
+}
+
+@Test func subtaskBatchMarksFailedCommands() {
+    var batch = SubtaskBatch()
+    batch.update([item("a", true), item("b", true)])
+    let now = [SubtaskBatch.Item(id: "a", running: false, failed: true), item("b", false)]
+    #expect(batch.segments(now) == [.failed, .done])
 }
