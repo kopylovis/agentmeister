@@ -7,6 +7,15 @@ import UniformTypeIdentifiers
 
 /// Что запустить во вкладке. agentmeister сам поднимает proxy, sandbox-exec и агента, как во вкладке iTerm2.
 struct LaunchSpec: Hashable {
+    /// Цель маршрута по умолчанию: терминал или агент вкладки.
+    var routeTarget: RouteTarget { terminal ? .terminal : RouteTarget(agent) }
+
+    /// Маршрут по умолчанию цели этой вкладки: напрямую или через подписку из настроек.
+    mutating func applyDefaultRoute(_ state: AppState) {
+        direct = state.routeDirect(routeTarget)
+        subscription = direct ? nil : state.defaultSubscription(routeTarget)
+    }
+
     enum Agent: String, CaseIterable {
         case claude, codex, agy
 
@@ -130,8 +139,8 @@ extension LaunchSpec {
                        state: AppState? = nil) -> LaunchSpec {
         var isDir: ObjCBool = false
         let path = cwd.flatMap { FileManager.default.fileExists(atPath: $0, isDirectory: &isDir) && isDir.boolValue ? $0 : nil } ?? project.path
-        return LaunchSpec(projectName: project.name, projectPath: path, agent: agent, subscription: state?.defaultSubscription,
-                          resumeId: id)
+        return LaunchSpec(projectName: project.name, projectPath: path, agent: agent,
+                          subscription: state?.defaultSubscription(RouteTarget(agent)), resumeId: id)
     }
 
     /// Продолжить сохраненную сессию любого агента.
@@ -169,9 +178,9 @@ extension LaunchSpec {
     }
 
     static func quick(_ project: AppState.Project, state: AppState) -> LaunchSpec {
-        LaunchSpec(projectName: project.name, projectPath: project.path,
-                   agent: AgentPrefs.preferredAgent, direct: state.proxy?.defaultRoute == "direct",
-                   subscription: state.defaultSubscription)
+        var spec = LaunchSpec(projectName: project.name, projectPath: project.path, agent: AgentPrefs.preferredAgent)
+        spec.applyDefaultRoute(state)
+        return spec
     }
 
     /// Маршрут для подписи: через что вкладка выходит сейчас. Только через одну подписку это "proxy home SE",
@@ -1210,7 +1219,7 @@ final class Workspace: ObservableObject {
         } else {
             let home = NSHomeDirectory()
             openTerminal(name: (home as NSString).lastPathComponent, path: home,
-                         direct: state.proxy?.defaultRoute == "direct", state: state, subscription: state.defaultSubscription)
+                         direct: state.routeDirect(.terminal), state: state, subscription: state.defaultSubscription(.terminal))
         }
     }
 

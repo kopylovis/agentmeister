@@ -26,6 +26,7 @@ class Folder(unittest.TestCase):
         self.patch = patch.multiple(proxy, CONF_DIR=tmp, CONFIG=f"{tmp}/config.yaml",
                                     SUB_URL=f"{tmp}/subscription.url", SUB_FILE=f"{tmp}/subscription.txt",
                                     STATE=f"{tmp}/state", LOCK=f"{tmp}/lock", HOLDERS=f"{tmp}/state/holders", LAST=f"{tmp}/state/last",
+                                    ROUTES=f"{tmp}/state/routes.json",
                                     EXIT=f"{tmp}/state/exit.json", PAGE=f"{tmp}/state/exit.html")
         self.patch.start()
         self.listen = patch.object(proxy, "listening", return_value=False)
@@ -505,6 +506,32 @@ class Sessions(Folder):
         self.assertEqual(proxy.remember("vps:home"), 0)
         self.assertEqual(proxy.last(), "vps:home")
         self.assertEqual(proxy.remember("vps:work"), 2)
+
+    def test_remember_keeps_a_route_per_agent(self):
+        self.main()
+        self.extra("kz", 17895)
+        self.assertEqual(proxy.remember("vps:kz", "codex"), 0)
+        self.assertEqual(proxy.remember("ask", "browser"), 0)
+        self.assertEqual(proxy.remember("direct"), 0)
+        self.assertEqual(proxy.target_routes(), {"codex": "vps:kz", "browser": "ask"})
+        # общий маршрут свой у каждого не трогает
+        self.assertEqual(proxy.last(), "direct")
+        self.assertEqual(proxy.remember("default", "browser"), 0)
+        self.assertEqual(proxy.target_routes(), {"codex": "vps:kz"})
+        self.assertEqual(proxy.remember("vps:kz", "printer"), 2)
+        self.assertEqual(proxy.remember("vps:gone", "codex"), 2)
+        self.assertEqual(proxy.remember("default"), 2)
+        # подписку убрали: ее агент идет по общему маршруту
+        Path(proxy.ROUTES).write_text(json.dumps({"codex": "vps:gone", "claude": "nonsense", "agy": "direct"}))
+        self.assertEqual(proxy.target_routes(), {"agy": "direct"})
+
+    def test_remember_command_takes_an_agent(self):
+        self.main()
+        self.extra("kz", 17895)
+        self.assertEqual(proxy.main(["remember", "vps:kz", "--agent", "codex"]), 0)
+        self.assertEqual(proxy.target_routes(), {"codex": "vps:kz"})
+        self.assertEqual(proxy.main(["remember", "default", "--agent", "codex"]), 0)
+        self.assertEqual(proxy.target_routes(), {})
 
     def test_remove_refuses_while_sessions_use_it(self):
         self.main()

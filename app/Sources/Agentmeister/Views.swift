@@ -1093,47 +1093,44 @@ private struct ProjectLaunchActions: View {
 
     var body: some View {
         let l = L(backend.state.lang)
-        let proxy = backend.state.proxy
-        let proxyReady = proxy?.configured == true
-        let direct = !proxyReady || proxy?.defaultRoute == "direct"
-        let viaProxy = l.t("Через proxy", "Via proxy") + (backend.state.defaultSubscription.map { " " + $0 } ?? "")
-        if backend.state.askRoute {
-            // "спрашивать каждый раз": у каждого агента подменю с маршрутами, по очереди, подписки, напрямую
-            let routes = AskRoute.options(backend.state, l)
-            Section(l.t("Новая вкладка", "New tab")) {
-                ForEach([LaunchSpec.Agent?.some(.claude), .some(.codex), .some(.agy), nil], id: \.self) { agent in
+        let state = backend.state
+        let proxyReady = state.proxy?.configured == true
+        // у каждого агента и терминала свой маршрут по умолчанию: он написан после названия
+        let routes = AskRoute.options(state, l)
+        Section(l.t("Новая вкладка", "New tab")) {
+            ForEach([LaunchSpec.Agent?.some(.claude), .some(.codex), .some(.agy), nil], id: \.self) { agent in
+                let target = agent.map(RouteTarget.init) ?? .terminal
+                let title = agent?.name ?? l.t("Терминал", "Terminal")
+                let direct = state.routeDirect(target)
+                if !proxyReady {
+                    Button { openNew(agent, direct: true) } label: { label(title, agent) }
+                } else if state.askRoute(target) {
+                    // "спрашивать каждый раз": подменю с маршрутами, по очереди, подписки, напрямую
                     Menu {
                         ForEach(Array(routes.enumerated()), id: \.offset) { i, route in
                             if i == routes.count - 1 || i == 1 && routes.count > 2 { Divider() }
                             Button(route.1) { openNew(agent, route: route.0) }
                         }
-                    } label: { label(agent?.name ?? l.t("Терминал", "Terminal"), agent) }
-                }
-            }
-        } else {
-            Section(direct ? l.directly : viaProxy) {
-                ForEach([LaunchSpec.Agent?.some(.claude), .some(.codex), .some(.agy), nil], id: \.self) { agent in
-                    let title = agent?.name ?? l.t("Терминал", "Terminal")
-                    if proxyReady {
-                        Button { openNew(agent, direct: direct) } label: { label(title, agent) }
-                            .modifierKeyAlternate(.option) {
-                                Button { openNew(agent, direct: !direct) } label: {
-                                    label(title + (direct ? l.t(" через proxy", " via proxy") : l.t(" напрямую", " direct")), agent)
-                                }
+                    } label: { label(title, agent) }
+                } else {
+                    let via = direct ? l.t("напрямую", "direct")
+                        : state.defaultSubscription(target) ?? l.t("через proxy", "via proxy")
+                    Button { openNew(agent, direct: direct) } label: { label(title + " · " + via, agent) }
+                        .modifierKeyAlternate(.option) {
+                            Button { openNew(agent, direct: !direct) } label: {
+                                label(title + " · " + (direct ? l.t("через proxy", "via proxy") : l.t("напрямую", "direct")), agent)
                             }
-                    } else {
-                        Button { openNew(agent, direct: true) } label: { label(title, agent) }
-                    }
+                        }
                 }
             }
-            if proxyReady {
-                Divider()
-                // Подсказка без запасной версии и длиннее любого пункта с ⌥: NSMenu расширяется под пункт, который
-                // появился при зажатом ⌥, и после отпускания уже не сужается. Так ширина известна с открытия
-                Button(direct ? l.t("Удерживайте ⌥, чтобы открыть через proxy", "Hold ⌥ to open them through the proxy")
-                       : l.t("Удерживайте ⌥, чтобы открыть напрямую", "Hold ⌥ to open them without the proxy")) {}
-                    .disabled(true)
-            }
+        }
+        if proxyReady {
+            Divider()
+            // Подсказка без запасной версии и длиннее любого пункта с ⌥: NSMenu расширяется под пункт, который
+            // появился при зажатом ⌥, и после отпускания уже не сужается. Так ширина известна с открытия
+            Button(l.t("Удерживайте ⌥, чтобы открыть другим маршрутом: через proxy или напрямую",
+                       "Hold ⌥ to open with the other route: through the proxy or direct")) {}
+                .disabled(true)
         }
     }
 
@@ -1155,7 +1152,8 @@ private struct ProjectLaunchActions: View {
     }
 
     private func openNew(_ agent: LaunchSpec.Agent?, direct: Bool) {
-        openNew(agent, direct: direct, subscription: direct ? nil : backend.state.defaultSubscription)
+        let target = agent.map(RouteTarget.init) ?? .terminal
+        openNew(agent, direct: direct, subscription: direct ? nil : backend.state.defaultSubscription(target))
     }
 
     private func openNew(_ agent: LaunchSpec.Agent?, direct: Bool, subscription: String?) {
@@ -3154,7 +3152,7 @@ struct NewSessionSheet: View {
                         if let picked = LaunchSpec.Agent(rawValue: value) { agent = picked }
                     }), options: [("claude", "Claude Code", nil), ("codex", "Codex", nil), ("agy", "Antigravity", nil), ("terminal", l.t("Терминал", "Terminal"), nil)])
                 }
-                if backend.state.askRoute {
+                if backend.state.askRoute(routeTarget) {
                     // "спрашивать каждый раз": маршрут не выбран, пока не нажмешь
                     GridRow {
                         Text(l.route).foregroundStyle(Ink.muted)
@@ -3261,7 +3259,7 @@ struct NewSessionSheet: View {
                     open(project: project, last: last)
                 }
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(project == nil || busy || backend.state.askRoute && asked == nil || (!terminal && ((mode == .resume && last == nil)
+                .disabled(project == nil || busy || backend.state.askRoute(routeTarget) && asked == nil || (!terminal && ((mode == .resume && last == nil)
                           || (mode == .parallel && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))))
             }
         }
@@ -3273,8 +3271,7 @@ struct NewSessionSheet: View {
             projectPath = initialProject.flatMap { p in backend.state.project(containing: p)?.path }
                 ?? (projects.first { !$0.isHome } ?? projects.first)?.path ?? ""
             agent = AgentPrefs.preferredAgent
-            direct = backend.state.proxy?.defaultRoute == "direct"
-            subscription = backend.state.defaultSubscription
+            defaultRoute()
             remoteControl = backend.state.remoteControlDefault
         }
         // "спрашивать каждый раз": выбранный маршрут в те же direct и subscription, что открытие ниже
@@ -3282,11 +3279,21 @@ struct NewSessionSheet: View {
             direct = AskRoute.direct(asked)
             subscription = AskRoute.subscription(asked)
         }
+        // у агентов и терминала свои маршруты по умолчанию: выбор агента меняет и маршрут
+        .onChange(of: routeTarget) { defaultRoute() }
         .onChange(of: agent) {
             if agent != .claude && mode == .parallel { mode = .new }
             resetResumeIfNothingToContinue()
         }
         .onChange(of: projectPath) { resetResumeIfNothingToContinue() }
+    }
+
+    private var routeTarget: RouteTarget { terminal ? .terminal : RouteTarget(agent) }
+
+    private func defaultRoute() {
+        direct = backend.state.routeDirect(routeTarget)
+        subscription = direct ? nil : backend.state.defaultSubscription(routeTarget)
+        asked = nil
     }
 
     /// У этого агента в этом проекте продолжать нечего: выбор возвращается к новой сессии.
@@ -3382,7 +3389,7 @@ struct ParallelSheet: View {
                     .labelsHidden()
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if backend.state.askRoute {
+                if backend.state.askRoute(.claude) {
                     // "спрашивать каждый раз": маршрут не выбран, пока не нажмешь
                     GridRow {
                         Text(l.route).foregroundStyle(Ink.muted)
@@ -3457,7 +3464,7 @@ struct ParallelSheet: View {
                     .keyboardShortcut(.cancelAction)
                 PillButton(title: l.t("Начать  ⌘↩", "Start  ⌘↩"), prominent: true, busy: busy) { start() }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(project == nil || busy || backend.state.askRoute && asked == nil || trimmed.isEmpty)
+                    .disabled(project == nil || busy || backend.state.askRoute(.claude) && asked == nil || trimmed.isEmpty)
             }
         }
         .padding(24)
@@ -3466,8 +3473,9 @@ struct ParallelSheet: View {
             let projects = backend.state.projects.filter { !$0.isHome }
             projectPath = initialProject.flatMap { p in backend.state.project(containing: p) }.flatMap { $0.isHome ? nil : $0.path }
                 ?? projects.first?.path ?? ""
-            direct = backend.state.proxy?.defaultRoute == "direct"
-            subscription = backend.state.defaultSubscription
+            // параллельная задача идет в Claude Code
+            direct = backend.state.routeDirect(.claude)
+            subscription = direct ? nil : backend.state.defaultSubscription(.claude)
             taskFocused = true
         }
         // "спрашивать каждый раз": выбранный маршрут в те же direct и subscription, что открытие ниже
@@ -3567,15 +3575,15 @@ extension Workspace {
     /// Сессию, уже открытую во вкладке или в другом окне, open просто покажет, спрашивать там нечего.
     func launch(_ spec: LaunchSpec, state: AppState, ui: UIState) {
         let alreadyOpen = spec.resumeId.map { sid in liveElsewhere.contains(sid) || tabs.contains { $0.sessionId == sid && $0.running } } ?? false
-        guard state.askRoute, !alreadyOpen else { return open(spec) }
+        guard state.askRoute(spec.routeTarget), !alreadyOpen else { return open(spec) }
         ui.pendingLaunch = spec
         ui.showNewTab = true
     }
 
     /// Терминал в один клик с маршрутом по умолчанию, как launch.
     func launchTerminal(name: String, path: String, state: AppState, ui: UIState) {
-        launch(.terminal(name: name, path: path, direct: state.proxy?.defaultRoute == "direct" || state.proxy?.configured != true,
-                         subscription: state.defaultSubscription), state: state, ui: ui)
+        launch(.terminal(name: name, path: path, direct: state.routeDirect(.terminal),
+                         subscription: state.defaultSubscription(.terminal)), state: state, ui: ui)
     }
 }
 

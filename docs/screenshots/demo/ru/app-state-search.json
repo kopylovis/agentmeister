@@ -7,14 +7,14 @@
    "id": "0c1d2e3f-4a5b-4c6d-8e7f-000000000005",
    "title": "План перехода на Postgres 17",
    "home": "/Users/demo/Developer/infra",
-   "last": 1796759333.954137,
+   "last": 1796760225.8874,
    "count": 2,
    "size": 900000,
    "hits": [
     {
      "at": 12,
      "role": "claude",
-     "time": 1796759333.954137,
+     "time": 1796760225.8874,
      "snippet": "pg_upgrade --link уперся в statement timeout 30 с на реплике"
     }
    ]
@@ -23,14 +23,14 @@
    "id": "0c1d2e3f-4a5b-4c6d-8e7f-000000000006",
    "title": "Виджет ближайших запусков",
    "home": "/Users/demo/Developer/orbit-ios",
-   "last": 1796500133.954137,
+   "last": 1796501025.8874,
    "count": 1,
    "size": 7200000,
    "hits": [
     {
      "at": 4,
      "role": "user",
-     "time": 1796500133.954137,
+     "time": 1796501025.8874,
      "snippet": "у timeline provider таймаут 5 с, запрос должен быть коротким"
     }
    ]

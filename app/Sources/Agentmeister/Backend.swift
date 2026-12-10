@@ -287,6 +287,9 @@ struct AppState: Decodable, Equatable {
         let defaultRoute: String?
         /// Подписка новых сессий, если по умолчанию выбрана одна (agentmeister -x <имя>). Nil у каскада.
         let defaultSubscription: String?
+        /// Свои маршруты по умолчанию у агентов, терминала и браузера (proxy remember --agent): direct, vps,
+        /// vps:<имя> или ask. У кого своего нет, тот идет по общему.
+        let routes: [String: String]?
         /// Подписки proxy: основная и добавленные через proxy add.
         let subscriptions: [Subscription]?
         /// Подписка, на которой каскад (просто -x) сейчас, по ответу mihomo. Nil, если подписка одна, mihomo не
@@ -357,12 +360,35 @@ struct AppState: Decodable, Equatable {
         var choices: [Subscription] { (subscriptions?.count ?? 0) > 1 ? subscriptions ?? [] : [] }
     }
 
-    /// Режим "спрашивать каждый раз" (agentmeister proxy remember ask): маршрут выбирают перед каждым запуском.
-    var askRoute: Bool { proxy?.configured == true && proxy?.defaultRoute == "ask" }
+    /// Общий маршрут новых сессий как у proxy remember: direct, vps, vps:<имя> или ask.
+    var commonRoute: String {
+        guard let proxy, proxy.configured else { return "direct" }
+        switch proxy.defaultRoute {
+        case "direct": return "direct"
+        case "ask": return "ask"
+        default: return proxy.defaultSubscription.map { "vps:" + $0 } ?? "vps"
+        }
+    }
 
-    /// Подписка новых сессий по умолчанию: nil у каскада по всем подпискам и у прямого маршрута.
-    var defaultSubscription: String? {
-        guard let proxy, proxy.defaultRoute != "direct", let name = proxy.defaultSubscription else { return nil }
+    /// Маршрут по умолчанию для агента, терминала или браузера: свой, если задан, иначе общий. Без proxy всегда
+    /// direct.
+    func route(for target: RouteTarget) -> String {
+        guard let proxy, proxy.configured else { return "direct" }
+        return proxy.routes?[target.rawValue] ?? commonRoute
+    }
+
+    /// Новая вкладка цели идет напрямую.
+    func routeDirect(_ target: RouteTarget) -> Bool { route(for: target) == "direct" }
+
+    /// Режим "спрашивать каждый раз" у цели: маршрут выбирают перед каждым запуском.
+    func askRoute(_ target: RouteTarget) -> Bool { route(for: target) == "ask" }
+
+    /// Подписка новых вкладок цели: nil у каскада по всем подпискам, у прямого маршрута и у подписки, которой
+    /// больше нет среди выбора.
+    func defaultSubscription(_ target: RouteTarget) -> String? {
+        let choice = route(for: target)
+        guard choice.hasPrefix("vps:"), let proxy else { return nil }
+        let name = String(choice.dropFirst(4))
         return proxy.choices.contains { $0.name == name } ? name : nil
     }
 
@@ -879,6 +905,30 @@ final class Backend: ObservableObject {
             return .success(data)
         } catch {
             return .failure(error)
+        }
+    }
+}
+
+/// Для кого маршрут по умолчанию: агенты, терминал и браузер приложения. Значения как у proxy remember --agent.
+enum RouteTarget: String, CaseIterable, Identifiable {
+    case claude, codex, agy, terminal, browser
+    var id: String { rawValue }
+
+    init(_ agent: LaunchSpec.Agent) {
+        switch agent {
+        case .claude: self = .claude
+        case .codex: self = .codex
+        case .agy: self = .agy
+        }
+    }
+
+    func title(_ l: L) -> String {
+        switch self {
+        case .claude: return "Claude Code"
+        case .codex: return "Codex"
+        case .agy: return "Antigravity"
+        case .terminal: return l.t("Терминал", "Terminal")
+        case .browser: return l.t("Браузер", "Browser")
         }
     }
 }

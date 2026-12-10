@@ -13,7 +13,7 @@
   "askModel": "sonnet",
   "compactHintK": 200
  },
- "generatedAt": 1796932133.954137,
+ "generatedAt": 1796933025.8874,
  "errors": {},
  "projects": [
   {
@@ -39,7 +39,7 @@
    "cwd": "/Users/demo/Developer/ledger-api",
    "title": "Повторы с паузой для платежных вебхуков",
    "branch": "webhook-retries",
-   "mtime": 1796932013.954137,
+   "mtime": 1796932905.8874,
    "size": 2400000,
    "running": true,
    "cwdExists": true,
@@ -50,7 +50,7 @@
    "cwd": "/Users/demo/Developer/ledger-api",
    "title": "Ключи идемпотентности для POST /transfers",
    "branch": "main",
-   "mtime": 1796921333.954137,
+   "mtime": 1796922225.8874,
    "size": 5100000,
    "running": false,
    "cwdExists": true,
@@ -61,7 +61,7 @@
    "cwd": "/Users/demo/Developer/atlas-web",
    "title": "Темная тема для страницы оплаты",
    "branch": "billing-dark",
-   "mtime": 1796931533.954137,
+   "mtime": 1796932425.8874,
    "size": 1300000,
    "running": true,
    "cwdExists": true,
@@ -72,7 +72,7 @@
    "cwd": "/Users/demo/Developer/atlas-web",
    "title": "Починить нестабильный e2e-тест оплаты",
    "branch": "main",
-   "mtime": 1796838533.954137,
+   "mtime": 1796839425.8874,
    "size": 3800000,
    "running": false,
    "cwdExists": true,
@@ -83,7 +83,7 @@
    "cwd": "/Users/demo/Developer/infra",
    "title": "План перехода на Postgres 17",
    "branch": "main",
-   "mtime": 1796759333.954137,
+   "mtime": 1796760225.8874,
    "size": 900000,
    "running": false,
    "cwdExists": true,
@@ -94,7 +94,7 @@
    "cwd": "/Users/demo/Developer/orbit-ios",
    "title": "Виджет ближайших запусков",
    "branch": "widget",
-   "mtime": 1796500133.954137,
+   "mtime": 1796501025.8874,
    "size": 7200000,
    "running": false,
    "cwdExists": true,
@@ -107,12 +107,12 @@
    "cwd": "/Users/demo/Developer/orbit-ios",
    "title": "Снимочные тесты списка запусков",
    "branch": "snapshots",
-   "mtime": 1796931833.954137,
+   "mtime": 1796932725.8874,
    "size": 1100000,
    "running": true,
    "cwdExists": true,
    "agent": "codex",
-   "created": 1796929133.954137
+   "created": 1796930025.8874
   }
  ],
  "live": [],
@@ -129,6 +129,10 @@
   "defaultRoute": "proxy",
   "sessions": 3,
   "defaultSubscription": null,
+  "routes": {
+   "codex": "vps:backup",
+   "browser": "ask"
+  },
   "subscriptions": [
    {
     "name": "main",

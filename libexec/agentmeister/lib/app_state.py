@@ -394,6 +394,8 @@ def proxy_state():
             "sessions": held,
             # подписка новых сессий, если в меню или настройках выбрана одна: last() хранит vps:<имя>
             "defaultSubscription": default_sub,
+            # свои маршруты агентов, терминала и браузера: значения как у proxy remember
+            "routes": proxy.target_routes() if configured else {},
             "subscriptions": subs}
 
 

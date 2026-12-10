@@ -435,8 +435,7 @@ struct OnboardingView: View {
         let state = backend.state
         let home = NSHomeDirectory()
         workspace.open(LaunchSpec(projectName: (home as NSString).lastPathComponent, projectPath: home, agent: .agy,
-                                  direct: state.proxy?.configured != true || state.proxy?.defaultRoute == "direct",
-                                  subscription: state.defaultSubscription))
+                                  direct: state.routeDirect(.agy), subscription: state.defaultSubscription(.agy)))
     }
 
     private var modesStep: some View {
