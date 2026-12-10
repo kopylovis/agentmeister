@@ -1,0 +1,34 @@
+[
+ {
+  "id": "proxy:main",
+  "name": "proxy main",
+  "received": 1840000000,
+  "sent": 96000000,
+  "month": 6200000000,
+  "limit": 20000000000
+ },
+ {
+  "id": "direct",
+  "name": "direct",
+  "received": 310000000,
+  "sent": 21000000,
+  "month": 900000000,
+  "limit": 0
+ },
+ {
+  "id": "proxy:backup",
+  "name": "proxy backup",
+  "received": 0,
+  "sent": 0,
+  "month": 0,
+  "limit": 0
+ },
+ {
+  "id": "proxy:work",
+  "name": "proxy work",
+  "received": 0,
+  "sent": 0,
+  "month": 0,
+  "limit": 0
+ }
+]

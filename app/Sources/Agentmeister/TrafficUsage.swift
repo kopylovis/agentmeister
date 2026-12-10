@@ -25,6 +25,10 @@ struct TrafficUsage: View {
     @State private var unavailable = false
     @State private var editing: TrafficRoute?
     @State private var revision = 0
+    /// Маршруты без трафика и без лимита свернуты в одну строку.
+    @State private var showIdle = false
+
+    private func idle(_ r: TrafficRoute) -> Bool { r.received + r.sent == 0 && r.limit == 0 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -47,7 +51,7 @@ struct TrafficUsage: View {
                         Color.clear.frame(width: 26, height: 1)
                     }.font(.system(size: 11)).foregroundStyle(Ink.faint)
                     Divider()
-                    ForEach(rows) { r in
+                    ForEach(rows.filter { showIdle || !idle($0) }) { r in
                         GridRow {
                             Label(r.name, systemImage: r.id == "direct" ? "arrow.up.right" : "point.3.connected.trianglepath.dotted")
                                 .foregroundStyle(r.id == "direct" ? Ink.direct : Ink.teal)
@@ -56,11 +60,21 @@ struct TrafficUsage: View {
                             Text(l.trafficBytes(r.received + r.sent)).fontWeight(.medium).gridColumnAlignment(.trailing)
                             quota(r)
                             Button { editing = r } label: {
-                                Label(l.t("Изменить лимит", "Edit limit"), systemImage: "slider.horizontal.3")
-                            }.buttonStyle(ChipStyle(iconOnly: true)).help(l.t("Изменить лимит", "Edit limit"))
+                                Image(systemName: "slider.horizontal.3").font(.system(size: 11)).foregroundStyle(Ink.faint)
+                                    .frame(width: 26, height: 22).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.hover(7))
+                            .help(l.t("Изменить лимит", "Edit limit"))
+                            .accessibilityLabel(l.t("Изменить лимит", "Edit limit"))
                         }.font(.system(size: 13)).monospacedDigit()
                     }
                 }
+            }
+            if let rows, rows.contains(where: idle) {
+                let count = rows.filter(idle).count
+                Button(showIdle ? l.t("Скрыть маршруты без трафика", "Hide routes without traffic")
+                                : l.t("Без трафика: \(count)", "Without traffic: \(count)")) { showIdle.toggle() }
+                    .buttonStyle(.link).font(.system(size: 12))
             }
             if unavailable {
                 Text(l.t("Не удалось прочитать счетчики трафика.", "Could not read the traffic counters.")).foregroundStyle(Ink.red)
@@ -72,13 +86,12 @@ struct TrafficUsage: View {
         .padding(18).frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
         .task(id: [days, revision]) {
-            rows = nil
             repeat {
                 let fresh: [TrafficRoute]? = await Backend.json(["app-state", "traffic", String(days)])
                 guard !Task.isCancelled else { return }
                 if let fresh { rows = fresh }
                 unavailable = fresh == nil
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(10))
             } while !Task.isCancelled
         }
         .sheet(item: $editing) { r in
@@ -94,7 +107,7 @@ struct TrafficUsage: View {
                 ProgressView(value: Double(min(route.month, route.limit)), total: Double(route.limit))
                     .tint(route.exhausted ? Ink.red : route.id == "direct" ? Ink.direct : Ink.teal)
                 if route.exhausted { Text(l.t("Соединения заблокированы", "Connections blocked")).foregroundStyle(Ink.red) }
-            } else { Text(l.t("Без лимита", "Unlimited")).foregroundStyle(Ink.faint) }
+            } else { Text("—").foregroundStyle(Ink.faint).accessibilityLabel(l.t("Без лимита", "Unlimited")) }
         }.font(.system(size: 11)).frame(width: 155, alignment: .leading)
     }
 }

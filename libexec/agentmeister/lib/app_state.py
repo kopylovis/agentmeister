@@ -552,9 +552,10 @@ def usage(days=7):
                 m["tokens"][i] += row[i]
                 p["tokens"][i] += row[i]
                 total[i] += row[i]
-    # активное время по дням: промежутки работы режутся по местной полуночи
-    daily = {}
+    # активное время по дням: промежутки работы режутся по местной полуночи. Внутри дня оно делится по проектам
+    daily, by_day = {}, {}
     for r in rows:
+        name = claude_search.folder(r["data"])
         for a, b in r["data"]["spans"]:
             if since:
                 a = max(a, since)
@@ -564,20 +565,27 @@ def usage(days=7):
                 end = min(b, midnight)
                 day = time.strftime("%Y-%m-%d", lt)
                 daily[day] = daily.get(day, 0.0) + (end - a)
+                split = by_day.setdefault(day, {})
+                split[name] = split.get(name, 0.0) + (end - a)
                 a = end
+
+    def work(r):
+        # чтение кэша дешево и раздувает счет в сотни раз: тяжесть сессии по входу, выходу и записи в кэш
+        return sum(m[0] + m[1] + m[3] for m in r["models"].values())
+
     heavy = []
-    for r in sorted(rows, key=lambda r: -r["total"])[:8]:
+    for r in sorted(rows, key=lambda r: -work(r))[:8]:
         d = r["data"]
         heavy.append({"id": r["sid"], "agent": d.get("agent", "claude"), "cwd": claude_search.home_of(d),
                       "title": d.get("custom") or d.get("ai") or d.get("prompt") or "",
                       "project": claude_search.folder(d), "active": r["active"], "last": r["last"],
-                      "total": r["total"], "output": sum(m[1] for m in r["models"].values())})
+                      "total": r["total"], "output": sum(m[1] for m in r["models"].values()), "work": work(r)})
     return {"days": days, "since": since, "sessions": len(rows), "active": sum(r["active"] for r in rows),
             "requests": total[4], "tokens": total[:4],
             "projects": sorted(by_project.values(), key=lambda p: -p["active"]),
             "models": sorted(by_model.values(), key=lambda m: -sum(m["tokens"][:4])),
             "heavy": heavy,
-            "daily": [{"day": k, "active": v} for k, v in sorted(daily.items())]}
+            "daily": [{"day": k, "active": v, "projects": by_day[k]} for k, v in sorted(daily.items())]}
 
 
 def agent_info(binary):

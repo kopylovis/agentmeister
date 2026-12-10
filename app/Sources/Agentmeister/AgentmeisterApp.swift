@@ -198,14 +198,6 @@ struct AgentmeisterApp: App {
                 .environmentObject(ui)
         }
         .defaultSize(width: 1180, height: 720)
-        Window(L(backend.state.lang).t("Статистика", "Usage"), id: "usage") {
-            UsageView()
-                .environmentObject(backend)
-                .environmentObject(SettingsState.shared)
-                .environmentObject(workspace)
-                .environmentObject(ui)
-        }
-        .defaultSize(width: 980, height: 760)
         // изменения рабочей копии: одно окно на репозиторий, клик по другому файлу того же репозитория
         // прокручивает уже открытое окно
         WindowGroup(L(backend.state.lang).t("Изменения", "Changes"), id: "changes", for: String.self) { $root in
