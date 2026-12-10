@@ -19,7 +19,6 @@ final class SettingsState: ObservableObject {
         var projects: [AppState.Project] = []
         var proxy: AppState.Proxy?
         var hostRun: AppState.HostRun?
-        var defaultSubscription: String?
 
         init() {}
 
@@ -32,7 +31,6 @@ final class SettingsState: ObservableObject {
             projects = s.projects
             proxy = s.proxy
             hostRun = s.hostRun
-            defaultSubscription = s.defaultSubscription
         }
     }
 

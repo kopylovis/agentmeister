@@ -143,11 +143,12 @@ struct ProjectView: View {
             startError = nil
             asParallel = false
             agent = AgentPrefs.preferredAgent
-            direct = backend.state.proxy?.defaultRoute == "direct"
-            subscription = backend.state.defaultSubscription
             routePicked = false
+            defaultRoute()
             await reload()
         }
+        // у агентов и терминала свои маршруты по умолчанию: пока маршрут не выбран руками, он следует за выбором
+        .onChange(of: target) { if !routePicked { defaultRoute() } }
         // черновик пишется под текущий путь. При смене проекта поле меняет .task выше, уже после смены path,
         // поэтому текст одного проекта не попадает в черновик другого
         .onChange(of: prompt) { ProjectDrafts.set(path, text: prompt, images: images) }
@@ -340,7 +341,15 @@ struct ProjectView: View {
     }
 
     /// Режим "спрашивать каждый раз", а маршрут еще не выбран.
-    private var asking: Bool { backend.state.askRoute && !routePicked }
+    private var asking: Bool { backend.state.askRoute(target) && !routePicked }
+
+    /// Чей маршрут по умолчанию: выбранного агента или терминала.
+    private var target: RouteTarget { terminal ? .terminal : RouteTarget(agent) }
+
+    private func defaultRoute() {
+        direct = backend.state.routeDirect(target)
+        subscription = direct ? nil : backend.state.defaultSubscription(target)
+    }
 
     private var parallelToggle: some View {
         Toggle(l.t("В своем worktree, параллельной задачей", "In its own worktree, as a parallel task"), isOn: $asParallel)
@@ -595,9 +604,9 @@ struct ProjectView: View {
                         .font(.system(size: 11)).foregroundStyle(Ink.muted)
                     HStack(spacing: 6) {
                         Button(l.t("Открыть вкладку", "Open tab")) {
-                            workspace.launch(LaunchSpec(projectName: name + " · " + e.branch, projectPath: e.path,
-                                                        subscription: backend.state.defaultSubscription),
-                                             state: backend.state, ui: ui)
+                            var spec = LaunchSpec(projectName: name + " · " + e.branch, projectPath: e.path)
+                            spec.applyDefaultRoute(backend.state)
+                            workspace.launch(spec, state: backend.state, ui: ui)
                             ui.projectScreen = nil
                         }
                         .buttonStyle(PillStyle(small: true))
@@ -656,7 +665,8 @@ struct ProjectView: View {
     // MARK: - Запуск
 
     private func openWithPrompt(_ prompt: String) {
-        var spec = LaunchSpec(projectName: name, projectPath: path, subscription: backend.state.defaultSubscription)
+        var spec = LaunchSpec(projectName: name, projectPath: path)
+        spec.applyDefaultRoute(backend.state)
         spec.firstPrompt = prompt
         workspace.launch(spec, state: backend.state, ui: ui)
         ui.projectScreen = nil

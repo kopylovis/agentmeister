@@ -344,8 +344,8 @@ struct SessionDetail: View {
         let home = preview.home ?? ""
         let project = backend.state.project(containing: home)
         var spec = LaunchSpec(projectName: project?.name ?? (home as NSString).lastPathComponent, projectPath: project?.path ?? home,
-                              direct: backend.state.proxy?.defaultRoute == "direct",
-                              subscription: backend.state.defaultSubscription)
+                              direct: backend.state.routeDirect(.claude),
+                              subscription: backend.state.defaultSubscription(.claude))
         spec.firstPrompt = "/import-codex " + id
         workspace.launch(spec, state: backend.state, ui: ui)
         onOpened()

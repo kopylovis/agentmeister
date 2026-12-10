@@ -48,6 +48,9 @@ PIDFILE = os.path.join(STATE, "mihomo.pid")
 LOCK = os.path.join(STATE, "lock")
 LOG = os.path.join(STATE, "mihomo.log")
 LAST = os.path.join(STATE, "last")
+# свой маршрут по умолчанию у агента, терминала или браузера приложения: {"codex": "vps:kz", "browser": "ask"}
+ROUTES = os.path.join(STATE, "routes.json")
+ROUTE_TARGETS = ("claude", "codex", "agy", "terminal", "browser")
 EXIT = os.path.join(STATE, "exit.json")
 # через сокет mnrh спрашивает mihomo, какой сервер из подписки сейчас выбран и по какому протоколу
 SOCK = os.path.join(STATE, "mihomo.sock")
@@ -2412,17 +2415,58 @@ def remove():
     return 0
 
 
-def remember(choice):
-    """Маршрут новых сессий: direct, vps (по очереди), vps:<имя> или ask (спрашивать при каждом запуске)."""
-    if choice not in ("vps", "direct", ASK) and not (choice.startswith("vps:") and choice[4:] in sub_names()):
+def remember(choice, target=None):
+    """Маршрут новых сессий: direct, vps (по очереди), vps:<имя> или ask (спрашивать при каждом запуске).
+    С target (claude, codex, agy, terminal, browser) это свой маршрут только для него, а default его убирает:
+    дальше он идет по общему."""
+    if target is not None and target not in ROUTE_TARGETS:
+        return 2
+    if target is not None and choice == "default":
+        pass
+    elif choice not in ("vps", "direct", ASK) and not (choice.startswith("vps:") and choice[4:] in sub_names()):
         return 2
     try:
         os.makedirs(STATE, exist_ok=True)
-        with open(LAST, "w") as f:
-            f.write(choice)
+        if target is None:
+            with open(LAST, "w") as f:
+                f.write(choice)
+            return 0
+        routes = target_routes()
+        if choice == "default":
+            routes.pop(target, None)
+        else:
+            routes[target] = choice
+        tmp = ROUTES + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(routes, f, indent=1, sort_keys=True)
+        os.replace(tmp, ROUTES)
     except OSError:
         return 1  # из сессии через proxy папка состояния закрыта, выбор просто не запомнится
     return 0
+
+
+def target_routes():
+    """Свои маршруты целей, только понятные: подписка, которой больше нет, значит общий маршрут."""
+    try:
+        with open(ROUTES) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    names = None
+    out = {}
+    for target, choice in data.items():
+        if target not in ROUTE_TARGETS or not isinstance(choice, str):
+            continue
+        if choice.startswith("vps:"):
+            names = sub_names() if names is None else names
+            if choice[4:] not in names:
+                continue
+        elif choice not in ("vps", "direct", ASK):
+            continue
+        out[target] = choice
+    return out
 
 
 # Режим "спрашивать каждый раз": приложение и меню проекта спрашивают маршрут перед каждым запуском
@@ -2582,7 +2626,12 @@ def main(argv):
     if cmd == "configured":
         return 0 if configured() and mihomo_bin() else 1
     if cmd == "remember":
-        return remember(rest[0] if rest else "")
+        target = None
+        if "--agent" in rest:
+            i = rest.index("--agent")
+            target = rest[i + 1] if i + 1 < len(rest) else ""
+            rest = rest[:i] + rest[i + 2:]
+        return remember(rest[0] if rest else "", target)
     if cmd == "last":
         print(last())
         return 0

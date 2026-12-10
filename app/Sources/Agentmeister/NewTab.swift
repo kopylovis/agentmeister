@@ -27,7 +27,11 @@ struct NewTabSheet: View {
     private var base: LaunchSpec? { pending ?? workspace.current.map { workspace.root(of: $0).spec } }
     /// Обычная вкладка агента или терминал, а не служебная команда: ее можно повторить как есть.
     private var baseRepeatable: Bool { base.map { $0.utility == nil || $0.terminal } ?? false }
-    private var asking: Bool { backend.state.askRoute }
+    /// Чей маршрут по умолчанию: выбранного агента или терминала.
+    private var target: RouteTarget { agent.map(RouteTarget.init) ?? .terminal }
+    private var asking: Bool { backend.state.askRoute(target) }
+    /// Выбран тот же агент, что у вкладки, от которой открываем: тогда и маршрут ее.
+    private var repeatsBase: Bool { pending == nil && baseRepeatable && baseAgent == agent }
     /// Продолжение сессии или запуск с готовым запросом (перенос треда Codex, запрос с экрана проекта): агент
     /// у них уже выбран, меняется только маршрут.
     private var agentLocked: Bool {
@@ -94,6 +98,8 @@ struct NewTabSheet: View {
             .accessibilityHidden(true)
         }
         .onAppear(perform: preselect)
+        // у агентов свои маршруты по умолчанию: другой агент берет свой
+        .onChange(of: agent) { if ready && pending == nil { defaultRoute() } }
         .onDisappear { ui.pendingLaunch = nil }
     }
 
@@ -182,10 +188,10 @@ struct NewTabSheet: View {
     /// Remote Control нового Claude всегда из настройки на карточке Claude Code, даже когда вкладка повторяет текущую.
     private var claudeRemote: Bool { backend.state.remoteControlDefault }
 
-    /// Подписка текущей вкладки, если она шла через proxy, иначе подписка по умолчанию.
+    /// Подписка текущей вкладки, если она шла через proxy и агент тот же, иначе подписка агента по умолчанию.
     private var subscription: String? {
-        if let base, base.proxied, let sub = base.subscription { return sub }
-        return backend.state.defaultSubscription
+        if repeatsBase, let base, base.proxied, let sub = base.subscription { return sub }
+        return backend.state.defaultSubscription(target)
     }
 
     private func projectName(_ spec: LaunchSpec) -> String {
@@ -208,12 +214,16 @@ struct NewTabSheet: View {
             if !proxyReady { direct = true; asked = "direct" }
             return
         }
-        if let base, baseRepeatable {
-            agent = baseAgent
+        agent = baseRepeatable ? baseAgent : AgentPrefs.preferredAgent
+        defaultRoute()
+    }
+
+    /// Маршрут вкладки, от которой открываем, если агент тот же, иначе маршрут агента по умолчанию.
+    private func defaultRoute() {
+        if repeatsBase, let base {
             direct = !base.proxied
         } else {
-            agent = AgentPrefs.preferredAgent
-            direct = backend.state.proxy?.defaultRoute == "direct"
+            direct = backend.state.routeDirect(target)
         }
         if !proxyReady { direct = true; asked = "direct" }
     }

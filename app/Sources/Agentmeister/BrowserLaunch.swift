@@ -142,7 +142,8 @@ struct NewBrowserSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var chrome = false
-    @State private var route: BrowserRoute = .cascade
+    /// nil, пока маршрут не выбран: у браузера в настройках "спрашивать каждый раз".
+    @State private var route: BrowserRoute?
     @State private var text = ""
     @State private var ready = false
     @FocusState private var addressFocused: Bool
@@ -153,7 +154,10 @@ struct NewBrowserSheet: View {
     private var chromeName: String? { ChromeProfile.app != nil ? ChromeProfile.name : nil }
     private var routes: [BrowserRoute] { BrowserRoute.choices(proxy, chrome: chrome) }
     private var typedBad: Bool { !text.trimmingCharacters(in: .whitespaces).isEmpty && BrowserLauncher.address(text) == nil }
-    private var canOpen: Bool { routes.contains(route) && !route.blocked(proxy) && !typedBad }
+    private var canOpen: Bool {
+        guard let route else { return false }
+        return routes.contains(route) && !route.blocked(proxy) && !typedBad
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -171,12 +175,12 @@ struct NewBrowserSheet: View {
                 Text(l.route).font(.system(size: 12)).foregroundStyle(Ink.label).padding(.horizontal, 4)
                 if routes.count > 1 {
                     SegmentedCapsule(selection: $route, options: routes.map { r in
-                        (r, r.label(l, proxy), r == .direct ? Ink.direct : Ink.teal)
+                        (Optional(r), r.label(l, proxy), r == .direct ? Ink.direct : Ink.teal)
                     })
                 }
                 Text(note)
                     .font(.system(size: 12))
-                    .foregroundStyle(route == .direct || route.blocked(proxy) ? Ink.amber : Ink.teal)
+                    .foregroundStyle(route.map { $0 == .direct || $0.blocked(proxy) } ?? true ? Ink.amber : Ink.teal)
                     .padding(.horizontal, 4)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -232,7 +236,7 @@ struct NewBrowserSheet: View {
         .onAppear(perform: preselect)
         // лист отдает фокус полю адреса сам, тогда ←→ и ⇥ не работали бы. Курсор в адрес ставит ⌘L или клик
         .task { addressFocused = false }
-        .onChange(of: chrome) { if !routes.contains(route) { route = routes.first ?? .cascade } }
+        .onChange(of: chrome) { if let route, !routes.contains(route) { self.route = defaultRoute() } }
     }
 
     private func tile(_ value: Bool, icon: String, title: String, detail: String) -> some View {
@@ -262,6 +266,7 @@ struct NewBrowserSheet: View {
 
     private var note: String {
         if routes.isEmpty { return l.t("proxy не настроен, а встроенное окно ходит только через него", "the proxy isn't set up, and the built-in window only goes through it") }
+        guard let route else { return l.t("Выбери маршрут: каскад, подписку или напрямую", "Pick a route: the cascade, a subscription or direct") }
         if route == .direct { return l.t("сеть системы, сайт увидит настоящий IP", "the system network, the site sees your real IP") }
         if route.blocked(proxy) {
             return l.t("маршрут закрыт сторожем: нет живого сервера в нужной стране", "the watcher closed this route: no live server in the right country")
@@ -280,7 +285,8 @@ struct NewBrowserSheet: View {
     }
 
     private func step() {
-        guard let index = routes.firstIndex(of: route), !routes.isEmpty else { return }
+        guard !routes.isEmpty else { return }
+        let index = route.flatMap { routes.firstIndex(of: $0) } ?? -1
         route = routes[(index + 1) % routes.count]
     }
 
@@ -288,7 +294,22 @@ struct NewBrowserSheet: View {
         guard !ready else { return }
         ready = true
         if !proxyReady { chrome = chromeName != nil }
-        route = routes.first ?? .cascade
+        // напрямую умеет только Chrome: встроенное окно ходит лишь через proxy
+        if backend.state.route(for: .browser) == "direct" && chromeName != nil { chrome = true }
+        route = defaultRoute()
+    }
+
+    /// Маршрут браузера по умолчанию из настроек proxy. Спрашивать: не выбран, если есть из чего выбирать.
+    private func defaultRoute() -> BrowserRoute? {
+        let choice = backend.state.route(for: .browser)
+        let wanted: BrowserRoute? = switch choice {
+        case "ask": nil
+        case "direct": .direct
+        case "vps": .cascade
+        default: choice.hasPrefix("vps:") ? .subscription(String(choice.dropFirst(4))) : .cascade
+        }
+        if let wanted, routes.contains(wanted) { return wanted }
+        return wanted == nil && routes.count > 1 ? nil : routes.first
     }
 
     private func open() {
@@ -296,6 +317,7 @@ struct NewBrowserSheet: View {
         let url = BrowserLauncher.address(text)
         let proxy = proxy
         dismiss()
+        guard let route else { return }
         BrowserLauncher.open(url, chrome: chrome, route: route, proxy: proxy)
     }
 }

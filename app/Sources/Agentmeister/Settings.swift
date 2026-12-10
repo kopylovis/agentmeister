@@ -157,6 +157,8 @@ struct SettingsData: Decodable {
         let ip: String?
         let defaultRoute: String?
         let defaultSubscription: String?
+        /// Свои маршруты агентов, терминала и браузера (proxy remember --agent).
+        let routes: [String: String]?
         let subscriptions: [AppState.Proxy.Subscription]?
     }
 
@@ -1139,6 +1141,7 @@ struct ProxyHostRunPane: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 if p.configured {
+                    TargetRoutes(proxy: p, reload: reload)
                     // действия плитками с пояснением: по одному названию кнопки было непонятно, что она сделает
                     ProxyActions(reload: reload)
                     ProxySubscriptions(subscriptions: p.subscriptions ?? [], mainCountry: p.country, reload: reload)
@@ -1856,11 +1859,96 @@ extension AppState.Proxy.Subscription: Identifiable {
 }
 
 
-/// Подписка новых сессий в настройках proxy: по очереди, одна подписка или "спрашивать каждый раз".
-/// Значения как у agentmeister proxy remember: vps, vps:<имя>, ask.
-private struct DefaultSubscriptionPicker: View {
+/// Свой маршрут по умолчанию у каждого агента, терминала и браузера: например, Codex всегда через одну
+/// подписку, а браузер спрашивает. Плитки как у действий proxy ниже, маршрут чипом с меню. "Как у всех" значит
+/// общий маршрут из плитки "Новые сессии".
+private struct TargetRoutes: View {
     @EnvironmentObject var settings: SettingsState
     private var backend: Backend { Backend.main! }
+    let proxy: SettingsData.Proxy
+    let reload: () async -> Void
+    @State private var saving: RouteTarget?
+
+    var body: some View {
+        let l = L(settings.state.lang)
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(l.t("Маршрут по агентам", "Route per agent")).font(.system(size: 13, weight: .semibold))
+                Text(l.t("Свой маршрут новых вкладок для агента, терминала или браузера. Остальные идут как новые сессии.",
+                         "Its own route for new tabs of an agent, the terminal or the browser. The rest follow New sessions."))
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                ForEach(RouteTarget.allCases) { target in tile(target, l) }
+            }
+        }
+    }
+
+    private func tile(_ target: RouteTarget, _ l: L) -> some View {
+        let own = proxy.routes?[target.rawValue]
+        let subs = proxy.subscriptions ?? []
+        let cascade = subs.filter { $0.inCascade != false }.map(\.name)
+        let common = RouteLook.of(commonChoice, l, subscriptions: subs, cascade: cascade)
+        let look = own.map { RouteLook.of($0, l, subscriptions: subs, cascade: cascade) }
+            ?? RouteLook(text: l.t("Как у всех", "Default"), kind: .inherit)
+        var options: [(String, String)?] = [("default", l.t("Как у всех: ", "Default: ") + common.text.lowercased()), nil,
+                                            ("vps", cascade.count > 1 ? l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", ")
+                                                                      : l.t("Через proxy", "Via proxy"))]
+        if subs.count > 1 {
+            for s in subs { options.append(RouteLook.only(s, l)) }
+        }
+        options += [("direct", l.directly), nil, ("ask", l.t("Спрашивать каждый раз", "Ask every time"))]
+        return HStack(spacing: 10) {
+            icon(target)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(target.title(l)).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.text)
+                Text(own == nil ? common.text : l.t("свой маршрут", "its own route"))
+                    .font(.system(size: 11)).foregroundStyle(Ink.muted).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            RouteMenu(look: look, options: options, selection: own ?? "default", busy: saving == target) { value in
+                saving = target
+                Task {
+                    _ = await backend.perform(["proxy", "remember", value, "--agent", target.rawValue])
+                    await reload()
+                    saving = nil
+                }
+            }
+            .accessibilityLabel(l.t("Маршрут: ", "Route: ") + target.title(l))
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Ink.card))
+    }
+
+    @ViewBuilder private func icon(_ target: RouteTarget) -> some View {
+        switch target {
+        case .claude: AgentBadge(agent: .claude, size: 30)
+        case .codex: AgentBadge(agent: .codex, size: 30)
+        case .agy: AgentBadge(agent: .agy, size: 30)
+        case .terminal, .browser:
+            Image(systemName: target == .terminal ? "terminal" : "globe")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Ink.teal)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(Ink.tealDot.opacity(0.16)))
+        }
+    }
+
+    private var commonChoice: String {
+        switch proxy.defaultRoute {
+        case "direct": return "direct"
+        case "ask": return "ask"
+        default: return proxy.defaultSubscription.map { "vps:" + $0 } ?? "vps"
+        }
+    }
+}
+
+/// Подписка новых сессий в настройках proxy: по очереди, одна подписка или "спрашивать каждый раз".
+/// Значения как у agentmeister proxy remember: vps, vps:<имя>, ask. Чип с меню, как у маршрутов агентов.
+private struct DefaultSubscriptionPicker: View {
+    @EnvironmentObject var settings: SettingsState
     let proxy: SettingsData.Proxy
     let subscriptions: [AppState.Proxy.Subscription]
     let onChange: (String) -> Void
@@ -1869,18 +1957,20 @@ private struct DefaultSubscriptionPicker: View {
         let l = L(settings.state.lang)
         let cascade = subscriptions.filter { $0.inCascade != false }.map(\.name)
         let current = proxy.defaultRoute == "ask" ? "ask" : proxy.defaultSubscription.map { "vps:" + $0 } ?? "vps"
-        Picker(l.t("Подписка", "Subscription"), selection: Binding(get: { current }, set: { if $0 != current { onChange($0) } })) {
-            Text(l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", ")).tag("vps")
-            Divider()
-            ForEach(subscriptions, id: \.name) { s in
-                Text(l.t("Только ", "Only ") + s.name + ((s.exit ?? s.country).map { " " + $0 } ?? "")).tag("vps:" + s.name)
-            }
-            Divider()
-            Text(l.t("Спрашивать каждый раз", "Ask every time")).tag("ask")
-        }
-        .labelsHidden()
-        .fixedSize()
-        .help(l.t("Спрашивать каждый раз: перед каждым запуском агента или терминала приложение спрашивает подписку или прямой маршрут.",
-                  "Ask every time: before each agent or terminal launch the app asks for a subscription or the direct route."))
+        // в узкой плитке список каскада не влезает: он в подсказке и в меню
+        let look = current == "vps" ? RouteLook(text: l.t("По очереди", "In order"), kind: .proxy)
+            : RouteLook.of(current, l, subscriptions: subscriptions, cascade: cascade)
+        RouteMenu(look: look, options: options(l, cascade), selection: current, fill: true, pick: onChange)
+            .help(l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", ") + ". "
+                  + l.t("Спрашивать каждый раз: перед каждым запуском агента или терминала приложение спрашивает подписку или прямой маршрут.",
+                        "Ask every time: before each agent or terminal launch the app asks for a subscription or the direct route."))
+    }
+
+    private func options(_ l: L, _ cascade: [String]) -> [(String, String)?] {
+        var options: [(String, String)?] = [("vps", l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", ")), nil]
+        for s in subscriptions { options.append(RouteLook.only(s, l)) }
+        options.append(nil)
+        options.append(("ask", l.t("Спрашивать каждый раз", "Ask every time")))
+        return options
     }
 }
