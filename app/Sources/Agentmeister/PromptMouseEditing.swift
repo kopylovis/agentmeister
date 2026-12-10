@@ -13,20 +13,8 @@ struct PromptMouseLine: Equatable {
         guard screen.inputState.mouseMode == .off,
               let line = screen.rows.first(where: { $0.absoluteRow == screen.cursorRow }),
               !line.isWrapped, line.cells.count >= 2, screen.cursorColumn >= 2,
-              screen.cursorColumn <= line.cells.count else { return nil }
+              screen.cursorColumn <= line.cells.count, Self.inComposer(line, screen, agent: agent) else { return nil }
         let cells = line.cells
-        let prefix = cells[0]
-        switch agent {
-        case .claude:
-            guard prefix.text == "❯", prefix.attribute.bg == .defaultColor,
-                  let border = screen.rows.first(where: { $0.absoluteRow == line.absoluteRow - 1 }),
-                  border.text.hasPrefix("────") else { return nil }
-        case .codex:
-            guard prefix.text == "›", prefix.attribute.style.contains(.bold),
-                  !prefix.attribute.style.contains(.dim), prefix.attribute.fg != .ansi256(code: 1) else { return nil }
-        case .agy: return nil
-        }
-        guard cells[1].isBlank || cells[1].text == " " || cells[1].text == "\u{a0}" else { return nil }
         let last = cells.lastIndex { !$0.isBlank && $0.text != " " } ?? 1
         let end = max(screen.cursorColumn, last + cells[last].width)
         var stops = [2]
@@ -54,16 +42,47 @@ struct PromptMouseLine: Equatable {
         characters = text
     }
 
+    /// The cursor row opens the composer, or continues it: a long or multi-line prompt goes on in rows indented
+    /// by two blanks under the prompt mark.
+    private static func inComposer(_ line: TerminalContentRowSnapshot, _ screen: TerminalContentSnapshot,
+                                   agent: LaunchSpec.Agent) -> Bool {
+        var row = line
+        for _ in 0..<64 {
+            guard row.cells.count >= 2, blank(row.cells[1]) else { return false }
+            let prefix = row.cells[0]
+            switch agent {
+            case .claude:
+                if prefix.text == "❯" {
+                    return prefix.attribute.bg == .defaultColor
+                        && screen.rows.first { $0.absoluteRow == row.absoluteRow - 1 }?.text.hasPrefix("────") == true
+                }
+            case .codex:
+                if prefix.text == "›" {
+                    return prefix.attribute.style.contains(.bold) && !prefix.attribute.style.contains(.dim)
+                        && prefix.attribute.fg != .ansi256(code: 1)
+                }
+            case .agy: return false
+            }
+            guard blank(prefix), let above = screen.rows.first(where: { $0.absoluteRow == row.absoluteRow - 1 }) else {
+                return false
+            }
+            row = above
+        }
+        return false
+    }
+
+    private static func blank(_ cell: TerminalCellSnapshot) -> Bool {
+        cell.isBlank || cell.text == " " || cell.text == "\u{a0}"
+    }
+
+    /// Character offset at a column of the row. The prompt mark and the gap after it count as the row start.
     func offset(at column: Int) -> Int? {
-        guard column >= 2, column < columns else { return nil }
-        return boundaries.lastIndex(where: { $0 <= column })
+        guard column >= 0, column < columns else { return nil }
+        return boundaries.lastIndex(where: { $0 <= max(column, 2) })
     }
 
-    func movement(to offset: Int) -> String {
-        let arrow = (applicationCursor ? "\u{1b}O" : "\u{1b}[") + (offset < cursor ? "D" : "C")
-        return String(repeating: arrow, count: abs(offset - cursor))
-    }
-
+    /// Characters a drag or a double click highlighted. The highlight may also cover the prompt mark, blanks after
+    /// the text and blank rows next to it; those parts are not in the input.
     func selection(from start: Int, to end: Int, word: Bool, selected: String) -> Range<Int>? {
         guard !selected.isEmpty else { return nil }
         if word {
@@ -76,6 +95,30 @@ struct PromptMouseLine: Equatable {
             return nil
         }
         let range = min(start, end)..<max(start, end)
-        return String(characters[range]) == selected ? range : nil
+        let text = Self.trimmed(String(characters[range])[...])
+        // Claude Code draws a border right under the input
+        let parts = selected.split(separator: "\n").map { Self.trimmed($0) }.filter { !$0.allSatisfy { $0 == "─" } }
+        guard !text.isEmpty, parts.count == 1 else { return nil }
+        return parts[0] == text || range.lowerBound == 0 && Self.trimmed(parts[0], mark: true) == text ? range : nil
+    }
+
+    private static func trimmed(_ text: Substring, mark: Bool = false) -> Substring {
+        var text = text
+        let space: (Character) -> Bool = { $0 == " " || $0 == "\u{a0}" || $0 == "\t" }
+        while let c = text.first, space(c) { text.removeFirst() }
+        if mark, let c = text.first, c == "❯" || c == "›" {
+            text.removeFirst()
+            while let c = text.first, space(c) { text.removeFirst() }
+        }
+        while let c = text.last, space(c) { text.removeLast() }
+        return text
+    }
+
+    /// Characters in the row up to the end of the text or the cursor.
+    var length: Int { characters.count }
+
+    func movement(to offset: Int) -> String {
+        let arrow = (applicationCursor ? "\u{1b}O" : "\u{1b}[") + (offset < cursor ? "D" : "C")
+        return String(repeating: arrow, count: abs(offset - cursor))
     }
 }

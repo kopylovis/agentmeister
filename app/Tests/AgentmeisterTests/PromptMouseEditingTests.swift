@@ -12,7 +12,8 @@ import Testing
 @MainActor @Test func promptClicksCountCharactersAndDragsUseTheHighlightedText() throws {
     let screen = try promptScreen("──────────────\r\n❯\u{a0}аб界e\u{301} xy xy")
     let line = try #require(PromptMouseLine(screen, agent: .claude))
-    #expect(line.offset(at: 0) == nil)
+    #expect(line.offset(at: 0) == 0)
+    #expect(line.offset(at: 1) == 0)
     #expect(line.offset(at: 4) == 2)
     #expect(line.offset(at: 5) == 2)
     #expect(line.offset(at: 6) == 3)
@@ -20,6 +21,21 @@ import Testing
     #expect(line.selection(from: 4, to: 2, word: false, selected: "界é") == 2..<4)
     #expect(line.selection(from: 9, to: 9, word: true, selected: "xy") == 8..<10)
     #expect(line.selection(from: 2, to: 4, word: false, selected: "xy") == nil)
+    // the highlight also covers the prompt mark, blanks after the text and the rows around it
+    #expect(line.selection(from: 0, to: line.length, word: false, selected: "❯\u{a0}аб界é xy xy  ") == 0..<10)
+    #expect(line.selection(from: 8, to: line.length, word: false, selected: "xy\n\n") == 8..<10)
+    #expect(line.selection(from: 8, to: line.length, word: false, selected: "xy\n────") == 8..<10)
+    #expect(line.selection(from: 8, to: line.length, word: false, selected: "xy\nanswer") == nil)
+}
+
+@MainActor @Test func promptMouseEditingWorksOnTheContinuationRowsOfALongPrompt() throws {
+    let claude = try promptScreen("──────────────\r\n❯ first row\r\n  second")
+    #expect(try #require(PromptMouseLine(claude, agent: .claude)).movement(to: 1) == String(repeating: "\u{1b}[D", count: 5))
+    let codex = try promptScreen("\u{1b}[1m›\u{1b}[0m first\r\n\r\n  third")
+    #expect(PromptMouseLine(codex, agent: .codex) != nil)
+    let output = try promptScreen("answer\r\n  indented")
+    #expect(PromptMouseLine(output, agent: .codex) == nil)
+    #expect(PromptMouseLine(output, agent: .claude) == nil)
 }
 
 @MainActor @Test func promptMouseEditingRequiresTheActiveComposer() throws {
@@ -37,8 +53,13 @@ import Testing
     #expect(PromptMouseLine(suggested, agent: .codex)?.offset(at: 15) == 2)
 }
 
-@MainActor @Test(arguments: [false, true])
-func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(backwards: Bool) throws {
+@MainActor @Test(arguments: [
+    // forward and backward drags whose release lands one column further than the highlight
+    (9, 17, 18, 0, 51, "фыв  фыв"), (17, 9, 8, 0, 117, "фыв  фыв"),
+    // drags that start on the prompt mark or end in the blanks after the text, past the last column or below
+    (0, 13, 13, 0, 51, nil), (30, 2, 2, 0, 51, nil), (9, 999, 999, 0, 51, nil), (9, 20, 20, 3, 51, nil),
+] as [(Int, Int, Int, Int, Int, String?)])
+func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, Int, Int, String?)) throws {
     _ = NSApplication.shared
     let tab = TerminalTab(spec: LaunchSpec(projectName: "test", projectPath: "/tmp", agent: .codex,
                                           direct: true, demoScreen: "/dev/null"))
@@ -49,19 +70,21 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(backwards: Bool) throws {
     defer { tab.terminate(); window.orderOut(nil) }
     view.feed(text: "\u{1b}[1m›\u{1b}[0m начало фыв  фыв конец")
 
-    func mouse(_ type: NSEvent.EventType, column: Int, clicks: Int) throws -> NSEvent {
+    func mouse(_ type: NSEvent.EventType, column: Int, row: Int = 0, clicks: Int) throws -> NSEvent {
         let size = view.caretFrame.size
-        let point = NSPoint(x: (CGFloat(column) + 0.3) * size.width, y: view.bounds.maxY - 0.4 * size.height)
+        let point = NSPoint(x: min((CGFloat(column) + 0.3) * size.width, view.bounds.maxX - 1),
+                            y: view.bounds.maxY - (CGFloat(row) + 0.4) * size.height)
         return try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
                                                timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                                eventNumber: 1, clickCount: clicks, pressure: 1))
     }
 
-    let (start, end, release, key) = backwards ? (17, 9, 8, 117) : (9, 17, 18, 51)
+    let (start, end, release, row, key, highlight) = drag
     view.mouseDown(with: try mouse(.leftMouseDown, column: start, clicks: 1))
-    view.mouseDragged(with: try mouse(.leftMouseDragged, column: end, clicks: 0))
-    view.mouseUp(with: try mouse(.leftMouseUp, column: release, clicks: 0))
-    try #require(view.getSelection() == "фыв  фыв")
+    view.mouseDragged(with: try mouse(.leftMouseDragged, column: end, row: row, clicks: 0))
+    view.mouseUp(with: try mouse(.leftMouseUp, column: release, row: row, clicks: 0))
+    let selected = try #require(view.getSelection())
+    if let highlight { try #require(selected == highlight) }
     let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                               windowNumber: window.windowNumber, context: nil, characters: "\u{7f}",
                                               charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: UInt16(key)))
