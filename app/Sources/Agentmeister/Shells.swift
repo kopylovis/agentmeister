@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Фоновая команда сессии Claude Code (Bash с run_in_background). Своей вкладки у нее нет: команда и описание
+/// Фоновая команда сессии Claude Code: Bash с run_in_background или обычный Bash, который Claude Code сам увел в фон
+/// по таймауту или из-за нового сообщения. Своей вкладки у нее нет: команда и описание
 /// лежат в переписке сессии, вывод пишется в файл, а об окончании в переписку приходит task-notification.
 struct BackgroundShell: Identifiable, Equatable {
     let id: String
@@ -26,7 +27,8 @@ enum BackgroundShells {
     /// дописанное с прошлого раза, и команда, запущенная давно, не теряется.
     private final class Cursor {
         var offset: UInt64 = 0
-        /// Вызовы Bash в фоне, на которые еще не пришел ответ с id задачи: id вызова -> описание, команда, время.
+        /// Вызовы Bash, на которые еще не пришел ответ: id вызова -> описание, команда, время. Обычный вызов
+        /// Claude Code тоже может увести в фон, поэтому здесь все вызовы, а ответы без фона просто вытесняют старые.
         var pending: [String: (String, String, Date)] = [:]
         var shells: [String: BackgroundShell] = [:]
     }
@@ -43,7 +45,11 @@ enum BackgroundShells {
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
     }()
-    private static let startedRe = try! NSRegularExpression(pattern: #"running in background with ID: ([A-Za-z0-9_-]+)"#)
+    /// Запуск в фоне сразу или перевод туда идущей команды: "Command did not complete within its 120s timeout and
+    /// was moved to the background (ID: …)", "Command was moved to the background (ID: …) after running for 180s".
+    private static let startedRe = try! NSRegularExpression(pattern: #"(?:running in background with ID: |moved to the background \(ID: )([A-Za-z0-9_-]+)"#)
+    /// Ответа на вызов Bash больше нет смысла ждать, когда после него прошло столько других.
+    private static let pendingLimit = 64
     private static let outputRe = try! NSRegularExpression(pattern: #"Output is being written to: (\S+?\.output)"#)
     private static let noticeRe = try! NSRegularExpression(pattern: #"<task-id>([A-Za-z0-9_-]+)</task-id>.*?<status>([a-z_]+)</status>(?:(?:(?!<task-id>).)*?exit code (-?\d+))?"#)
     /// Ответ TaskStop (раньше KillShell): уведомления об остановленной так команде не бывает.
@@ -94,10 +100,18 @@ enum BackgroundShells {
         }
     }
 
+    /// Команды из куска переписки, для тестов.
+    static func parse(transcript: Data) -> [BackgroundShell] {
+        let cursor = Cursor()
+        for line in transcript.split(separator: UInt8(ascii: "\n")) { parse(Data(line), into: cursor) }
+        return cursor.shells.values.sorted { $0.started > $1.started }
+    }
+
     private static func parse(_ line: Data, into cursor: Cursor) {
         // поиск по байтам: String из каждой строки переписки (а они бывают в мегабайты) стоил дороже самого поиска
-        let hasCall = TranscriptBytes.contains(line, "run_in_background")
+        let hasCall = TranscriptBytes.contains(line, "\"name\":\"Bash\"")
         let hasStart = TranscriptBytes.contains(line, "running in background with ID")
+            || TranscriptBytes.contains(line, "moved to the background (ID: ")
         let hasNotice = TranscriptBytes.contains(line, "<task-notification>")
         let hasStop = TranscriptBytes.contains(line, "Successfully stopped task") || TranscriptBytes.contains(line, "Successfully killed shell")
         guard hasCall || hasStart || hasNotice || hasStop, let raw = String(data: line, encoding: .utf8),
@@ -106,12 +120,15 @@ enum BackgroundShells {
         let content = (o["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
         if hasCall {
             for block in content where block["type"] as? String == "tool_use" && block["name"] as? String == "Bash" {
-                guard let id = block["id"] as? String, let input = block["input"] as? [String: Any],
-                      input["run_in_background"] as? Bool == true else { continue }
+                guard let id = block["id"] as? String, let input = block["input"] as? [String: Any] else { continue }
                 let command = (input["command"] as? String) ?? ""
                 let description = (input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                     ?? String(command.split(separator: "\n").first ?? "")
                 cursor.pending[id] = (description, command, time)
+            }
+            if cursor.pending.count > pendingLimit {
+                let stale = cursor.pending.sorted { $0.value.2 < $1.value.2 }.prefix(cursor.pending.count - pendingLimit)
+                stale.forEach { cursor.pending.removeValue(forKey: $0.key) }
             }
         }
         if hasStart {
