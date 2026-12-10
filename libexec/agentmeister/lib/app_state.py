@@ -1126,6 +1126,17 @@ def main(argv):
     if argv[:1] == ["traffic"] and len(argv) == 2 and argv[1] in ("7", "30", "0"):
         import route_usage
         out = route_usage.snapshot(int(argv[1]))
+    elif argv == ["claude-limits"]:
+        bundled = os.path.join(os.path.dirname(ROOT), "promptsill", "promptsill")
+        program = (bundled if ROOT.endswith(".app/Contents/Resources/agentmeister") and os.access(bundled, os.X_OK)
+                   else mnrhlib.promptsill_path())
+        out = {}
+        if program:
+            try:
+                result = subprocess.run([program, "claude-limits"], capture_output=True, timeout=3, check=True)
+                out = json.loads(result.stdout)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
     elif argv and argv[0] == "project" and len(argv) > 1:
         out = project(argv[1])
     elif argv and argv[0] == "guard-test":
