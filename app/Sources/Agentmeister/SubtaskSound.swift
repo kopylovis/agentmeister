@@ -39,3 +39,34 @@ enum SubtaskSound {
         sound.play()
     }
 }
+
+/// Звук вопроса: агент ждет решения. Claude Code показал выбор (вопрос AskUserQuestion, разрешение, план), Codex
+/// задал вопрос или просит одобрения. Интонация вопроса, две ноты вверх с подъемом в конце
+/// (share/agentmeister/notify/Agentmeister-Question.wav, его собирает tools/question_sound.py). Звучит, только если
+/// на вкладку сейчас не смотрят: другая вкладка, окно не в фокусе или приложение в фоне.
+@MainActor
+enum QuestionSound {
+    static let key = "notify.questionSound"
+
+    static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+
+    private static let sound: NSSound? = LoginEnvironment.besideCLI("share/agentmeister/notify/Agentmeister-Question.wav")
+        .flatMap { NSSound(contentsOfFile: $0, byReference: true) }
+    private static var lastPlayed = Date.distantPast
+
+    /// Агент вкладки ждет решения.
+    static func asked(by tab: TerminalTab) {
+        let watching = NSApp.isActive && Workspace.main?.selected == tab.id && tab.view.window?.isKeyWindow == true
+        if !watching { play() }
+    }
+
+    /// force из настроек: прослушать звук, даже если он выключен.
+    static func play(force: Bool = false) {
+        guard force || enabled, let sound else { return }
+        // несколько вкладок спросили разом: один звук
+        guard force || Date().timeIntervalSince(lastPlayed) > 2 else { return }
+        lastPlayed = Date()
+        sound.stop()
+        sound.play()
+    }
+}

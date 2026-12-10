@@ -65,6 +65,12 @@ struct LaunchSpec: Hashable {
     var demoScreen: String?
 
     var codexSession: Bool { agent == .codex && utility == nil && !terminal }
+
+    /// Codex сам сообщает терминалу, что ждет решения: вопрос, одобрение или вопрос плана. Других уведомлений нет,
+    /// поэтому звонок BEL во вкладке Codex значит вопрос, и вкладка играет звук вопроса (AppTerminalView.bell).
+    /// Codex звонит, только когда терминал не в фокусе. OSC 777 SwiftTerm приложению не отдает.
+    static let codexQuestionFlags = ["-c", #"tui.notifications=["approval-requested","plan-mode-prompt","async-question"]"#,
+                                     "-c", #"tui.notification_method="bel""#]
     var claudeSession: Bool { agent == .claude && utility == nil && !terminal }
 
     /// Идет ли вкладка через proxy: обычная сессия без -d или служебная agentmeister proxy run.
@@ -89,6 +95,7 @@ struct LaunchSpec: Hashable {
         if codexSession && TerminalPrefs.codexHistory && !agentArgs.contains("--no-alt-screen") {
             agentArgs.insert("--no-alt-screen", at: 0)
         }
+        if codexSession { agentArgs = Self.codexQuestionFlags + agentArgs }
         if let id = resumeId, agent == .claude {
             // запрос после продолжения: перезапуск после /slim так сразу выполняет /compact
             let prompt = firstPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1371,7 +1378,12 @@ final class Workspace: ObservableObject {
                     tab.sessionId = match.sessionId
                     save()
                 }
-                if tab.status != match.status { tab.status = match.status }
+                if tab.status != match.status {
+                    // Claude ждет выбора: вопрос, разрешение или план. Статус, найденный при первом опросе после
+                    // запуска приложения, не звучит: этот вопрос висит давно
+                    if match.status == "waiting", let old = tab.status, old != "waiting" { QuestionSound.asked(by: tab) }
+                    tab.status = match.status
+                }
                 let connected = match.bridgeSessionId != nil
                 if tab.remoteConnected != connected {
                     tab.remoteConnected = connected
@@ -1829,6 +1841,11 @@ final class AppTerminalView: LocalProcessTerminalView {
     nonisolated override func bell(source: Terminal) {
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
+                // во вкладке Codex звонок значит вопрос (LaunchSpec.codexQuestionFlags)
+                if let tab = self?.tab, tab.spec.codexSession {
+                    QuestionSound.asked(by: tab)
+                    return
+                }
                 switch TerminalPrefs.bell {
                 case "sound": NSSound.beep()
                 case "tab": self?.tab?.rang = true

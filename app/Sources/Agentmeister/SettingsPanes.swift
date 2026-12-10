@@ -734,6 +734,7 @@ struct NotifyPane: View {
     let reload: () async -> Void
     @AppStorage(DockAttention.key) private var dock = true
     @AppStorage(SubtaskSound.key) private var subtaskSound = true
+    @AppStorage(QuestionSound.key) private var questionSound = true
 
     var l: L { L(settings.state.lang) }
 
@@ -787,6 +788,16 @@ struct NotifyPane: View {
                             .buttonStyle(.borderless)
                             .help(l.t("Прослушать", "Play"))
                         Toggle("", isOn: $subtaskSound).toggleStyle(.switch).labelsHidden()
+                    }
+                }
+                row(l.t("Звук вопроса", "Question sound"),
+                    l.t("Когда агент ждет решения: Claude Code предлагает выбрать вариант или просит разрешения, Codex задает вопрос или просит одобрения. Только если на вкладку сейчас не смотрят.",
+                        "When an agent waits for your decision: Claude Code offers options or asks for permission, Codex asks a question or needs approval. Only when you aren't looking at the tab.")) {
+                    HStack(spacing: 8) {
+                        Button { QuestionSound.play(force: true) } label: { Image(systemName: "speaker.wave.2") }
+                            .buttonStyle(.borderless)
+                            .help(l.t("Прослушать", "Play"))
+                        Toggle("", isOn: $questionSound).toggleStyle(.switch).labelsHidden()
                     }
                 }
                 row(l.t("Значок в Dock", "Dock icon"),
