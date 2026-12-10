@@ -219,8 +219,9 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     @Published var rang = false
     private var completionToken: Int32 = -1
 
+    /// Агент закончил, пока вкладка в фоне: звонок на вкладке, если в настройках звонок подсвечивает вкладку.
     func markCompletion() {
-        if Workspace.main?.selected != id && TerminalPrefs.bell != "off" { rang = true }
+        if Workspace.main?.selected != id && TerminalPrefs.bell == "tab" { rang = true }
     }
 
     deinit {
