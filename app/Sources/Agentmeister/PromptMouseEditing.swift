@@ -3,6 +3,8 @@ import SwiftTerm
 /// One visible input row. Arrow keys move by characters, while mouse events use terminal columns.
 struct PromptMouseLine: Equatable {
     let row: Int
+    /// Row with the prompt mark: a long prompt goes on below it, agent output stays above.
+    let top: Int
     let columns: Int
     private let cursor: Int
     private let applicationCursor: Bool
@@ -13,7 +15,8 @@ struct PromptMouseLine: Equatable {
         guard screen.inputState.mouseMode == .off,
               let line = screen.rows.first(where: { $0.absoluteRow == screen.cursorRow }),
               !line.isWrapped, line.cells.count >= 2, screen.cursorColumn >= 2,
-              screen.cursorColumn <= line.cells.count, Self.inComposer(line, screen, agent: agent) else { return nil }
+              screen.cursorColumn <= line.cells.count,
+              let top = Self.composerTop(line, screen, agent: agent) else { return nil }
         let cells = line.cells
         let last = cells.lastIndex { !$0.isBlank && $0.text != " " } ?? 1
         let end = max(screen.cursorColumn, last + cells[last].width)
@@ -36,6 +39,7 @@ struct PromptMouseLine: Equatable {
         guard !String(text).contains(#/\[(?i:image|pasted)[^\]]*\]/#) else { return nil }
         self.cursor = cursor
         row = screen.cursorRow
+        self.top = top
         columns = screen.dimensions.cols
         applicationCursor = screen.inputState.applicationCursor
         boundaries = stops
@@ -43,32 +47,34 @@ struct PromptMouseLine: Equatable {
     }
 
     /// The cursor row opens the composer, or continues it: a long or multi-line prompt goes on in rows indented
-    /// by two blanks under the prompt mark.
-    private static func inComposer(_ line: TerminalContentRowSnapshot, _ screen: TerminalContentSnapshot,
-                                   agent: LaunchSpec.Agent) -> Bool {
+    /// by two blanks under the prompt mark. The row with the mark, nil when the cursor is not in the composer.
+    private static func composerTop(_ line: TerminalContentRowSnapshot, _ screen: TerminalContentSnapshot,
+                                    agent: LaunchSpec.Agent) -> Int? {
         var row = line
         for _ in 0..<64 {
-            guard row.cells.count >= 2, blank(row.cells[1]) else { return false }
+            guard row.cells.count >= 2, blank(row.cells[1]) else { return nil }
             let prefix = row.cells[0]
             switch agent {
             case .claude:
                 if prefix.text == "❯" {
-                    return prefix.attribute.bg == .defaultColor
+                    let opens = prefix.attribute.bg == .defaultColor
                         && screen.rows.first { $0.absoluteRow == row.absoluteRow - 1 }?.text.hasPrefix("────") == true
+                    return opens ? row.absoluteRow : nil
                 }
             case .codex:
                 if prefix.text == "›" {
-                    return prefix.attribute.style.contains(.bold) && !prefix.attribute.style.contains(.dim)
+                    let opens = prefix.attribute.style.contains(.bold) && !prefix.attribute.style.contains(.dim)
                         && prefix.attribute.fg != .ansi256(code: 1)
+                    return opens ? row.absoluteRow : nil
                 }
-            case .agy: return false
+            case .agy: return nil
             }
             guard blank(prefix), let above = screen.rows.first(where: { $0.absoluteRow == row.absoluteRow - 1 }) else {
-                return false
+                return nil
             }
             row = above
         }
-        return false
+        return nil
     }
 
     private static func blank(_ cell: TerminalCellSnapshot) -> Bool {

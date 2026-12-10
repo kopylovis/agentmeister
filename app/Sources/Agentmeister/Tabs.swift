@@ -2099,6 +2099,8 @@ final class AppTerminalView: LocalProcessTerminalView {
     private var promptPress: (line: PromptMouseLine, offset: Int, clicks: Int)?
     private var lastPromptDrag: NSEvent?
     private var promptSelection: (line: PromptMouseLine, range: Range<Int>, text: String)?
+    /// The last drag started or ended in the prompt: on its rows or under them, not in the output above.
+    private var promptTouched = false
 
     private func promptLine() -> (line: PromptMouseLine, top: Int)? {
         guard let tab, tab.running, tab.inputTranslation == nil, !hasMarkedText(),
@@ -2109,8 +2111,10 @@ final class AppTerminalView: LocalProcessTerminalView {
     }
 
     /// Where the pointer is in the input row. A drag may end above or below it, or out of the view: then the end
-    /// counts from the row start or the row end, and `inRow` is false.
-    private func promptHit(_ event: NSEvent, drag: Bool = false) -> (line: PromptMouseLine, offset: Int, inRow: Bool)? {
+    /// counts from the row start or the row end, and `inRow` is false. `inComposer` says the pointer is on the
+    /// prompt rows or under them.
+    private func promptHit(_ event: NSEvent, drag: Bool = false)
+        -> (line: PromptMouseLine, offset: Int, inRow: Bool, inComposer: Bool)? {
         guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
               let (line, top) = promptLine(), line.columns > 0 else { return nil }
         var point = convert(event.locationInWindow, from: nil)
@@ -2118,12 +2122,13 @@ final class AppTerminalView: LocalProcessTerminalView {
         let width = caretFrame.width
         if width > 0 { point.x = min(max(point.x, 0), CGFloat(line.columns) * width - width / 2) }
         let index = bounds.contains(point) ? characterIndex(for: convert(point, to: nil)) : -1
-        if index >= 0, top + index / line.columns == line.row, let offset = line.offset(at: index % line.columns) {
-            return (line, offset, true)
+        // out of the view: just above its top or below its bottom
+        let row = index >= 0 ? top + index / line.columns : point.y > bounds.maxY ? top - 1 : Int.max
+        if row == line.row, let offset = line.offset(at: index % line.columns) {
+            return (line, offset, true, true)
         }
         guard drag else { return nil }
-        let above = index >= 0 ? top + index / line.columns < line.row : point.y > bounds.maxY
-        return (line, above ? 0 : line.length, false)
+        return (line, row < line.row ? 0 : line.length, false, row >= line.top)
     }
 
     private func finishPromptGesture(_ event: NSEvent) {
@@ -2132,8 +2137,9 @@ final class AppTerminalView: LocalProcessTerminalView {
             lastPromptDrag = nil
         }
         // SwiftTerm keeps the last drag endpoint when the button is released.
-        guard let press = promptPress, let hit = promptHit(lastPromptDrag ?? event, drag: true),
-              hit.line == press.line else { return }
+        let end = promptHit(lastPromptDrag ?? event, drag: true)
+        if end?.inComposer == true { promptTouched = true }
+        guard let press = promptPress, let hit = end, hit.line == press.line else { return }
         if let text = getSelection(), !text.isEmpty {
             if let range = hit.line.selection(from: press.offset, to: hit.offset, word: press.clicks == 2, selected: text) {
                 promptSelection = (hit.line, range, text)
@@ -2149,7 +2155,10 @@ final class AppTerminalView: LocalProcessTerminalView {
     private func handlePromptDelete(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) -> Bool {
         guard modifiers.isEmpty, event.keyCode == 51 || event.keyCode == 117,
               tab?.spec.claudeSession == true || tab?.spec.codexSession == true,
-              !hasMarkedText(), selectionActive, let edit = promptSelection else { return false }
+              !hasMarkedText(), selectionActive else { return false }
+        // Delete would erase a character before the cursor and leave the highlight in place, for example on a
+        // highlight across two rows of a long prompt. A highlight in the output lets Delete through.
+        guard let edit = promptSelection else { return promptTouched }
         defer { promptSelection = nil }
         // the screen changed since the drag: the highlight no longer matches the input
         guard getSelection() == edit.text, promptLine()?.line == edit.line else { return true }
@@ -2162,6 +2171,7 @@ final class AppTerminalView: LocalProcessTerminalView {
         promptPress = nil
         lastPromptDrag = nil
         promptSelection = nil
+        promptTouched = false
         downloadPress = nil
         imagePressTaken = false
         if event.clickCount == 1, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
@@ -2180,8 +2190,9 @@ final class AppTerminalView: LocalProcessTerminalView {
                 downloadPress = (event.locationInWindow, label)
             }
         }
-        if (1...2).contains(event.clickCount), let hit = promptHit(event), hit.inRow {
-            promptPress = (hit.line, hit.offset, event.clickCount)
+        if let hit = promptHit(event, drag: true) {
+            promptTouched = hit.inComposer
+            if hit.inRow, (1...2).contains(event.clickCount) { promptPress = (hit.line, hit.offset, event.clickCount) }
         }
         super.mouseDown(with: event)
     }
@@ -2190,7 +2201,7 @@ final class AppTerminalView: LocalProcessTerminalView {
         downloadPress = nil
         if !imagePressTaken {
             super.mouseDragged(with: event)
-            if promptPress != nil, selectionActive { lastPromptDrag = event }
+            if selectionActive { lastPromptDrag = event }
         }
     }
 
