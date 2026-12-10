@@ -15,6 +15,6 @@ import Testing
     while !target.rang && Date() < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }
-    #expect(target.rang == (TerminalPrefs.bell != "off"))
+    #expect(target.rang == (TerminalPrefs.bell == "tab"))
     #expect(!other.rang)
 }

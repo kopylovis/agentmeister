@@ -138,9 +138,9 @@ struct MainView: View {
                 ui.sidebarCollapsed = false
             case "project":
                 ui.projectScreen = workspace.current.flatMap { backend.state.project(containing: $0.spec.projectPath)?.path }
-            case "settings", "settings-modes", "settings-notify", "settings-notify-phone", "settings-notify-add", "settings-general", "settings-buildlog", "settings-lid", "settings-humanize", "settings-guard", "settings-setup-steps", "settings-agents", "settings-agents-progress", "settings-agents-codex", "settings-terminal", "settings-terminal-lower", "settings-theme-editor", "settings-doctor", "settings-doctor-toggle", "settings-doctor-fixing", "settings-doctor-failed", "settings-doctor-fixed", "headsup", "command-running", "command-done", "command-failed", "proxy-change", "proxy-add", "proxy-edit", "telegram-token", "telegram-wait", "telegram-shared":
+            case "settings", "settings-modes", "settings-notify", "settings-notify-phone", "settings-notify-add", "settings-general", "settings-buildlog", "settings-lid", "settings-humanize", "settings-guard", "settings-setup-steps", "settings-agents", "settings-agents-progress", "settings-agents-codex", "settings-terminal", "settings-terminal-lower", "settings-theme-editor", "settings-doctor", "settings-doctor-toggle", "settings-doctor-fixing", "settings-doctor-failed", "settings-doctor-fixed", "settings-usage", "settings-usage-lower", "headsup", "command-running", "command-done", "command-failed", "proxy-change", "proxy-add", "proxy-edit", "telegram-token", "telegram-wait", "telegram-shared":
                 // settings-modes: раздел режимов; settings-notify: уведомления; headsup: раздел агентов с историей заметок Heads up под карточками
-                let section = ["settings-modes": "modes", "settings-notify": "notify", "settings-notify-phone": "notify", "settings-notify-add": "notify", "settings-general": "general", "settings-buildlog": "modes", "settings-lid": "modes", "settings-humanize": "modes", "settings-guard": "modes", "settings-setup-steps": "agents", "settings-agents": "agents", "settings-agents-progress": "agents", "settings-agents-codex": "agents", "settings-terminal": "terminal", "settings-terminal-lower": "terminal", "settings-theme-editor": "terminal", "settings-doctor": "doctor", "settings-doctor-toggle": "doctor", "settings-doctor-fixing": "doctor", "settings-doctor-failed": "doctor", "settings-doctor-fixed": "doctor", "headsup": "agents", "command-failed": "agents", "telegram-token": "notify", "telegram-wait": "notify", "telegram-shared": "notify"][Demo.scene] ?? "proxy"
+                let section = ["settings-modes": "modes", "settings-notify": "notify", "settings-notify-phone": "notify", "settings-notify-add": "notify", "settings-general": "general", "settings-buildlog": "modes", "settings-lid": "modes", "settings-humanize": "modes", "settings-guard": "modes", "settings-setup-steps": "agents", "settings-agents": "agents", "settings-agents-progress": "agents", "settings-agents-codex": "agents", "settings-terminal": "terminal", "settings-terminal-lower": "terminal", "settings-theme-editor": "terminal", "settings-doctor": "doctor", "settings-doctor-toggle": "doctor", "settings-doctor-fixing": "doctor", "settings-doctor-failed": "doctor", "settings-doctor-fixed": "doctor", "settings-usage": "usage", "settings-usage-lower": "usage", "headsup": "agents", "command-failed": "agents", "telegram-token": "notify", "telegram-wait": "notify", "telegram-shared": "notify"][Demo.scene] ?? "proxy"
                 UserDefaults.standard.set(section, forKey: "settingsSection")
                 if Demo.scene == "settings-agents-progress" { AgentUpdateRunner.shared.demo() }
                 // settings-buildlog и settings-lid открывают режимы с выбранной карточкой
@@ -1459,10 +1459,13 @@ struct TabChip: View {
 
     /// Точка в центре кольца: состояние самого агента, звонок или ничего.
     @ViewBuilder private var ringCenter: some View {
-        if tab.rang && !selected {
+        // агент снова работает или ждет ответа: это важнее звонка о прошлом ходе
+        if tab.running && (tab.status == "waiting" || tab.status == "busy") {
+            SessionDot(status: tab.status, size: 6)
+        } else if tab.rang && !selected {
             Image(systemName: "bell.fill").font(.system(size: 7)).foregroundStyle(Ink.amber)
-        } else if tab.running && (tab.status == "waiting" || tab.status == "busy" || tab.idle) {
-            SessionDot(status: tab.idle ? "idle" : tab.status, size: 6)
+        } else if tab.running && tab.idle {
+            SessionDot(status: "idle", size: 6)
         }
     }
 
@@ -1545,10 +1548,10 @@ struct TabChip: View {
                         .help(l.t("Подзадачи агента: готово \(done) из \(ring.count)", "Agent's subtasks: \(done) of \(ring.count) done"))
                         .accessibilityElement()
                         .accessibilityLabel(l.t("подзадачи, готово \(done) из \(ring.count)", "subtasks, \(done) of \(ring.count) done"))
-                    } else if tab.rang && !selected {
-                        Image(systemName: "bell.fill").font(.system(size: 9)).foregroundStyle(Ink.amber)
                     } else if tab.running && (tab.status == "waiting" || tab.status == "busy") {
                         SessionDot(status: tab.status)
+                    } else if tab.rang && !selected {
+                        Image(systemName: "bell.fill").font(.system(size: 9)).foregroundStyle(Ink.amber)
                     } else if !tab.running {
                         Image(systemName: "stop.circle").font(.system(size: 11)).foregroundStyle(Ink.faint)
                     } else if tab.idle {
@@ -1639,7 +1642,8 @@ struct SubAgentPoller: View {
                 // первый опрос сессии сравнивать не с чем: то, что закончилось до него, не звучит
                 if root.sessionId == sid, SubtaskSound.ended(oldAgents: root.agents, newAgents: agents,
                                                             oldShells: root.shells, newShells: shells) {
-                    root.markCompletion()
+                    // пока главный агент работает, его вкладка не закончила: звонок будет, когда закончит он
+                    if root.idle { root.markCompletion() }
                     SubtaskSound.play()
                 }
                 if root.agents != agents { root.agents = agents }

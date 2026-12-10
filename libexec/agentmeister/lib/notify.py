@@ -635,6 +635,17 @@ def approval_pending(payload, sid):
     return telegram_approve.pending_for(sid)
 
 
+def signal_tab_done(tab):
+    """Claude закончил ход во вкладке приложения: вкладка в фоне покажет звонок, выбранная его не покажет."""
+    if not tab:
+        return
+    try:
+        subprocess.run(["/usr/bin/notifyutil", "-p", "com.agentmeister.tab.complete." + tab],
+                       capture_output=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def hook(codex=False, agy=False):
     # claude -p, который запускает /ask: он отвечает другому Claude, а не человеку, уведомлять не о чем
     if os.environ.get("MNRH_CHILD") == "1":
@@ -655,10 +666,13 @@ def hook(codex=False, agy=False):
             headsup.from_hook(payload)
         except Exception:
             pass
+    event = payload.get("hook_event_name")
+    if event == "Stop" and not codex and not agy:
+        # звонок на вкладке приложения не зависит от баннера: его нет, когда уведомления выключены или ход короткий
+        signal_tab_done(app_tab())
     if not enabled():
         return 0
     st = load_state(sid)
-    event = payload.get("hook_event_name")
     if event == "UserPromptSubmit":
         had = st.get("notified")
         save_state(sid, {"prompt_at": time.time()})
@@ -713,12 +727,6 @@ def hook(codex=False, agy=False):
         else:
             result = fallback_post(f"{project}: {head}", title, body)
         sent = result == "ok"
-        if sent and tab and not codex and not agy and (event == "Stop" or payload.get("notification_type") == "idle_prompt"):
-            try:
-                subprocess.run(["/usr/bin/notifyutil", "-p", "com.agentmeister.tab.complete." + tab],
-                               capture_output=True, timeout=2)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
         if not sent:
             log_error(result)
     long = message_for(payload, st, codex, text=full_text) if phone else None

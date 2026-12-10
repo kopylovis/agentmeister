@@ -184,10 +184,12 @@ class Usage(unittest.TestCase):
         self.assertEqual(out["projects"][0]["sessions"], 2)
         self.assertEqual(out["heavy"][0]["title"], "Сборка")
         self.assertEqual(out["heavy"][0]["output"], 20)
+        self.assertEqual(out["heavy"][0]["work"], 70)
         # два часа с 23:00 делятся полуночью на два дня
         self.assertEqual(sum(d["active"] for d in out["daily"]), 9000.0)
         self.assertEqual(len(out["daily"]), 2)
         self.assertEqual(out["daily"][0]["active"], 3600.0)
+        self.assertEqual(out["daily"][1]["projects"], {"app": 5400.0})
 
 
 class SettingsAndDoctor(unittest.TestCase):
