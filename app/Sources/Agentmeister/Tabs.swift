@@ -271,6 +271,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
         env["FORCE_HYPERLINK"] = "1"
         // хук уведомлений узнает по нему вкладку: клик открывает ее, а если она впереди, уведомления нет
         env["AGENTMEISTER_TAB"] = tab.uuidString.lowercased()
+        env["AGENTMEISTER_METER_AGENT"] = spec.utility == nil && !spec.terminal ? "1" : nil
         // классический режим Claude Code: переписка в прокрутке терминала, ⌘F по ней ищет (Settings > Terminal)
         if spec.agent == .claude && TerminalPrefs.classicRenderer { env["CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN"] = "1" }
         // ⌘⇧T: Ctrl+G открывает строку ввода в EDITOR (у Claude Code и у Codex), а он переводит ее и сразу

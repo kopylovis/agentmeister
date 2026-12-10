@@ -62,7 +62,7 @@ EN = {
                       "before": "how many messages before, 2 by default",
                       "after": "how many messages after, 8 by default",
                       "full": "don't cut long messages"}),
-    "usage_report": ("Claude Code usage on this Mac over a period: per project and model the number of sessions, active "
+    "usage_report": ("Claude Code and Codex usage on this Mac over a period: per project and model the number of sessions, active "
                      "time, model requests and tokens (input, output, cache reads and writes), plus the heaviest "
                      "sessions with titles. Only reads transcripts. Use it when asked how many tokens or how much time "
                      "went where, which project or model uses the most, or why a session grew so large.",

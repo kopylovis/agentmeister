@@ -11,6 +11,7 @@ struct UsageData: Decodable {
     }
 
     struct Model: Decodable, Identifiable {
+        let agent: String?
         let name: String
         let sessions: Int
         let tokens: [Int]
@@ -18,6 +19,8 @@ struct UsageData: Decodable {
     }
 
     struct Heavy: Decodable, Identifiable {
+        let agent: String?
+        let cwd: String?
         let id: String
         let title: String
         let project: String
@@ -68,7 +71,7 @@ extension L {
     }
 }
 
-/// Окно "Статистика" по макету Usage.dc.html: то же, что agentmeister usage.
+/// Окно "Статистика" по макету Usage.dc.html.
 struct UsageView: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
@@ -86,15 +89,15 @@ struct UsageView: View {
                 header
                 if let data {
                     tiles(data)
+                    UsageTokens(models: data.models, l: l)
+                }
+                TrafficUsage(days: days, l: l)
+                if let data {
                     HStack(alignment: .top, spacing: 16) {
                         projectBars(data)
                         heavyList(data)
                     }
                     projectTable(data)
-                    Text(l.t("Без долларов, на подписке важны токены и время. Агенты видят тот же отчет через MCP.",
-                             "No dollar amounts, on a subscription tokens and time are what matter. Agents get the same report through MCP."))
-                        .font(.system(size: 12))
-                        .foregroundStyle(Ink.faint)
                 } else if loading {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 300)
                 } else {
@@ -106,7 +109,9 @@ struct UsageView: View {
         .navigationTitle(l.t("Статистика", "Usage"))
         .task(id: days) {
             loading = true
-            data = await backend.usage(days: days)
+            let fresh = await backend.usage(days: days)
+            guard !Task.isCancelled else { return }
+            data = fresh
             loading = false
         }
         .onAppear { WindowMemory.set("usage", open: true) }
@@ -123,13 +128,6 @@ struct UsageView: View {
                                                          (0, l.t("Все время", "All time"), nil)])
                 .frame(width: 320)
                 .accessibilityLabel(l.t("Период", "Period"))
-            Picker(l.agent, selection: .constant("claude")) {
-                Text("Claude Code").tag("claude")
-                Text("Codex").tag("codex").disabled(true)
-            }
-            .labelsHidden()
-            .frame(width: 140)
-            .help(l.t("Статистика Codex пока не собирается", "Codex usage isn't collected yet"))
         }
     }
 
@@ -167,7 +165,7 @@ struct UsageView: View {
         let items: [(String, String, String)] = [
             (l.t("Активное время", "Active time"), l.duration(d.active), l.t("паузы дольше 5 мин не считаются", "gaps over 5 min don't count")),
             (l.t("Сессий", "Sessions"), "\(d.sessions)", l.t("в \(d.projects.count) проектах", "in \(d.projects.count) projects")),
-            (l.t("Запросов к модели", "Model requests"), grouped(d.requests), d.models.map(\.name).joined(separator: ", ")),
+            (l.t("Запросов к модели", "Model requests"), grouped(d.requests), Set(d.models.map { $0.agent == "codex" ? "Codex" : "Claude Code" }).sorted().joined(separator: ", ")),
             (l.t("Токенов", "Tokens"), l.tokens(total), tokenNote),
         ]
         return HStack(spacing: 12) {
@@ -308,11 +306,67 @@ struct UsageView: View {
 
     private func resume(_ h: UsageData.Heavy) {
         let session = backend.state.session(id: h.id)
-        let home = session?.cwd ?? ""
+        let home = h.cwd ?? session?.cwd ?? ""
         let project = backend.state.projects.first { $0.name == h.project || (!home.isEmpty && $0.contains(home)) }
         guard let project else { return }
-        workspace.launch(LaunchSpec.resume(h.id, cwd: session?.cwd, project: project, state: backend.state), state: backend.state, ui: ui)
+        workspace.launch(LaunchSpec.resume(h.id, cwd: home, project: project, agent: h.agent == "codex" ? .codex : .claude, state: backend.state), state: backend.state, ui: ui)
         openWindow(id: "main")
+    }
+}
+
+private struct UsageTokens: View {
+    let models: [UsageData.Model]
+    let l: L
+    @State private var expanded: Set<LaunchSpec.Agent> = [.claude, .codex]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(l.t("Токены по агентам и моделям", "Tokens by agent and model"))
+                .font(.system(size: 15, weight: .semibold))
+            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 7) {
+                GridRow {
+                    Text(l.t("Агент / модель", "Agent / model")).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(l.t("Вход без кэша", "Uncached input"))
+                    Text(l.t("Кэш", "Cache"))
+                    Text(l.t("Выход", "Output"))
+                    Text(l.t("Всего", "Total"))
+                }.font(.system(size: 11)).foregroundStyle(Ink.faint)
+                Divider()
+                ForEach([LaunchSpec.Agent.claude, .codex], id: \.self) { agent in
+                    let rows = models.filter { ($0.agent ?? "claude") == agent.rawValue }
+                    let totals = (0..<4).map { i in rows.reduce(0) { $0 + ($1.tokens.indices.contains(i) ? $1.tokens[i] : 0) } }
+                    GridRow {
+                        Button {
+                            if expanded.contains(agent) { expanded.remove(agent) } else { expanded.insert(agent) }
+                        } label: {
+                            HStack {
+                                Image(systemName: expanded.contains(agent) ? "chevron.down" : "chevron.right").font(.caption2).frame(width: 12)
+                                AgentBadge(agent: agent, size: 19)
+                                Text(agent.name)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.hover(7))
+                        numbers(totals)
+                    }.font(.system(size: 13, weight: .semibold))
+                    if expanded.contains(agent) {
+                        ForEach(rows) { model in
+                            GridRow {
+                                Text(model.name).padding(.leading, 44).lineLimit(1)
+                                numbers(model.tokens)
+                            }
+                                .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        }
+                    }
+                }
+            }
+        }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+            .glassEffect(.regular, in: .rect(cornerRadius: 20))
+    }
+
+    @ViewBuilder private func numbers(_ t: [Int]) -> some View {
+        let v = Array((t + [0, 0, 0, 0]).prefix(4))
+        ForEach(Array([v[0], v[2] + v[3], v[1], v.reduce(0, +)].enumerated()), id: \.offset) { _, n in
+            Text(l.tokens(n)).monospacedDigit().gridColumnAlignment(.trailing).help(n.formatted(.number.locale(l.locale)))
+        }
     }
 }
 

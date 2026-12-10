@@ -209,7 +209,9 @@ def collect(days=7, project=None):
     since_day = time.strftime("%Y-%m-%d", time.localtime(since)) if days else ""
     now = time.time()
     out = []
-    for sid, data in refresh().items():
+    import codex_usage
+    from itertools import chain
+    for sid, data in chain(refresh().items(), codex_usage.summaries()):
         if project and not claude_search.matches_project(data, project):
             continue
         models = {}
@@ -271,26 +273,30 @@ def report(days=7, project=None, top=5):
         else tr("за всё время", "for all time")
     where = tr(f" в проекте «{project}»", f" in project \"{project}\"") if project else ""
     if not rows:
-        return tr(f"Claude Code {period}{where}: ни одной сессии с расходом.",
-                  f"Claude Code {period}{where}: no sessions with usage."), False
+        return tr(f"Claude Code / Codex {period}{where}: ни одной сессии с расходом.",
+                  f"Claude Code / Codex {period}{where}: no sessions with usage."), False
     total = [0] * 5
-    by_project, by_model = {}, {}
+    by_project, by_model, by_agent = {}, {}, {}
     for r in rows:
         name = short(claude_search.folder(r["data"]))
         p = by_project.setdefault(name, {"sessions": 0, "active": 0, "tok": [0] * 5})
         p["sessions"] += 1
         p["active"] += r["active"]
+        agent = "Codex" if r["data"].get("agent") == "codex" else "Claude Code"
+        counts = by_agent.setdefault(agent, [0] * 5)
         for model, row in r["models"].items():
+            model = agent + " / " + model
             m = by_model.setdefault(model, {"sessions": 0, "tok": [0] * 5})
             m["sessions"] += 1
             for i in range(5):
+                counts[i] += row[i]
                 m["tok"][i] += row[i]
                 p["tok"][i] += row[i]
                 total[i] += row[i]
     active = sum(r["active"] for r in rows)
     kinds = tr(KIND_NAMES, KIND_NAMES_EN)
-    lines = [tr(f"Claude Code {period}{where}: сессий {len(rows)}, активно {dur(active)}, запросов к модели {total[4]}.",
-                f"Claude Code {period}{where}: {len(rows)} sessions, {dur(active)} active, {total[4]} model requests."),
+    lines = [tr(f"Claude Code / Codex {period}{where}: сессий {len(rows)}, активно {dur(active)}, запросов к модели {total[4]}.",
+                f"Claude Code / Codex {period}{where}: {len(rows)} sessions, {dur(active)} active, {total[4]} model requests."),
              tr(f"Токены: всего {num(sum(total[:4]))}; ", f"Tokens: {num(sum(total[:4]))} total; ") + ", ".join(
                  f"{n} {num(v)}" for n, v in zip(tr(("вход", "выход", "чтение кэша", "запись в кэш"),
                                                     ("input", "output", "cache read", "cache write")), total)) + ".",
@@ -300,6 +306,10 @@ def report(days=7, project=None, top=5):
                    tr(["проект", "сессий", "время", "запросов"], ["project", "sessions", "time", "requests"]) + list(kinds),
                    [[name, str(p["sessions"]), dur(p["active"]), str(p["tok"][4]), *map(num, p["tok"][:4])]
                     for name, p in projects])
+    lines.append("")
+    lines += table(tr("По агентам:", "By agent:"),
+                   tr(["агент", "токены", "запросов"], ["agent", "tokens", "requests"]) + list(kinds),
+                   [[name, num(sum(row[:4])), str(row[4]), *map(num, row[:4])] for name, row in sorted(by_agent.items())])
     lines.append("")
     models = sorted(by_model.items(), key=lambda kv: (-sum(kv[1]["tok"][:4]), kv[0]))
     lines += table(tr("По моделям:", "By model:"),
@@ -322,7 +332,7 @@ def report(days=7, project=None, top=5):
 TOOL = {
     "name": "usage_report",
     "description": (
-        "Расход Claude Code на этом Mac за период: по проектам и моделям число сессий, активное время, запросы "
+        "Расход Claude Code и Codex на этом Mac за период: по проектам и моделям число сессий, активное время, запросы "
         "к модели и токены (вход, выход, чтение и запись кэша), плюс самые тяжёлые сессии с названиями. Только "
         "читает переписки. Используй, когда спрашивают, сколько ушло токенов или времени, какой проект или "
         "модель съедает больше, что за сессия так раздулась."),
@@ -347,12 +357,12 @@ def handle(a):
 
 
 USAGE = """agentmeister usage [--days N] [--project P] [--top N]
-  токены и активное время Claude Code по проектам и моделям
+  токены и активное время Claude Code и Codex по проектам и моделям
   --days N     за N последних дней, считая сегодня (по умолчанию 7; 0 — за всё время)
   --project P  только этот проект: имя папки или его начало, ~ — домашний каталог
   --top N      сколько самых тяжёлых сессий показать (по умолчанию 5)"""
 USAGE_EN = """agentmeister usage [--days N] [--project P] [--top N]
-  Claude Code tokens and active time by project and model
+  Claude Code and Codex tokens and active time by project and model
   --days N     the last N days, today included (7 by default; 0 for all time)
   --project P  only this project: a folder name or its start, ~ for the home folder
   --top N      how many of the heaviest sessions to show (5 by default)"""
@@ -382,9 +392,6 @@ def main(argv):
         if not opts[k].isdigit():
             print(tr(f"agentmeister usage: после {k} нужно число", f"agentmeister usage: {k} needs a number"), file=sys.stderr)
             return 2
-    if not os.path.isdir(claude_search.PROJECTS):
-        print(tr("Сессий Claude Code на этом Mac нет.", "There are no Claude Code sessions on this Mac."))
-        return 0
     text, err = report(days=int(opts["--days"]), project=opts["--project"], top=int(opts["--top"]))
     print(text)
     return 1 if err else 0

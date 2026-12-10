@@ -643,7 +643,7 @@ with it.
 
 ## Usage: `agentmeister usage`
 
-`agentmeister usage [--days N] [--project P] [--top N]` shows how much Claude Code was used over the last N days
+`agentmeister usage [--days N] [--project P] [--top N]` reports local Claude Code and Codex usage over the last N days
 (7 by default, today included; `--days 0` means all time): per project, the number of sessions, active time,
 model requests and tokens by kind (input without cache, output, cache read, cache write); per model, the same
 without time; and the heaviest sessions by total tokens, with their titles. Tokens come from the `usage` field
@@ -652,6 +652,8 @@ subagents included. Active time is the sum of gaps under 5 minutes between trans
 subagents' time merged in, so a long break or a night with an open session doesn't count. There are no dollar
 amounts: on a subscription tokens and time are what matter. Claude gets the same report through the
 `usage_report` MCP tool ("how many tokens did kcalm take this week?").
+
+In the Mac app, open Usage (Shift-Command-U) to see totals for each agent and expand its models. Codex counts come from local rollouts. The traffic table tracks uploads and downloads through each route in newly opened agent tabs. Use the sliders beside a route to set its monthly allowance in GB. The allowance covers all tabs using that route and renews on the first day of the month. When it runs out, Agentmeister closes the agent connections. The shell and commands using their own sockets keep running.
 
 Per-day totals are cached in `~/.cache/agentmeister/usage/<id>.json` (260 KB for 700 MB of transcripts) and, like the
 search index, only new lines are read. The first run over all sessions takes about 3 s, later ones 0.05 s, and

@@ -1308,6 +1308,7 @@ def guarded_paths():
     и состояния, замок и папки над ними."""
     secrets = [f for path in (SUB_URL, SUB_FILE, os.path.join(CONF_DIR, "vps.yaml")) for f in both_forms(path)]
     return {"SOCK": both_forms(SOCK), "CONF": both_forms(CONF_DIR), "STATE": both_forms(STATE),
+            "TRAFFIC": both_forms(os.path.join(app_dir(STATE_HOME), "traffic")),
             "LOCK": both_forms(LOCK), "UP": host_run.parents(CONF_DIR, STATE),
             "SECRET": secrets, "SUBS": both_forms(os.path.join(CONF_DIR, "subs"))}
 
@@ -1328,6 +1329,7 @@ def sandbox_profile_lines():
     lines = [f"(deny network-outbound {refs('SOCK', 'literal')})",
              f"(deny file-write* file-link {refs('SOCK', 'literal')} {refs('CONF', 'subpath')} "
              f"{refs('STATE', 'subpath')})",
+             f"(deny file-write* file-link {refs('TRAFFIC', 'subpath')})",
              f"(deny file-read* {refs('LOCK', 'literal')} {refs('SECRET', 'literal')} {refs('SUBS', 'subpath')})"]
     if paths["UP"]:
         lines.append(f"(deny file-write* {refs('UP', 'literal')})")
@@ -1339,7 +1341,7 @@ def sandbox_params():
             for a in ("-D", f"MIHOMO_{kind}{i}={path}")]
 
 
-def session_command(p, cmd, *, claude=False):
+def session_command(p, cmd, *, claude=False, meter_port=None):
     if not 1 <= p <= 65535:
         raise ValueError(tr(f"Недопустимый порт proxy: {p}", f"Invalid proxy port: {p}"))
     guard = "\n".join(sandbox_profile_lines()) + "\n"
@@ -1354,6 +1356,9 @@ def session_command(p, cmd, *, claude=False):
         return ["/usr/bin/sandbox-exec", *host_run.sandbox_params(), *sandbox_params(), "-p", profile, "--", *cmd]
     # список команд host-run исполнитель выполняет вне песочницы с прямой сетью: менять его нельзя и здесь
     profile = SESSION_PROFILE.format(port=p) + "\n".join(host_run.sandbox_profile_lines()) + "\n"
+    if meter_port is not None:
+        assert 0 < meter_port <= 65535
+        profile += f'(allow network-outbound (remote tcp "localhost:{meter_port}"))\n'
     params = host_run.sandbox_params() + sandbox_params()
     agent = os.environ.get("SSH_AUTH_SOCK", "")
     if os.path.isabs(agent):
@@ -1452,13 +1457,19 @@ def run(cmd, *, claude=False, sandbox=True, sub=None):
     # Ctrl+C и Ctrl+\ достаются Claude Code, а не нам: мы только ждём и убираем за собой.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     signal.signal(signal.SIGQUIT, signal.SIG_IGN)
+    helper = None
     try:
         p = sub_port(sub)
         if claude and sys.stdin.isatty() and sys.stdout.isatty():
             from claude_proxy_restart import supervised_command
             cmd = supervised_command(cmd)
-        child = subprocess.Popen(session_command(p, cmd, claude=claude) if sandbox else cmd,
-                                 env=proxy_env(p, claude=claude, sub=sub))
+        env = proxy_env(p, claude=claude, sub=sub)
+        meter_port = None
+        if env.pop("AGENTMEISTER_METER_AGENT", None) == "1":
+            from agent_traffic import attach
+            meter_port, helper = attach(env, "proxy:" + sub if sub else "proxy", upstream=p)
+        child = subprocess.Popen(session_command(p, cmd, claude=claude, meter_port=meter_port) if sandbox else cmd,
+                                 env=env)
     except (OSError, ValueError, ProxyError) as e:
         print(tr(f"agentmeister proxy: не запустил {cmd[0]}: {e}", f"agentmeister proxy: couldn't start {cmd[0]}: {e}"),
               file=sys.stderr)
@@ -1478,6 +1489,9 @@ def run(cmd, *, claude=False, sandbox=True, sub=None):
                 break
             except InterruptedError:
                 continue
+    if helper is not None:
+        helper.terminate()
+        helper.wait()
     with locked():
         try:
             os.remove(mark)

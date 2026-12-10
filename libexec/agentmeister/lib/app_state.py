@@ -545,7 +545,8 @@ def usage(days=7):
         p["sessions"] += 1
         p["active"] += r["active"]
         for model, row in r["models"].items():
-            m = by_model.setdefault(model, {"name": model, "sessions": 0, "tokens": [0] * 5})
+            agent = r["data"].get("agent", "claude")
+            m = by_model.setdefault((agent, model), {"name": model, "agent": agent, "sessions": 0, "tokens": [0] * 5})
             m["sessions"] += 1
             for i in range(5):
                 m["tokens"][i] += row[i]
@@ -567,7 +568,8 @@ def usage(days=7):
     heavy = []
     for r in sorted(rows, key=lambda r: -r["total"])[:8]:
         d = r["data"]
-        heavy.append({"id": r["sid"], "title": d.get("custom") or d.get("ai") or d.get("prompt") or "",
+        heavy.append({"id": r["sid"], "agent": d.get("agent", "claude"), "cwd": claude_search.home_of(d),
+                      "title": d.get("custom") or d.get("ai") or d.get("prompt") or "",
                       "project": claude_search.folder(d), "active": r["active"], "last": r["last"],
                       "total": r["total"], "output": sum(m[1] for m in r["models"].values())})
     return {"days": days, "since": since, "sessions": len(rows), "active": sum(r["active"] for r in rows),
@@ -1113,7 +1115,18 @@ def main(argv):
             print(f"{mnrhlib.lang()} ({lang_setting()})")
             return 0
         return set_lang(argv[1])
-    if argv and argv[0] == "project" and len(argv) > 1:
+    if argv[:1] == ["traffic-limit"] and len(argv) == 3:
+        import route_usage
+        try:
+            route_usage.set_limit(argv[1], int(argv[2]))
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        return 0
+    if argv[:1] == ["traffic"] and len(argv) == 2 and argv[1] in ("7", "30", "0"):
+        import route_usage
+        out = route_usage.snapshot(int(argv[1]))
+    elif argv and argv[0] == "project" and len(argv) > 1:
         out = project(argv[1])
     elif argv and argv[0] == "guard-test":
         rest = argv[1:]
