@@ -49,6 +49,16 @@ class Browse(unittest.TestCase):
         self.assertEqual(q["tab"], "abc")
         self.assertIn("SE", text)
 
+    def test_session_port_prefers_mnrh_proxy_and_ignores_the_meter(self):
+        meter = "http://am:secret@127.0.0.1:51751"
+        self.assertEqual(browse.session_port({"MNRH_PROXY": "17893", "HTTPS_PROXY": meter}), 17893)
+        # a direct tab: HTTPS_PROXY is the traffic meter, not mihomo
+        self.assertIsNone(browse.session_port({"HTTPS_PROXY": meter, "AGENTMEISTER_METER_PORT": "51751"}))
+        self.assertEqual(browse.session_port({"HTTPS_PROXY": "http://u:p@127.0.0.1:17893/"}), 17893)
+        self.assertIsNone(browse.session_port({"MNRH_PROXY": "junk"}))
+        _, opener = self.run_browse(env={"MNRH_PROXY": "17893", "HTTPS_PROXY": meter})
+        self.assertEqual(opener.query()["via"], "work")
+
     def test_explicit_via_and_chrome(self):
         _, opener = self.run_browse("https://example.com/a?b=1&c=2", via="main", chrome=True,
                                     env={"HTTPS_PROXY": "http://127.0.0.1:17893"})
