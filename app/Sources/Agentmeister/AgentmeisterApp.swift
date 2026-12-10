@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Выход отменили, когда окон уже не было. Закрытие самого вопроса AppKit считает закрытием последнего окна
     /// и снова начинает выход, поэтому до следующего открытия главного окна приложение само не завершается.
     private var stayWithoutWindows = false
+    private var closeObserver: Any?
 
     @MainActor
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -25,6 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.guardCloseButtons() }
         }
         terminalKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: AppTerminalView.handleTerminalKey)
+        // последнее окно закрыли, а приложение остается в строке меню: значок в Dock убирается
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil,
+                                                               queue: .main) { _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { Self.hideFromDockIfNoWindows() } }
+        }
         // демо для скриншотов не трогает систему: ни горячей клавиши, ни команды в PATH, ни обновлений
         if Demo.active { return }
         // ⌃⌥Space (или свое сочетание из настроек) из любого приложения показывает Agentmeister
@@ -49,6 +55,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if busy == 0 || Self.confirmQuit(busy: busy) { return .terminateNow }
         if !NSApp.windows.contains(where: Self.isMain) { stayWithoutWindows = true }
         return .terminateCancel
+    }
+
+    /// Обычное окно приложения с заголовком: главное, настройки, сессии. Панель строки меню и листы не в счет.
+    private static func isAppWindow(_ window: NSWindow) -> Bool {
+        // свернутое в Dock окно тоже открыто: без значка в Dock его было бы не вернуть
+        (window.isVisible || window.isMiniaturized) && window.styleMask.contains(.titled) && !(window is NSPanel)
+            && window.sheetParent == nil
+    }
+
+    /// Окон не осталось, а приложение остается в строке меню: оно уходит из Dock и из переключателя ⌘⇥, агенты
+    /// во вкладках работают дальше. Открытое окно вернет значок (guardCloseButtons).
+    @MainActor private static func hideFromDockIfNoWindows() {
+        guard !Demo.active, MenuBarPrefs.keepsRunning, NSApp.activationPolicy() == .regular,
+              !NSApp.windows.contains(where: isAppWindow) else { return }
+        NSApp.setActivationPolicy(.accessory)
     }
 
     /// Главное окно: id сцены "main", в демо заголовок "Agentmeister Demo".
@@ -92,6 +113,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Крестик главного окна ведет в closeMain. Раньше окно закрывалось сразу, приложение без окон шло к выходу,
     /// и Отмена в вопросе оставляла его без окна: закрытие самого вопроса снова запускало выход, и так по кругу.
     @MainActor private func guardCloseButtons() {
+        // окно снова открыли из строки меню, горячей клавишей или ссылкой: вернуть значок в Dock и меню приложения
+        if NSApp.activationPolicy() != .regular, NSApp.windows.contains(where: Self.isAppWindow) {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate()
+        }
         for window in NSApp.windows where Self.isMain(window) {
             stayWithoutWindows = false
             guard let button = window.standardWindowButton(.closeButton), button.action != #selector(closeMain(_:)) else { continue }

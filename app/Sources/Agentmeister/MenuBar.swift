@@ -6,12 +6,13 @@ import SwiftUI
 /// Показ включается в Настройках > Основные, по умолчанию включен.
 enum MenuBarPrefs {
     static let showKey = "menuBar.show"
-    /// Закрытое окно не завершает приложение, пока есть значок в строке меню. По умолчанию выключено.
+    /// Закрытое окно не завершает приложение, пока есть значок в строке меню: агенты работают дальше, значок
+    /// в Dock пропадает до следующего открытия окна. По умолчанию включено.
     static let keepRunningKey = "app.keepRunningWhenClosed"
 
     static var keepsRunning: Bool {
         let d = UserDefaults.standard
-        return d.bool(forKey: keepRunningKey) && (d.object(forKey: showKey) as? Bool ?? true)
+        return (d.object(forKey: keepRunningKey) as? Bool ?? true) && (d.object(forKey: showKey) as? Bool ?? true)
     }
 }
 
@@ -370,8 +371,9 @@ struct MenuBarPanel: View {
 
             Rectangle().fill(Ink.hairline).frame(height: 1).padding(.horizontal, 4)
 
+            // четыре кнопки поровну, значок над подписью: в одну строку подписи не помещались и обрезались
             HStack(spacing: 2) {
-                MenuBarFooterButton(icon: "macwindow", title: l.t("Окно", "Open window")) { showMain() }
+                MenuBarFooterButton(icon: "macwindow", title: l.t("Окно", "Window")) { showMain() }
                 MenuBarFooterButton(icon: "gearshape", title: l.t("Настройки", "Settings")) { openSettingsPane(nil) }
                 // окно браузера сразу на выбранном маршруте, без главного окна и листа
                 let proxy = backend.state.proxy
@@ -386,21 +388,14 @@ struct MenuBarPanel: View {
                             .disabled(route.blocked(proxy))
                         }
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "globe").font(.system(size: 11, weight: .medium))
-                            Text(l.t("Браузер", "Browser")).font(.system(size: 12))
-                        }
-                        .foregroundStyle(Ink.muted)
-                        .padding(.horizontal, 8)
-                        .frame(height: 26)
+                        MenuBarFooterLabel(icon: "globe", title: l.t("Браузер", "Browser"), hover: false)
                     }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
                     .buttonStyle(.hover(8))
-                    .fixedSize()
+                    .frame(maxWidth: .infinity)
                     .help(l.t("Браузер через proxy", "Proxy browser"))
                 }
-                Spacer(minLength: 4)
                 MenuBarFooterButton(icon: "power", title: l.t("Выйти", "Quit")) {
                     dismiss()
                     // вопрос "закрыть идущие сессии?" должен встать впереди, а не за другим приложением
@@ -649,17 +644,29 @@ private struct MenuBarFooterButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 11, weight: .medium))
-                Text(title).font(.system(size: 12))
-            }
-            .foregroundStyle(hover ? Ink.text : Ink.muted)
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 8).fill(hover ? Ink.hover : .clear))
-            .contentShape(Rectangle())
+            MenuBarFooterLabel(icon: icon, title: title, hover: hover)
+                .background(RoundedRectangle(cornerRadius: 8).fill(hover ? Ink.hover : .clear))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
         .onHover { hover = $0 }
+    }
+}
+
+/// Значок над подписью, на всю долю строки.
+private struct MenuBarFooterLabel: View {
+    let icon: String
+    let title: String
+    let hover: Bool
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon).font(.system(size: 13, weight: .medium)).frame(height: 16)
+            Text(title).font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.85)
+        }
+        .foregroundStyle(hover ? Ink.text : Ink.muted)
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
     }
 }
