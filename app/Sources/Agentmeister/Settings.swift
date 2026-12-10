@@ -224,7 +224,7 @@ extension Backend {
 
 /// Разделы окна настроек в порядке макета. General добавлен сверху: язык и вид.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, proxy, modes, notify, terminal, agents, shortcuts, doctor
+    case general, proxy, modes, notify, terminal, agents, shortcuts, usage, doctor
     var id: String { rawValue }
 
     func title(_ l: L) -> String {
@@ -236,6 +236,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .terminal: return l.t("Терминал", "Terminal")
         case .agents: return l.t("Агенты", "Agents")
         case .shortcuts: return l.t("Горячие клавиши", "Shortcuts")
+        case .usage: return l.t("Статистика", "Usage")
         case .doctor: return l.t("Диагностика", "Diagnostics")
         }
     }
@@ -258,10 +259,6 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(SettingsSection.allCases) { item in
-                    if item == .doctor {
-                        sidebarButton(l.t("Статистика", "Usage")) { openWindow(id: "usage") }
-                            .help(l.t("Открыть окно статистики", "Open the Usage window"))
-                    }
                     sidebarButton(item.title(l), selected: item == current) { section = item.rawValue }
                 }
                 Spacer()
@@ -293,6 +290,7 @@ struct SettingsView: View {
                     case .terminal: TerminalPane()
                     case .agents: AgentsPane(data: data, reload: reload)
                     case .shortcuts: ShortcutsPane()
+                    case .usage: UsagePane()
                     case .doctor: DoctorPane()
                     }
                 }
@@ -305,7 +303,8 @@ struct SettingsView: View {
             // демо settings-notify-phone снимает каналы на телефон: прокрутить к ним, когда данные загрузились
             .onAppear {
                 // settings-agents так же прокручивает к карточкам агентов
-                let target = ["settings-notify-phone": "phone-channels", "settings-agents": "agent-cards", "settings-terminal-lower": "terminal-groups"][Demo.scene]
+                let target = ["settings-notify-phone": "phone-channels", "settings-agents": "agent-cards", "settings-terminal-lower": "terminal-groups",
+                              "settings-usage-lower": "usage-sessions"][Demo.scene]
                 guard let target else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { scroller.scrollTo(target, anchor: .top) }
             }

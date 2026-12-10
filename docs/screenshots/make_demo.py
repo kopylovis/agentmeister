@@ -394,8 +394,10 @@ def build(out):
          "home": f"{D}/orbit-ios", "last": NOW - 5 * 86400, "count": 1, "size": 7_200_000,
          "hits": [hit(4, "user", 5 * 86400, t("the timeline provider gets a 5 s timeout, keep the request short",
                                               "у timeline provider таймаут 5 с, запрос должен быть коротким"))]}]}
+    usage, traffic, limits = usage_demo()
     for name, data in (("app-state.json", state), ("app-state-settings.json", settings), ("tabs.json", tabs),
-                       ("app-state-search.json", search),
+                       ("app-state-search.json", search), ("app-state-usage.json", usage),
+                       ("app-state-traffic.json", traffic), ("app-state-claude-limits.json", limits),
                        ("app-state-project.json", project), ("app-state-headsup.json", headsup),
                        ("app-state-doctor.json", doctor), ("sessions-clean.json", clean)):
         with open(os.path.join(out, name), "w") as f:
@@ -409,6 +411,45 @@ def build(out):
                 # у агента курсор стоит в поле ввода, а не под строкой состояния: прячем курсор терминала
                 f.write(text if name.startswith("terminal") else text + E + "?25l")
 
+
+
+def usage_demo():
+    """Раздел "Статистика" (сцена settings-usage): неделя работы по проектам, трафик маршрутов и недельные лимиты."""
+    names = ["ledger-api", "orbit-ios", "infra", "web-console", "notes"]
+    share = [0.42, 0.27, 0.15, 0.1, 0.06]
+    hours = [5.5, 7.2, 3.1, 0.8, 6.4, 8.9, 4.7]
+    daily = []
+    for i, h in enumerate(hours):
+        day = time.strftime("%Y-%m-%d", time.localtime(NOW - (len(hours) - 1 - i) * 86400))
+        # доли проектов по дням немного гуляют, чтобы столбики не были одинаковыми
+        split = {n: round(h * 3600 * s * (1 + 0.3 * ((i + k) % 3 - 1)), 0) for k, (n, s) in enumerate(zip(names, share))}
+        daily.append({"day": day, "active": sum(split.values()), "projects": split})
+    active = sum(d["active"] for d in daily)
+    projects = [{"name": n, "home": f"{D}/{n}", "sessions": [9, 6, 4, 3, 2][k], "active": round(active * s),
+                 "tokens": [int(900_000 * s), int(4_200_000 * s), int(610_000_000 * s), int(21_000_000 * s), int(5400 * s)]}
+                for k, (n, s) in enumerate(zip(names, share))]
+    total = [sum(p["tokens"][i] for p in projects) for i in range(5)]
+    heavy = [{"id": session(k, n, "", "", 0, 0)["id"], "agent": "claude", "cwd": f"{D}/{n}", "title": title, "project": n,
+              "active": a, "last": NOW - ago, "total": tot, "output": out, "work": work}
+             for k, (n, title, a, ago, tot, out, work) in enumerate([
+                 ("ledger-api", t("Ledger reconciliation rewrite", "Переписать сверку ledger"), 5.2 * 3600, 86400, 312_000_000, 1_100_000, 9_400_000),
+                 ("orbit-ios", t("Widget for upcoming launches", "Виджет ближайших запусков"), 3.4 * 3600, 2 * 86400, 188_000_000, 760_000, 6_100_000),
+                 ("infra", t("Postgres 17 upgrade plan", "План перехода на Postgres 17"), 2.1 * 3600, 3 * 86400, 97_000_000, 420_000, 3_300_000),
+                 ("web-console", t("Billing page redesign", "Новая страница оплаты"), 1.3 * 3600, 4 * 86400, 51_000_000, 230_000, 1_900_000)])]
+    models = [{"name": "claude-opus-5-5", "agent": "claude", "sessions": 19,
+               "tokens": [int(x * 0.8) for x in total]},
+              {"name": "claude-sonnet-5-5", "agent": "claude", "sessions": 3, "tokens": [int(x * 0.12) for x in total]},
+              {"name": "gpt-6.2", "agent": "codex", "sessions": 2, "tokens": [int(x * 0.08) for x in total]}]
+    usage = {"days": 7, "since": NOW - 6 * 86400, "sessions": 24, "active": active, "requests": total[4],
+             "tokens": total[:4], "projects": projects, "models": models, "heavy": heavy, "daily": daily}
+    traffic = [{"id": "proxy:main", "name": "proxy main", "received": 1_840_000_000, "sent": 96_000_000,
+                "month": 6_200_000_000, "limit": 20_000_000_000},
+               {"id": "direct", "name": "direct", "received": 310_000_000, "sent": 21_000_000, "month": 900_000_000, "limit": 0},
+               {"id": "proxy:backup", "name": "proxy backup", "received": 0, "sent": 0, "month": 0, "limit": 0},
+               {"id": "proxy:work", "name": "proxy work", "received": 0, "sent": 0, "month": 0, "limit": 0}]
+    limits = {"seven_day": {"used_percentage": 64, "resets_at": NOW + 2.6 * 86400},
+              "seven_day_fable": {"used_percentage": 23, "resets_at": NOW + 2.6 * 86400}, "fetched_at": NOW - 1800}
+    return usage, traffic, limits
 
 
 def main():

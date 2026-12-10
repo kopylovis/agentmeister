@@ -264,7 +264,7 @@ struct PaletteView: View {
                          l.t("Освободи память (free_memory)", "Free up memory (free_memory)"), remember: false))
         out.append(PaletteItem(id: "t-usage", group: .tools, title: l.t("Статистика", "Usage"),
                                detail: l.t("токены и время", "tokens and time"), shortcut: keys.label(.usage), remember: true) {
-            openWindow(id: "usage")
+            UsageOpener.open(openSettings)
         })
 
         out.append(PaletteItem(id: "w-library", group: .app, title: l.t("Сессии", "Session library"),
@@ -294,7 +294,8 @@ struct PaletteView: View {
                 backend.setMode(key, on: !on)
             })
         }
-        for section in SettingsSection.allCases {
+        // статистика уже есть выше, в инструментах, с горячей клавишей
+        for section in SettingsSection.allCases where section != .usage {
             out.append(PaletteItem(id: "o-\(section.rawValue)", group: .app, title: section.title(l),
                                    detail: l.t("настройки", "settings"), remember: true) {
                 UserDefaults.standard.set(section.rawValue, forKey: "settingsSection")

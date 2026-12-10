@@ -702,7 +702,8 @@ struct ReopenWindows: ViewModifier {
         content.onAppear {
             guard !done else { return }
             done = true
-            let ids = WindowMemory.open
+            // окна статистики больше нет: она стала разделом настроек
+            let ids = WindowMemory.open.filter { $0 != "usage" }
             DispatchQueue.main.async {
                 for id in ids { openWindow(id: id) }
             }

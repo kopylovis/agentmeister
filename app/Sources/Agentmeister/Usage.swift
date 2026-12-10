@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 struct UsageData: Decodable {
@@ -6,8 +7,11 @@ struct UsageData: Decodable {
         let home: String
         let sessions: Int
         let active: Double
+        /// Вход, выход, чтение кэша, запись в кэш, запросы.
         let tokens: [Int]
         var id: String { name }
+
+        func token(_ i: Int) -> Int { tokens.indices.contains(i) ? tokens[i] : 0 }
     }
 
     struct Model: Decodable, Identifiable {
@@ -28,11 +32,15 @@ struct UsageData: Decodable {
         let last: Double?
         let total: Int
         let output: Int
+        /// Вход, выход и запись в кэш, без чтения кэша. У старого CLI поля нет.
+        let work: Int?
     }
 
     struct Day: Decodable {
         let day: String
         let active: Double
+        /// Активное время дня по проектам. У старого CLI поля нет.
+        let projects: [String: Double]?
     }
 
     let days: Int
@@ -45,6 +53,8 @@ struct UsageData: Decodable {
     let models: [Model]
     let heavy: [Heavy]
     let daily: [Day]
+
+    func token(_ i: Int) -> Int { tokens.indices.contains(i) ? tokens[i] : 0 }
 }
 
 extension Backend {
@@ -71,63 +81,69 @@ extension L {
     }
 }
 
-/// Окно "Статистика" по макету Usage.dc.html.
-struct UsageView: View {
-    @EnvironmentObject var backend: Backend
-    @EnvironmentObject var workspace: Workspace
-    @EnvironmentObject var ui: UIState
-    @Environment(\.openWindow) private var openWindow
+/// Открывает раздел "Статистика" в настройках: из меню, палитры и по горячей клавише.
+enum UsageOpener {
+    static func open(_ openSettings: OpenSettingsAction) {
+        UserDefaults.standard.set(SettingsSection.usage.rawValue, forKey: "settingsSection")
+        openSettings()
+        NSApp.activate()
+    }
+}
+
+struct OpenUsageButton: View {
+    @Environment(\.openSettings) private var openSettings
+    let title: String
+
+    var body: some View {
+        Button(title) { UsageOpener.open(openSettings) }
+            .shortcut(.usage)
+    }
+}
+
+/// Раздел настроек "Статистика": лимиты, активность по дням, проекты, тяжелые сессии, трафик и токены по моделям.
+/// Раньше это было отдельное окно. Раздел не подписан на вкладки и рабочее пространство: их изменения шли
+/// каждые пару секунд и пересчитывали весь экран.
+struct UsagePane: View {
+    @EnvironmentObject var settings: SettingsState
     @AppStorage("usageDays") private var days = 7
     @State private var data: UsageData?
     @State private var loading = false
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(settings.state.lang) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                if let data {
-                    tiles(data)
-                    UsageTokens(models: data.models, l: l)
-                }
-                ClaudeWeeklyUsage(l: l)
-                TrafficUsage(days: days, l: l)
-                if let data {
-                    HStack(alignment: .top, spacing: 16) {
-                        projectBars(data)
-                        heavyList(data)
-                    }
-                    projectTable(data)
-                } else if loading {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 300)
-                } else {
-                    ContentUnavailableView(l.t("Нет данных", "No data"), systemImage: "chart.bar")
-                }
+        VStack(alignment: .leading, spacing: 18) {
+            header
+            ClaudeWeeklyUsage(l: l)
+            if let data {
+                UsageActivity(data: data, l: l)
+                UsageProjects(projects: data.projects, l: l)
+                if !data.heavy.isEmpty { UsageSessions(heavy: data.heavy, l: l) }
+            } else if loading {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 200)
+            } else {
+                ContentUnavailableView(l.t("Нет данных", "No data"), systemImage: "chart.bar")
             }
-            .padding(24)
+            TrafficUsage(days: days, l: l)
+            if let data, !data.models.isEmpty { UsageTokens(models: data.models, l: l) }
         }
-        .navigationTitle(l.t("Статистика", "Usage"))
         .task(id: days) {
             loading = true
-            let fresh = await backend.usage(days: days)
+            let fresh = await Backend.main?.usage(days: days)
             guard !Task.isCancelled else { return }
             data = fresh
             loading = false
         }
-        .onAppear { WindowMemory.set("usage", open: true) }
-        .onDisappear { WindowMemory.set("usage", open: false) }
-        .frame(minWidth: 900, minHeight: 600)
     }
 
     private var header: some View {
         HStack(spacing: 12) {
-            Text(l.t("Статистика", "Usage")).font(.system(size: 22, weight: .semibold))
-            if let range = rangeText { Text(range).foregroundStyle(Ink.muted) }
+            PaneTitle(l.t("Статистика", "Usage"))
+            if let range = rangeText { Text(range).font(.system(size: 12)).foregroundStyle(Ink.muted) }
             Spacer()
             SegmentedCapsule(selection: $days, options: [(7, l.t("7 дней", "7 days"), nil), (30, l.t("30 дней", "30 days"), nil),
                                                          (0, l.t("Все время", "All time"), nil)])
-                .frame(width: 320)
+                .frame(width: 280)
                 .accessibilityLabel(l.t("Период", "Period"))
         }
     }
@@ -151,80 +167,257 @@ struct UsageView: View {
         f.dateFormat = "d MMMM"
         return "с " + a + " по " + f.string(from: end)
     }
+}
 
-    private func grouped(_ n: Int) -> String {
-        n.formatted(.number.locale(l.locale))
+/// Четыре числа периода и активное время по дням столбиками с разбивкой на главные проекты.
+private struct UsageActivity: View {
+    struct Bar: Identifiable {
+        let day: Date
+        let project: String
+        let hours: Double
+        var id: String { "\(day.timeIntervalSince1970)|\(project)" }
     }
 
-    private func tiles(_ d: UsageData) -> some View {
-        let total = d.tokens.reduce(0, +)
-        let output = d.tokens.count > 1 ? d.tokens[1] : 0
-        let cacheRead = d.tokens.count > 2 ? d.tokens[2] : 0
-        let tokenNote = total > 0 && Double(cacheRead) / Double(total) > 0.9
-            ? l.t("почти все из кэша, выход ", "almost all cache reads, ") + l.tokens(output) + l.t("", " output")
-            : l.t("выход ", "output ") + l.tokens(output)
-        let items: [(String, String, String)] = [
-            (l.t("Активное время", "Active time"), l.duration(d.active), l.t("паузы дольше 5 мин не считаются", "gaps over 5 min don't count")),
-            (l.t("Сессий", "Sessions"), "\(d.sessions)", l.t("в \(d.projects.count) проектах", "in \(d.projects.count) projects")),
-            (l.t("Запросов к модели", "Model requests"), grouped(d.requests), Set(d.models.map { $0.agent == "codex" ? "Codex" : "Claude Code" }).sorted().joined(separator: ", ")),
-            (l.t("Токенов", "Tokens"), l.tokens(total), tokenNote),
-        ]
-        return HStack(spacing: 12) {
-            ForEach(items, id: \.0) { title, value, sub in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.system(size: 12)).foregroundStyle(Ink.muted)
-                    Text(value).font(.system(size: 26, weight: .semibold)).monospacedDigit()
-                    Text(sub).font(.system(size: 12)).foregroundStyle(Ink.faint).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
-                .glassEffect(.regular, in: .rect(cornerRadius: 18))
+    let data: UsageData
+    let l: L
+    @State private var picked: Date?
+
+    /// Цвета проверены валидатором палитры (dataviz): четыре категории и серый для остальных.
+    private static let colors: [Color] = [
+        Color(light: NSColor(hex: 0x257DE0), dark: NSColor(hex: 0x338CED)),
+        Color(light: NSColor(hex: 0xF47230), dark: NSColor(hex: 0xE76624)),
+        Color(light: NSColor(hex: 0x00B894), dark: NSColor(hex: 0x00A888)),
+        Color(light: NSColor(hex: 0xF2A600), dark: NSColor(hex: 0xD28E05)),
+    ]
+    private static let other = Color(light: NSColor(hex: 0xA3A7B0), dark: NSColor(hex: 0x6E727C))
+
+    private static let dayParser: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private var otherName: String { l.t("Остальные", "Other") }
+
+    /// Главные проекты периода, не больше четырех: больше цветов на графике не различить.
+    private var top: [String] { Array(data.projects.prefix(4).map(\.name)) }
+
+    /// По неделям, когда дней больше двух месяцев: иначе столбики тоньше пикселя.
+    private var weekly: Bool { data.daily.count > 62 }
+
+    private var bars: [Bar] {
+        let cal = Calendar.current
+        let names = Set(top)
+        var sums: [Date: [String: Double]] = [:]
+        for day in data.daily {
+            guard var date = Self.dayParser.date(from: day.day) else { continue }
+            if weekly { date = cal.dateInterval(of: .weekOfYear, for: date)?.start ?? date }
+            for (project, seconds) in day.projects ?? [otherName: day.active] {
+                let key = names.contains(project) ? project : otherName
+                sums[date, default: [:]][key, default: 0] += seconds
             }
+        }
+        let order = top + [otherName]
+        return sums.keys.sorted().flatMap { day in
+            order.compactMap { name in sums[day]?[name].map { Bar(day: day, project: name, hours: $0 / 3600) } }
         }
     }
 
-    /// Активное время по проектам горизонтальными полосами: имя, дорожка с полосой, время. Подсказка на строке.
-    private func projectBars(_ d: UsageData) -> some View {
-        let top = Array(d.projects.prefix(8))
-        let maxActive = max(top.map(\.active).max() ?? 1, 1)
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(l.t("Активное время по проектам", "Active time by project")).font(.system(size: 15, weight: .semibold))
-            VStack(spacing: 10) {
-                ForEach(top) { p in
-                    HStack(spacing: 10) {
-                        Text(p.name).font(.system(size: 12)).lineLimit(1).frame(width: 116, alignment: .leading)
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Ink.chip)
-                                Capsule().fill(Color.accentColor).frame(width: max(6, geo.size.width * p.active / maxActive))
-                            }
-                        }
-                        .frame(height: 10)
-                        Text(l.duration(p.active)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
-                            .frame(width: 84, alignment: .trailing)
+    var body: some View {
+        let bars = bars
+        let names = top + (bars.contains { $0.project == otherName } ? [otherName] : [])
+        GlassSection {
+            tiles
+            if !bars.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(weekly ? l.t("Активное время по неделям", "Active time by week")
+                                    : l.t("Активное время по дням", "Active time by day"))
+                            .font(.system(size: 13, weight: .semibold))
+                        Spacer()
+                        legend(names)
                     }
-                    .contentShape(Rectangle())
-                    .help(p.name + l.t(" · сессий ", " · sessions ") + "\(p.sessions)" + l.t(" · запросов ", " · requests ")
-                          + grouped(p.tokens.count > 4 ? p.tokens[4] : 0))
+                    chart(bars, names: names)
                 }
             }
-            Text(l.t("Наведи на строку, чтобы увидеть сессии и запросы. Точные числа в таблице ниже.",
-                     "Hover a row for sessions and requests. Exact numbers are in the table below."))
-                .font(.system(size: 11)).foregroundStyle(Ink.faint)
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
     }
 
-    private func heavyList(_ d: UsageData) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(l.t("Самые тяжелые сессии", "Heaviest sessions")).font(.system(size: 15, weight: .semibold)).padding(.bottom, 4)
-            ForEach(d.heavy) { h in
-                Button {
-                    resume(h)
-                } label: {
-                    HStack(alignment: .top) {
+    private var tiles: some View {
+        let output = data.token(1)
+        let work = data.token(0) + output + data.token(3)
+        let items: [(String, String, String)] = [
+            (l.t("Активное время", "Active time"), l.duration(data.active), l.t("паузы дольше 5 мин не в счет", "gaps over 5 min don't count")),
+            (l.t("Сессий", "Sessions"), "\(data.sessions)", l.t("в \(data.projects.count) проектах", "in \(data.projects.count) projects")),
+            (l.t("Запросов", "Requests"), data.requests.formatted(.number.locale(l.locale)),
+             Set(data.models.map { $0.agent == "codex" ? "Codex" : "Claude Code" }).sorted().joined(separator: ", ")),
+            (l.t("Токенов", "Tokens"), l.tokens(work), l.t("выход ", "output ") + l.tokens(output)
+                + l.t(", из кэша ", ", cache reads ") + l.tokens(data.token(2))),
+        ]
+        return HStack(spacing: 10) {
+            ForEach(items, id: \.0) { title, value, sub in
+                Tile {
+                    Text(title).font(.system(size: 11)).foregroundStyle(Ink.muted)
+                    Text(value).font(.system(size: 22, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                    Text(sub).font(.system(size: 11)).foregroundStyle(Ink.faint).lineLimit(2)
+                }
+                .help(title == l.t("Токенов", "Tokens") ? tokensHelp : "")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var tokensHelp: String {
+        l.t("Вход, выход и запись в кэш. Чтение кэша дешевое и раздувает счет, поэтому оно отдельно.",
+            "Input, output and cache writes. Cache reads are cheap and inflate the count, so they are listed apart.")
+    }
+
+    private func legend(_ names: [String]) -> some View {
+        HStack(spacing: 12) {
+            ForEach(Array(names.enumerated()), id: \.offset) { index, name in
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2).fill(color(index, of: names)).frame(width: 9, height: 9)
+                    Text(name).lineLimit(1)
+                }
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(Ink.muted)
+    }
+
+    private func color(_ index: Int, of names: [String]) -> Color {
+        names[index] == otherName ? Self.other : Self.colors[index % Self.colors.count]
+    }
+
+    private func chart(_ bars: [Bar], names: [String]) -> some View {
+        let unit: Calendar.Component = weekly ? .weekOfYear : .day
+        return Chart {
+            ForEach(bars) { bar in
+                BarMark(x: .value(l.t("День", "Day"), bar.day, unit: unit),
+                        y: .value(l.t("Часы", "Hours"), bar.hours))
+                    .foregroundStyle(by: .value(l.t("Проект", "Project"), bar.project))
+                    .cornerRadius(2)
+            }
+            if let picked, let day = bars.map(\.day).first(where: { Calendar.current.isDate($0, equalTo: picked, toGranularity: unit) }) {
+                RuleMark(x: .value(l.t("День", "Day"), day, unit: unit))
+                    .foregroundStyle(Ink.hairline)
+                    .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
+                        tooltip(day, bars.filter { $0.day == day })
+                    }
+            }
+        }
+        .chartForegroundStyleScale(domain: names, range: names.indices.map { color($0, of: names) })
+        .chartLegend(.hidden)
+        .chartXSelection(value: $picked)
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+                AxisGridLine().foregroundStyle(Ink.hairline)
+                AxisValueLabel { if let h = value.as(Double.self) { Text(l.t("\(Int(h)) ч", "\(Int(h)) h")) } }
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 7)) { _ in
+                AxisValueLabel(format: .dateTime.locale(l.locale).day().month(.abbreviated))
+            }
+        }
+        .frame(height: 150)
+        .accessibilityLabel(l.t("Активное время по дням и проектам", "Active time by day and project"))
+    }
+
+    private func tooltip(_ day: Date, _ parts: [Bar]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(day.formatted(.dateTime.locale(l.locale).day().month(.wide))).font(.system(size: 11, weight: .semibold))
+            ForEach(parts.sorted { $0.hours > $1.hours }) { part in
+                HStack {
+                    Text(part.project)
+                    Spacer(minLength: 12)
+                    Text(l.duration(part.hours * 3600)).monospacedDigit()
+                }
+            }
+            Divider()
+            HStack {
+                Text(l.t("Всего", "Total"))
+                Spacer(minLength: 12)
+                Text(l.duration(parts.reduce(0) { $0 + $1.hours } * 3600)).monospacedDigit()
+            }.fontWeight(.medium)
+        }
+        .font(.system(size: 11))
+        .padding(8)
+        .frame(minWidth: 170)
+        .background(RoundedRectangle(cornerRadius: 8).fill(.regularMaterial))
+    }
+}
+
+/// Одна таблица проектов: время полосой и числом, сессии, запросы, выход. Восемь первых, остальные по кнопке.
+private struct UsageProjects: View {
+    let projects: [UsageData.Project]
+    let l: L
+    @State private var all = false
+
+    var body: some View {
+        let maxActive = max(projects.map(\.active).max() ?? 1, 1)
+        let shown = all ? projects : Array(projects.prefix(8))
+        GlassSection(spacing: 10) {
+            Text(l.t("Проекты", "Projects")).font(.system(size: 15, weight: .semibold))
+            VStack(spacing: 0) {
+                row(l.project, nil, l.t("Время", "Time"), l.t("Сессий", "Sessions"), l.t("Запросов", "Requests"),
+                    l.t("Выход", "Output"), header: true)
+                ForEach(shown) { p in
+                    Rectangle().fill(Ink.hairline).frame(height: 1)
+                    row(p.name, p.active / maxActive, l.duration(p.active), "\(p.sessions)",
+                        p.token(4).formatted(.number.locale(l.locale)), l.tokens(p.token(1)), header: false)
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 12).fill(Ink.card))
+            if projects.count > 8 {
+                Button(all ? l.t("Свернуть", "Show less") : l.t("Все проекты (\(projects.count))", "All projects (\(projects.count))")) {
+                    all.toggle()
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 12))
+            }
+        }
+    }
+
+    private func row(_ name: String, _ share: Double?, _ time: String, _ sessions: String, _ requests: String,
+                     _ output: String, header: Bool) -> some View {
+        HStack(spacing: 12) {
+            Text(name).fontWeight(header ? .regular : .medium).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            ZStack(alignment: .leading) {
+                if let share {
+                    Capsule().fill(Ink.chip).frame(width: 90, height: 6)
+                    Capsule().fill(Color.accentColor.opacity(0.85)).frame(width: max(4, 90 * share), height: 6)
+                }
+            }.frame(width: 90, alignment: .leading)
+            Text(time).frame(width: 92, alignment: .trailing)
+            Text(sessions).frame(width: 64, alignment: .trailing)
+            Text(requests).frame(width: 80, alignment: .trailing)
+            Text(output).frame(width: 70, alignment: .trailing)
+        }
+        .font(.system(size: header ? 11 : 12))
+        .foregroundStyle(header ? Ink.faint : Ink.text)
+        .monospacedDigit()
+        .padding(.horizontal, 12)
+        .padding(.vertical, header ? 7 : 8)
+    }
+}
+
+/// Самые тяжелые сессии по входу, выходу и записи в кэш. Клик продолжает сессию во вкладке.
+private struct UsageSessions: View {
+    let heavy: [UsageData.Heavy]
+    let l: L
+    @Environment(\.openWindow) private var openWindow
+    /// Меняется редко, в отличие от вкладок: Workspace берется без подписки, только по клику.
+    @EnvironmentObject var ui: UIState
+
+    var body: some View {
+        GlassSection(spacing: 8) {
+            Text(l.t("Самые тяжелые сессии", "Heaviest sessions")).font(.system(size: 15, weight: .semibold))
+                .id("usage-sessions")
+            ForEach(heavy.prefix(6)) { h in
+                Button { resume(h) } label: {
+                    HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(h.title.isEmpty ? l.untitled : h.title).fontWeight(.medium).lineLimit(1)
                             Text([h.project, h.last.map { shortDate($0) }, l.duration(h.active)].compactMap { $0 }.joined(separator: " · "))
@@ -232,7 +425,7 @@ struct UsageView: View {
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 2) {
-                            Text(l.tokens(h.total)).monospacedDigit()
+                            Text(l.tokens(h.work ?? h.total)).monospacedDigit()
                             Text(l.t("выход ", "output ") + l.tokens(h.output)).font(.system(size: 11)).foregroundStyle(Ink.muted)
                         }
                     }
@@ -245,142 +438,87 @@ struct UsageView: View {
                 .help(l.t("Продолжить во вкладке", "Resume in a tab"))
             }
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
     }
 
-    /// "24.11" / "Nov 24".
     private func shortDate(_ t: Double) -> String {
-        Self.shortFormatter(l).string(from: Date(timeIntervalSince1970: t))
-    }
-
-    /// Форматтер на язык: строка таблицы зовет shortDate на каждой перерисовке, а DateFormatter создавать дорого.
-    private static var shortFormatters: [String: DateFormatter] = [:]
-
-    private static func shortFormatter(_ l: L) -> DateFormatter {
-        let key = l.en ? "en" : "ru"
-        if let known = shortFormatters[key] { return known }
-        let f = DateFormatter()
-        f.locale = l.locale
-        f.dateFormat = l.en ? "MMM d" : "dd.MM"
-        shortFormatters[key] = f
-        return f
-    }
-
-    private func projectTable(_ d: UsageData) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(l.t("По проектам", "By project")).font(.system(size: 15, weight: .semibold))
-            VStack(spacing: 0) {
-                tableRow([l.project, l.t("Сессий", "Sessions"), l.t("Время", "Time"), l.t("Запросов", "Requests"), l.t("Выход", "Output"),
-                          l.t("Чтение кэша", "Cache read"), l.t("Запись в кэш", "Cache write")], header: true)
-                ForEach(d.projects) { p in
-                    Rectangle().fill(Ink.hairline).frame(height: 1)
-                    tableRow([p.name, "\(p.sessions)", l.duration(p.active), grouped(p.tokens.count > 4 ? p.tokens[4] : 0),
-                              l.tokens(p.tokens.count > 1 ? p.tokens[1] : 0), l.tokens(p.tokens.count > 2 ? p.tokens[2] : 0),
-                              l.tokens(p.tokens.count > 3 ? p.tokens[3] : 0)], header: false)
-                }
-            }
-            .background(RoundedRectangle(cornerRadius: 12).fill(Ink.card))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
-    }
-
-    private func tableRow(_ cells: [String], header: Bool) -> some View {
-        HStack(spacing: 12) {
-            ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
-                Text(cell)
-                    .fontWeight(!header && index == 0 ? .medium : .regular)
-                    .frame(maxWidth: .infinity, alignment: index == 0 ? .leading : .trailing)
-                    .lineLimit(1)
-            }
-        }
-        .font(.system(size: header ? 11 : 12))
-        .foregroundStyle(header ? Ink.faint : Ink.text)
-        .monospacedDigit()
-        .padding(.horizontal, 12)
-        .padding(.vertical, header ? 8 : 9)
+        Date(timeIntervalSince1970: t).formatted(.dateTime.locale(l.locale).day().month(.abbreviated))
     }
 
     private func resume(_ h: UsageData.Heavy) {
+        guard let backend = Backend.main, let workspace = Workspace.main else { return }
         let session = backend.state.session(id: h.id)
-        let home = h.cwd ?? session?.cwd ?? ""
+        let home = (h.cwd?.isEmpty == false ? h.cwd : nil) ?? session?.cwd ?? ""
         let project = backend.state.projects.first { $0.name == h.project || (!home.isEmpty && $0.contains(home)) }
         guard let project else { return }
-        workspace.launch(LaunchSpec.resume(h.id, cwd: home, project: project, agent: h.agent == "codex" ? .codex : .claude, state: backend.state), state: backend.state, ui: ui)
+        workspace.launch(LaunchSpec.resume(h.id, cwd: home, project: project, agent: h.agent == "codex" ? .codex : .claude,
+                                           state: backend.state), state: backend.state, ui: ui)
         openWindow(id: "main")
     }
 }
 
+/// Токены по агентам и моделям. Свернуто: подробности нужны редко, а таблица длинная.
 private struct UsageTokens: View {
     let models: [UsageData.Model]
     let l: L
-    @State private var expanded: Set<LaunchSpec.Agent> = [.claude, .codex]
+    @AppStorage("usageModelsOpen") private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(l.t("Токены по агентам и моделям", "Tokens by agent and model"))
-                .font(.system(size: 15, weight: .semibold))
-            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 7) {
-                GridRow {
-                    Text(l.t("Агент / модель", "Agent / model")).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(l.t("Вход без кэша", "Uncached input"))
-                    Text(l.t("Кэш", "Cache"))
-                    Text(l.t("Выход", "Output"))
-                    Text(l.t("Всего", "Total"))
-                }.font(.system(size: 11)).foregroundStyle(Ink.faint)
-                Divider()
-                ForEach([LaunchSpec.Agent.claude, .codex], id: \.self) { agent in
-                    let rows = models.filter { ($0.agent ?? "claude") == agent.rawValue }
+        GlassSection(spacing: 10) {
+            Button { withAnimation(.snappy) { open.toggle() } } label: {
+                HStack {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Text(l.t("Токены по агентам и моделям", "Tokens by agent and model")).font(.system(size: 15, weight: .semibold))
+                    Spacer()
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open { grid }
+        }
+    }
+
+    private var grid: some View {
+        Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 7) {
+            GridRow {
+                Text(l.t("Агент / модель", "Agent / model")).frame(maxWidth: .infinity, alignment: .leading)
+                Text(l.t("Вход без кэша", "Uncached input"))
+                Text(l.t("Кэш", "Cache"))
+                Text(l.t("Выход", "Output"))
+                Text(l.t("Всего", "Total"))
+            }.font(.system(size: 11)).foregroundStyle(Ink.faint)
+            Divider()
+            ForEach([LaunchSpec.Agent.claude, .codex], id: \.self) { agent in
+                let rows = models.filter { ($0.agent ?? "claude") == agent.rawValue }
+                if !rows.isEmpty {
                     let totals = (0..<4).map { i in rows.reduce(0) { $0 + ($1.tokens.indices.contains(i) ? $1.tokens[i] : 0) } }
                     GridRow {
-                        Button {
-                            if expanded.contains(agent) { expanded.remove(agent) } else { expanded.insert(agent) }
-                        } label: {
-                            HStack {
-                                Image(systemName: expanded.contains(agent) ? "chevron.down" : "chevron.right").font(.caption2).frame(width: 12)
-                                AgentBadge(agent: agent, size: 19)
-                                Text(agent.name)
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.hover(7))
+                        HStack {
+                            AgentBadge(agent: agent, size: 19)
+                            Text(agent.name)
+                        }
                         numbers(totals)
                     }.font(.system(size: 13, weight: .semibold))
-                    if expanded.contains(agent) {
-                        ForEach(rows) { model in
-                            GridRow {
-                                Text(model.name).padding(.leading, 44).lineLimit(1)
-                                numbers(model.tokens)
-                            }
-                                .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    ForEach(rows) { model in
+                        GridRow {
+                            Text(model.name).padding(.leading, 27).lineLimit(1)
+                            numbers(model.tokens)
                         }
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
                     }
                 }
             }
-        }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        }
     }
 
     @ViewBuilder private func numbers(_ t: [Int]) -> some View {
         let v = Array((t + [0, 0, 0, 0]).prefix(4))
         ForEach(Array([v[0], v[2] + v[3], v[1], v.reduce(0, +)].enumerated()), id: \.offset) { _, n in
-            Text(l.tokens(n)).monospacedDigit().gridColumnAlignment(.trailing).help(n.formatted(.number.locale(l.locale)))
+            Text(l.tokens(n)).monospacedDigit().gridColumnAlignment(.trailing)
         }
     }
 }
 
-struct OpenUsageButton: View {
-    @Environment(\.openWindow) private var openWindow
-    let title: String
-
-    var body: some View {
-        Button(title) { openWindow(id: "usage") }
-            .shortcut(.usage)
-    }
-}
-
+/// Недельные лимиты Claude из последнего /usage. promptsill спрашивается раз в минуту, пока раздел открыт.
 private struct ClaudeWeeklyUsage: View {
     private struct Limits: Decodable {
         struct Window: Decodable {
@@ -396,31 +534,27 @@ private struct ClaudeWeeklyUsage: View {
     @State private var limits: Limits?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        GlassSection(spacing: 10) {
             HStack {
                 Text(l.t("Недельные лимиты Claude", "Claude weekly limits")).font(.system(size: 15, weight: .semibold))
                 Spacer()
                 if let fetched = limits?.fetched_at {
-                    Text(l.t("Данные на ", "As of ") + timestamp(fetched)).foregroundStyle(Ink.faint)
+                    Text(l.t("данные на ", "as of ") + timestamp(fetched)).font(.system(size: 11)).foregroundStyle(Ink.faint)
                 }
             }
             if let all = limits?.seven_day { row(l.t("Все модели", "All models"), all) }
             if let fable = limits?.seven_day_fable { row("Fable", fable) }
             if limits?.seven_day == nil && limits?.seven_day_fable == nil {
                 Text(l.t("Открой /usage в Claude Code, чтобы обновить лимиты.", "Open /usage in Claude Code to refresh your limits."))
-                    .foregroundStyle(Ink.muted)
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
         }
-        .font(.system(size: 12))
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
         .task {
             while !Task.isCancelled {
                 let snapshot: Limits? = await Backend.json(["app-state", "claude-limits"])
                 guard !Task.isCancelled else { return }
                 limits = snapshot
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(for: .seconds(60))
             }
         }
     }
@@ -430,12 +564,15 @@ private struct ClaudeWeeklyUsage: View {
     }
 
     private func row(_ label: String, _ window: Limits.Window) -> some View {
-        HStack(spacing: 12) {
-            Text(label).frame(width: 100, alignment: .leading)
-            ProgressView(value: window.used_percentage, total: 100)
-            Text((window.used_percentage / 100).formatted(.percent.locale(l.locale))).monospacedDigit()
-                .frame(width: 54, alignment: .trailing)
-            Text(l.t("Сброс ", "Resets ") + timestamp(window.resets_at)).foregroundStyle(Ink.muted)
+        let used = window.used_percentage
+        let tint = used >= 90 ? Ink.red : used >= 70 ? Ink.amber : Color.accentColor
+        return HStack(spacing: 12) {
+            Text(label).font(.system(size: 12, weight: .medium)).frame(width: 90, alignment: .leading)
+            ProgressView(value: min(used, 100), total: 100).tint(tint)
+            Text((used / 100).formatted(.percent.locale(l.locale))).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                .frame(width: 48, alignment: .trailing)
+            Text(l.t("сброс ", "resets ") + timestamp(window.resets_at)).font(.system(size: 11)).foregroundStyle(Ink.muted)
+                .frame(width: 130, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
     }

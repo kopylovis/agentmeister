@@ -1,0 +1,247 @@
+{
+ "days": 7,
+ "since": 1796413733.954137,
+ "sessions": 24,
+ "active": 132471.0,
+ "requests": 5400,
+ "tokens": [
+  900000,
+  4200000,
+  610000000,
+  21000000
+ ],
+ "projects": [
+  {
+   "name": "ledger-api",
+   "home": "/Users/demo/Developer/ledger-api",
+   "sessions": 9,
+   "active": 55638,
+   "tokens": [
+    378000,
+    1764000,
+    256200000,
+    8820000,
+    2268
+   ]
+  },
+  {
+   "name": "orbit-ios",
+   "home": "/Users/demo/Developer/orbit-ios",
+   "sessions": 6,
+   "active": 35767,
+   "tokens": [
+    243000,
+    1134000,
+    164700000,
+    5670000,
+    1458
+   ]
+  },
+  {
+   "name": "infra",
+   "home": "/Users/demo/Developer/infra",
+   "sessions": 4,
+   "active": 19871,
+   "tokens": [
+    135000,
+    630000,
+    91500000,
+    3150000,
+    810
+   ]
+  },
+  {
+   "name": "web-console",
+   "home": "/Users/demo/Developer/web-console",
+   "sessions": 3,
+   "active": 13247,
+   "tokens": [
+    90000,
+    420000,
+    61000000,
+    2100000,
+    540
+   ]
+  },
+  {
+   "name": "notes",
+   "home": "/Users/demo/Developer/notes",
+   "sessions": 2,
+   "active": 7948,
+   "tokens": [
+    54000,
+    252000,
+    36600000,
+    1260000,
+    324
+   ]
+  }
+ ],
+ "models": [
+  {
+   "name": "claude-opus-5-5",
+   "agent": "claude",
+   "sessions": 19,
+   "tokens": [
+    720000,
+    3360000,
+    488000000,
+    16800000,
+    4320
+   ]
+  },
+  {
+   "name": "claude-sonnet-5-5",
+   "agent": "claude",
+   "sessions": 3,
+   "tokens": [
+    108000,
+    504000,
+    73200000,
+    2520000,
+    648
+   ]
+  },
+  {
+   "name": "gpt-6.2",
+   "agent": "codex",
+   "sessions": 2,
+   "tokens": [
+    72000,
+    336000,
+    48800000,
+    1680000,
+    432
+   ]
+  }
+ ],
+ "heavy": [
+  {
+   "id": "0c1d2e3f-4a5b-4c6d-8e7f-000000000000",
+   "agent": "claude",
+   "cwd": "/Users/demo/Developer/ledger-api",
+   "title": "Переписать сверку ledger",
+   "project": "ledger-api",
+   "active": 18720.0,
+   "last": 1796845733.954137,
+   "total": 312000000,
+   "output": 1100000,
+   "work": 9400000
+  },
+  {
+   "id": "0c1d2e3f-4a5b-4c6d-8e7f-000000000001",
+   "agent": "claude",
+   "cwd": "/Users/demo/Developer/orbit-ios",
+   "title": "Виджет ближайших запусков",
+   "project": "orbit-ios",
+   "active": 12240.0,
+   "last": 1796759333.954137,
+   "total": 188000000,
+   "output": 760000,
+   "work": 6100000
+  },
+  {
+   "id": "0c1d2e3f-4a5b-4c6d-8e7f-000000000002",
+   "agent": "claude",
+   "cwd": "/Users/demo/Developer/infra",
+   "title": "План перехода на Postgres 17",
+   "project": "infra",
+   "active": 7560.0,
+   "last": 1796672933.954137,
+   "total": 97000000,
+   "output": 420000,
+   "work": 3300000
+  },
+  {
+   "id": "0c1d2e3f-4a5b-4c6d-8e7f-000000000003",
+   "agent": "claude",
+   "cwd": "/Users/demo/Developer/web-console",
+   "title": "Новая страница оплаты",
+   "project": "web-console",
+   "active": 4680.0,
+   "last": 1796586533.954137,
+   "total": 51000000,
+   "output": 230000,
+   "work": 1900000
+  }
+ ],
+ "daily": [
+  {
+   "day": "2026-12-04",
+   "active": 17602.0,
+   "projects": {
+    "ledger-api": 5821.0,
+    "orbit-ios": 5346.0,
+    "infra": 3861.0,
+    "web-console": 1386.0,
+    "notes": 1188.0
+   }
+  },
+  {
+   "day": "2026-12-05",
+   "active": 27320.0,
+   "projects": {
+    "ledger-api": 10886.0,
+    "orbit-ios": 9098.0,
+    "infra": 2722.0,
+    "web-console": 2592.0,
+    "notes": 2022.0
+   }
+  },
+  {
+   "day": "2026-12-06",
+   "active": 11796.0,
+   "projects": {
+    "ledger-api": 6093.0,
+    "orbit-ios": 2109.0,
+    "infra": 1674.0,
+    "web-console": 1451.0,
+    "notes": 469.0
+   }
+  },
+  {
+   "day": "2026-12-07",
+   "active": 2562.0,
+   "projects": {
+    "ledger-api": 847.0,
+    "orbit-ios": 778.0,
+    "infra": 562.0,
+    "web-console": 202.0,
+    "notes": 173.0
+   }
+  },
+  {
+   "day": "2026-12-08",
+   "active": 24284.0,
+   "projects": {
+    "ledger-api": 9677.0,
+    "orbit-ios": 8087.0,
+    "infra": 2419.0,
+    "web-console": 2304.0,
+    "notes": 1797.0
+   }
+  },
+  {
+   "day": "2026-12-09",
+   "active": 33867.0,
+   "projects": {
+    "ledger-api": 17494.0,
+    "orbit-ios": 6056.0,
+    "infra": 4806.0,
+    "web-console": 4165.0,
+    "notes": 1346.0
+   }
+  },
+  {
+   "day": "2026-12-10",
+   "active": 15040.0,
+   "projects": {
+    "ledger-api": 4974.0,
+    "orbit-ios": 4568.0,
+    "infra": 3299.0,
+    "web-console": 1184.0,
+    "notes": 1015.0
+   }
+  }
+ ]
+}
