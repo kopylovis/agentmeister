@@ -113,6 +113,39 @@ class QuestionNotPermission(unittest.TestCase):
         self.assertEqual(self.note("AskUserQuestion", self.transcript("Which library?")), ("Answer needed", "Which library?"))
         self.assertEqual(self.note("AskUserQuestion", self.transcript("A?", "B?", "C?")), ("Answer needed", "A? (+2 more)"))
 
+    def note_full(self, tool, transcript):
+        return notify.message_for({"hook_event_name": "Notification", "notification_type": "permission_prompt",
+                                   "message": f"Claude needs your permission to use {tool}",
+                                   "transcript_path": transcript}, {}, text=notify.full_text)
+
+    def rich_transcript(self, tool, inp):
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False)
+        self.addCleanup(os.remove, tmp.name)
+        call = {"type": "tool_use", "id": "t1", "name": tool, "input": inp}
+        tmp.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [call]}}) + "\n")
+        tmp.close()
+        return tmp.name
+
+    def test_question_carries_its_options(self):
+        pin_lang(self, "en")
+        path = self.rich_transcript("AskUserQuestion", {"questions": [
+            {"question": "Which library?", "header": "Lib", "options": [
+                {"label": "Ktor", "description": "already in the project"}, {"label": "Retrofit"}]},
+            {"question": "Which screens?", "header": "Screens", "multiSelect": True,
+             "options": [{"label": "Home"}, {"label": "Settings"}]}]})
+        # баннер и короткий пуш: первый вопрос и его варианты
+        self.assertEqual(self.note("AskUserQuestion", path), ("Answer needed", "Which library? Ktor / Retrofit (+1 more)"))
+        # лента Tossling и ntfy: все вопросы с вариантами и пояснениями
+        self.assertEqual(self.note_full("AskUserQuestion", path)[1],
+                         "**Which library?**\n1. Ktor — already in the project\n2. Retrofit\n\n"
+                         "**Which screens?** _(pick any)_\n1. Home\n2. Settings")
+
+    def test_plan_goes_to_the_feed_in_full(self):
+        pin_lang(self, "en")
+        path = self.rich_transcript("ExitPlanMode", {"plan": "## Plan\n1. Add the screen\n2. Wire it"})
+        self.assertEqual(self.note_full("ExitPlanMode", path), ("Plan needs approval", "## Plan\n1. Add the screen\n2. Wire it"))
+        self.assertEqual(self.note("ExitPlanMode", path), ("Plan needs approval", "Claude proposes a plan"))
+
     def test_question_without_transcript(self):
         pin_lang(self, "ru")
         self.assertEqual(self.note("AskUserQuestion"), ("Нужен ответ", "Claude задаёт вопрос"))
