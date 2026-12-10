@@ -14,6 +14,9 @@ def connect():
     db.execute("PRAGMA synchronous=NORMAL")
     db.execute("CREATE TABLE IF NOT EXISTS daily(route TEXT, day TEXT, rx INTEGER NOT NULL, tx INTEGER NOT NULL, PRIMARY KEY(route,day))")
     db.execute("CREATE TABLE IF NOT EXISTS limits(route TEXT PRIMARY KEY, bytes INTEGER NOT NULL)")
+    # bytes of mihomo connections already counted, so every poller of every session charges only the growth
+    db.execute("CREATE TABLE IF NOT EXISTS conns(id TEXT PRIMARY KEY, route TEXT NOT NULL, rx INTEGER NOT NULL, "
+               "tx INTEGER NOT NULL, seen REAL NOT NULL)")
     return db
 
 
@@ -26,17 +29,43 @@ def remaining(db, route, today):
     return max(0, row[0] - used)
 
 
-def charge(db, route, incoming, requested):
+def add(db, route, rx, tx, today=None):
+    """Add bytes to today's row. The caller holds the transaction."""
+    if rx or tx:
+        db.execute("INSERT INTO daily VALUES(?,?,?,?) ON CONFLICT(route,day) DO UPDATE SET "
+                   "rx=rx+excluded.rx, tx=tx+excluded.tx", (route, (today or date.today()).isoformat(), rx, tx))
+
+
+def flush(db, route, rx, tx):
+    """Charge counts gathered in memory in one transaction and return what is left of the month (None: no limit)."""
+    today = date.today()
+    if not (rx or tx):
+        return remaining(db, route, today)
     with db:
         db.execute("BEGIN IMMEDIATE")
-        today = date.today()
-        left = remaining(db, route, today)
-        size = min(requested, left) if left is not None else requested
-        if size:
-            db.execute("INSERT INTO daily VALUES(?,?,?,?) ON CONFLICT(route,day) DO UPDATE SET "
-                       "rx=rx+excluded.rx, tx=tx+excluded.tx",
-                       (route, today.isoformat(), size if incoming else 0, 0 if incoming else size))
-        return size
+        add(db, route, rx, tx, today)
+        return remaining(db, route, today)
+
+
+# a row of a connection mihomo no longer lists lives this long: a poller whose snapshot is a little older than
+# another one's must still find the row, or it would charge that connection from zero again
+CONN_TTL = 120
+
+
+def count_connections(db, conns, now):
+    """Charge the growth of mihomo connections [(id, route, rx, tx)] since any poller last saw them.
+    Idempotent across pollers: totals only move up and the whole step is one transaction."""
+    today = date.today()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        for cid, route, rx, tx in conns:
+            row = db.execute("SELECT rx, tx FROM conns WHERE id=?", (cid,)).fetchone()
+            old_rx, old_tx = row or (0, 0)
+            add(db, route, max(0, rx - old_rx), max(0, tx - old_tx), today)
+            db.execute("INSERT INTO conns VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                       "rx=MAX(rx,excluded.rx), tx=MAX(tx,excluded.tx), seen=MAX(seen,excluded.seen)",
+                       (cid, route, rx, tx, now))
+        db.execute("DELETE FROM conns WHERE seen<?", (now - CONN_TTL,))
 
 
 def route_names():

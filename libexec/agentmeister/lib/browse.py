@@ -1,8 +1,8 @@
 """agentmeister browse и MCP open_browser: окно браузера Agentmeister через proxy, со ссылкой или без нее.
 
 Приложению уходит agentmeister://browse, как от помощника BROWSER, поэтому команда работает и из песочницы
-сессии через proxy. Маршрут без --via берется из HTTPS_PROXY сессии (порт ее подписки или каскада), вне сессии
-каскад. Мимо proxy ссылка не открывает: напрямую только из листа ⇧⌘B в приложении."""
+сессии через proxy. Маршрут без --via берется из MNRH_PROXY или HTTPS_PROXY сессии (порт ее подписки или
+каскада), вне сессии каскад. Мимо proxy ссылка не открывает: напрямую только из листа ⇧⌘B в приложении."""
 import os
 import re
 import subprocess
@@ -55,11 +55,18 @@ def address(text):
 
 
 def session_port(env=None):
-    """Порт mihomo, через который идет эта сессия, из HTTPS_PROXY. None вне сессии через proxy."""
+    """Порт mihomo, через который идет эта сессия: MNRH_PROXY из proxy_env, без него из HTTPS_PROXY. None вне
+    сессии через proxy. Счетчик трафика прямой вкладки (AGENTMEISTER_METER_PORT) тоже стоит в HTTPS_PROXY, но
+    это не mihomo."""
     env = os.environ if env is None else env
+    own = (env.get("MNRH_PROXY") or "").strip()
+    if own.isdigit() and 0 < int(own) < 65536:
+        return int(own)
     value = env.get("HTTPS_PROXY") or env.get("https_proxy") or ""
-    m = re.match(r"^https?://(?:127\.0\.0\.1|localhost):(\d+)/?$", value.strip())
-    return int(m.group(1)) if m else None
+    m = re.match(r"^https?://(?:[^@/]*@)?(?:127\.0\.0\.1|localhost):(\d+)/?$", value.strip())
+    if not m or m.group(1) == (env.get("AGENTMEISTER_METER_PORT") or "").strip():
+        return None
+    return int(m.group(1))
 
 
 def route(state, via, env=None):

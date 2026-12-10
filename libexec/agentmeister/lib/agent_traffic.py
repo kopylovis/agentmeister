@@ -1,13 +1,11 @@
-"""Authenticated, session-scoped HTTP proxy for metering an agent's configured transport."""
+"""Session-scoped local HTTP proxy that meters the traffic of a direct agent tab.
+
+Proxy tabs don't go through it: their traffic is counted from mihomo itself (mihomo_traffic.py)."""
 import asyncio
-import base64
 from contextlib import ExitStack
-from datetime import date
-import hmac
 import json
 import os
 from pathlib import Path
-import secrets
 import socket
 import sqlite3
 import subprocess
@@ -19,14 +17,19 @@ import route_usage
 from mnrhlib import tr
 
 
-def attach(env, route, upstream=None):
-    """The CLI keeps its PID across exec. The listener exits when that PID goes away."""
+# how often the meter writes its counts to the database and rereads the monthly limit
+FLUSH = .5
+METER_PORT = "AGENTMEISTER_METER_PORT"
+
+
+def attach(env, route="direct"):
+    """The CLI keeps its PID across exec. The listener exits when that PID goes away.
+    OSError if the meter didn't start; env is changed only on success."""
     with ExitStack() as stack:
         listener = stack.enter_context(socket.socket())
         parent, child = (stack.enter_context(sock) for sock in socket.socketpair())
         listener.bind(("127.0.0.1", 0))
         listener.listen(64)
-        token = secrets.token_hex(24)
         port = listener.getsockname()[1]
         helper = subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve()), "serve",
                                    str(listener.fileno()), str(child.fileno())],
@@ -35,33 +38,53 @@ def attach(env, route, upstream=None):
         try:
             child.close()
             parent.settimeout(10)
-            parent.sendall(json.dumps([os.getpid(), route, upstream, token]).encode() + b"\n")
+            parent.sendall(json.dumps([os.getpid(), route]).encode() + b"\n")
             if parent.recv(1) != b"1":
                 raise OSError("Agentmeister traffic meter failed to start")
         except BaseException:
             helper.terminate()
             helper.wait()
             raise
-    url = f"http://am:{token}@127.0.0.1:{port}"
+    # No credentials in the URL: CFNetwork-based tools try to save proxy credentials to the keychain, which a
+    # sandboxed tab can't reach, and macOS shows a "Keychain Not Found" dialog. Without auth any local process
+    # can use the meter, but it only reaches what that process reaches directly anyway; at worst it adds to the
+    # "direct" count. The listener is on 127.0.0.1 only, on a random port, like mihomo's own ports.
+    url = f"http://127.0.0.1:{port}"
     for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
         env[name] = url
-    if upstream is None:
-        env.setdefault("NO_PROXY", "localhost,127.0.0.1,::1")
-        env["no_proxy"] = env["NO_PROXY"]
+    # the status line and browse tell the meter from a real proxy by this port: the tab itself goes direct
+    env[METER_PORT] = str(port)
+    env.setdefault("NO_PROXY", "localhost,127.0.0.1,::1")
+    env["no_proxy"] = env["NO_PROXY"]
     return port, helper
 
 
 class Meter:
-    def __init__(self, route, upstream, token):
+    def __init__(self, route):
         self.route = route
-        self.upstream = upstream
-        self.auth = b"Basic " + base64.b64encode(("am:" + token).encode())
         self.db = route_usage.connect()
         self.connections = set()
         self.warned = False
+        # bytes counted since the last flush. A database write per chunk would mean hundreds of commits a second
+        # on a streamed answer, so the meter writes them every FLUSH seconds and when a connection closes
+        self.rx = self.tx = 0
+        # what the month had left at the last flush minus what passed since (None: no limit). Several tabs on one
+        # limit can overshoot it by what they pass in FLUSH seconds
+        self.left = None
+
+    def flush(self):
+        """Write the counts and refresh the budget. A broken or locked database keeps the counts in memory for
+        the next try and the traffic flowing: metering must never take the agent's network down."""
+        try:
+            left = route_usage.flush(self.db, self.route, self.rx, self.tx)
+        except (sqlite3.Error, OSError):
+            return self.left
+        self.rx = self.tx = 0
+        self.left = left
+        return left
 
     def blocked(self):
-        return route_usage.remaining(self.db, self.route, date.today()) == 0
+        return self.flush() == 0
 
     def warn(self):
         if not self.warned:
@@ -71,7 +94,13 @@ class Meter:
                   file=sys.stderr, flush=True)
 
     async def write(self, dest, data, incoming):
-        allowed = route_usage.charge(self.db, self.route, incoming, len(data))
+        allowed = len(data) if self.left is None else min(len(data), self.left)
+        if self.left is not None:
+            self.left -= allowed
+        if incoming:
+            self.rx += allowed
+        else:
+            self.tx += allowed
         dest.write(data[:allowed])
         await dest.drain()
         if allowed < len(data):
@@ -124,14 +153,11 @@ class Meter:
             clean = []
             length = None
             chunked = False
-            authenticated = False
             for line in headers:
                 key, sep, value = line.partition(b":")
                 if not sep or not key or key.strip() != key or key.startswith((b" ", b"\t")):
                     raise ValueError()
-                if key.lower() == b"proxy-authorization":
-                    authenticated = hmac.compare_digest(self.auth, value.strip())
-                elif key.lower() not in (b"proxy-connection", b"connection"):
+                if key.lower() not in (b"proxy-authorization", b"proxy-connection", b"connection"):
                     if key.lower() == b"content-length":
                         if length is not None or not value.strip().isdigit():
                             raise ValueError("Invalid Content-Length")
@@ -143,10 +169,6 @@ class Meter:
                     clean.append(line)
             if length is not None and chunked:
                 raise ValueError("Ambiguous request body")
-            if not authenticated:
-                writer.write(b'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="Agentmeister"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
-                await writer.drain()
-                return
             if self.blocked():
                 self.warn()
                 writer.write(b"HTTP/1.1 403 Agentmeister monthly traffic limit reached\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
@@ -158,21 +180,14 @@ class Meter:
                 raise ValueError()
             if tunnel and (not url.port or url.path or url.query or url.fragment):
                 raise ValueError()
-            endpoint = ("127.0.0.1", self.upstream) if self.upstream else (url.hostname, url.port or 80)
-            remote, peer = await asyncio.wait_for(asyncio.open_connection(*endpoint), 15)
+            remote, peer = await asyncio.wait_for(asyncio.open_connection(url.hostname, url.port or 80), 15)
             self.connections.add(peer)
             if tunnel:
-                if self.upstream:
-                    peer.write(b"CONNECT " + target + b" HTTP/1.1\r\nHost: " + target + b"\r\n\r\n")
-                    await peer.drain()
-                    reply = await asyncio.wait_for(remote.readuntil(b"\r\n\r\n"), 15)
-                    if reply.split(b" ")[1:2] != [b"200"]:
-                        raise OSError("upstream refused CONNECT")
                 writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 await writer.drain()
             else:
                 origin = (url.path or "/") + ("?" + url.query if url.query else "")
-                line = b" ".join((method, target if self.upstream else origin.encode("ascii"), version))
+                line = b" ".join((method, origin.encode("ascii"), version))
                 await self.write(peer, b"\r\n".join([line, *clean, b"Connection: close", b"", b""]), False)
             started = True
             upload = self.pipe(reader, peer, False) if tunnel else self.upload(reader, peer, length or 0, chunked)
@@ -198,31 +213,51 @@ class Meter:
                 self.connections.discard(peer)
                 peer.close()
             writer.close()
+            self.flush()
 
     async def serve(self, sock, control, owner):
         async with await asyncio.start_server(self.handle, sock=sock):
             control.sendall(b"1")
             control.close()
-            while os.getppid() == owner:
-                await asyncio.sleep(.5)
-                if self.connections and self.blocked():
-                    self.warn()
-                    for writer in self.connections:
-                        writer.close()
-                elif self.warned and not self.blocked():
-                    self.warned = False
+            try:
+                while os.getppid() == owner:
+                    await asyncio.sleep(FLUSH)
+                    self.tick()
+            finally:
+                self.flush()
+
+    def tick(self):
+        left = self.flush()
+        if left == 0:
+            if self.connections:
+                self.warn()
+                for writer in list(self.connections):
+                    writer.close()
+        else:
+            self.warned = False
 
 
 def main():
     if sys.argv[1:2] == ["serve"]:
-        with socket.socket(fileno=int(sys.argv[2])) as listener, socket.socket(fileno=int(sys.argv[3])) as ctl:
-            with ctl.makefile("rb") as f:
-                owner, route, upstream, token = json.loads(f.readline(4096))
-            asyncio.run(Meter(route, upstream, token).serve(listener, ctl, owner))
+        try:
+            with socket.socket(fileno=int(sys.argv[2])) as listener, socket.socket(fileno=int(sys.argv[3])) as ctl:
+                with ctl.makefile("rb") as f:
+                    owner, route = json.loads(f.readline(4096))
+                asyncio.run(Meter(route).serve(listener, ctl, owner))
+        except Exception:
+            # the helper shares the agent's terminal: attach() reports the failure, not a traceback here
+            sys.exit(1)
     elif sys.argv[1:2] == ["direct"] and len(sys.argv) > 2:
         env = dict(os.environ)
         env.pop("AGENTMEISTER_METER_AGENT", None)
-        attach(env, "direct")
+        env.pop(METER_PORT, None)
+        try:
+            attach(env, "direct")
+        except Exception as e:
+            # metering is optional: without it the agent still starts, just uncounted
+            print(tr(f"Agentmeister: счетчик трафика не запустился ({e}), агент работает без учета трафика.",
+                     f"Agentmeister: the traffic meter didn't start ({e}), the agent runs without traffic counting."),
+                  file=sys.stderr, flush=True)
         os.execvpe(sys.argv[2], sys.argv[2:], env)
     else:
         sys.exit(2)
