@@ -18,10 +18,10 @@ def read_rollout(path, sid, cache):
         data = json.loads(cache.read_bytes())
     except (OSError, ValueError):
         data = {}
-    if (not isinstance(data, dict) or data.get("schema") != 1 or data.get("identity") != [st.st_dev, st.st_ino] or data.get("path") != str(path)
+    if (not isinstance(data, dict) or data.get("schema") != 2 or data.get("identity") != [st.st_dev, st.st_ino] or data.get("path") != str(path)
             or data.get("offset", 0) > st.st_size
             or (data.get("size") == st.st_size and data.get("mtime") != st.st_mtime_ns)):
-        data = {"schema": 1, "identity": [st.st_dev, st.st_ino], "path": str(path), "agent": "codex", "offset": 0,
+        data = {"schema": 2, "identity": [st.st_dev, st.st_ino], "path": str(path), "agent": "codex", "offset": 0,
                 "days": {}, "spans": [], "model": "", "cwd": "", "last": None, "seen": [], "total": None}
     if st.st_size == data.get("size") and st.st_mtime_ns == data.get("mtime"):
         return data
@@ -59,6 +59,7 @@ def read_rollout(path, sid, cache):
             data["last"] = t
             if kind == "event_msg" and x.get("type") == "user_message" and not data.get("prompt"):
                 data["prompt"] = str(x.get("message") or "")[:120]
+            rid = None
             if kind == "token_usage_record":
                 usage, total = x.get("usage"), x.get("thread_token_usage")
                 if x.get("thread_id", sid) != sid:
@@ -68,8 +69,6 @@ def read_rollout(path, sid, cache):
                 rid = x.get("response_id")
                 if rid and rid in data["seen"]:
                     continue
-                if rid:
-                    data["seen"] = (data["seen"] + [rid])[-64:]
             elif kind == "event_msg" and x.get("type") == "token_count" and isinstance(x.get("info"), dict):
                 info = x["info"]
                 usage, total, model = info.get("last_token_usage"), info.get("total_token_usage"), data["model"]
@@ -78,12 +77,14 @@ def read_rollout(path, sid, cache):
             total = total_key(total)
             if not isinstance(usage, dict) or (total is not None and total == data["total"]):
                 continue
-            data["total"] = total
             day = time.strftime("%Y-%m-%d", time.localtime(t))
             counts = [usage.get(k, 0) for k in ("input_tokens", "cached_input_tokens",
                                                  "cache_write_input_tokens", "output_tokens")]
-            if any(type(n) is not int or n < 0 for n in counts):
+            if not any(k in usage for k in ("input_tokens", "output_tokens")) or any(type(n) is not int or n < 0 for n in counts):
                 continue
+            data["total"] = total
+            if rid:
+                data["seen"] = (data["seen"] + [rid])[-64:]
             inp, cached, written, out = counts
             name = model if isinstance(model, str) and model else "unknown"
             row = data["days"].setdefault(day, {}).setdefault(name, [0] * 5)
