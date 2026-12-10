@@ -3,7 +3,7 @@ import Combine
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var pasteMonitor: Any?
+    private var terminalKeyMonitor: Any?
     private var updateObserver: Any?
     /// Выход уже подтвердили в вопросе у крестика окна, второй раз не спрашиваем.
     private var quitConfirmed = false
@@ -24,8 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                                 queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.guardCloseButtons() }
         }
-        // вставка картинок по ⌘V ловится только внутри приложения, поэтому работает и в демо
-        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: AppTerminalView.handleImagePaste)
+        terminalKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: AppTerminalView.handleTerminalKey)
         // демо для скриншотов не трогает систему: ни горячей клавиши, ни команды в PATH, ни обновлений
         if Demo.active { return }
         // ⌃⌥Space (или свое сочетание из настроек) из любого приложения показывает Agentmeister
@@ -133,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         if Demo.active { return }
-        if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
+        if let terminalKeyMonitor { NSEvent.removeMonitor(terminalKeyMonitor) }
         // обычный выход: при следующем запуске вкладки откроются без вопроса
         UserDefaults.standard.set(true, forKey: Workspace.cleanExitKey)
         // окно закрылось: уведомления снова нужны для всех вкладок
