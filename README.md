@@ -860,7 +860,11 @@ keeps caffeinate, the proxy and your launch flags, and works in Terminal, iTerm2
 zsh hook. The built-in one stays available as `/update`.
 - "open Claude in kcalm" uses the `open_claude` tool. Without a project it returns the list of projects (branch,
   last commit) and modes to the chat, Claude asks which one, and opens a tab in the current iTerm2 window or a new Terminal window
-  with `agentmeister <project> -k|-n`. Use `placement: window` for a separate iTerm2 window. You can pass a first prompt and `--continue`. Remote Control
+  with `agentmeister <project> -k|-n`. Use `placement: window` for a separate iTerm2 window. From a tab of the
+  Agentmeister app the session opens as a new app tab instead. `settings: defaults` (the default) takes the agent's
+  launch flags and route from the app settings; `settings: current` copies this session's model, effort and permission
+  mode plus its tab's route, caffeinate and Remote Control. With a proxy set up such a tab always goes through it, and a
+  tab limited to one subscription opens new ones through the same one. You can pass a first prompt and `--continue`. Remote Control
   (`/rc`) is on from the start (`--remote-control <project>`; turn it off with `remote_control: false`). The reply
   contains the tab or window, tty, pid and the claude.ai/code link to the session, so you can continue from your phone
   or a browser. In a proxied session iTerm2 rejects Apple Events from the sandbox (`-10004`), so `open_claude` asks the

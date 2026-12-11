@@ -21,15 +21,22 @@ EN = {
              "receives doesn't change, the original is kept for 14 days. If there's nothing to compact, nothing closes. "
              "Call it only when the user asks to compact the session. If the result says Claude will close, do nothing else.",
              {"dry_run": "only count how much would be freed"}),
-    "open_claude": ("Open a new Claude Code in an iTerm2 tab or a Terminal window through agentmeister. First call it "
+    "open_claude": ("Open a new Claude Code through agentmeister. From a tab of the Agentmeister desktop app it opens "
+                    "as a new app tab, otherwise as an iTerm2 tab or a Terminal window. First call it "
                     "without project to get the list of projects and modes, show it to the user and ask what to pick "
                     "(if they already named a project, go ahead). Then call it with project (folder name or its "
                     "beginning, \"~\" for the home folder) and mode. With Remote Control on, the session "
                     "link (claude.ai/code) comes back in the result, give it to the user. The result says where it "
                     "opened and whether Claude started.",
                     {"project": "project folder name or its beginning; \"~\" is the home folder",
-                     "placement": "tab opens a tab in the current iTerm2 window. By default iTerm2 gets a tab and "
-                                  "Terminal a window. window asks for a window explicitly.",
+                     "placement": "terminal only: tab opens a tab in the current iTerm2 window. By default iTerm2 "
+                                  "gets a tab and Terminal a window. window asks for a window explicitly. From an "
+                                  "Agentmeister tab the session always opens as an app tab.",
+                     "settings": "defaults (the default) uses the agent's default settings: launch flags and route "
+                                 "from Agentmeister settings, mode and Remote Control from agentmeister defaults. "
+                                 "current copies this session: its model, effort and permission mode, and in "
+                                 "Agentmeister also its tab's route, caffeinate and Remote Control. mode and "
+                                 "remote_control win when given",
                      "mode": "caffeinate keeps the Mac awake while the session runs; normal is a plain session. "
                              "The default comes from agentmeister defaults",
                      "prompt": "first prompt for the new Claude (optional)",
