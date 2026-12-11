@@ -353,6 +353,8 @@ class InSessionCheck(unittest.TestCase):
 
 
 @unittest.skipUnless(sys.platform == "darwin", "requires the macOS sandbox")
+# вложенную песочницу macOS не дает: внутри proxy-сессии эти проверки идут через host-run agentmeister-test
+@unittest.skipUnless(host_run.nested_sandbox_ok(), "requires sandbox-exec outside a sandbox")
 class ProxySession(unittest.TestCase):
     def test_only_selected_agent_socket_is_reachable(self):
         client = """\

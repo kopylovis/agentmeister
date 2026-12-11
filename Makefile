@@ -5,6 +5,11 @@ BIN := $(PREFIX)/bin
 
 # проверки сверяют русский вывод, а lang в config у каждого свой
 test: export AGENTMEISTER_LANG := ru
+# тесты не наследуют маршрут сессии, из которой их запустили: proxy, подписку, строгость, счетчик трафика вкладки
+SESSION_VARS := HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy \
+	MNRH_PROXY MNRH_PROXY_SUB MNRH_PROXY_STRICT MNRH_PROXY_TZ PROMPTSILL_PROXY_LABEL PROMPTSILL_PROXY_DETAIL \
+	PROMPTSILL_PROXY_URL PROMPTSILL_PROXY_FILE AGENTMEISTER_METER_AGENT AGENTMEISTER_METER_PORT
+TEST_ENV := env $(foreach v,$(SESSION_VARS),-u $(v))
 
 install:
 	@mkdir -p "$(BIN)"
@@ -33,12 +38,12 @@ test:
 	@./bin/agentmeister --version | grep -qx "$$(cat VERSION)"
 	@./bin/agentmeister --harness codex --help | grep -q 'agentmeister'
 	@# повторный прогон спасает от редкого сбоя, но что упало в первый раз, видно: иначе нестабильный тест прячется
-	@first=$$(/usr/bin/python3 -m unittest discover -s tests -q </dev/null 2>&1); \
+	@first=$$($(TEST_ENV) /usr/bin/python3 -m unittest discover -s tests -q </dev/null 2>&1); \
 	if ! printf '%s\n' "$$first" | grep -qx 'OK\( (skipped=[0-9]*)\)\{0,1\}'; then \
 		echo "первый прогон тестов не прошел:" >&2; \
 		printf '%s\n' "$$first" | grep -E '^(FAIL|ERROR):' >&2 || printf '%s\n' "$$first" | tail -5 >&2; \
 		echo "повторяю:" >&2; \
-		/usr/bin/python3 -m unittest discover -s tests </dev/null; \
+		$(TEST_ENV) /usr/bin/python3 -m unittest discover -s tests </dev/null; \
 	fi
 	@bash -n libexec/agentmeister/cli.sh
 	@for f in libexec/agentmeister/*.py libexec/agentmeister/lib/*.py; do /usr/bin/python3 -m py_compile "$$f" || exit 1; done
