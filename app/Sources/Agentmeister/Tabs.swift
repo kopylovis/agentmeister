@@ -2137,8 +2137,8 @@ final class AppTerminalView: LocalProcessTerminalView {
         return (line, screen.capturedRange.lowerBound)
     }
 
-    /// Where the pointer is in the input row. A drag may end above or below it, or out of the view: then the end
-    /// counts from the row start or the row end, and `inRow` is false. `inComposer` says the pointer is on the
+    /// Where the pointer is in the input. A drag may end above or below it, or out of the view: then the end
+    /// counts from the input start or the input end, and `inRow` is false. `inComposer` says the pointer is on the
     /// prompt rows or under them.
     private func promptHit(_ event: NSEvent, drag: Bool = false)
         -> (line: PromptMouseLine, offset: Int, inRow: Bool, inComposer: Bool)? {
@@ -2151,11 +2151,11 @@ final class AppTerminalView: LocalProcessTerminalView {
         let index = bounds.contains(point) ? characterIndex(for: convert(point, to: nil)) : -1
         // out of the view: just above its top or below its bottom
         let row = index >= 0 ? top + index / line.columns : point.y > bounds.maxY ? top - 1 : Int.max
-        if row == line.row, let offset = line.offset(at: index % line.columns) {
+        if index >= 0, let offset = line.offset(row: row, column: index % line.columns) {
             return (line, offset, true, true)
         }
         guard drag else { return nil }
-        return (line, row < line.row ? 0 : line.length, false, row >= line.top)
+        return (line, row < line.top ? 0 : line.length, false, row >= line.top)
     }
 
     private func finishPromptGesture(_ event: NSEvent) {
@@ -2190,7 +2190,26 @@ final class AppTerminalView: LocalProcessTerminalView {
         // the screen changed since the drag: the highlight no longer matches the input
         guard getSelection() == edit.text, promptLine()?.line == edit.line else { return true }
         selectNone()
-        send(txt: edit.line.movement(to: edit.range.lowerBound) + String(repeating: "\u{1b}[3~", count: edit.range.count))
+        let move = edit.line.movement(to: edit.range.lowerBound)
+        let erase = String(repeating: "\u{1b}[3~", count: edit.range.count)
+        guard !move.isEmpty, let start = edit.line.position(of: edit.range.lowerBound) else {
+            send(txt: move + erase)
+            return true
+        }
+        // Several blanks at a wrap point show as one, so the count of arrows across rows can fall short. Erase only
+        // once the cursor stands where the highlight begins, or text outside the highlight would go.
+        send(txt: move)
+        Task { @MainActor [weak self] in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(25))
+                guard let self, self.tab?.running == true else { return }
+                if let screen = self.terminalContentSnapshot(region: .viewport),
+                   screen.cursorRow == start.row, screen.cursorColumn == start.column {
+                    self.send(txt: erase)
+                    return
+                }
+            }
+        }
         return true
     }
 

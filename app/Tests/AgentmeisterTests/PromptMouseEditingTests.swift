@@ -12,11 +12,12 @@ import Testing
 @MainActor @Test func promptClicksCountCharactersAndDragsUseTheHighlightedText() throws {
     let screen = try promptScreen("──────────────\r\n❯\u{a0}аб界e\u{301} xy xy")
     let line = try #require(PromptMouseLine(screen, agent: .claude))
-    #expect(line.offset(at: 0) == 0)
-    #expect(line.offset(at: 1) == 0)
-    #expect(line.offset(at: 4) == 2)
-    #expect(line.offset(at: 5) == 2)
-    #expect(line.offset(at: 6) == 3)
+    #expect(line.offset(row: 1, column: 0) == 0)
+    #expect(line.offset(row: 1, column: 1) == 0)
+    #expect(line.offset(row: 1, column: 4) == 2)
+    #expect(line.offset(row: 1, column: 5) == 2)
+    #expect(line.offset(row: 1, column: 6) == 3)
+    #expect(line.offset(row: 0, column: 6) == nil)
     #expect(line.movement(to: 3) == String(repeating: "\u{1b}[D", count: 7))
     #expect(line.selection(from: 4, to: 2, word: false, selected: "界é") == 2..<4)
     #expect(line.selection(from: 9, to: 9, word: true, selected: "xy") == 8..<10)
@@ -30,12 +31,45 @@ import Testing
 
 @MainActor @Test func promptMouseEditingWorksOnTheContinuationRowsOfALongPrompt() throws {
     let claude = try promptScreen("──────────────\r\n❯ first row\r\n  second")
-    #expect(try #require(PromptMouseLine(claude, agent: .claude)).movement(to: 1) == String(repeating: "\u{1b}[D", count: 5))
+    // the row end counts as one character, a wrap point and a line break alike
+    #expect(try #require(PromptMouseLine(claude, agent: .claude)).movement(to: 1) == String(repeating: "\u{1b}[D", count: 15))
     let codex = try promptScreen("\u{1b}[1m›\u{1b}[0m first\r\n\r\n  third")
     #expect(PromptMouseLine(codex, agent: .codex) != nil)
     let output = try promptScreen("answer\r\n  indented")
     #expect(PromptMouseLine(output, agent: .codex) == nil)
     #expect(PromptMouseLine(output, agent: .claude) == nil)
+}
+
+@MainActor @Test func clicksAndHighlightsReachEveryRowOfAMultiLinePrompt() throws {
+    // the cursor on the middle row, an empty line in the prompt, then the border under the input
+    let screen = try promptScreen("──────────────\r\n❯ alpha beta\r\n  gamma\r\n\r\n  delta\r\n──────────────\u{1b}[3;5H")
+    let line = try #require(PromptMouseLine(screen, agent: .claude))
+    #expect(line.rowRange == 1...4)
+    #expect(line.length == 23)
+    #expect(line.offset(row: 1, column: 8) == 6)
+    #expect(line.offset(row: 1, column: 30) == 10)
+    #expect(line.offset(row: 3, column: 9) == 17)
+    #expect(line.offset(row: 4, column: 4) == 20)
+    #expect(line.offset(row: 5, column: 4) == nil)
+    // the cursor stands after "ga" on the row of "gamma"
+    #expect(line.movement(to: 6) == String(repeating: "\u{1b}[D", count: 7))
+    #expect(line.movement(to: 20) == String(repeating: "\u{1b}[C", count: 7))
+    #expect(line.position(of: 6)! == (1, 8))
+    #expect(line.position(of: 17)! == (3, 2))
+    #expect(line.position(of: 20)! == (4, 4))
+    // a highlight from "beta" to "del": rows come with their indent, the empty row as nothing
+    #expect(line.selection(from: 6, to: 21, word: false, selected: "beta\n  gamma\n\n  del") == 6..<21)
+    #expect(line.selection(from: 6, to: 21, word: false, selected: "beta\n  gamma\n\n  de") == nil)
+    #expect(line.selection(from: 0, to: 23, word: false, selected: "❯ alpha beta\n  gamma\n\n  delta\n──────") == 0..<23)
+}
+
+@MainActor @Test func codexInputEndsAtTheFirstEmptyRowUnderTheCursor() throws {
+    let screen = try promptScreen("\u{1b}[1m›\u{1b}[0m first\r\n  second\r\n\r\n  ? for shortcuts\u{1b}[1;5H")
+    let line = try #require(PromptMouseLine(screen, agent: .codex))
+    #expect(line.rowRange == 0...1)
+    #expect(line.offset(row: 3, column: 4) == nil)
+    let ghost = try promptScreen("\u{1b}[1m›\u{1b}[0m first\r\n\u{1b}[2m  suggestion\u{1b}[0m\u{1b}[1;5H")
+    #expect(try #require(PromptMouseLine(ghost, agent: .codex)).rowRange == 0...0)
 }
 
 @MainActor @Test func promptMouseEditingRequiresTheActiveComposer() throws {
@@ -50,7 +84,7 @@ import Testing
         #expect(PromptMouseLine(screen, agent: .codex) == nil)
     }
     let suggested = try promptScreen(prefix + "ab\u{1b}[2mghost\u{1b}[5G")
-    #expect(PromptMouseLine(suggested, agent: .codex)?.offset(at: 15) == 2)
+    #expect(PromptMouseLine(suggested, agent: .codex)?.offset(row: 0, column: 15) == 2)
 }
 
 @MainActor @Test(arguments: [
@@ -70,13 +104,17 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
     #expect(!codex.view.selectionActive)
 }
 
-@MainActor @Test func deleteKeepsTheInputWhenTheHighlightIsNotOneRowOfIt() throws {
+@MainActor @Test func deleteErasesAHighlightAcrossRowsOfTheInput() throws {
     let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m first row\r\n  second")
     defer { codex.close() }
-    // across two rows of a long prompt: Delete does nothing instead of erasing the character before the cursor
     try codex.drag(from: (4, 1), to: (5, 2), release: (5, 2))
     #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) == nil)
-    #expect(codex.view.selectionActive)
+    #expect(!codex.view.selectionActive)
+}
+
+@MainActor @Test func deleteKeepsTheInputWhenTheHighlightIsNotInIt() throws {
+    let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m first row\r\n  second")
+    defer { codex.close() }
     // a highlight in the agent output above lets Delete through
     try codex.drag(from: (0, 0), to: (6, 0), release: (6, 0))
     #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) != nil)
