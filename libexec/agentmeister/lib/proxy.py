@@ -752,6 +752,15 @@ def write_private(path, data):
 
 
 UPSTREAM = "upstream:"  # в файле ссылки вместо подписки: свой HTTP или SOCKS5 прокси (proxy setup --upstream)
+LINKS = "links:"  # в файле ссылки вместо подписки: сами ссылки vless://, hysteria2://… в base64, вставленные руками
+FILE = "file://"  # подписка из локального файла (YAML Clash или mihomo, base64, ссылки), перечитывается при обновлении
+
+# Профили клиентов на этом Mac, из которых proxy import берет подписку: папка, файл со списком профилей, папка профилей
+CLIENTS = (("verge", "Clash Verge", "Library/Application Support/io.github.clash-verge-rev.clash-verge-rev",
+            "profiles.yaml", "profiles"),
+           ("party", "Mihomo Party", "Library/Application Support/mihomo-party", "profile.yaml", "profiles"),
+           ("flclash", "FlClash", "Library/Application Support/com.follow.clash", None, "profiles"),
+           ("clashx", "ClashX Meta", ".config/clash.meta", None, ""))
 UPSTREAM_TYPES = {"socks5": "socks5", "socks5h": "socks5", "http": "http", "https": "http"}
 
 
@@ -800,6 +809,102 @@ def upstream_yaml(url):
     return "\n".join(lines) + "\n"
 
 
+def profile_items(text):
+    """Профили из profiles.yaml Clash Verge и profile.yaml Mihomo Party без библиотеки YAML: [{uid|id, name, url,
+    file, type}]. Берутся только простые поля "ключ: значение" у элементов списка items."""
+    items, item = [], None
+    inside = False
+    for line in text.splitlines():
+        if re.match(r"^items:\s*$", line):
+            inside = True
+            continue
+        if inside and re.match(r"^[A-Za-z_]", line):
+            inside = False  # следующий ключ верхнего уровня; элементы списка бывают и без отступа, "- uid: …"
+        if not inside:
+            continue
+        m = re.match(r"^\s*(-\s+)?([A-Za-z_]+):\s*(.*?)\s*$", line)
+        if not m:
+            continue
+        if m.group(1):
+            item = {}
+            items.append(item)
+        if item is not None and not m.group(3).startswith(("{", "[")):
+            item[m.group(2)] = m.group(3).strip("'\"")
+    return items
+
+
+def local_profiles(home=None):
+    """Подписки из клиентов на этом Mac: [{id, app, name, source}]. source это ссылка https://, если клиент ее
+    хранит (подписка будет обновляться), иначе file:// на его файл профиля."""
+    home = home or os.path.expanduser("~")
+    out = []
+    for key, app, folder, listing, profiles in CLIENTS:
+        base = os.path.join(home, folder)
+        if not os.path.isdir(base):
+            continue
+        found = []
+        listed = set()
+        if listing:
+            try:
+                with open(os.path.join(base, listing), encoding="utf-8", errors="replace") as f:
+                    entries = profile_items(f.read())
+            except OSError:
+                entries = []
+            for e in entries:
+                ident = e.get("uid") or e.get("id") or ""
+                path = os.path.join(base, profiles, e.get("file") or f"{ident}.yaml")
+                url = e.get("url") or ""
+                if re.match(r"^https?://\S+$", url):
+                    found.append((e.get("name") or ident, url))
+                elif os.path.isfile(path):
+                    found.append((e.get("name") or ident, FILE + path))
+                listed.add(os.path.realpath(path))
+        folder_path = os.path.join(base, profiles)
+        for name in sorted(os.listdir(folder_path)) if os.path.isdir(folder_path) else []:
+            path = os.path.join(folder_path, name)
+            if not name.endswith((".yaml", ".yml")) or os.path.realpath(path) in listed or not os.path.isfile(path):
+                continue
+            try:
+                with open(path, "rb") as f:
+                    ok = subscription_ok(f.read(2_000_000))
+            except OSError:
+                ok = False
+            if ok:
+                found.append((os.path.splitext(name)[0], FILE + path))
+        for i, (name, source) in enumerate(found, 1):
+            out.append({"id": f"{key}:{i}", "app": app, "name": name, "source": source})
+    return out
+
+
+def resolve_source(given):
+    """Подписка из чего угодно, что можно вставить: https-ссылка, upstream:, client:<id> из proxy import, путь к
+    файлу или file://, ссылки vless:// и т. п. -> строка для файла ссылки или (None, причина)."""
+    given = given.strip()
+    if given.startswith("client:"):
+        match = next((p for p in local_profiles() if p["id"] == given[len("client:"):]), None)
+        if not match:
+            return None, tr(f"нет профиля {given[7:]}: список в agentmeister proxy import",
+                            f"no profile {given[7:]}: see agentmeister proxy import")
+        given = match["source"]
+    if given.startswith("~") or given.startswith("/"):
+        given = FILE + os.path.abspath(os.path.expanduser(given))
+    if given.startswith(FILE):
+        path = urllib.parse.unquote(given[len(FILE):])
+        try:
+            with open(path, "rb") as f:
+                raw = f.read(16_000_000)
+        except OSError as e:
+            return None, tr(f"файл подписки не читается: {e}", f"can't read the subscription file: {e}")
+        if not subscription_ok(raw):
+            return None, tr("в файле нет серверов: нужен YAML Clash или mihomo с proxies:, base64 или ссылки vless://…",
+                            "the file has no servers: it needs Clash or mihomo YAML with proxies:, base64 or vless://… links")
+        return FILE + path, None
+    links = proxy_links(given)
+    if links:
+        return LINKS + base64.b64encode("\n".join(links).encode()).decode(), None
+    return given, None
+
+
 def refresh_subscription(sub=None):
     """Скачать подписку мимо VPN (сами, а не mihomo). Не вышло: остаётся прошлая копия, если она есть."""
     url_file, sub_file = sub_files(sub)
@@ -813,7 +918,21 @@ def refresh_subscription(sub=None):
         # свой прокси: качать нечего, файл подписки собирается заново, вдруг сменилась сеть
         write_private(sub_file, upstream_yaml(url[len(UPSTREAM):]).encode())
         return True
-    if url:
+    if url.startswith(LINKS):
+        # ссылки, вставленные руками: подписка из них одних, в base64, как отдают панели
+        write_private(sub_file, url[len(LINKS):].encode())
+        return True
+    if url.startswith(FILE):
+        try:
+            with open(urllib.parse.unquote(url[len(FILE):]), "rb") as f:
+                raw = f.read(16_000_000)
+        except OSError:
+            raw = b""
+        if subscription_ok(raw):
+            write_private(sub_file, raw)
+            return True
+        why = tr("файл подписки не читается или в нем нет серверов", "the subscription file can't be read or has no servers")
+    elif url:
         iface = physical_interface()
         # ссылку curl читает из stdin (-K -), а не из аргументов: их видит ps любого процесса на этом Mac
         cmd = ["curl", "-sf", "--max-time", "15", "-A", "mihomo"] + (["--interface", iface] if iface else []) + ["-K", "-"]
@@ -2030,7 +2149,8 @@ def ask_url(given, usage):
     if url.startswith(UPSTREAM):
         return url
     if url == "-":
-        url = "" if sys.stdin.isatty() else sys.stdin.readline().strip()
+        # приложение передает одну ссылку строкой, а несколько вставленных ссылок vless:// идут строками подряд
+        url = "" if sys.stdin.isatty() else sys.stdin.read().strip()
         if not url:
             if not sys.stdin.isatty():
                 print(f"{BAD} " + tr("в stdin нет ссылки на подписку", "no subscription link on stdin"))
@@ -2043,6 +2163,13 @@ def ask_url(given, usage):
                  "Subscription link for Clash, mihomo or v2ray (from 3x-ui or Marzban, the same one as in Happ). "
                  "It won't show on screen."))
         url = secret(tr("Подписка: ", "Subscription: ")).strip()
+    resolved, problem = resolve_source(url) if url else (url, None)
+    if problem:
+        print(f"{BAD} {problem}")
+        return None
+    if resolved and resolved.startswith((LINKS, FILE, UPSTREAM)):
+        return resolved
+    url = resolved
     if url.startswith("happ://"):
         print(f"{BAD} " + tr("это зашифрованная ссылка Happ (happ://crypt…), её читает только сам Happ. "
                              "Нужна обычная https://… ссылка на подписку от того, кто её выдал",
@@ -2050,8 +2177,10 @@ def ask_url(given, usage):
                              "You need a regular https://… subscription link from whoever gave it to you"))
         return None
     if not re.match(r"^https?://\S+$", url):
-        print(f"{BAD} " + tr("это не ссылка на подписку: нужна https://…, а не vless:// или hysteria2://",
-                             "this isn't a subscription link: you need https://…, not vless:// or hysteria2://"))
+        print(f"{BAD} " + tr("это не подписка: нужна ссылка https://…, ссылки vless://, hysteria2://…, путь к файлу или "
+                             "профиль клиента из agentmeister proxy import",
+                             "this isn't a subscription: you need an https://… link, vless://, hysteria2://… links, a file "
+                             "path or a client profile from agentmeister proxy import"))
         return None
     return url
 
@@ -2777,6 +2906,9 @@ agentmeister proxy restart         перезапустить mihomo, не за�
 agentmeister proxy remove          удалить настройку
 agentmeister proxy check-url <адрес>|default  где проверять IP и страну выхода (формат /cdn-cgi/trace)
 agentmeister proxy probe-url <адрес>|default  чем mihomo проверяет живость серверов (ответ 204 или 200)
+agentmeister proxy import          подписки из Clash Verge, Mihomo Party, FlClash и ClashX Meta на этом Mac.
+                                  Вместо ссылки setup и add принимают client:<id>, путь к файлу подписки
+                                  или сами ссылки vless://, hysteria2://, trojan://…
 agentmeister proxy test --strict   проверить строгий режим изнутри строгой песочницы: прямой выход, DNS,
                                   выход через proxy и ssh через SOCKS
 agentmeister proxy servers [<имя>] серверы подписки, живы ли они и задержка
@@ -2834,6 +2966,9 @@ agentmeister proxy restart         restart mihomo without closing proxied sessio
 agentmeister proxy remove          remove the setup
 agentmeister proxy check-url <url>|default  where to check the exit IP and country (/cdn-cgi/trace format)
 agentmeister proxy probe-url <url>|default  how mihomo checks that servers are alive (204 or 200 response)
+agentmeister proxy import          subscriptions from Clash Verge, Mihomo Party, FlClash and ClashX Meta on
+                                  this Mac. Instead of a link, setup and add take client:<id>, a path to a
+                                  subscription file or the vless://, hysteria2://, trojan://… links themselves
 agentmeister proxy test --strict   check strict mode from inside a strict sandbox: direct exit, DNS,
                                   the exit via proxy and ssh via SOCKS
 agentmeister proxy servers [<name>] the subscription's servers, whether they're alive, and latency
@@ -2868,6 +3003,25 @@ def recheck_provider(sub):
     """Проверить живость серверов подписки сейчас, не дожидаясь проверки mihomo раз в 5 минут."""
     provider = "vps" if sub == MAIN else sub
     mihomo_api(f"/providers/proxies/{urllib.parse.quote(provider, safe='')}/healthcheck", timeout=12)
+
+
+def import_cmd():
+    """agentmeister proxy import: подписки из Clash Verge, Mihomo Party, FlClash и ClashX Meta на этом Mac."""
+    found = local_profiles()
+    if not found:
+        print(tr("Профилей Clash Verge, Mihomo Party, FlClash и ClashX Meta на этом Mac нет. Подписку можно дать "
+                 "ссылкой https://, файлом (proxy add <имя> ~/путь.yaml) или ссылками vless://.",
+                 "No Clash Verge, Mihomo Party, FlClash or ClashX Meta profiles on this Mac. A subscription can be a "
+                 "https:// link, a file (proxy add <name> ~/path.yaml) or vless:// links."))
+        return 0
+    for p in found:
+        kind = tr("ссылка, будет обновляться", "link, stays updated") if not p["source"].startswith(FILE) \
+            else tr("файл", "file")
+        print(f"  client:{p['id']:<12} {p['app']} · {p['name']} ({kind})")
+    first = found[0]["id"]
+    print(tr(f"Основная: agentmeister proxy setup client:{first}, еще одна: agentmeister proxy add <имя> client:{first}",
+             f"Main: agentmeister proxy setup client:{first}, another one: agentmeister proxy add <name> client:{first}"))
+    return 0
 
 
 def chain_cmd(rest):
@@ -3113,6 +3267,8 @@ def main(argv):
                     "\nmihomo picks up the new server check address after agentmeister proxy restart.")
                  if cmd == "probe-url" else ""))
         return 0
+    if cmd == "import" and not rest:
+        return import_cmd()
     if cmd == "chain" and len(rest) in (0, 2):
         return chain_cmd(rest)
     if cmd == "servers" and len(rest) <= 1:

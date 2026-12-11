@@ -297,6 +297,17 @@ struct AppState: Decodable, Equatable {
         let current: String?
         /// Сторож закрыл очередь подписок: ни один живой сервер не выходит в стране основной.
         let blocked: Bool?
+        /// Профили клиентов Clash и mihomo на этом Mac (proxy import): id для client:<id>, приложение и имя.
+        var clients: [Client]? = nil
+
+        struct Client: Decodable, Hashable {
+            let id: String
+            let app: String
+            let name: String
+            /// link (подписка будет обновляться) или file.
+            let kind: String
+        }
+
         /// Строгий режим для всех Claude-сессий через proxy (proxy strict on). Nil в старом ответе.
         var strict: Bool? = nil
         /// Часовой пояс сессий: auto, off или имя пояса (proxy timezone). timezoneZone это пояс новой сессии.
