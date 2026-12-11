@@ -43,14 +43,10 @@ enum PromptPaste {
             }
             return false
         }
-        // текст из буфера важнее картинки рядом с ним: так копируют из Notes и браузера
-        if !types.contains(.fileURL) && types.contains(.string) { return false }
-        do {
-            guard let url = try AppTerminalView.imageURL(from: board), AppTerminalView.isImageFile(url) else { return false }
-            field.add(url)
-        } catch {
-            NSApp.presentError(error)
-        }
+        // текст из буфера (и буфер без картинок) вставляет само поле
+        guard let pasted = ImageFiles.read(board) else { return false }
+        pasted.images.forEach(field.add)
+        ImageFiles.showError(pasted, window: event.window)
         return true
     }
 }
@@ -131,14 +127,16 @@ struct PromptAttachButton: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        // те же форматы, что Claude Code прикладывает по пути (AppTerminalView.isImageFile)
-        panel.allowedContentTypes = [.png, .jpeg, .gif, .webP]
+        // любые картинки: чего нет у Claude Code, ImageFiles переводит в PNG
+        panel.allowedContentTypes = [.image]
         panel.prompt = l.t("Приложить", "Attach")
         panel.begin { response in
             guard response == .OK else { return }
-            for url in panel.urls where AppTerminalView.isImageFile(url) && !images.contains(url) {
+            let picked = ImageFiles.read(files: panel.urls)
+            for url in picked.images where !images.contains(url) {
                 images.append(url)
             }
+            ImageFiles.showError(picked)
         }
     }
 }
