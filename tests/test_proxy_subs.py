@@ -512,6 +512,18 @@ class Chain(Folder):
         self.assertIn("relay", proxy.extra_subs())
 
 
+class StrictTest(Folder):
+    def test_refuses_inside_a_session_and_runs_the_probe_strictly(self):
+        self.main()
+        with patch.object(proxy, "in_session", return_value=True), redirect_stdout(io.StringIO()):
+            self.assertEqual(proxy.strict_test(), 1)
+        with patch.object(proxy, "in_session", return_value=False), patch.object(proxy, "run", return_value=0) as run:
+            self.assertEqual(proxy.strict_test(), 0)
+        cmd = run.call_args.args[0]
+        self.assertEqual(Path(cmd[1]).name, "strict_probe.py")
+        self.assertTrue(Path(cmd[1]).exists())
+        self.assertEqual(run.call_args.kwargs, {"claude": True, "strict": True})
+
 class ChainGuard(CountryGuard):
     def test_stuck_chain_is_rechecked(self):
         data = proxy.read_subs()

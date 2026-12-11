@@ -2777,6 +2777,8 @@ agentmeister proxy restart         перезапустить mihomo, не за�
 agentmeister proxy remove          удалить настройку
 agentmeister proxy check-url <адрес>|default  где проверять IP и страну выхода (формат /cdn-cgi/trace)
 agentmeister proxy probe-url <адрес>|default  чем mihomo проверяет живость серверов (ответ 204 или 200)
+agentmeister proxy test --strict   проверить строгий режим изнутри строгой песочницы: прямой выход, DNS,
+                                  выход через proxy и ssh через SOCKS
 agentmeister proxy servers [<имя>] серверы подписки, живы ли они и задержка
 agentmeister proxy chain [<имя> <через>|-]
                                   цепочка: подписка <имя> выходит в сеть через серверы <через>, например
@@ -2832,6 +2834,8 @@ agentmeister proxy restart         restart mihomo without closing proxied sessio
 agentmeister proxy remove          remove the setup
 agentmeister proxy check-url <url>|default  where to check the exit IP and country (/cdn-cgi/trace format)
 agentmeister proxy probe-url <url>|default  how mihomo checks that servers are alive (204 or 200 response)
+agentmeister proxy test --strict   check strict mode from inside a strict sandbox: direct exit, DNS,
+                                  the exit via proxy and ssh via SOCKS
 agentmeister proxy servers [<name>] the subscription's servers, whether they're alive, and latency
 agentmeister proxy chain [<name> <via>|-]
                                   a chain: subscription <name> goes out through the servers of <via>, e.g. a
@@ -3004,6 +3008,21 @@ def pin_cmd(rest):
     return 0
 
 
+def strict_test():
+    """agentmeister proxy test --strict: проверки изнутри настоящей строгой песочницы Claude Code."""
+    if in_session():
+        print(f"{WARN} " + tr("вложенную песочницу macOS не дает: запусти agentmeister proxy test --strict в обычном терминале "
+                              "или кнопкой в Настройках", "macOS doesn't allow a nested sandbox: run agentmeister proxy test "
+                              "--strict in a normal terminal or with the button in Settings"))
+        return 1
+    if not configured():
+        print(f"{WARN} " + tr("proxy не настроен: agentmeister proxy setup", "the proxy isn't set up: agentmeister proxy setup"))
+        return 1
+    os.environ["AGENTMEISTER_CHECK_URL"] = check_url()
+    probe = os.path.join(os.path.dirname(os.path.realpath(__file__)), "strict_probe.py")
+    return run([sys.executable, probe], claude=True, strict=True)
+
+
 def strict_cmd(value):
     """agentmeister proxy strict [on|off]: строгий режим для всех Claude-сессий через proxy."""
     if value is not None:
@@ -3058,6 +3077,8 @@ def main(argv):
         return 0
     if cmd == "status":
         return status()
+    if cmd == "test" and rest == ["--strict"]:
+        return strict_test()
     if cmd == "test":
         return status(test=True)
     if cmd == "setup":

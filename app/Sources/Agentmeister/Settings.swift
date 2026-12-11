@@ -1399,6 +1399,8 @@ func shellWords(_ text: String) -> [String] {
 struct ProxyProtection: View {
     @EnvironmentObject var settings: SettingsState
     private var backend: Backend { Backend.main! }
+    @Environment(\.commandHost) private var host
+    @ObservedObject private var runs = CommandRuns.shared
     let proxy: SettingsData.Proxy
     let reload: () async -> Void
     @State private var custom = false
@@ -1423,11 +1425,27 @@ struct ProxyProtection: View {
                         l.t("Без прямой сети и DNS, кроме localhost. ssh и git по ssh идут через mihomo, домашняя сеть доступна по IP, ping и dig не работают. Действует в новых сессиях, одну можно запустить командой agentmeister -x --strict.",
                             "No direct network or DNS except localhost. ssh and git over ssh go through mihomo, the home network is reachable by IP, ping and dig don't work. Applies to new sessions, a single one starts with agentmeister -x --strict."),
                         titleFont: .system(size: 13)) {
-                Toggle(l.t("Строгий режим", "Strict mode"), isOn: Binding(
-                    get: { proxy.strict == true },
-                    set: { on in Task { _ = await backend.perform(["proxy", "strict", on ? "on" : "off"]); await reload() } }))
-                    .toggleStyle(.switch)
-                    .labelsHidden()
+                HStack(spacing: 12) {
+                    // проверка идет в настоящей строгой песочнице, даже когда режим для всех выключен
+                    Button {
+                        CommandRuns.shared.start(["proxy", "test", "--strict"], title: l.t("Проверить строгий режим", "Check strict mode"),
+                                                 icon: "lock.shield", host: host, sheet: true) { await reload() }
+                    } label: {
+                        if runs.latest(["proxy", "test", "--strict"])?.phase == .running {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(l.t("Проверить", "Check"))
+                        }
+                    }
+                    .buttonStyle(PillStyle(small: true))
+                    .help(l.t("Прямой выход, DNS, выход через proxy и ssh через SOCKS изнутри строгой песочницы",
+                              "Direct exit, DNS, the exit via proxy and ssh via SOCKS from inside a strict sandbox"))
+                    Toggle(l.t("Строгий режим", "Strict mode"), isOn: Binding(
+                        get: { proxy.strict == true },
+                        set: { on in Task { _ = await backend.perform(["proxy", "strict", on ? "on" : "off"]); await reload() } }))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
             }
             SettingsRow(l.t("Часовой пояс сессий", "Session time zone"), zoneNote, titleFont: .system(size: 13)) {
                 Picker(l.t("Часовой пояс сессий", "Session time zone"), selection: Binding(
