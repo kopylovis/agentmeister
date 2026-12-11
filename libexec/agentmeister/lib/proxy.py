@@ -1406,6 +1406,13 @@ def proxy_env(p, *, claude=False, sub=None):
     # меняется на ходу, а переменная задается при запуске, поэтому там только страна
     strict = sub if sub is not None and shown else None
     country = loc.upper() if isinstance(loc, str) and re.match(r"^[A-Za-z]{2}$", loc) else None
+    # часовой пояс страны выхода, а не Mac: иначе сессия из Казахстана показывает московское время. Задается при
+    # запуске, как и подпись, поэтому смена страны каскадом посреди сессии его не меняет
+    zone = session_timezone(country)
+    drop_proxy_tz(env)
+    if zone:
+        # MNRH_PROXY_TZ отмечает, что TZ поставил proxy: прямая сессия и host-run его снимут
+        env["TZ"] = env["MNRH_PROXY_TZ"] = zone
     label = " ".join(v for v in (strict, country) if v)
     if label:
         env["PROMPTSILL_PROXY_LABEL"] = label
@@ -1419,6 +1426,58 @@ def proxy_env(p, *, claude=False, sub=None):
     if os.path.exists(exit_file(sub)):
         env["PROMPTSILL_PROXY_FILE"] = os.path.abspath(exit_file(sub))
     return env
+
+
+ZONEINFO = "/usr/share/zoneinfo"
+# у стран с несколькими поясами первой в zone.tab стоит окраина (Калининград, Сент-Джонс, Лорд-Хау): берем столицу
+# или самый населенный пояс
+COUNTRY_ZONES = {"RU": "Europe/Moscow", "CA": "America/Toronto", "AU": "Australia/Sydney", "BR": "America/Sao_Paulo",
+                 "UA": "Europe/Kyiv", "US": "America/New_York", "KZ": "Asia/Almaty", "ID": "Asia/Jakarta",
+                 "MX": "America/Mexico_City", "AR": "America/Argentina/Buenos_Aires", "CN": "Asia/Shanghai"}
+
+
+def valid_zone(name):
+    return isinstance(name, str) and re.match(r"^[A-Za-z][\w+-]*(/[\w+-]+){0,2}$", name) is not None \
+        and os.path.isfile(os.path.join(ZONEINFO, name))
+
+
+def country_zone(country):
+    """Часовой пояс страны: свой выбор для стран с несколькими поясами, иначе первый пояс страны в zone.tab."""
+    if not isinstance(country, str) or not re.match(r"^[A-Za-z]{2}$", country):
+        return None
+    country = country.upper()
+    if country in COUNTRY_ZONES:
+        return COUNTRY_ZONES[country]
+    try:
+        with open(os.path.join(ZONEINFO, "zone.tab")) as f:
+            for line in f:
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) >= 3 and parts[0] == country and valid_zone(parts[2]):
+                    return parts[2]
+    except OSError:
+        pass
+    return None
+
+
+def timezone_setting():
+    """proxy_timezone в config: auto (по умолчанию) по стране выхода, off оставляет пояс Mac, или имя пояса."""
+    value = mnrhlib.read_config().get("proxy_timezone", "").strip()
+    return value if value == "off" or valid_zone(value) else "auto"
+
+
+def drop_proxy_tz(env):
+    """Убрать из окружения TZ, который поставил proxy, а свой TZ пользователя оставить."""
+    zone = env.pop("MNRH_PROXY_TZ", None)
+    if zone and env.get("TZ") == zone:
+        env.pop("TZ", None)
+
+
+def session_timezone(country):
+    """TZ сессии через proxy или None, если менять его не нужно."""
+    value = timezone_setting()
+    if value == "off":
+        return None
+    return country_zone(country) if value == "auto" else value
 
 
 def traffic_routes():
@@ -2508,6 +2567,9 @@ agentmeister proxy restart         перезапустить mihomo, не за�
 agentmeister proxy remove          удалить настройку
 agentmeister proxy check-url <адрес>|default  где проверять IP и страну выхода (формат /cdn-cgi/trace)
 agentmeister proxy probe-url <адрес>|default  чем mihomo проверяет живость серверов (ответ 204 или 200)
+agentmeister proxy timezone [auto|off|<пояс>]
+                                  часовой пояс сессий: auto по стране выхода (по умолчанию),
+                                  off как у Mac, или свой, например Asia/Almaty
 agentmeister proxy run [--via <имя>] -- <cmd>
                                   запустить команду с доступом к сети только через mihomo
 
@@ -2547,6 +2609,9 @@ agentmeister proxy restart         restart mihomo without closing proxied sessio
 agentmeister proxy remove          remove the setup
 agentmeister proxy check-url <url>|default  where to check the exit IP and country (/cdn-cgi/trace format)
 agentmeister proxy probe-url <url>|default  how mihomo checks that servers are alive (204 or 200 response)
+agentmeister proxy timezone [auto|off|<zone>]
+                                  time zone of sessions: auto from the exit country (default),
+                                  off keeps the Mac's, or your own, e.g. Asia/Almaty
 agentmeister proxy run [--via <name>] -- <cmd>
                                   run a command with network access only through mihomo
 
@@ -2557,6 +2622,30 @@ You need mihomo: brew install mihomo.
 It listens on 127.0.0.1:{port}, starts with the first such session and stops after the last one.
 mihomo reaches the server over Wi-Fi or Ethernet, bypassing the TUN of Happ and other VPNs, so you can
 turn Happ on and off during a session. If there are no live servers, connections are refused, not sent direct."""
+
+
+def timezone_cmd(value):
+    """agentmeister proxy timezone [auto|off|<пояс>]: без аргумента показать, с аргументом сохранить."""
+    changed = value is not None
+    if changed:
+        if value not in ("auto", "off") and not valid_zone(value):
+            print(f"{BAD} " + tr(f"нет такого часового пояса: {value}. Нужен auto, off или пояс вроде Asia/Almaty",
+                                 f"no such time zone: {value}. Use auto, off or a zone like Asia/Almaty"), file=sys.stderr)
+            return 2
+        mnrhlib.write_config(proxy_timezone=None if value == "auto" else value)
+    value = timezone_setting()
+    if value == "off":
+        print(f"{OK} " + tr("часовой пояс сессий через proxy: как у Mac", "time zone of proxied sessions: same as the Mac"))
+    elif value == "auto":
+        zone = country_zone(read_exit().get("loc"))
+        print(f"{OK} " + tr("часовой пояс сессий через proxy: по стране выхода", "time zone of proxied sessions: from the exit country")
+              + (f" ({zone})" if zone else ""))
+    else:
+        print(f"{OK} " + tr(f"часовой пояс сессий через proxy: {value}", f"time zone of proxied sessions: {value}"))
+    if changed:
+        print(tr("Уже открытые сессии сохраняют прежний пояс, новый действует в следующих.",
+                 "Sessions already open keep their time zone, new ones get this one."))
+    return 0
 
 
 def usage():
@@ -2605,6 +2694,8 @@ def main(argv):
                     "\nmihomo picks up the new server check address after agentmeister proxy restart.")
                  if cmd == "probe-url" else ""))
         return 0
+    if cmd == "timezone" and len(rest) <= 1:
+        return timezone_cmd(rest[0].strip() if rest else None)
     if cmd == "restart":
         return restart_cmd()
     if cmd == "watch":

@@ -364,6 +364,9 @@ else
   unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
   unset MNRH_PROXY MNRH_PROXY_SUB PROMPTSILL_PROXY_LABEL PROMPTSILL_PROXY_DETAIL PROMPTSILL_PROXY_URL PROMPTSILL_PROXY_FILE \
     AGENTMEISTER_METER_PORT
+  # часовой пояс страны выхода, который поставил proxy, прямой сессии не нужен
+  if [ -n "${MNRH_PROXY_TZ:-}" ] && [ "${TZ:-}" = "$MNRH_PROXY_TZ" ]; then unset TZ; fi
+  unset MNRH_PROXY_TZ
   if [[ ${AGENTMEISTER_METER_AGENT:-} == 1 ]]; then
     pre=(/usr/bin/python3 "$LIB/agent_traffic.py" direct)
   fi

@@ -63,6 +63,10 @@ class Rules(unittest.TestCase):
         env = host_run.command_env({"HTTPS_PROXY": "http://127.0.0.1:1", "all_proxy": "x", "MNRH_PROXY": "1",
                                     "PATH": "/bin"})
         self.assertEqual(env, {"PATH": "/bin"})
+        env = host_run.command_env({"TZ": "Asia/Almaty", "MNRH_PROXY_TZ": "Asia/Almaty", "PATH": "/bin"})
+        self.assertEqual(env, {"PATH": "/bin"})
+        env = host_run.command_env({"TZ": "Europe/Paris", "PATH": "/bin"})
+        self.assertEqual(env, {"TZ": "Europe/Paris", "PATH": "/bin"})
 
 
 class TrustedRead(unittest.TestCase):

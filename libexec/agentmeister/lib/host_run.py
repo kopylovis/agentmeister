@@ -143,6 +143,10 @@ def command_env(base=None):
     env = dict(os.environ if base is None else base)
     for name in PROXY_VARS:
         env.pop(name, None)
+    # исполнитель поднимается из proxy-сессии и наследует ее часовой пояс страны выхода, командам он не нужен
+    if env.get("MNRH_PROXY_TZ") and env.get("TZ") == env["MNRH_PROXY_TZ"]:
+        env.pop("TZ", None)
+    env.pop("MNRH_PROXY_TZ", None)
     return env
 
 

@@ -287,6 +287,58 @@ class InsideSession(unittest.TestCase):
                 self.assertIn("kz-1, протокол vless", proxy.started_node())
 
 
+
+class SessionTimezone(unittest.TestCase):
+    def env_for(self, exit_json, config=None, base=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            exit_file = Path(tmp) / "exit.json"
+            exit_file.write_text(exit_json)
+            with patch.object(proxy, "EXIT", str(exit_file)), patch.object(proxy, "port_key", return_value=None), \
+                    patch.object(proxy.mnrhlib, "read_config", return_value=config or {}), \
+                    patch.dict(os.environ):
+                for name in ("TZ", "MNRH_PROXY_TZ"):
+                    os.environ.pop(name, None)
+                os.environ.update(base or {})
+                return proxy.proxy_env(17890, claude=True)
+
+    def test_country_zone_prefers_the_capital_and_falls_back_to_zone_tab(self):
+        self.assertEqual(proxy.country_zone("ru"), "Europe/Moscow")
+        self.assertEqual(proxy.country_zone("KZ"), "Asia/Almaty")
+        self.assertEqual(proxy.country_zone("GE"), "Asia/Tbilisi")
+        self.assertEqual(proxy.country_zone("SE"), "Europe/Stockholm")
+        self.assertIsNone(proxy.country_zone("XX"))
+        self.assertIsNone(proxy.country_zone(None))
+        for zone in proxy.COUNTRY_ZONES.values():
+            self.assertTrue(proxy.valid_zone(zone), zone)
+
+    def test_session_gets_the_exit_country_zone(self):
+        env = self.env_for('{"loc": "KZ"}')
+        self.assertEqual(env["TZ"], "Asia/Almaty")
+        self.assertEqual(env["MNRH_PROXY_TZ"], "Asia/Almaty")
+
+    def test_off_keeps_the_mac_zone_and_explicit_zone_wins(self):
+        env = self.env_for('{"loc": "KZ"}', {"proxy_timezone": "off"})
+        self.assertNotIn("TZ", env)
+        env = self.env_for('{"loc": "KZ"}', {"proxy_timezone": "Europe/Berlin"})
+        self.assertEqual(env["TZ"], "Europe/Berlin")
+        # неизвестный пояс в config считается auto
+        env = self.env_for('{"loc": "GE"}', {"proxy_timezone": "../etc/passwd"})
+        self.assertEqual(env["TZ"], "Asia/Tbilisi")
+
+    def test_zone_from_a_previous_proxy_session_does_not_stick(self):
+        env = self.env_for('{}', base={"TZ": "Asia/Almaty", "MNRH_PROXY_TZ": "Asia/Almaty"})
+        self.assertNotIn("TZ", env)
+        self.assertNotIn("MNRH_PROXY_TZ", env)
+        # свой TZ пользователя без отметки proxy остается
+        env = self.env_for('{}', base={"TZ": "Europe/Paris"})
+        self.assertEqual(env["TZ"], "Europe/Paris")
+
+    def test_valid_zone_rejects_paths_outside_zoneinfo(self):
+        self.assertTrue(proxy.valid_zone("Asia/Almaty"))
+        self.assertTrue(proxy.valid_zone("UTC"))
+        for bad in ("../etc/passwd", "Asia", "Asia/../../etc/hosts", "", None, "/etc/hosts"):
+            self.assertFalse(proxy.valid_zone(bad), bad)
+
 class InSessionCheck(unittest.TestCase):
     def test_leaked_variable_outside_a_sandbox_is_not_a_session(self):
         with patch.object(proxy, "_sandboxed", None), patch.dict(os.environ, MNRH_PROXY="17890"), \

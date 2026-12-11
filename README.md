@@ -449,6 +449,12 @@ The exit check asks `https://1.1.1.1/cdn-cgi/trace` and mihomo checks servers wi
 `/cdn-cgi/trace`) and `agentmeister proxy probe-url <url>` (answers 204 or 200) replace them; the probe URL applies
 after `agentmeister proxy restart`.
 
+A proxied session gets the time zone of its exit country in `TZ`: through Kazakhstan the agent sees Almaty time, not
+the Mac's. The zone is set at launch, so a cascade that moves to another country mid-session doesn't change it.
+`agentmeister proxy timezone off` keeps the Mac's zone, `agentmeister proxy timezone Asia/Almaty` sets your own, and
+`auto` goes back to the default. Direct sessions and host-run commands drop this `TZ`. Git commits from such a session
+carry the exit country's offset.
+
 More subscriptions can be added next to the main one. Each gets its own name and port:
 
 ```bash
