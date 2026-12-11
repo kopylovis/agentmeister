@@ -160,6 +160,10 @@ struct SettingsData: Decodable {
         /// Свои маршруты агентов, терминала и браузера (proxy remember --agent).
         let routes: [String: String]?
         let subscriptions: [AppState.Proxy.Subscription]?
+        /// proxy strict и proxy timezone, nil в старом ответе.
+        var strict: Bool? = nil
+        var timezone: String? = nil
+        var timezoneZone: String? = nil
     }
 
     struct Agent: Decodable {
@@ -1088,9 +1092,13 @@ struct ProxyHostRunPane: View {
                     .frame(maxWidth: 640, alignment: .leading)
                 HStack(alignment: .top, spacing: 12) {
                     Tile {
-                        Text(l.t("Профиль Claude Code", "Claude Code profile")).fontWeight(.semibold)
-                        Note(text: l.t("Внешние порты 80 и 443 только через mihomo, по TCP и QUIC. SSH, локальные серверы и unix-сокеты работают как обычно.",
-                                       "External ports 80 and 443 go only through mihomo, over TCP and QUIC. SSH, local servers and Unix sockets work as usual."))
+                        Text(p.strict == true ? l.t("Профиль Claude Code, строгий", "Claude Code profile, strict")
+                                              : l.t("Профиль Claude Code", "Claude Code profile")).fontWeight(.semibold)
+                        Note(text: p.strict == true
+                             ? l.t("Без прямой сети и DNS, кроме localhost. ssh, scp и git по ssh идут через mihomo, домашняя сеть доступна по IP.",
+                                   "No direct network or DNS except localhost. ssh, scp and git over ssh go through mihomo, the home network is reachable by IP.")
+                             : l.t("Внешние порты 80 и 443 только через mihomo, по TCP и QUIC. SSH, локальные серверы и unix-сокеты работают как обычно.",
+                                   "External ports 80 and 443 go only through mihomo, over TCP and QUIC. SSH, local servers and Unix sockets work as usual."))
                     }
                     Tile {
                         Text(l.t("Строгий профиль Codex", "Strict Codex profile")).fontWeight(.semibold)
@@ -1142,6 +1150,7 @@ struct ProxyHostRunPane: View {
                 .fixedSize(horizontal: false, vertical: true)
                 if p.configured {
                     TargetRoutes(proxy: p, reload: reload)
+                    ProxyProtection(proxy: p, reload: reload)
                     // действия плитками с пояснением: по одному названию кнопки было непонятно, что она сделает
                     ProxyActions(reload: reload)
                     ProxySubscriptions(subscriptions: p.subscriptions ?? [], mainCountry: p.country, reload: reload)
@@ -1384,6 +1393,102 @@ func shellWords(_ text: String) -> [String] {
     return words
 }
 
+
+/// Строгий режим и часовой пояс сессий через proxy: proxy strict и proxy timezone. Действуют в новых сессиях.
+struct ProxyProtection: View {
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
+    let proxy: SettingsData.Proxy
+    let reload: () async -> Void
+    @State private var custom = false
+    @State private var zone = ""
+    @State private var zoneError = false
+
+    var l: L { L(settings.state.lang) }
+
+    /// auto, off или custom для своего пояса.
+    private var mode: String {
+        if custom { return "custom" }
+        switch proxy.timezone ?? "auto" {
+        case "auto", "off": return proxy.timezone ?? "auto"
+        default: return "custom"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(l.t("Защита сессий", "Session protection")).font(.system(size: 13, weight: .semibold))
+            SettingsRow(l.t("Строгий режим для всех сессий Claude Code", "Strict mode for every Claude Code session"),
+                        l.t("Без прямой сети и DNS, кроме localhost. ssh и git по ssh идут через mihomo, домашняя сеть доступна по IP, ping и dig не работают. Действует в новых сессиях, одну можно запустить командой agentmeister -x --strict.",
+                            "No direct network or DNS except localhost. ssh and git over ssh go through mihomo, the home network is reachable by IP, ping and dig don't work. Applies to new sessions, a single one starts with agentmeister -x --strict."),
+                        titleFont: .system(size: 13)) {
+                Toggle(l.t("Строгий режим", "Strict mode"), isOn: Binding(
+                    get: { proxy.strict == true },
+                    set: { on in Task { _ = await backend.perform(["proxy", "strict", on ? "on" : "off"]); await reload() } }))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+            }
+            SettingsRow(l.t("Часовой пояс сессий", "Session time zone"), zoneNote, titleFont: .system(size: 13)) {
+                Picker(l.t("Часовой пояс сессий", "Session time zone"), selection: Binding(
+                    get: { mode },
+                    set: { value in
+                        if value == "custom" {
+                            custom = true
+                            zone = proxy.timezoneZone ?? ""
+                        } else {
+                            custom = false
+                            Task { _ = await backend.perform(["proxy", "timezone", value]); await reload() }
+                        }
+                    })) {
+                    Text(l.t("По стране выхода", "From the exit country")).tag("auto")
+                    Text(l.t("Как у Mac", "Same as the Mac")).tag("off")
+                    Text(l.t("Свой", "Custom")).tag("custom")
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            if mode == "custom" {
+                HStack(spacing: 8) {
+                    TextField("Asia/Almaty", text: $zone)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 220)
+                        .onSubmit(applyZone)
+                    Button(l.t("Применить", "Apply"), action: applyZone)
+                        .buttonStyle(PillStyle())
+                        .disabled(zone.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if zoneError {
+                        Text(l.t("Нет такого пояса", "No such time zone")).font(.system(size: 12)).foregroundStyle(Ink.red)
+                    }
+                }
+            }
+        }
+        .onAppear { zone = proxy.timezone.flatMap { ["auto", "off"].contains($0) ? nil : $0 } ?? "" }
+    }
+
+    private var zoneNote: String {
+        switch proxy.timezone ?? "auto" {
+        case "off":
+            return l.t("Сессии через proxy видят время Mac.", "Proxied sessions see the Mac's time.")
+        case "auto":
+            let zone = proxy.timezoneZone.map { " (\($0))" } ?? ""
+            return l.t("Агент видит время страны выхода\(zone), а не Mac. Коммиты получают ее смещение.",
+                       "The agent sees the exit country's time\(zone), not the Mac's. Commits carry its offset.")
+        case let name:
+            return l.t("Все сессии через proxy видят время \(name).", "Every proxied session sees \(name) time.")
+        }
+    }
+
+    private func applyZone() {
+        let value = zone.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty else { return }
+        Task {
+            let ok = await backend.perform(["proxy", "timezone", value])
+            zoneError = !ok
+            if ok { custom = false }
+            await reload()
+        }
+    }
+}
 
 /// Действия с proxy плитками: значок, название и что произойдет. Общие для настроек и всплывающего окна
 /// у значка proxy в шапке.

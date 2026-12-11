@@ -14,6 +14,7 @@ struct LaunchSpec: Hashable {
     mutating func applyDefaultRoute(_ state: AppState) {
         direct = state.routeDirect(routeTarget)
         subscription = direct ? nil : state.defaultSubscription(routeTarget)
+        strict = state.proxy?.strict == true
     }
 
     /// Маршрут вкладки, которую попросил открыть агент из вкладки requester. С настроенным proxy такая вкладка
@@ -28,6 +29,8 @@ struct LaunchSpec: Hashable {
             return
         }
         direct = false
+        // строгая сессия открывает строгие вкладки, как open_claude в терминале
+        strict = requester.strict || state.proxy?.strict == true
         if requester.proxied, let only = requester.subscription {
             subscription = only
         } else {
@@ -53,6 +56,10 @@ struct LaunchSpec: Hashable {
     var direct = false
     /// Подписка proxy, только через которую идет вкладка (agentmeister -x <имя>). Nil значит каскад по всем.
     var subscription: String? = nil
+    /// Строгий режим proxy (-x --strict): у Claude Code нет прямой сети и DNS, кроме localhost. Только у Claude.
+    var strict = false
+    /// Строгая ли эта вкладка на деле: строгим бывает только Claude Code через proxy.
+    var strictSandbox: Bool { strict && !direct && agent == .claude && utility == nil && !terminal }
     /// id сессии Claude Code или треда Codex, который продолжить. nil значит новая сессия.
     var resumeId: String?
     var firstPrompt = ""
@@ -106,6 +113,7 @@ struct LaunchSpec: Hashable {
         if let utility { return utility }
         var args = agent == .claude ? [] : ["--harness", agent.rawValue]
         args += [projectPath, "-n", direct ? "-d" : subscription.map { "--proxy=" + $0 } ?? "-x"]
+        if strictSandbox { args.append("--strict") }
         // флаги после -- agentmeister передает самому агенту
         var agentArgs: [String] = resumeId == nil ? extraFlags : []
         if remoteControl && agent == .claude { agentArgs += ["--remote-control", projectName] }
@@ -1043,6 +1051,8 @@ final class Workspace: ObservableObject {
         var id: String?
         /// Id вкладки агента, если это его подзадача.
         var parent: String?
+        /// Строгий режим proxy. Nil в tabs.json старых версий.
+        var strict: Bool?
     }
 
     static var savedTabsURL: URL {
@@ -1058,7 +1068,7 @@ final class Workspace: ObservableObject {
                      direct: $0.spec.direct, subscription: $0.spec.subscription, sessionId: $0.sessionId,
                      selected: $0.id == selected,
                      awake: $0.spec.awake, remoteControl: $0.spec.remoteControl, id: $0.id.uuidString.lowercased(),
-                     parent: $0.spec.parent?.uuidString.lowercased())
+                     parent: $0.spec.parent?.uuidString.lowercased(), strict: $0.spec.strict ? true : nil)
         }
         let url = Self.savedTabsURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -1105,6 +1115,7 @@ final class Workspace: ObservableObject {
                                       direct: item.direct ?? false, subscription: item.subscription)
                 spec.terminal = item.terminal ?? false
                 spec.remoteControl = item.remoteControl ?? false
+                spec.strict = item.strict ?? false
                 if spec.terminal { spec.utility = ["proxy", "run", "--", "zsh"] }
                 spec.demoScreen = Demo.screenPath(item.screen)
                 spec.resumeId = item.session
@@ -1134,6 +1145,7 @@ final class Workspace: ObservableObject {
                                   subscription: item.subscription)
             spec.awake = item.awake ?? false
             spec.remoteControl = item.remoteControl ?? false
+            spec.strict = item.strict ?? false
             spec.parent = item.parent.flatMap(UUID.init(uuidString:))
             if let sid = item.sessionId, resumable.contains(sid) { spec.resumeId = sid }
             specs.append((spec, item.selected, item.id.flatMap(UUID.init(uuidString:))))

@@ -297,6 +297,11 @@ struct AppState: Decodable, Equatable {
         let current: String?
         /// Сторож закрыл очередь подписок: ни один живой сервер не выходит в стране основной.
         let blocked: Bool?
+        /// Строгий режим для всех Claude-сессий через proxy (proxy strict on). Nil в старом ответе.
+        var strict: Bool? = nil
+        /// Часовой пояс сессий: auto, off или имя пояса (proxy timezone). timezoneZone это пояс новой сессии.
+        var timezone: String? = nil
+        var timezoneZone: String? = nil
 
         /// Закрыта ли вкладка с этой подпиской (nil у каскада).
         func isBlocked(_ subscription: String?) -> Bool {
