@@ -28,7 +28,7 @@ HOOK_VERSION = "2"
 MAX_AGE = 120
 MAX_SIZE = 256 * 1024
 MODES = ("restart", "forget", "fresh", "slim")
-CLAUDE_KEYS = {"v", "kind", "cwd", "mode", "session", "new_session", "update", "proxy", "caffeinate", "flags"}
+CLAUDE_KEYS = {"v", "kind", "cwd", "mode", "session", "new_session", "update", "proxy", "caffeinate", "flags", "strict"}
 CODEX_KEYS = {"v", "kind", "cwd", "session", "update", "proxy"}
 CAFFEINATE_FLAG = re.compile(r"^-[dimsu]+$")
 # имя подписки proxy, как SUB_NAME в proxy.py: задание пишет сессия из песочницы, лишнего не пропускаем
@@ -145,6 +145,11 @@ def validate(job):
     if mode not in MODES:
         raise JobError(tr(f"неизвестный режим {mode!r}", f"unknown mode {mode!r}"))
     new = mode in ("forget", "fresh")
+    # strict: строгий режим proxy (-x --strict), имеет смысл только вместе с proxy
+    strict = job.get("strict", False)
+    if not isinstance(strict, bool):
+        raise JobError(tr("strict должен быть true или false", "strict must be true or false"))
+    out["strict"] = strict and out["proxy"] is not False
     out.update(mode=mode, new_session=check_session(job.get("new_session", out["session"]), "new_session"),
                caffeinate=check_caffeinate(job.get("caffeinate")), flags=check_flags(job.get("flags", [])))
     if new == (out["new_session"] == out["session"]):
@@ -155,10 +160,10 @@ def validate(job):
     return out
 
 
-def claude_job(cwd, mode, session, new_session=None, update=False, proxy=False, caffeinate=None, flags=()):
+def claude_job(cwd, mode, session, new_session=None, update=False, proxy=False, caffeinate=None, flags=(), strict=False):
     return validate({"v": FORMAT, "kind": "claude", "cwd": cwd, "mode": mode, "session": session,
                      "new_session": new_session or session, "update": update, "proxy": proxy,
-                     "caffeinate": caffeinate, "flags": list(flags)})
+                     "caffeinate": caffeinate, "flags": list(flags), "strict": strict})
 
 
 def codex_job(cwd, session, update=False, proxy=False):
@@ -173,7 +178,8 @@ def steps(job):
         program = LOCAL_CLI if job["proxy"] else shutil.which("agentmeister") or LOCAL_CLI
         return [([program, "--harness", "codex", "restart", job["session"]]
                  + (["--update"] if job["update"] else []) + ((via or ["--proxy"]) if job["proxy"] else []), False)]
-    proxy = [LOCAL_CLI, "proxy", "run", "--claude", *via, "--"] if job["proxy"] else []
+    strict = ["--strict"] if job.get("strict") else []
+    proxy = [LOCAL_CLI, "proxy", "run", "--claude", *via, *strict, "--"] if job["proxy"] else []
     new = job["mode"] in ("forget", "fresh")
     out = []
     if job["caffeinate"] is not None:

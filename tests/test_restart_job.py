@@ -53,6 +53,15 @@ class Validate(unittest.TestCase):
             with self.assertRaises(rj.JobError, msg=over):
                 rj.validate(self.job(**over))
 
+    def test_strict_needs_proxy_and_reaches_proxy_run(self):
+        job = rj.validate(self.job(proxy="home", strict=True))
+        self.assertTrue(job["strict"])
+        self.assertIn(["--via", "home", "--strict", "--"], [argv[4:8] for argv, _ in rj.steps(job)])
+        self.assertFalse(rj.validate(self.job(strict=True))["strict"])
+        self.assertFalse(rj.validate(self.job(proxy=True))["strict"])
+        with self.assertRaises(rj.JobError):
+            rj.validate(self.job(proxy=True, strict="yes"))
+
     def test_clean_flags_drops_unknown(self):
         kept, dropped = rj.clean_flags(["--model", "opus", "--mystery", "val", "--add-dir", "a", "b", "--verbose",
                                         "-n", "name", "--resume", SID])

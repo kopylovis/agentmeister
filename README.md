@@ -455,6 +455,16 @@ the Mac's. The zone is set at launch, so a cascade that moves to another country
 `auto` goes back to the default. Direct sessions and host-run commands drop this `TZ`. Git commits from such a session
 carry the exit country's offset.
 
+`agentmeister <project> -x --strict` (or `-x <sub> --strict`) gives Claude Code no direct network at all. Plain `-x`
+only closes outside ports 80 and 443. In strict mode the sandbox allows only localhost and the session's own mihomo
+port, and closes the system DNS, so the proxy server resolves names. `ssh`, `scp`, `sftp`, and git and rsync over ssh
+go through mihomo's SOCKS (wrappers in `libexec/agentmeister/strict-bin`). Addresses in private networks (10/8,
+172.16/12, 192.168/16, 169.254/16) leave mihomo directly, so the router and home machines stay reachable by IP,
+but not by `.local` names or through Tailscale. Tools that ignore `HTTPS_PROXY` (psql, Gradle without proxy
+settings) and `ping`, `dig` and `mosh` don't work. `agentmeister proxy strict on` makes every proxied Claude
+Code session strict, including app tabs and restarts, and `off` turns that back off. A strict session opens strict
+windows (`open_claude`) and restarts strict.
+
 More subscriptions can be added next to the main one. Each gets its own name and port:
 
 ```bash

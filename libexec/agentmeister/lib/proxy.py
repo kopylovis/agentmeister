@@ -106,6 +106,35 @@ CLAUDE_PROFILE = """(version 1)
         (require-not (remote ip "localhost:*"))))
 """
 
+# Строгий режим Claude Code (-x --strict, proxy strict on): прямой сети нет совсем, кроме localhost. DNS системы
+# тоже закрыт, имена разрешает сервер proxy. ssh, scp и sftp идут через SOCKS mihomo (strict-bin), локальная сеть
+# выходит из mihomo напрямую по правилам LAN_NETS.
+CLAUDE_STRICT_PROFILE = """(version 1)
+(allow default)
+(deny mach-lookup
+    (global-name "com.apple.dnssd.service")
+    (global-name "com.apple.nsurlsessiond")
+    (global-name "com.apple.nsurlsessiond.privileged"))
+(deny network-outbound (remote ip "*:*"))
+(deny network-outbound (literal "/private/var/run/mDNSResponder") (literal "/var/run/mDNSResponder"))
+"""
+
+# localhost строгой сессии. Стоит после запретов сокета mihomo (иначе sandbox-exec закрывает и localhost, проверено),
+# но до запретов чужих портов mihomo, чтобы они побеждали
+STRICT_LOCALHOST = '(allow network-outbound (remote ip "localhost:*"))\n'
+
+
+# Частные сети: из mihomo напрямую, а не на сервер proxy, иначе строгая сессия не дойдет до роутера и машин дома.
+# no-resolve: имя хоста mihomo для этих правил не разрешает, иначе каждое имя ушло бы в DNS провайдера. Петлевых
+# адресов здесь нет: через mihomo сессия добралась бы до закрытых ей портов на этом Mac
+LAN_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")
+LAN_MARK = "# mnrh-lan"
+
+
+def lan_rules(target):
+    return f"  {LAN_MARK}\n" + "".join(f"  - IP-CIDR,{net},DIRECT,no-resolve\n" for net in LAN_NETS) + f"  - MATCH,{target}\n"
+
+
 TEMPLATE = """# agentmeister proxy: через proxy идут только сессии agentmeister -x. Файл создаёт agentmeister proxy setup.
 # mnrh-country: {country}
 mixed-port: {port}
@@ -147,9 +176,8 @@ listeners:
     port: {probe}
     listen: 127.0.0.1
     proxy: PROBE
-rules:
-  - MATCH,GATE
-"""
+{subrules}rules:
+{rules}"""
 
 # Дополнительная подписка: свой провайдер, своя группа и свой порт. Группа VPS на основном порту идет по всем
 # подпискам по очереди (сначала основная), а порт подписки ведет только через ее серверы.
@@ -181,7 +209,7 @@ LISTENER = """  - name: in-{name}
     type: mixed
     port: {port}
     listen: 127.0.0.1
-    proxy: GATE-{name}
+    rule: sub-{name}
 """
 
 MAIN = "main"  # основная подписка (из proxy setup); в mihomo ее провайдер vps
@@ -899,8 +927,8 @@ def start(strict=True, sub=None):
         # mihomo из песочницы не смог бы ни поправить свою настройку, ни выйти к серверу напрямую
         raise ProxyError(tr("mihomo не запущен. ", "mihomo isn't running. ") + f"{in_session_note()}: agentmeister proxy restart")
     text = Path(CONFIG).read_text()
-    if "GATE" not in text:
-        # конфиг до ворот и проверки страны: собрать заново. mixed-port, страна, --only и подписки остаются, а
+    if "GATE" not in text or LAN_MARK not in text:
+        # конфиг до ворот и проверки страны или без правил локальной сети: собрать заново. mixed-port, страна, --only и подписки остаются, а
         # ручные правки уходят, поэтому прежний файл остается рядом
         write_private(CONFIG + ".bak", text.encode())
         rerender()
@@ -1344,7 +1372,7 @@ def sandbox_params():
             for a in ("-D", f"MIHOMO_{kind}{i}={path}")]
 
 
-def session_command(p, cmd, *, claude=False):
+def session_command(p, cmd, *, claude=False, strict=False):
     if not 1 <= p <= 65535:
         raise ValueError(tr(f"Недопустимый порт proxy: {p}", f"Invalid proxy port: {p}"))
     guard = "\n".join(sandbox_profile_lines()) + "\n"
@@ -1355,7 +1383,11 @@ def session_command(p, cmd, *, claude=False):
         # не может, свой в том числе: пока mihomo перезапускается, на порту оказалась бы ее программа
         ports = "".join(f'(deny network-outbound (remote ip "*:{q}"))\n' for q in guarded_ports(p)) + \
             "".join(f'(deny network-bind (local ip "*:{q}"))\n' for q in guarded_ports(None))
-        profile = CLAUDE_PROFILE + "\n".join(host_run.sandbox_profile_lines()) + "\n" + ports + guard
+        if strict:
+            profile = CLAUDE_STRICT_PROFILE + "\n".join(host_run.sandbox_profile_lines()) + "\n" + guard + \
+                STRICT_LOCALHOST + ports
+        else:
+            profile = CLAUDE_PROFILE + "\n".join(host_run.sandbox_profile_lines()) + "\n" + ports + guard
         return ["/usr/bin/sandbox-exec", *host_run.sandbox_params(), *sandbox_params(), "-p", profile, "--", *cmd]
     # список команд host-run исполнитель выполняет вне песочницы с прямой сетью: менять его нельзя и здесь
     profile = SESSION_PROFILE.format(port=p) + "\n".join(host_run.sandbox_profile_lines()) + "\n"
@@ -1375,9 +1407,29 @@ def session_command(p, cmd, *, claude=False):
     return ["/usr/bin/sandbox-exec", *params, "-p", profile + guard, "--", *cmd]
 
 
-def proxy_env(p, *, claude=False, sub=None):
+STRICT_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "strict-bin")
+
+
+def strict_setting():
+    """proxy_strict=on в config: все Claude-сессии через proxy строгие, и из приложения, и после перезапуска."""
+    return mnrhlib.read_config().get("proxy_strict", "").strip() == "on"
+
+
+def strict_path(path, strict):
+    """PATH со strict-bin первым (ssh, scp и sftp через SOCKS mihomo) или без него."""
+    parts = [d for d in (path or "").split(":") if d and d != STRICT_BIN]
+    return ":".join(([STRICT_BIN] if strict else []) + parts)
+
+
+def proxy_env(p, *, claude=False, sub=None, strict=False):
     url = f"http://127.0.0.1:{p}"
     env = dict(os.environ)
+    # строгость видна вложенным командам и перезапуску. Без нее убираем, что осталось от строгой сессии выше
+    if strict:
+        env["MNRH_PROXY_STRICT"] = "1"
+    else:
+        env.pop("MNRH_PROXY_STRICT", None)
+    env["PATH"] = strict_path(env.get("PATH"), strict)
     for name in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"):
         env[name] = url
     env["ALL_PROXY"] = env["all_proxy"] = f"socks5h://127.0.0.1:{p}"
@@ -1501,7 +1553,7 @@ def start_traffic_poller(route):
         return None
 
 
-def run(cmd, *, claude=False, sandbox=True, sub=None):
+def run(cmd, *, claude=False, sandbox=True, sub=None, strict=False):
     """sandbox=False (proxy run --no-sandbox): mihomo и переменные proxy без sandbox-exec. Для обновления
     агентов: brew upgrade распаковывает в своей песочнице macOS, а вложенную песочницу macOS не дает.
     sub (proxy run --via <имя>): только через эту подписку, без него каскад по всем."""
@@ -1523,6 +1575,8 @@ def run(cmd, *, claude=False, sandbox=True, sub=None):
         return 2
     if in_session():
         return run_inside(cmd, claude=claude, sub=sub)
+    # строгим бывает только Claude Code в песочнице: у Codex и proxy run свой строгий профиль и так
+    strict = claude and sandbox and (strict or strict_setting())
     with locked():
         try:
             start(sub=sub)
@@ -1545,9 +1599,9 @@ def run(cmd, *, claude=False, sandbox=True, sub=None):
         if claude and sys.stdin.isatty() and sys.stdout.isatty():
             from claude_proxy_restart import supervised_command
             cmd = supervised_command(cmd)
-        env = proxy_env(p, claude=claude, sub=sub)
+        env = proxy_env(p, claude=claude, sub=sub, strict=strict)
         metered = env.pop("AGENTMEISTER_METER_AGENT", None) == "1"
-        child = subprocess.Popen(session_command(p, cmd, claude=claude) if sandbox else cmd, env=env)
+        child = subprocess.Popen(session_command(p, cmd, claude=claude, strict=strict) if sandbox else cmd, env=env)
         if metered:
             poller = start_traffic_poller("proxy:" + sub if sub else "proxy")
     except (OSError, ValueError, ProxyError) as e:
@@ -1611,7 +1665,9 @@ def run_inside(cmd, *, claude=False, sub=None):
         from claude_proxy_restart import supervised_command
         cmd = supervised_command(cmd)
     try:
-        os.execvpe(cmd[0], cmd, proxy_env(p, claude=claude, sub=sub))
+        # песочница внешней сессии остается, вместе с ней и ее строгость
+        strict = os.environ.get("MNRH_PROXY_STRICT") == "1"
+        os.execvpe(cmd[0], cmd, proxy_env(p, claude=claude, sub=sub, strict=strict))
     except OSError as e:
         print(tr(f"agentmeister proxy: не запустил {cmd[0]}: {e}", f"agentmeister proxy: couldn't start {cmd[0]}: {e}"),
               file=sys.stderr)
@@ -1691,12 +1747,16 @@ def render_config(p, country, only, data):
     extras = {n: v for n, v in data.items() if n not in RESERVED and SUB_NAME.match(n) and isinstance(v, dict)
               and good_port(v.get("port"))}
     strict = (data.get(MAIN) or {}).get("port") if extras else None
-    groups = listeners = ""
+    groups = listeners = subrules = ""
     if extras and good_port(strict):
         groups = GROUP.format(name=MAIN, provider="vps", probe_url=probe_url()) + \
             "".join(GROUP.format(name=n, provider=n, probe_url=probe_url()) for n in extras)
         listeners = LISTENER.format(name=MAIN, port=strict) + \
             "".join(LISTENER.format(name=n, port=v["port"]) for n, v in extras.items())
+        # порт подписки идет по своим правилам: частные сети напрямую, остальное в ворота этой подписки
+        subrules = "sub-rules:\n" + "".join(f"  sub-{n}:\n" + "".join("  " + line + "\n" for line in
+                                                                      lan_rules(f"GATE-{n}").splitlines())
+                                            for n in [MAIN, *extras])
     return TEMPLATE.format(port=p, country=country.upper(), filter=only_line(only),
                            probe_url=probe_url(),
                            providers="".join(PROVIDER.format(name=n, filter=only_line(str(v.get("only") or "")),
@@ -1705,7 +1765,7 @@ def render_config(p, country, only, data):
                            chain=", ".join(["vps"] + [n for n, v in extras.items()
                                                       if not want or str(v.get("country") or "").upper() == want]),
                            every=", ".join(["vps"] + list(extras)), probe=PROBE_PORT,
-                           groups=groups, listeners=listeners)
+                           groups=groups, listeners=listeners, subrules=subrules, rules=lan_rules("GATE"))
 
 
 def save_subs(data):
@@ -2567,6 +2627,10 @@ agentmeister proxy restart         перезапустить mihomo, не за�
 agentmeister proxy remove          удалить настройку
 agentmeister proxy check-url <адрес>|default  где проверять IP и страну выхода (формат /cdn-cgi/trace)
 agentmeister proxy probe-url <адрес>|default  чем mihomo проверяет живость серверов (ответ 204 или 200)
+agentmeister proxy strict [on|off]
+                                  строгий режим для всех сессий Claude Code через proxy, как -x --strict:
+                                  без прямой сети, кроме localhost, и без DNS системы. ssh, scp, sftp и git
+                                  по ssh идут через mihomo, локальная сеть по IP доступна напрямую
 agentmeister proxy timezone [auto|off|<пояс>]
                                   часовой пояс сессий: auto по стране выхода (по умолчанию),
                                   off как у Mac, или свой, например Asia/Almaty
@@ -2575,6 +2639,7 @@ agentmeister proxy run [--via <имя>] -- <cmd>
 
 Claude Code с -x обращается к API Anthropic через mihomo. При обрыве proxy запросы завершаются
 ошибкой. Обычный SSH и локальные сервисы доступны. Внешние HTTP и HTTPS на портах 80 и 443 требуют proxy.
+С --strict прямой сети нет совсем: только localhost и mihomo, имена разрешает сервер proxy.
 Для Codex с -x и proxy run сохраняется строгий режим с доступом к порту mihomo и сокету ssh-agent.
 Нужен mihomo: brew install mihomo.
 Он слушает 127.0.0.1:{port}, стартует с первой такой сессией и останавливается после последней.
@@ -2609,6 +2674,10 @@ agentmeister proxy restart         restart mihomo without closing proxied sessio
 agentmeister proxy remove          remove the setup
 agentmeister proxy check-url <url>|default  where to check the exit IP and country (/cdn-cgi/trace format)
 agentmeister proxy probe-url <url>|default  how mihomo checks that servers are alive (204 or 200 response)
+agentmeister proxy strict [on|off]
+                                  strict mode for every proxied Claude Code session, like -x --strict: no
+                                  direct network except localhost and no system DNS. ssh, scp, sftp and git
+                                  over ssh go through mihomo, the local network by IP stays reachable directly
 agentmeister proxy timezone [auto|off|<zone>]
                                   time zone of sessions: auto from the exit country (default),
                                   off keeps the Mac's, or your own, e.g. Asia/Almaty
@@ -2617,11 +2686,30 @@ agentmeister proxy run [--via <name>] -- <cmd>
 
 With -x, Claude Code reaches the Anthropic API through mihomo. If the proxy drops, requests fail.
 Regular SSH and local services stay reachable. Outside HTTP and HTTPS on ports 80 and 443 need the proxy.
+With --strict there's no direct network at all: only localhost and mihomo, the proxy server resolves names.
 Codex with -x and proxy run keeps a strict mode with access to the mihomo port and the ssh-agent socket.
 You need mihomo: brew install mihomo.
 It listens on 127.0.0.1:{port}, starts with the first such session and stops after the last one.
 mihomo reaches the server over Wi-Fi or Ethernet, bypassing the TUN of Happ and other VPNs, so you can
 turn Happ on and off during a session. If there are no live servers, connections are refused, not sent direct."""
+
+
+def strict_cmd(value):
+    """agentmeister proxy strict [on|off]: строгий режим для всех Claude-сессий через proxy."""
+    if value is not None:
+        if value not in ("on", "off"):
+            print(f"{BAD} " + tr("нужен on или off", "use on or off"), file=sys.stderr)
+            return 2
+        mnrhlib.write_config(proxy_strict="on" if value == "on" else None)
+    if strict_setting():
+        print(f"{OK} " + tr("строгий режим: все сессии Claude Code через proxy без прямой сети и DNS",
+                            "strict mode: every proxied Claude Code session has no direct network or DNS"))
+    else:
+        print(f"{OK} " + tr("строгий режим: только у сессий с --strict", "strict mode: only for sessions started with --strict"))
+    if value is not None:
+        print(tr("Уже открытые сессии остаются как были, новый режим действует в следующих.",
+                 "Sessions already open stay as they are, new ones get this mode."))
+    return 0
 
 
 def timezone_cmd(value):
@@ -2694,6 +2782,8 @@ def main(argv):
                     "\nmihomo picks up the new server check address after agentmeister proxy restart.")
                  if cmd == "probe-url" else ""))
         return 0
+    if cmd == "strict" and len(rest) <= 1:
+        return strict_cmd(rest[0].strip() if rest else None)
     if cmd == "timezone" and len(rest) <= 1:
         return timezone_cmd(rest[0].strip() if rest else None)
     if cmd == "restart":
@@ -2702,18 +2792,20 @@ def main(argv):
         watch()
         return 0
     if cmd == "run":
-        claude, sandbox, via = False, True, None
-        while rest[:1] and rest[0] in ("--claude", "--no-sandbox", "--via") or rest[:1] and rest[0].startswith("--via="):
+        claude, sandbox, via, strict = False, True, None, False
+        while rest[:1] and rest[0] in ("--claude", "--no-sandbox", "--via", "--strict") or rest[:1] and rest[0].startswith("--via="):
             flag = rest.pop(0)
             if flag == "--claude":
                 claude = True
+            elif flag == "--strict":
+                strict = True
             elif flag == "--no-sandbox":
                 sandbox = False
             elif flag == "--via":
                 via = rest.pop(0) if rest else ""
             else:
                 via = flag.partition("=")[2]
-        return run(rest[1:] if rest[:1] == ["--"] else rest, claude=claude, sandbox=sandbox, sub=via)
+        return run(rest[1:] if rest[:1] == ["--"] else rest, claude=claude, sandbox=sandbox, sub=via, strict=strict)
     if cmd == "configured":
         return 0 if configured() and mihomo_bin() else 1
     if cmd == "remember":

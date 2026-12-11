@@ -69,6 +69,7 @@ Start
   agentmeister ... -k | -n         caffeinate or a normal session, without asking
   agentmeister ... -x | -d         through the proxy or direct, without asking
   agentmeister ... -x <sub>        only through this proxy subscription (agentmeister proxy list)
+  agentmeister ... -x --strict     through the proxy with no direct network or DNS except localhost
   agentmeister ... --new           new session, don't offer saved ones
   agentmeister ... -i              nothing written to disk: no transcript, no prompt history
   agentmeister ... -- <args>       arguments for claude: agentmeister kcalm -- --continue
@@ -144,6 +145,7 @@ EOF
   agentmeister ... -k | -n         caffeinate или обычная сессия, без вопроса
   agentmeister ... -x | -d         через proxy или напрямую, без вопроса
   agentmeister ... -x <подписка>   только через эту подписку proxy (agentmeister proxy list)
+  agentmeister ... -x --strict     через proxy без прямой сети и DNS, кроме localhost
   agentmeister ... --new           новая сессия, не предлагать сохраненные
   agentmeister ... -i              без записи на диск: ни переписки, ни истории промптов
   agentmeister ... -- <аргументы>  аргументы для claude: agentmeister kcalm -- --continue
@@ -247,7 +249,7 @@ proxy_sub() {
   /usr/bin/python3 "$LIB/proxy.py" names 2>/dev/null | grep -qx -- "$1"
 }
 
-target="" mode="" net="" new=0 passthrough=()
+target="" mode="" net="" new=0 strict=0 passthrough=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) help; exit 0 ;;
@@ -261,6 +263,7 @@ while [ $# -gt 0 ]; do
         "agentmeister: $1 needs a subscription name, list: agentmeister proxy list" >&2; exit 2; }
       net="vps:${1#*=}" ;;
     -d|--direct) net=direct ;;
+    --strict) strict=1 ;;
     --new) new=1 ;;
     -i|--incognito) new=1; export CLAUDE_CODE_SKIP_PROMPT_HISTORY=1 ;;
     --) shift; passthrough=("$@"); break ;;
@@ -269,6 +272,12 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+if [ "$strict" = 1 ]; then
+  # строгий режим бывает только через proxy: --strict без -x значит -x --strict
+  [ "$net" = direct ] && { msg "agentmeister: --strict только через proxy, без -d" \
+    "agentmeister: --strict works only through the proxy, not with -d" >&2; exit 2; }
+  [ -n "$net" ] || net=vps
+fi
 
 if [ ! -t 0 ] || [ ! -t 1 ]; then
   msg "agentmeister: нужен терминал — Claude Code интерактивный." "agentmeister: needs a terminal, Claude Code is interactive." >&2
@@ -359,14 +368,16 @@ case "$net" in vps:*) via="${net#vps:}" ;; esac
 if [ "${net%%:*}" = vps ]; then
   /usr/bin/python3 "$PROXY" configured || { msg "agentmeister: прокси не настроен или нет mihomo: agentmeister proxy setup" \
     "agentmeister: the proxy isn't set up or mihomo is missing: agentmeister proxy setup" >&2; exit 1; }
-  pre=(/usr/bin/python3 "$PROXY" run --claude ${via:+--via "$via"} --)
+  strict_arg=()
+  [ "$strict" = 1 ] && strict_arg=(--strict)
+  pre=(/usr/bin/python3 "$PROXY" run --claude ${via:+--via "$via"} ${strict_arg[@]+"${strict_arg[@]}"} --)
 else
   unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
   unset MNRH_PROXY MNRH_PROXY_SUB PROMPTSILL_PROXY_LABEL PROMPTSILL_PROXY_DETAIL PROMPTSILL_PROXY_URL PROMPTSILL_PROXY_FILE \
     AGENTMEISTER_METER_PORT
   # часовой пояс страны выхода, который поставил proxy, прямой сессии не нужен
   if [ -n "${MNRH_PROXY_TZ:-}" ] && [ "${TZ:-}" = "$MNRH_PROXY_TZ" ]; then unset TZ; fi
-  unset MNRH_PROXY_TZ
+  unset MNRH_PROXY_TZ MNRH_PROXY_STRICT
   if [[ ${AGENTMEISTER_METER_AGENT:-} == 1 ]]; then
     pre=(/usr/bin/python3 "$LIB/agent_traffic.py" direct)
   fi
@@ -374,7 +385,7 @@ fi
 
 cd "$dir" || exit 1
 if is_en; then via_note=" · via proxy" private_note=' · not saved'; else via_note=" · через proxy" private_note=' · без записи'; fi
-echo "-> ${dir/#$HOME/~} · $mode$([ "${net%%:*}" = vps ] && echo "$via_note${via:+ $via}")$([ "${CLAUDE_CODE_SKIP_PROMPT_HISTORY:-}" = 1 ] && echo "$private_note")"
+echo "-> ${dir/#$HOME/~} · $mode$([ "${net%%:*}" = vps ] && echo "$via_note${via:+ $via}$([ "$strict" = 1 ] && echo " strict")")$([ "${CLAUDE_CODE_SKIP_PROMPT_HISTORY:-}" = 1 ] && echo "$private_note")"
 # после agentmeister lid setup сторож держит Mac и с закрытой крышкой; без правила шаг молча пропускается
 if [ "$mode" = caffeinate ]; then
   /usr/bin/python3 "$LIB/claude_lid.py" keep >/dev/null 2>&1
