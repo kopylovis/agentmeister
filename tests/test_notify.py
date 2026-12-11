@@ -146,6 +146,44 @@ class QuestionNotPermission(unittest.TestCase):
         self.assertEqual(self.note_full("ExitPlanMode", path), ("Plan needs approval", "## Plan\n1. Add the screen\n2. Wire it"))
         self.assertEqual(self.note("ExitPlanMode", path), ("Plan needs approval", "Claude proposes a plan"))
 
+    def bare(self, transcript, full=False):
+        """Claude Code пишет просто "Claude needs your permission", без имени инструмента."""
+        payload = {"hook_event_name": "Notification", "notification_type": "permission_prompt",
+                   "message": "Claude needs your permission", "transcript_path": transcript}
+        return notify.message_for(payload, {}, text=notify.full_text) if full else notify.message_for(payload, {})
+
+    def test_bare_permission_shows_the_command(self):
+        pin_lang(self, "en")
+        path = self.rich_transcript("Bash", {"command": "rm -rf build_dir | tee log", "description": "Clean the build"})
+        self.assertEqual(self.bare(path), ("Permission needed", "Bash: rm -rf build_dir | tee log — Clean the build"))
+        self.assertEqual(self.bare(path, full=True),
+                         ("Permission needed", "**Bash** — Clean the build\n```\nrm -rf build_dir | tee log\n```"))
+        # и когда инструмент назван, подробности тоже идут
+        self.assertEqual(self.note("Bash", path)[1], "Bash: rm -rf build_dir | tee log — Clean the build")
+
+    def test_bare_permission_hides_secrets(self):
+        pin_lang(self, "en")
+        path = self.rich_transcript("Bash", {"command": "curl -H 'Authorization: Bearer abcdef123456' x"})
+        self.assertNotIn("abcdef123456", self.bare(path)[1])
+
+    def test_bare_question_is_a_question(self):
+        pin_lang(self, "en")
+        self.assertEqual(self.bare(self.transcript("Which library?")), ("Answer needed", "Which library?"))
+
+    def test_answered_call_is_not_pending(self):
+        pin_lang(self, "en")
+        path = self.rich_transcript("Bash", {"command": "ls"})
+        with open(path, "a") as f:
+            f.write(json.dumps({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}}) + "\n")
+        self.assertEqual(self.bare(path), ("Permission needed", "Claude needs your permission"))
+
+    def test_subagent_call_is_not_described(self):
+        # разрешение просит инструмент внутри субагента, а в главной переписке висит сам вызов Agent
+        pin_lang(self, "en")
+        path = self.rich_transcript("Agent", {"prompt": "do things"})
+        self.assertEqual(self.bare(path), ("Permission needed", "Claude needs your permission"))
+
     def test_question_without_transcript(self):
         pin_lang(self, "ru")
         self.assertEqual(self.note("AskUserQuestion"), ("Нужен ответ", "Claude задаёт вопрос"))
