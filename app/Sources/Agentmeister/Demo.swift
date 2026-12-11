@@ -51,6 +51,10 @@ enum Demo {
     /// command-failed (установка Codex). Текст на языке демо.
     static func commandOutput(_ args: [String]) -> (String, Int32) {
         let ru = lang == "ru"
+        if args == ["proxy", "test", "--strict"] {
+            return (ru ? "✓ прямой TCP на :443 закрыт\n✓ прямой TCP на :22 закрыт\n✓ прямой DNS по UDP закрыт\n✓ DNS системы закрыт, имена разрешает сервер proxy\n✓ localhost разрешается\n✓ выход через proxy: 203.0.113.24 (KZ)\n✓ ssh идет через обертку strict-bin\n✓ SSH через SOCKS mihomo доходит до github.com\nСтрогий режим работает.\n"
+                       : "✓ direct TCP to :443 is closed\n✓ direct TCP to :22 is closed\n✓ direct DNS over UDP is closed\n✓ the system DNS is closed, the proxy server resolves names\n✓ localhost resolves\n✓ exit via proxy: 203.0.113.24 (KZ)\n✓ ssh goes through the strict-bin wrapper\n✓ SSH via mihomo's SOCKS reaches github.com\nStrict mode works.\n", 0)
+        }
         if args.starts(with: ["proxy", "test"]) {
             let head = ru
                 ? "✓ настроен: ~/.config/agentmeister/proxy/config.yaml, порт 17890\n✓ mihomo 1.19.34 из Homebrew\n✓ mihomo запущен (pid 81091), сессий через proxy 2\n✓ сторож сети запущен\n  При запуске mihomo взял сервер Georgia-georgia, протокол vless\n"

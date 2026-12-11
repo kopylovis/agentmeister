@@ -478,6 +478,10 @@ A chain has one link, `proxy chain <sub> -` removes it, `proxy chain` lists them
 checked, a failed check rolls the change back. In the app it's the "direct / via …" menu in the subscription row, and
 the tab's route shows the middle hop.
 
+`agentmeister proxy test --strict` (the "Check" button next to the strict switch in Settings) runs checks from inside a
+real strict sandbox: direct TCP and DNS are closed, localhost resolves, the exit via proxy and ssh via mihomo's SOCKS
+work. It has to run outside a proxied session, macOS doesn't allow a nested sandbox.
+
 More subscriptions can be added next to the main one. Each gets its own name and port:
 
 ```bash
