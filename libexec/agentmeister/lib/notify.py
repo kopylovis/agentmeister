@@ -458,6 +458,11 @@ def plain(text, n=180):
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+def oneline(text, n=180):
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
 # ntfy и Tossling принимают сообщение до 4096 байт, длиннее сервер превращает его во вложение.
 # Запас оставлен на "Нужен ответ. " перед текстом.
 FULL_BYTES = 3800
@@ -570,6 +575,53 @@ def pending_tool(transcript, name, tail=262144):
     return None
 
 
+def pending_call(transcript, tail=262144):
+    """(имя, input) последнего вызова инструмента в конце переписки, на который еще нет ответа: его и ждет запрос
+    разрешения. None, если такого нет."""
+    if not isinstance(transcript, str) or not transcript:
+        return None
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - tail))
+            lines = f.read().split(b"\n")
+    except OSError:
+        return None
+    answered = set()
+    for line in reversed(lines):
+        if b'"tool_use"' not in line and b'"tool_result"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        content = d.get("message", {}).get("content") if isinstance(d, dict) else None
+        for part in reversed(content if isinstance(content, list) else []):
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "tool_result":
+                answered.add(part.get("tool_use_id"))
+            elif part.get("type") == "tool_use" and part.get("id") not in answered and isinstance(part.get("name"), str):
+                inp = part.get("input")
+                return part["name"], inp if isinstance(inp, dict) else {}
+    return None
+
+
+def describe_call(name, inp, full=False):
+    """Что именно Claude просит разрешить: команда, файл, адрес. Похожее на ключи и пароли скрыто, как в Telegram.
+    Для баннера одна строка, для ленты Tossling и ntfy Markdown с блоком кода."""
+    import telegram_approve
+    body, note, _ = telegram_approve.render(name, inp)
+    if not body or body == "{}":
+        return name
+    if not full:
+        return f"{name}: {body}" + (f" — {note}" if note else "")
+    fence = "```"
+    while fence in body:
+        fence += "`"
+    return f"**{name}**" + (f" — {note}" if note else "") + f"\n{fence}\n{body}\n{fence}"
+
+
 def questions(transcript):
     """Вопросы AskUserQuestion, которые ждут ответа: [(вопрос, [(вариант, пояснение)], несколько ли)]."""
     inp = pending_tool(transcript, "AskUserQuestion") or {}
@@ -634,16 +686,27 @@ def message_for(payload, st, codex=False, text=plain):
     if kind == "permission_prompt":
         m = re.search(r"permission to use (.+?)\.?$", msg)
         tool = m.group(1) if m else ""
-        # вопрос и план Claude Code тоже проводит через запрос разрешения на инструмент, но это не разрешение
-        # в ленту Tossling и ntfy (text=full_text) уходят все вопросы с вариантами и сам план, в баннер коротко
         transcript = payload.get("transcript_path")
         full = text is full_text
+        # Claude Code бывает пишет просто "Claude needs your permission", без инструмента: тогда он берется из
+        # ожидающего вызова в переписке. Вызов субагента в главной переписке тоже висит без ответа, но разрешение
+        # просит не он, а инструмент внутри субагента, его отсюда не видно.
+        call = pending_call(transcript)
+        if call and call[0] in ("Agent", "Task") or call and tool and call[0] != tool:
+            call = None
+        tool = tool or (call[0] if call else "")
+        # вопрос и план Claude Code тоже проводит через запрос разрешения на инструмент, но это не разрешение
+        # в ленту Tossling и ntfy (text=full_text) уходят все вопросы с вариантами и сам план, в баннер коротко
         if tool == "AskUserQuestion":
             body = question_details(transcript) if full else pending_question(transcript)
             return tr("Нужен ответ", "Answer needed"), text(body or "") or tr("Claude задаёт вопрос", "Claude has a question")
         if tool == "ExitPlanMode":
             plan = pending_plan(transcript) if full else None
             return tr("Нужно одобрить план", "Plan needs approval"), text(plan or "") or tr("Claude предлагает план", "Claude proposes a plan")
+        if call:
+            # в баннере команду не чистим от Markdown, как остальной текст: _ и | в ней значимы
+            said = describe_call(*call, full=full)
+            return tr("Нужно разрешение", "Permission needed"), text(said) if full else oneline(said)
         return tr("Нужно разрешение", "Permission needed"), (tool or text(msg))
     if kind in ("elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"):
         return tr("Нужен ответ", "Answer needed"), text(msg) or tr("Claude задаёт вопрос", "Claude has a question")
