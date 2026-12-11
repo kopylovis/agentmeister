@@ -129,7 +129,8 @@ def plan(update=True, forget=False, slim=False, fresh=False):
             tty = given
     if not tty or tty in ("??", "-"):
         if proxy_restart:
-            command = shlex.join(["agentmeister", "-x", *proxy_sub_args(), cwd, "--", "--resume", sid])
+            strict = ["--strict"] if os.environ.get("MNRH_PROXY_STRICT") == "1" else []
+            command = shlex.join(["agentmeister", "-x", *proxy_sub_args(), *strict, cwd, "--", "--resume", sid])
             raise RestartError(tr(f"не удалось определить терминал этой прокси-сессии. Введи /exit, "
                                   f"затем выполни в терминале:\n{command}",
                                   f"couldn't find the terminal of this proxy session. Type /exit, "
@@ -167,7 +168,8 @@ def plan(update=True, forget=False, slim=False, fresh=False):
     try:
         # сессия через proxy (agentmeister -x): её окружение досталось и нам, перезапускаем тоже через proxy
         job = restart_job.claude_job(cwd, mode, sid, new_sid, update=update and not new and not slim,
-                                     proxy=proxy_job_value(), caffeinate=caffeinate, flags=flags)
+                                     proxy=proxy_job_value(), caffeinate=caffeinate, flags=flags,
+                                     strict=os.environ.get("MNRH_PROXY_STRICT") == "1")
     except restart_job.JobError as e:
         raise RestartError(tr(f"не собрал команду перезапуска: {e}", f"couldn't build the restart command: {e}"))
     line = restart_job.shell_line(job)

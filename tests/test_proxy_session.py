@@ -481,6 +481,78 @@ for family, target in [(socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:db
             self.assertEqual(env["no_proxy"], "localhost,127.0.0.1,::1")
             self.assertEqual(env["no_proxy"], env["NO_PROXY"])
 
+    def test_strict_claude_has_only_localhost_and_no_system_dns(self):
+        client = """\
+import errno, socket, sys
+
+with socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=1):
+    pass
+with socket.socket() as server:
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+with socket.socket(socket.AF_UNIX) as local:
+    local.connect(sys.argv[2])
+# свой порт mihomo открыт (никто не слушает или слушает mihomo), чужой закрыт песочницей
+with socket.socket() as own:
+    assert own.connect_ex(("127.0.0.1", 17890)) != errno.EPERM
+with socket.socket() as other:
+    assert other.connect_ex(("127.0.0.1", 17891)) == errno.EPERM
+for family, target in [(socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:db8::1")]:
+    for port in (22, 53, 443, 5432):
+        with socket.socket(family) as tcp:
+            tcp.settimeout(1)
+            assert tcp.connect_ex((target, port)) == errno.EPERM, (target, port)
+        with socket.socket(family, socket.SOCK_DGRAM) as udp:
+            try:
+                udp.sendto(b"", (target, port))
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError(f"direct UDP to {target}:{port} was allowed")
+try:
+    socket.getaddrinfo("example.com", 443)
+except socket.gaierror:
+    pass
+else:
+    raise AssertionError("system DNS answered")
+# localhost берется из /etc/hosts и без DNS
+assert {a[4][0] for a in socket.getaddrinfo("localhost", 80, type=socket.SOCK_STREAM)} >= {"127.0.0.1"}
+"""
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp, socket.socket() as local, \
+                socket.socket(socket.AF_UNIX) as unix:
+            local.bind(("127.0.0.1", 0))
+            local.listen()
+            path = str(Path(tmp) / "fixture")
+            unix.bind(path)
+            unix.listen()
+            cmd = [sys.executable, "-c", client, str(local.getsockname()[1]), path]
+            subprocess.run(proxy.session_command(17890, cmd, claude=True, strict=True), check=True, timeout=10)
+
+    def test_strict_env_puts_ssh_wrappers_first_and_plain_env_drops_them(self):
+        with patch.dict(os.environ, PATH="/usr/bin:/bin"):
+            env = proxy.proxy_env(17890, claude=True, strict=True)
+            self.assertEqual(env["MNRH_PROXY_STRICT"], "1")
+            self.assertEqual(env["PATH"].split(":")[0], proxy.STRICT_BIN)
+            self.assertTrue(os.access(os.path.join(proxy.STRICT_BIN, "ssh"), os.X_OK))
+            os.environ.update(PATH=env["PATH"], MNRH_PROXY_STRICT="1")
+            plain = proxy.proxy_env(17890, claude=True)
+            self.assertNotIn("MNRH_PROXY_STRICT", plain)
+            self.assertEqual(plain["PATH"], "/usr/bin:/bin")
+
+    def test_ssh_wrapper_goes_through_socks_only_in_a_strict_session(self):
+        ssh = os.path.join(proxy.STRICT_BIN, "ssh")
+        base = {"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/tmp")}
+
+        def proxy_command(env):
+            out = subprocess.run([ssh, "-G", "example.com"], env={**base, **env}, capture_output=True, text=True,
+                                 check=True).stdout
+            return [line for line in out.splitlines() if line.startswith("proxycommand ")]
+
+        self.assertEqual(proxy_command({"MNRH_PROXY_STRICT": "1", "MNRH_PROXY": "17890"}),
+                         ["proxycommand /usr/bin/nc -X 5 -x 127.0.0.1:17890 %h %p"])
+        for env in ({"MNRH_PROXY": "17890"}, {"MNRH_PROXY_STRICT": "1", "MNRH_PROXY": "1;touch x"}):
+            self.assertNotIn("127.0.0.1:17890", "".join(proxy_command(env)))
+
     def test_session_and_children_remain_restricted_after_disconnect(self):
         with tempfile.TemporaryDirectory() as tmp, socket.socket() as upstream, socket.socket() as origin:
             for listener in (upstream, origin):

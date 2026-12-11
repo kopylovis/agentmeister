@@ -84,6 +84,7 @@ def exec_session(cmd, cwd, mode, net, *, sandbox=True):
         if env.get("MNRH_PROXY_TZ") and env.get("TZ") == env["MNRH_PROXY_TZ"]:
             env.pop("TZ", None)
         env.pop("MNRH_PROXY_TZ", None)
+        env.pop("MNRH_PROXY_STRICT", None)
     if net == "direct" and env.get("AGENTMEISTER_METER_AGENT") == "1":
         cmd = [sys.executable, str(Path(__file__).with_name("agent_traffic.py")), "direct", *cmd]
     os.execvpe(cmd[0], cmd, env)

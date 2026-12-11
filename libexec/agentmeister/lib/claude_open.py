@@ -506,6 +506,9 @@ def open_claude(args, cm):
     # сессия только через одну подписку открывает новые окна через нее же
     sub = os.environ.get("MNRH_PROXY_SUB", "") if net == "-x" else ""
     route = [f"--proxy={sub}"] if re.fullmatch(r"[a-z][a-z0-9-]{0,19}", sub) else [net]
+    # строгая сессия открывает строгие окна
+    if net == "-x" and os.environ.get("MNRH_PROXY_STRICT") == "1":
+        route.append("--strict")
     cmd = [LOCAL_CLI if net == "-x" else cm, "open", target if direct else name, MODES[mode], *route, "--new"]
     rc = args.get("remote_control", session_defaults.remote_control()) is not False
     # настройки этой сессии: модель, effort, режим разрешений. Свои flags вызывающего идут после и сильнее

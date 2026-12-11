@@ -1,0 +1,11 @@
+#!/bin/sh
+# agentmeister -x --strict: у сессии нет прямой сети, поэтому sftp идет через SOCKS mihomo этой сессии.
+# Имя хоста разрешает сервер proxy, адреса локальной сети mihomo выпускает напрямую. Вне строгой сессии
+# это обычный /usr/bin/sftp.
+if [ "${MNRH_PROXY_STRICT:-}" = 1 ]; then
+  case "${MNRH_PROXY:-}" in
+    ''|*[!0-9]*) ;;
+    *) exec /usr/bin/sftp -o "ProxyCommand=/usr/bin/nc -X 5 -x 127.0.0.1:$MNRH_PROXY %h %p" "$@" ;;
+  esac
+fi
+exec /usr/bin/sftp "$@"

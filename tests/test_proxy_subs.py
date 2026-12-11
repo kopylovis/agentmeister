@@ -67,8 +67,8 @@ class Config(Folder):
         text = self.config()
         self.assertIn("use: [vps, home]", text)
         self.assertIn("path: ./subs/home.txt\n    filter: \"^se\"", text)
-        self.assertIn("proxy: GATE-home", text)
-        self.assertIn("proxy: GATE-main", text)
+        self.assertIn("    - MATCH,GATE-home\n", text)
+        self.assertIn("    - MATCH,GATE-main\n", text)
         ports = proxy.all_ports()
         self.assertEqual(ports[None], 17890)
         self.assertEqual(ports["home"], 17895)
@@ -83,7 +83,7 @@ class Config(Folder):
         self.assertEqual(proxy.cascade_subs(), ["main", "kz2"])
         self.assertEqual(proxy.sub_providers(None), ["vps", "kz2"])
         self.assertEqual(proxy.sub_providers("se"), ["se"])
-        self.assertIn("proxy: GATE-se", self.config())
+        self.assertIn("    - MATCH,GATE-se\n", self.config())
 
     def test_resolve_sub(self):
         self.main()
@@ -104,13 +104,29 @@ class Config(Folder):
         self.extra("home", 17895)
         self.main("KZ")
         self.assertIn("home", proxy.extra_subs())
-        self.assertIn("proxy: GATE-home", self.config())
+        self.assertIn("    - MATCH,GATE-home\n", self.config())
 
     def test_bad_names_in_subs_json_are_ignored(self):
         self.main()
         proxy.write_private(proxy.subs_meta(), json.dumps(
             {"../x": {"port": 1}, "vps": {"port": 2}, "ok": {"port": 17895}, "bad": {"port": "1"}}).encode())
         self.assertEqual(list(proxy.extra_subs()), ["ok"])
+
+    def test_private_networks_go_direct_without_dns_and_loopback_stays_on_the_proxy(self):
+        text = proxy.render_config(17890, "", "", {"main": {"port": 17892}, "home": {"port": 17893}})
+        rules = text.split("\nrules:\n", 1)[1]
+        self.assertEqual(rules.splitlines()[-1], "  - MATCH,GATE")
+        for net in proxy.LAN_NETS:
+            self.assertIn(f"  - IP-CIDR,{net},DIRECT,no-resolve", rules)
+            self.assertEqual(text.count(f"IP-CIDR,{net},DIRECT,no-resolve"), 3)  # rules, sub-main, sub-home
+        self.assertNotIn("127.", text.split("listeners:", 1)[1].replace("listen: 127.0.0.1", ""))
+        self.assertIn("    rule: sub-home\n", text)
+        self.assertIn("    - MATCH,GATE-home\n", text)
+        self.assertIn("    proxy: PROBE\n", text)  # проверка сторожа идет только через сервер
+        self.assertNotIn("proxy: GATE-", text)
+        single = proxy.render_config(17890, "", "", {})
+        self.assertNotIn("sub-rules", single)
+        self.assertIn(proxy.LAN_MARK, single)
 
     @unittest.skipUnless(shutil.which("mihomo"), "requires mihomo")
     def test_mihomo_accepts_the_config(self):
