@@ -1917,45 +1917,22 @@ final class AppTerminalView: LocalProcessTerminalView {
         return nil
     }
 
-    /// Картинка из буфера или один файл изображения из Finder. Codex получает file URL, Claude Code путь,
-    /// и оба превращают его в [Image #N].
+    /// Картинка из буфера или файлы изображений из Finder. Codex получает file URL, Claude Code путь,
+    /// и оба превращают его в [Image #N]. Форматы, которых агент не знает, приходят уже в PNG (ImageFiles).
     private func pasteImage() -> Bool {
-        guard let tab, tab.running, tab.spec.codexSession || tab.spec.claudeSession else { return false }
-        do {
-            guard let url = try Self.imageURL(from: .general) else { return false }
-            if tab.spec.claudeSession {
-                pasteClaudeImages([url].filter(Self.isImageFile), text: Self.escaped(url.path))
-            } else {
-                pasteText(url.absoluteString)
-            }
-        } catch {
-            NSApp.presentError(error)
+        guard let tab, tab.running, tab.spec.codexSession || tab.spec.claudeSession,
+              let pasted = ImageFiles.read(.general),
+              // среди файлов не только картинки: обычная вставка, как раньше
+              pasted.others.isEmpty else { return false }
+        if tab.spec.claudeSession, !pasted.images.isEmpty {
+            pasteClaudeImages(pasted.images, text: pasted.images.map { Self.escaped($0.path) }.joined(separator: " "))
+        } else if let url = pasted.images.first, pasted.images.count == 1 {
+            pasteText(url.absoluteString)
+        } else if !pasted.images.isEmpty {
+            return false
         }
+        ImageFiles.showError(pasted, window: window)
         return true
-    }
-
-    static func imageURL(from board: NSPasteboard) throws -> URL? {
-        if board.types?.contains(.fileURL) == true {
-            let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
-            guard let files, files.count == 1, let url = files.first,
-                  let properties = try? url.resourceValues(forKeys: [.contentTypeKey, .isRegularFileKey]),
-                  properties.isRegularFile == true, properties.contentType?.conforms(to: .image) == true else { return nil }
-            return url
-        }
-
-        let png: Data
-        if let data = board.data(forType: .png) {
-            png = data
-        } else {
-            guard let type = board.types?.first(where: { UTType($0.rawValue)?.conforms(to: .image) == true }),
-                  let data = board.data(forType: type), let bitmap = NSBitmapImageRep(data: data),
-                  let data = bitmap.representation(using: .png, properties: [:]) else { return nil }
-            png = data
-        }
-        // The composer reads the file again on submit. Keep it in the user's temporary directory.
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("agentmeister-\(UUID()).png")
-        try png.write(to: url, options: .withoutOverwriting)
-        return url
     }
 
     // Картинка в строке ввода Claude Code видна только как [Image #N], а файл Claude Code сохраняет лишь при
@@ -1965,11 +1942,6 @@ final class AppTerminalView: LocalProcessTerminalView {
     private var pastedImagesSession: String?
     private var imagePressTaken = false
     private var previewURL: URL?
-
-    /// Форматы, которые Claude Code прикладывает к запросу по пути.
-    static func isImageFile(_ url: URL) -> Bool {
-        ["png", "jpg", "jpeg", "gif", "webp"].contains(url.pathExtension.lowercased())
-    }
 
     private func pasteClaudeImages(_ images: [URL], text: String) {
         let before = images.isEmpty ? [:] : imageTokenCounts()
@@ -2099,16 +2071,22 @@ final class AppTerminalView: LocalProcessTerminalView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let files = Self.files(sender)
+        // картинки в форматах, которых Claude Code не знает, уходят копией в PNG, остальные файлы как есть
+        let files = Self.files(sender).map { ImageFiles.isNative($0) ? $0 : Self.converted($0) }
         guard !files.isEmpty, tab?.running == true else { return false }
         window?.makeFirstResponder(self)
         let text = files.map { Self.escaped($0.path) }.joined(separator: " ") + " "
         if tab?.spec.claudeSession == true {
-            pasteClaudeImages(files.filter(Self.isImageFile), text: text)
+            pasteClaudeImages(files.filter(ImageFiles.isNative), text: text)
         } else {
             pasteText(text)
         }
         return true
+    }
+
+    private static func converted(_ url: URL) -> URL {
+        guard (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.conforms(to: .image) == true else { return url }
+        return ImageFiles.attachable(url) ?? url
     }
 
     private static func files(_ sender: NSDraggingInfo) -> [URL] {
