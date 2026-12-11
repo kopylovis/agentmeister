@@ -311,11 +311,10 @@ struct SidebarRail: View {
                         } label: {
                             Group {
                                 if project.isHome {
-                                    Image(systemName: "house.fill")
-                                        .font(.system(size: 14, weight: .medium))
-                                        .foregroundStyle(Ink.text2)
+                                    // та же иконка домашней папки, что в развернутом списке и на экране проекта
+                                    HomeIcon()
                                         .frame(width: 32, height: 32)
-                                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Ink.chip))
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 } else if let image = icons.icon(for: project.path) {
                                     Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
                                         .frame(width: 32, height: 32)
