@@ -302,6 +302,9 @@ class FakeMihomo:
 
     def __call__(self, path, method="GET", body=None, timeout=2):
         kind, _, name = path.strip("/").partition("/")
+        if path.endswith("/healthcheck"):
+            self.checked = getattr(self, "checked", []) + [path.split("/")[3]]
+            return {}
         if "/delay?" in path:
             node = urllib.parse.unquote(path.split("/")[2].split("?")[0])
             return {"message": "timeout"} if node in self.dead else {"delay": 120}
@@ -456,6 +459,68 @@ class PinnedServer(CountryGuard):
         g.step(None)
         self.assertEqual(self.api.groups["GATE"], "kz-2")
 
+
+class Chain(Folder):
+    def test_chained_provider_dials_through_the_relay_group(self):
+        text = proxy.render_config(17890, "", "", {"main": {"port": 17892}, "res": {"port": 17893, "via": "main"},
+                                                   "bad": {"port": 17894, "via": "nope"}})
+        res = text.split("  res:\n", 1)[1].split("  bad:\n", 1)[0]
+        self.assertIn('    override:\n      dialer-proxy: "VPS-main"\n', res)
+        self.assertNotIn("dialer-proxy", text.split("  bad:\n", 1)[1].split("proxy-groups:", 1)[0])
+
+    @unittest.skipUnless(shutil.which("mihomo"), "requires mihomo")
+    def test_mihomo_accepts_a_chain(self):
+        self.main()
+        self.extra("res", 17895)
+        data = proxy.read_subs()
+        data["res"]["via"] = "main"
+        proxy.save_subs(data)
+        proxy.rerender()
+        line = "vless://11111111-1111-1111-1111-111111111111@a.example.com:443?security=tls&type=tcp#a\n"
+        Path(proxy.SUB_FILE).write_text(line)
+        os.makedirs(f"{self.tmp.name}/subs", exist_ok=True)
+        Path(proxy.sub_files("res")[1]).write_text(line)
+        r = subprocess.run(["mihomo", "-t", "-d", self.tmp.name, "-f", proxy.CONFIG], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_bad_chains_are_refused(self):
+        self.main()
+        self.extra("res", 17895)
+        self.extra("res2", 17896)
+        data = proxy.read_subs()
+        data["res2"]["via"] = "main"
+        proxy.save_subs(data)
+        with patch.object(proxy, "in_session", return_value=False), redirect_stderr(io.StringIO()), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(proxy.chain_cmd(["main", "res"]), 2)    # основную в цепочку не ставим
+            self.assertEqual(proxy.chain_cmd(["res", "res"]), 2)     # сама через себя
+            self.assertEqual(proxy.chain_cmd(["res", "nope"]), 2)    # нет такой
+            self.assertEqual(proxy.chain_cmd(["res", "res2"]), 2)    # res2 сама в цепочке
+            self.assertEqual(proxy.chain_cmd(["res", "-"]), 0)
+            self.assertEqual(proxy.remove_sub("main"), 2)
+            self.assertEqual(proxy.chain_cmd([]), 0)
+
+    def test_relay_with_chains_is_not_removed(self):
+        self.main()
+        self.extra("relay", 17895)
+        self.extra("res", 17896)
+        data = proxy.read_subs()
+        data["res"]["via"] = "relay"
+        proxy.save_subs(data)
+        with patch.object(proxy, "in_session", return_value=False), redirect_stdout(io.StringIO()):
+            self.assertEqual(proxy.remove_sub("relay"), 1)
+        self.assertIn("relay", proxy.extra_subs())
+
+
+class ChainGuard(CountryGuard):
+    def test_stuck_chain_is_rechecked(self):
+        data = proxy.read_subs()
+        data["home"]["via"] = "main"
+        proxy.save_subs(data)
+        g = self.guard({"VPS-home": "REJECT", "GATE-home": "VPS-home"}, [("se-1", False)], {})
+        g.step("home")
+        g.step("home")  # второй раз не раньше PIN_CHECK секунд
+        self.assertEqual(self.api.checked, ["home"])
 
 class PinCommand(Folder):
     def test_pin_and_unpin_from_the_command_line(self):

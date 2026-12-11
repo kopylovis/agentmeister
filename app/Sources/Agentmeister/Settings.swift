@@ -1676,6 +1676,9 @@ struct ProxySubscriptions: View {
             if let servers = s.servers, !servers.isEmpty, s.own != true {
                 pinMenu(s, servers)
             }
+            if s.name != "main" {
+                chainMenu(s)
+            }
             Text(ordered ? l.t("в очереди", "in order") : l.t("только отдельно", "on its own only"))
                 .font(.system(size: 11))
                 .foregroundStyle(ordered ? Ink.teal : Ink.direct)
@@ -1729,6 +1732,53 @@ struct ProxySubscriptions: View {
                     "Fallback picks the exit: the first live server, the IP may change. You can pin one server.")
               : l.t("Выход держится на \(s.pinned!), пока он отвечает и выходит в нужной стране. Если он упадет, сессии уйдут на запасные и вернутся, когда он оживет.",
                     "The exit stays on \(s.pinned!) while it answers and exits in the right country. If it goes down, sessions move to the backups and come back once it's alive."))
+    }
+
+    /// Цепочка: подписка выходит в сеть напрямую или через серверы другой (proxy chain). mihomo перезапускается
+    /// и проверяет выход, поэтому команда идет в листе с отчетом.
+    private func chainMenu(_ s: AppState.Proxy.Subscription) -> some View {
+        // промежуточной может быть подписка, которая сама не в цепочке и через которую не идут другие
+        let relays = subscriptions.filter { $0.name != s.name && $0.via == nil }.map(\.name)
+        let busy = subscriptions.contains { $0.via == s.name }
+        return Menu {
+            Button {
+                chain(s.name, "-")
+            } label: {
+                Label(l.t("Напрямую", "Directly"), systemImage: s.via == nil ? "checkmark" : "arrow.up.right")
+            }
+            Divider()
+            ForEach(relays, id: \.self) { relay in
+                Button {
+                    chain(s.name, relay)
+                } label: {
+                    Label(l.t("Через \(relay)", "Through \(relay)"), systemImage: s.via == relay ? "checkmark" : "link")
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: s.via == nil ? "arrow.up.right" : "link").font(.system(size: 10))
+                Text(s.via.map { l.t("через \($0)", "via \($0)") } ?? l.t("напрямую", "direct")).lineLimit(1)
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(s.via == nil ? Ink.muted : Ink.teal)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(Capsule().fill(s.via == nil ? Ink.card : Ink.tealChip))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(busy || deleting != nil)
+        .help(busy ? l.t("Через эту подписку уже идет цепочка: в цепочке одно звено.", "Another subscription already chains through this one: a chain has one link.")
+              : l.t("Цепочка: серверы подписки mihomo набирает через серверы другой. Например, резидентный прокси через VPS, тогда наружу виден IP резидентного прокси.",
+                    "A chain: mihomo dials this subscription's servers through another one's. E.g. a residential proxy through a VPS, so the outside sees the residential IP."))
+    }
+
+    private func chain(_ sub: String, _ via: String) {
+        CommandRuns.shared.start(["proxy", "chain", sub, via],
+                                 title: via == "-" ? l.t("\(sub) напрямую", "\(sub) directly") : l.t("\(sub) через \(via)", "\(sub) via \(via)"),
+                                 icon: "link", host: host, sheet: true) { await reload() }
     }
 
     private func pin(_ sub: String, _ server: String) {

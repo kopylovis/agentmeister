@@ -2851,6 +2851,11 @@ struct TabInspector: View {
         let proxy = backend.state.proxy
         let exit = proxy?.exitHop(for: tab.spec.subscription)
         let port = proxy?.port(for: tab.spec.subscription) ?? proxy?.port ?? 17890
+        // цепочка: подписка вкладки выходит в сеть через серверы другой, промежуточное звено перед выходом
+        let relay = tab.spec.subscription.flatMap { name in proxy?.subscriptions?.first { $0.name == name }?.via }
+        let relayNode: [RouteChain.Node] = relay.map { via in
+            [.init(title: l.t("через \(via)", "via \(via)"), detail: proxy?.exitHop(for: via)?.title ?? "")]
+        } ?? []
         return [agent,
                 tab.spec.agent == .agy && tab.spec.utility == nil
                     // agy идет без sandbox-exec agentmeister: команды держит его песочница, в mihomo его ведут переменные
@@ -2860,8 +2865,8 @@ struct TabInspector: View {
                     : tab.spec.agent == .claude && tab.spec.utility == nil
                     ? .init(title: "sandbox-exec", detail: l.t("80 и 443 только через mihomo", "80 and 443 only via mihomo"))
                     : .init(title: "sandbox-exec", detail: l.t("без прямой сети", "no direct network")),
-                .init(title: "mihomo", detail: "127.0.0.1:\(port)", mono: true),
-                .init(title: exit?.title ?? "proxy", detail: exit?.ip ?? "", color: Ink.teal, mono: true)]
+                .init(title: "mihomo", detail: "127.0.0.1:\(port)", mono: true)] + relayNode +
+               [.init(title: exit?.title ?? "proxy", detail: exit?.ip ?? "", color: Ink.teal, mono: true)]
     }
 
     private func actionTiles(claude: Bool) -> some View {

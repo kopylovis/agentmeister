@@ -328,6 +328,8 @@ struct AppState: Decodable, Equatable {
             var only: String? = nil
             /// Свой прокси вместо подписки (--upstream).
             var own: Bool? = nil
+            /// Цепочка (proxy chain): подписка выходит в сеть через серверы этой подписки. Nil, если сама.
+            var via: String? = nil
             /// Закрепленный сервер (proxy pin) и серверы подписки. Только в ответе для настроек.
             var pinned: String? = nil
             var servers: [Server]? = nil
