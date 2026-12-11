@@ -16,6 +16,25 @@ struct LaunchSpec: Hashable {
         subscription = direct ? nil : state.defaultSubscription(routeTarget)
     }
 
+    /// Маршрут вкладки, которую попросил открыть агент из вкладки requester. С настроенным proxy такая вкладка
+    /// всегда идет через него: запрос файлом может подделать и сессия из песочницы, и напрямую она бы из нее вышла.
+    /// Вкладка только через одну подписку открывает новую через нее же. Иначе inherit (как у requester) идет по
+    /// очереди по всем подпискам, а без него через подписку Claude по умолчанию. Без proxy песочницы нет, и
+    /// вкладка идет напрямую.
+    mutating func route(for requester: LaunchSpec, inherit: Bool, state: AppState) {
+        guard state.proxy?.configured == true else {
+            direct = true
+            subscription = nil
+            return
+        }
+        direct = false
+        if requester.proxied, let only = requester.subscription {
+            subscription = only
+        } else {
+            subscription = inherit ? nil : state.defaultSubscription(routeTarget)
+        }
+    }
+
     enum Agent: String, CaseIterable {
         case claude, codex, agy
 
@@ -1538,9 +1557,11 @@ final class Workspace: ObservableObject {
     // MARK: Вкладки по просьбе агента
 
     static let openDir = (appDir as NSString).appendingPathComponent("open")
-    /// Флаги claude, которые можно передать в запросе: форк разговора, продолжение и режим разрешений без
-    /// обхода проверок. Остальное отклоняем, запрос может прийти от любой программы этого пользователя.
+    /// Флаги claude, которые можно передать в запросе: форк разговора, продолжение, модель, effort и режим
+    /// разрешений без обхода проверок. Остальное отклоняем, запрос может прийти от любой программы этого пользователя.
     private static let permissionModes: Set<String> = ["default", "acceptEdits", "auto", "plan"]
+    private static let efforts: Set<String> = ["low", "medium", "high", "xhigh", "max"]
+    private static let modelPattern = #"^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$"#
 
     /// Забрать запросы agentmeister open_claude и parallel из вкладок этого окна: open/<id>.json. На каждый
     /// пишем ответ <id>.reply.json, CLI ждет его несколько секунд, а без ответа открывает терминал как раньше.
@@ -1556,7 +1577,9 @@ final class Workspace: ObservableObject {
             try? fm.removeItem(atPath: path)
             var reply: [String: Any] = ["ok": false]
             switch openRequest(data, state: state) {
-            case .success(let tab): reply = ["ok": true, "tab": tab.uuidString.lowercased()]
+            case .success(let tab):
+                reply = ["ok": true, "tab": tab.id.uuidString.lowercased(),
+                         "route": AskRoute.key(direct: tab.spec.direct, subscription: tab.spec.subscription)]
             case .failure(let error): reply["error"] = error.text
             }
             if let out = try? JSONSerialization.data(withJSONObject: reply) {
@@ -1568,9 +1591,9 @@ final class Workspace: ObservableObject {
     struct OpenRefusal: Error { let text: String }
 
     /// Запрос открыть вкладку. Он должен прийти из открытой вкладки этого окна (id в AGENTMEISTER_TAB), папка
-    /// должна лежать в папке проектов, а маршрут всегда через proxy: иначе сессия из песочницы открыла бы себе
-    /// сессию без нее.
-    private func openRequest(_ data: Data, state: AppState) -> Result<UUID, OpenRefusal> {
+    /// должна лежать в папке проектов, а маршрут с настроенным proxy всегда через него (LaunchSpec.route): иначе
+    /// сессия из песочницы открыла бы себе сессию без нее.
+    private func openRequest(_ data: Data, state: AppState) -> Result<TerminalTab, OpenRefusal> {
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let path = o["path"] as? String, !path.isEmpty else { return .failure(OpenRefusal(text: "bad request")) }
         if let at = o["at"] as? Double, Date().timeIntervalSince1970 - at > 30 { return .failure(OpenRefusal(text: "stale request")) }
@@ -1592,20 +1615,24 @@ final class Workspace: ObservableObject {
             case "--fork-session", "--continue": i += 1
             case "--resume" where i + 1 < flags.count && flags[i + 1].range(of: Self.sessionPattern, options: .regularExpression) != nil: i += 2
             case "--permission-mode" where i + 1 < flags.count && Self.permissionModes.contains(flags[i + 1]): i += 2
+            case "--effort" where i + 1 < flags.count && Self.efforts.contains(flags[i + 1]): i += 2
+            case "--model" where i + 1 < flags.count && flags[i + 1].range(of: Self.modelPattern, options: .regularExpression) != nil: i += 2
             default: return .failure(OpenRefusal(text: "flag \(flags[i]) isn't allowed"))
             }
         }
         let name = (o["name"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(80)) } ?? (folder as NSString).lastPathComponent
-        // через ту же подписку, что у вкладки, которая просит: из сессии только через home и подзадача только через home
-        var spec = LaunchSpec(projectName: name, projectPath: folder, agent: .claude, direct: false,
-                              subscription: requester.spec.proxied ? requester.spec.subscription : nil)
+        let inherit = o["inherit"] as? Bool == true
+        let subtask = o["subtask"] as? Bool == true
+        var spec = LaunchSpec(projectName: name, projectPath: folder, agent: .claude)
+        spec.route(for: requester.spec, inherit: inherit || subtask, state: state)
         spec.firstPrompt = (o["prompt"] as? String) ?? ""
         spec.extraFlags = flags
-        spec.awake = (o["awake"] as? Bool) ?? false
-        spec.remoteControl = (o["remote_control"] as? Bool) ?? false
-        if o["subtask"] as? Bool == true { spec.parent = requester.id }
+        // current: caffeinate и Remote Control как у вкладки, которая просит, если их не задали явно
+        spec.awake = (o["awake"] as? Bool) ?? (inherit && requester.spec.awake)
+        spec.remoteControl = (o["remote_control"] as? Bool) ?? (inherit && requester.remoteControlOn)
+        if subtask { spec.parent = requester.id }
         open(spec, select: false)
-        return tabs.last(where: { $0.spec.projectPath == folder }).map { .success($0.id) } ?? .failure(OpenRefusal(text: "the tab didn't open"))
+        return tabs.last(where: { $0.spec.projectPath == folder }).map { .success($0) } ?? .failure(OpenRefusal(text: "the tab didn't open"))
     }
 
     func terminateAll() {

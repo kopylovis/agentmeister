@@ -259,7 +259,61 @@ class AppSubtask(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(os.listdir(self.dir), [])
 
-    def test_not_a_subtask_goes_to_the_terminal(self):
-        with patch.object(claude_open, "via_app") as via:
-            self.run_open(None, subtask=False)
-        via.assert_not_called()
+    def test_plain_session_opens_as_an_app_tab(self):
+        (text, bad), seen, run = self.run_open({"ok": True, "tab": "x", "route": "vps:home"}, subtask=False)
+        self.assertFalse(bad)
+        run.assert_not_called()
+        self.assertFalse(seen[0]["subtask"])
+        self.assertFalse(seen[0]["inherit"])
+        self.assertIn("awake", seen[0])
+        self.assertFalse(seen[0]["remote_control"])
+        self.assertIn("home", text)
+
+    def test_current_settings_go_to_the_app(self):
+        own = ["--model", "claude-opus-5-5", "--permission-mode", "auto"]
+        with patch.object(claude_open, "current_flags", return_value=own):
+            (text, bad), seen, _ = self.run_open({"ok": True, "tab": "x", "route": "vps"}, subtask=False,
+                                                 settings="current", flags=["--model", "sonnet"])
+        self.assertFalse(bad)
+        self.assertTrue(seen[0]["inherit"])
+        # свои flags вызывающего идут после настроек сессии и сильнее их
+        self.assertEqual(seen[0]["flags"], own + ["--model", "sonnet"])
+        # mode не задан: caffeinate приложение берет у вкладки, remote_control задан явно и идет как есть
+        self.assertNotIn("awake", seen[0])
+        self.assertFalse(seen[0]["remote_control"])
+        self.assertIn("claude-opus-5-5", text)
+
+    def test_unknown_settings_is_refused(self):
+        with patch.object(claude_open, "project_dirs", return_value=("/tmp", [])):
+            text, bad = claude_open.open_claude({"path": "/tmp/project", "settings": "mine"}, "agentmeister")
+        self.assertTrue(bad)
+        self.assertIn("mine", text)
+
+
+class SessionFlags(unittest.TestCase):
+    def write(self, rows):
+        f = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False)
+        self.addCleanup(os.remove, f.name)
+        f.write("\n".join(json.dumps(r) for r in rows) + "\n")
+        f.close()
+        return f.name
+
+    def test_last_model_effort_and_mode(self):
+        path = self.write([
+            {"type": "assistant", "message": {"model": "claude-sonnet-5-5"}, "effort": "low"},
+            {"type": "permission-mode", "permissionMode": "plan"},
+            {"type": "user", "permissionMode": "auto"},
+            {"type": "assistant", "message": {"model": "claude-haiku-5-5"}, "isSidechain": True},
+            {"type": "assistant", "message": {"model": "claude-opus-5-5"}, "effort": "high"},
+            {"type": "assistant", "message": {"model": "<synthetic>"}},
+        ])
+        self.assertEqual(claude_open.session_flags(path),
+                         ["--model", "claude-opus-5-5", "--effort", "high", "--permission-mode", "auto"])
+
+    def test_bypass_and_default_modes_are_not_carried(self):
+        for mode in ("bypassPermissions", "default"):
+            path = self.write([{"type": "permission-mode", "permissionMode": mode}])
+            self.assertEqual(claude_open.session_flags(path), [])
+
+    def test_missing_file(self):
+        self.assertEqual(claude_open.session_flags("/nonexistent/x.jsonl"), [])

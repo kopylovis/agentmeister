@@ -77,8 +77,8 @@ RC_URL = re.compile(r"https://claude\.ai/code/session_\w+")
 TOOL = {
     "name": "open_claude",
     "description": (
-        "Открыть новый Claude Code во вкладке iTerm2 или в окне Terminal "
-        "через agentmeister. Вызови сначала без project: получишь список проектов и режимов — покажи его "
+        "Открыть новый Claude Code через agentmeister. Из вкладки десктопного Agentmeister он открывается новой "
+        "вкладкой приложения, иначе вкладкой iTerm2 или окном Terminal. Вызови сначала без project: получишь список проектов и режимов — покажи его "
         "пользователю и спроси, что выбрать (если он уже назвал проект, можно сразу). Потом вызови с project "
         "(имя папки или начало имени, «~» — домашний каталог) и mode. Если включен Remote Control, "
         "ссылка на сессию (claude.ai/code) приходит в ответе — дай её пользователю. "
@@ -88,8 +88,15 @@ TOOL = {
         "properties": {
             "project": {"type": "string", "description": "проект: имя папки или его начало; «~» — домашний каталог"},
             "placement": {"type": "string", "enum": ["tab", "window"],
-                          "description": "tab открывает вкладку в текущем окне iTerm2. По умолчанию в iTerm2 "
-                                         "открывается вкладка, в Terminal окно. window явно запрашивает окно."},
+                          "description": "только для терминала: tab открывает вкладку в текущем окне iTerm2. "
+                                         "По умолчанию в iTerm2 открывается вкладка, в Terminal окно. window явно "
+                                         "запрашивает окно. Из вкладки Agentmeister сессия всегда идет вкладкой приложения."},
+            "settings": {"type": "string", "enum": ["defaults", "current"],
+                         "description": "defaults (по умолчанию) — настройки агента по умолчанию: флаги запуска и "
+                                        "маршрут из настроек Agentmeister, режим и Remote Control из agentmeister "
+                                        "defaults. current — как у этой сессии: ее модель, effort и режим "
+                                        "разрешений, а в Agentmeister еще маршрут, caffeinate и Remote Control ее "
+                                        "вкладки. mode и remote_control, если заданы, сильнее"},
             "mode": {"type": "string", "enum": ["caffeinate", "normal"],
                      "description": "caffeinate — Mac не уснёт, пока идёт сессия; normal — обычная. По умолчанию как в agentmeister defaults"},
             "prompt": {"type": "string", "description": "первый запрос для нового Claude (необязательно)"},
@@ -375,6 +382,64 @@ def via_app(request):
         return {"ok": True}  # взяло, но ответ не успел
 
 
+# режимы разрешений, которые новая сессия может взять у этой. bypassPermissions не переносим: такой режим
+# включает только сам пользователь, и приложение запрос с ним отклонит
+INHERIT_MODES = ("default", "acceptEdits", "auto", "plan")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$")
+TAIL = 4 << 20  # хвост транскрипта: последние ответы и смены режима лежат в конце
+
+
+def session_flags(path):
+    """Флаги claude, с которыми продолжить настройки сессии из ее транскрипта: последняя модель, effort и режим
+    разрешений. Пустой список, если файла нет."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - TAIL))
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    model = effort = mode = None
+    for raw in reversed(lines):
+        if model and effort and mode:
+            break
+        if b'"model"' not in raw and b'"effort"' not in raw and b'"permissionMode"' not in raw:
+            continue
+        try:
+            o = json.loads(raw)
+        except ValueError:
+            continue  # первая строка хвоста обрезана
+        if not isinstance(o, dict):
+            continue
+        if mode is None and isinstance(o.get("permissionMode"), str):
+            mode = o["permissionMode"]
+        if o.get("type") != "assistant" or o.get("isSidechain"):
+            continue
+        m = (o.get("message") or {}).get("model") if isinstance(o.get("message"), dict) else None
+        if model is None and isinstance(m, str) and MODEL_RE.match(m):
+            model = m
+        if effort is None and o.get("effort") in EFFORTS:
+            effort = o["effort"]
+    flags = []
+    if model:
+        flags += ["--model", model]
+    if effort:
+        flags += ["--effort", effort]
+    if mode in INHERIT_MODES and mode != "default":
+        flags += ["--permission-mode", mode]
+    return flags
+
+
+def current_flags():
+    """Флаги настроек этой сессии Claude Code или пусто, если она не найдена."""
+    import claude_proc
+    sid = claude_proc.current_sid()
+    path = claude_proc.session_path(sid) if sid else None
+    return session_flags(path) if path else []
+
+
 def open_claude(args, cm):
     """-> (текст, ошибка ли)"""
     root, dirs = project_dirs()
@@ -394,6 +459,11 @@ def open_claude(args, cm):
                 else tr(f"Проекта «{project}» нет в {root}.", f"No project \"{project}\" in {root}."))
         return choices(root, dirs, note), True
     target = found[0]
+    settings = args.get("settings") or "defaults"
+    if settings not in ("defaults", "current"):
+        return tr(f"settings бывает defaults или current, а не «{settings}».",
+                  f"settings is defaults or current, not \"{settings}\"."), True
+    inherit = settings == "current"
     import session_defaults
     mode = args.get("mode") or session_defaults.open_mode()
     if mode not in MODES:
@@ -438,26 +508,41 @@ def open_claude(args, cm):
     route = [f"--proxy={sub}"] if re.fullmatch(r"[a-z][a-z0-9-]{0,19}", sub) else [net]
     cmd = [LOCAL_CLI if net == "-x" else cm, "open", target if direct else name, MODES[mode], *route, "--new"]
     rc = args.get("remote_control", session_defaults.remote_control()) is not False
+    # настройки этой сессии: модель, effort, режим разрешений. Свои flags вызывающего идут после и сильнее
+    own = current_flags() if inherit else []
+    flags = (["--continue"] if args.get("continue") else []) + own + list(args.get("flags") or [])
     # имя у --remote-control необязательное: без него первый запрос принялся бы за имя
-    extra = (["--remote-control", "home" if name == "~" else name] if rc else []) + \
-        (["--continue"] if args.get("continue") else []) + list(args.get("flags") or []) + \
+    extra = (["--remote-control", "home" if name == "~" else name] if rc else []) + flags + \
         ([args["prompt"]] if args.get("prompt") else [])
     if extra:
         cmd += ["--"] + extra
     line = shell_line(cmd)
 
-    # параллельная задача из вкладки Agentmeister открывается там же подзадачей этой вкладки
-    flags = (["--continue"] if args.get("continue") else []) + list(args.get("flags") or [])
-    answer = None if not args.get("subtask") else via_app({"path": target, "name": args.get("name") or name, "prompt": args.get("prompt") or "",
-                      "flags": flags, "awake": mode == "caffeinate", "remote_control": rc,
-                      "subtask": bool(args.get("subtask"))})
+    # из вкладки Agentmeister новая сессия открывается там же вкладкой, параллельная задача подзадачей этой
+    # вкладки. При current приложение берет у вкладки маршрут, caffeinate и Remote Control, если их не задали явно
+    request = {"path": target, "name": args.get("name") or name, "prompt": args.get("prompt") or "",
+               "flags": flags, "subtask": bool(args.get("subtask")), "inherit": inherit}
+    if not inherit or args.get("mode"):
+        request["awake"] = mode == "caffeinate"
+    if not inherit or "remote_control" in args:
+        request["remote_control"] = rc
+    answer = via_app(request)
     if answer is not None:
         if not answer.get("ok"):
             return tr(f"Agentmeister не открыл вкладку: {answer.get('error') or 'без причины'}.",
                       f"Agentmeister didn't open a tab: {answer.get('error') or 'no reason given'}."), True
         what = tr("подзадачу этой вкладки", "a subtask of this tab") if args.get("subtask") else tr("новую вкладку", "a new tab")
-        text = tr(f"Открыл в Agentmeister {what}: Claude Code в {tilde(target)}, через proxy.",
-                  f"Opened {what} in Agentmeister: Claude Code in {tilde(target)}, through the proxy.")
+        how = answer.get("route")
+        how = (tr(", напрямую", ", directly") if how == "direct" else
+               tr(f", через proxy {how[4:]}", f", through the proxy {how[4:]}") if isinstance(how, str) and how.startswith("vps:")
+               else tr(", через proxy", ", through the proxy") if how == "vps" else "")
+        text = tr(f"Открыл в Agentmeister {what}: Claude Code в {tilde(target)}{how}.",
+                  f"Opened {what} in Agentmeister: Claude Code in {tilde(target)}{how}.")
+        if own:
+            text += tr(f" Настройки этой сессии: {' '.join(own)}.", f" This session's settings: {' '.join(own)}.")
+        elif inherit:
+            text += tr(" Настройки этой сессии не нашел, флаги по умолчанию.",
+                       " Couldn't find this session's settings, default flags.")
         if args.get("prompt"):
             text += tr(" Первый запрос передан.", " The first prompt was sent.")
         return text, False
