@@ -607,6 +607,27 @@ def pending_call(transcript, tail=262144):
     return None
 
 
+SUBAGENT_TOOLS = ("Agent", "Task")
+
+
+def subagent_call(transcript):
+    """Ожидающий вызов в переписке субагента. Claude Code пишет ее рядом с главной, в <сессия>/subagents/. Субагентов
+    может работать несколько: разрешения ждет тот, чья переписка менялась последней, ведь его вызов записан только что."""
+    if not isinstance(transcript, str) or not transcript.endswith(".jsonl"):
+        return None
+    folder = os.path.join(transcript[: -len(".jsonl")], "subagents")
+    try:
+        files = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith("agent-") and n.endswith(".jsonl")]
+        files.sort(key=os.path.getmtime, reverse=True)
+    except OSError:
+        return None
+    for path in files[:8]:
+        call = pending_call(path)
+        if call and call[0] not in SUBAGENT_TOOLS:
+            return call
+    return None
+
+
 def describe_call(name, inp, full=False):
     """Что именно Claude просит разрешить: команда, файл, адрес. Похожее на ключи и пароли скрыто, как в Telegram.
     Для баннера одна строка, для ленты Tossling и ntfy Markdown с блоком кода."""
@@ -689,10 +710,11 @@ def message_for(payload, st, codex=False, text=plain):
         transcript = payload.get("transcript_path")
         full = text is full_text
         # Claude Code бывает пишет просто "Claude needs your permission", без инструмента: тогда он берется из
-        # ожидающего вызова в переписке. Вызов субагента в главной переписке тоже висит без ответа, но разрешение
-        # просит не он, а инструмент внутри субагента, его отсюда не видно.
+        # ожидающего вызова в переписке. Если там висит вызов субагента, разрешение просит инструмент внутри него.
         call = pending_call(transcript)
-        if call and call[0] in ("Agent", "Task") or call and tool and call[0] != tool:
+        if call and call[0] in SUBAGENT_TOOLS:
+            call = subagent_call(transcript)
+        if call and tool and call[0] != tool:
             call = None
         tool = tool or (call[0] if call else "")
         # вопрос и план Claude Code тоже проводит через запрос разрешения на инструмент, но это не разрешение

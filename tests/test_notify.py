@@ -178,11 +178,25 @@ class QuestionNotPermission(unittest.TestCase):
                 {"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}}) + "\n")
         self.assertEqual(self.bare(path), ("Permission needed", "Claude needs your permission"))
 
-    def test_subagent_call_is_not_described(self):
-        # разрешение просит инструмент внутри субагента, а в главной переписке висит сам вызов Agent
+    def test_subagent_call_comes_from_its_transcript(self):
+        # в главной переписке висит сам вызов Agent, а разрешение просит инструмент внутри субагента
         pin_lang(self, "en")
         path = self.rich_transcript("Agent", {"prompt": "do things"})
         self.assertEqual(self.bare(path), ("Permission needed", "Claude needs your permission"))
+        folder = os.path.join(path[: -len(".jsonl")], "subagents")
+        os.makedirs(folder)
+        self.addCleanup(shutil.rmtree, path[: -len(".jsonl")])
+
+        def agent(name, call, age):
+            p = os.path.join(folder, f"agent-{name}.jsonl")
+            with open(p, "w") as f:
+                f.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "id": name, "name": call[0], "input": call[1]}]}}) + "\n")
+            os.utime(p, (time.time() - age, time.time() - age))
+
+        agent("old", ("Bash", {"command": "make old"}), 60)
+        agent("new", ("Bash", {"command": "git push"}), 1)
+        self.assertEqual(self.bare(path), ("Permission needed", "Bash: git push"))
 
     def test_question_without_transcript(self):
         pin_lang(self, "ru")
