@@ -45,6 +45,10 @@ test:
 		echo "повторяю:" >&2; \
 		$(TEST_ENV) /usr/bin/python3 -m unittest discover -s tests </dev/null; \
 	fi
+	@# в proxy-сессии вложенную песочницу macOS не дает, и тесты ProxySession пропускаются: зеленый прогон здесь не
+	@# проверяет, что песочница по-прежнему закрывает прямую сеть
+	@/usr/bin/python3 -c 'import sys; sys.path.insert(0, "libexec/agentmeister/lib"); import host_run; sys.exit(0 if host_run.nested_sandbox_ok() else 1)' || \
+		echo "⚠ тесты песочницы proxy (ProxySession) пропущены: изнутри песочницы их не запустить. Перед мерджем правок proxy: agentmeister host-run agentmeister-test" >&2
 	@bash -n libexec/agentmeister/cli.sh
 	@for f in libexec/agentmeister/*.py libexec/agentmeister/lib/*.py; do /usr/bin/python3 -m py_compile "$$f" || exit 1; done
 	@./bin/agentmeister --version | grep -qx "$$(cat VERSION)"
