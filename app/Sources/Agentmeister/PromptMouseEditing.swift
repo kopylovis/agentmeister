@@ -1,48 +1,79 @@
 import SwiftTerm
 
-/// One visible input row. Arrow keys move by characters, while mouse events use terminal columns.
+/// The visible input rows of the agent's composer. Arrow keys move by characters, while mouse events use terminal
+/// columns. Left and right arrows in Claude Code and Codex cross the row ends: a wrap point (the blank there) and a
+/// line break are one character each, so the rows are counted as text with one separator between them.
 struct PromptMouseLine: Equatable {
-    let row: Int
     /// Row with the prompt mark: a long prompt goes on below it, agent output stays above.
     let top: Int
     let columns: Int
     private let cursor: Int
     private let applicationCursor: Bool
-    private let boundaries: [Int]
+    private let rows: [Row]
+    /// Input text, rows joined by "\n".
     private let characters: [Character]
+
+    private struct Row: Equatable {
+        let row: Int
+        /// Offset of the row's first character in the input.
+        let start: Int
+        /// Columns where characters of the row start, and the column after the last one.
+        let stops: [Int]
+    }
 
     init?(_ screen: TerminalContentSnapshot, agent: LaunchSpec.Agent) {
         guard screen.inputState.mouseMode == .off,
               let line = screen.rows.first(where: { $0.absoluteRow == screen.cursorRow }),
-              !line.isWrapped, line.cells.count >= 2, screen.cursorColumn >= 2,
-              screen.cursorColumn <= line.cells.count,
-              let top = Self.composerTop(line, screen, agent: agent) else { return nil }
-        let cells = line.cells
-        let last = cells.lastIndex { !$0.isBlank && $0.text != " " } ?? 1
-        let end = max(screen.cursorColumn, last + cells[last].width)
-        var stops = [2]
+              line.cells.count >= 2, screen.cursorColumn >= 2, screen.cursorColumn <= line.cells.count,
+              let top = Self.composerTop(line, screen, agent: agent),
+              let bottom = Self.composerBottom(line, screen, agent: agent) else { return nil }
+        var rows: [Row] = []
         var text: [Character] = []
-        var col = 2
-        while col < end {
-            let cell = cells[col]
-            // Dim text after the caret can be a suggestion that the agent has not inserted.
-            if col >= screen.cursorColumn && cell.attribute.style.contains(.dim) { break }
-            let glyph = cell.isBlank ? " " : cell.text
-            guard cell.width > 0, col + cell.width <= cells.count,
-                  glyph.count == 1, let character = glyph.first else { return nil }
-            text.append(character)
-            col += cell.width
-            stops.append(col)
+        var cursor: Int?
+        for number in top...bottom {
+            guard let row = screen.rows.first(where: { $0.absoluteRow == number }), !row.isWrapped else { return nil }
+            let before = text.count
+            if !rows.isEmpty { text.append("\n") }
+            let cells = row.cells
+            let caret = number == screen.cursorRow ? screen.cursorColumn : nil
+            let last = cells.indices.dropFirst(2).last { !Self.blank(cells[$0]) }
+            let end = max(caret ?? 2, last.map { $0 + cells[$0].width } ?? 2)
+            var stops = [2]
+            var col = 2
+            var ghost = false
+            while col < end {
+                let cell = cells[col]
+                // Dim text after the caret can be a suggestion that the agent has not inserted.
+                if cell.attribute.style.contains(.dim), caret.map({ col >= $0 }) ?? (number > screen.cursorRow) {
+                    ghost = true
+                    break
+                }
+                let glyph = cell.isBlank ? " " : cell.text
+                guard cell.width > 0, col + cell.width <= cells.count,
+                      glyph.count == 1, let character = glyph.first else { return nil }
+                text.append(character)
+                col += cell.width
+                stops.append(col)
+            }
+            // a suggestion below the cursor: the input ended on the rows above
+            if ghost && number > screen.cursorRow {
+                text.removeSubrange(before...)
+                break
+            }
+            if let caret {
+                guard let index = stops.firstIndex(of: caret) else { return nil }
+                cursor = text.count - (stops.count - 1) + index
+            }
+            rows.append(Row(row: number, start: text.count - (stops.count - 1), stops: stops))
+            if ghost { break }
         }
-        guard let cursor = stops.firstIndex(of: screen.cursorColumn) else { return nil }
         // Agents edit collapsed pastes and attachments as a unit.
-        guard !String(text).contains(#/\[(?i:image|pasted)[^\]]*\]/#) else { return nil }
+        guard let cursor, !String(text).contains(#/\[(?i:image|pasted)[^\]]*\]/#) else { return nil }
         self.cursor = cursor
-        row = screen.cursorRow
         self.top = top
+        self.rows = rows
         columns = screen.dimensions.cols
         applicationCursor = screen.inputState.applicationCursor
-        boundaries = stops
         characters = text
     }
 
@@ -77,18 +108,38 @@ struct PromptMouseLine: Equatable {
         return nil
     }
 
+    /// The last input row. Claude Code closes the composer with a border, and every row above it is input, empty
+    /// lines too. Codex has no border and prints hints under the input, so its input ends at the first empty row.
+    private static func composerBottom(_ line: TerminalContentRowSnapshot, _ screen: TerminalContentSnapshot,
+                                       agent: LaunchSpec.Agent) -> Int? {
+        var last = line.absoluteRow
+        for _ in 0..<64 {
+            guard let below = screen.rows.first(where: { $0.absoluteRow == last + 1 }) else { break }
+            if agent == .claude, below.text.hasPrefix("────") { return last }
+            guard below.cells.count >= 2, blank(below.cells[0]), blank(below.cells[1]) else { break }
+            if agent == .codex, below.cells.allSatisfy(blank) { return last }
+            last += 1
+        }
+        // Claude Code input whose border is out of view: only the rows up to the cursor are surely input
+        return agent == .claude ? line.absoluteRow : last
+    }
+
     private static func blank(_ cell: TerminalCellSnapshot) -> Bool {
         cell.isBlank || cell.text == " " || cell.text == "\u{a0}"
     }
 
-    /// Character offset at a column of the row. The prompt mark and the gap after it count as the row start.
-    func offset(at column: Int) -> Int? {
-        guard column >= 0, column < columns else { return nil }
-        return boundaries.lastIndex(where: { $0 <= max(column, 2) })
+    /// Composer rows on screen, the first and the last.
+    var rowRange: ClosedRange<Int> { rows[0].row...rows[rows.count - 1].row }
+
+    /// Character offset at a column of a composer row. The prompt mark and the gap after it count as the row start.
+    func offset(row: Int, column: Int) -> Int? {
+        guard column >= 0, column < columns, let line = rows.first(where: { $0.row == row }),
+              let index = line.stops.lastIndex(where: { $0 <= max(column, 2) }) else { return nil }
+        return line.start + index
     }
 
-    /// Characters a drag or a double click highlighted. The highlight may also cover the prompt mark, blanks after
-    /// the text and blank rows next to it; those parts are not in the input.
+    /// Characters a drag or a double click highlighted. The highlight may also cover the prompt mark, the indent of
+    /// the rows, blanks after the text and blank rows next to it; those parts are not in the input.
     func selection(from start: Int, to end: Int, word: Bool, selected: String) -> Range<Int>? {
         guard !selected.isEmpty else { return nil }
         if word {
@@ -101,11 +152,17 @@ struct PromptMouseLine: Equatable {
             return nil
         }
         let range = min(start, end)..<max(start, end)
-        let text = Self.trimmed(String(characters[range])[...])
+        let text = Self.parts(String(characters[range])[...])
         // Claude Code draws a border right under the input
-        let parts = selected.split(separator: "\n").map { Self.trimmed($0) }.filter { !$0.allSatisfy { $0 == "─" } }
-        guard !text.isEmpty, parts.count == 1 else { return nil }
-        return parts[0] == text || range.lowerBound == 0 && Self.trimmed(parts[0], mark: true) == text ? range : nil
+        var parts = Self.parts(selected[...]).filter { !$0.allSatisfy { $0 == "─" } }
+        guard !text.isEmpty, !parts.isEmpty else { return nil }
+        if range.lowerBound == 0 { parts[0] = Self.trimmed(parts[0], mark: true) }
+        return parts == text ? range : nil
+    }
+
+    /// Rows of a text with blanks around them trimmed, empty rows left out.
+    private static func parts(_ text: Substring) -> [Substring] {
+        text.split(separator: "\n").map { trimmed($0) }.filter { !$0.isEmpty }
     }
 
     private static func trimmed(_ text: Substring, mark: Bool = false) -> Substring {
@@ -120,8 +177,16 @@ struct PromptMouseLine: Equatable {
         return text
     }
 
-    /// Characters in the row up to the end of the text or the cursor.
+    /// Characters in the input up to the end of the text or the cursor.
     var length: Int { characters.count }
+
+    /// Row and column where the cursor stands at an offset.
+    func position(of offset: Int) -> (row: Int, column: Int)? {
+        guard let line = rows.last(where: { $0.start <= offset }), offset - line.start < line.stops.count else {
+            return nil
+        }
+        return (line.row, line.stops[offset - line.start])
+    }
 
     func movement(to offset: Int) -> String {
         let arrow = (applicationCursor ? "\u{1b}O" : "\u{1b}[") + (offset < cursor ? "D" : "C")
