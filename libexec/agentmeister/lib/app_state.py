@@ -841,6 +841,12 @@ def settings():
         import proxy
         base = proxy_state()
         base["country"] = proxy.setting("country") or None if proxy.configured() else None
+        if proxy.configured():
+            # серверы подписок для выбора закрепленного: только окну настроек, главному окну они не нужны
+            pins = proxy.read_pins()
+            for sub in base.get("subscriptions") or []:
+                sub["pinned"] = pins.get(sub["name"])
+                sub["servers"] = proxy.server_names(sub["name"])
         return base
 
     part("notify", notify)

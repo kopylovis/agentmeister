@@ -310,7 +310,7 @@ struct SettingsView: View {
             .onAppear {
                 // settings-agents так же прокручивает к карточкам агентов
                 let target = ["settings-notify-phone": "phone-channels", "settings-agents": "agent-cards", "settings-terminal-lower": "terminal-groups",
-                              "settings-usage-lower": "usage-sessions"][Demo.scene]
+                              "settings-usage-lower": "usage-sessions", "settings-proxy-lower": "proxy-protection"][Demo.scene]
                 guard let target else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { scroller.scrollTo(target, anchor: .top) }
             }
@@ -1151,6 +1151,7 @@ struct ProxyHostRunPane: View {
                 if p.configured {
                     TargetRoutes(proxy: p, reload: reload)
                     ProxyProtection(proxy: p, reload: reload)
+                        .id("proxy-protection")
                     // действия плитками с пояснением: по одному названию кнопки было непонятно, что она сделает
                     ProxyActions(reload: reload)
                     ProxySubscriptions(subscriptions: p.subscriptions ?? [], mainCountry: p.country, reload: reload)
@@ -1672,6 +1673,9 @@ struct ProxySubscriptions: View {
             Text(s.name).font(.system(size: 13, weight: .medium, design: .monospaced))
             Text(place).font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.muted)
                 .help(s.port.map { l.t("Локальный порт mihomo 127.0.0.1:\($0)", "Local mihomo port 127.0.0.1:\($0)") } ?? "")
+            if let servers = s.servers, !servers.isEmpty, s.own != true {
+                pinMenu(s, servers)
+            }
             Text(ordered ? l.t("в очереди", "in order") : l.t("только отдельно", "on its own only"))
                 .font(.system(size: 11))
                 .foregroundStyle(ordered ? Ink.teal : Ink.direct)
@@ -1684,6 +1688,59 @@ struct ProxySubscriptions: View {
         .padding(.horizontal, 10)
         .frame(height: 34)
         .background(RoundedRectangle(cornerRadius: 10).fill(Ink.card))
+    }
+
+    /// Сервер выхода подписки: автоматически (fallback, IP может меняться) или закрепленный (proxy pin).
+    private func pinMenu(_ s: AppState.Proxy.Subscription, _ servers: [AppState.Proxy.Subscription.Server]) -> some View {
+        Menu {
+            Button {
+                pin(s.name, "-")
+            } label: {
+                Label(l.t("Автоматически", "Automatic"), systemImage: s.pinned == nil ? "checkmark" : "arrow.triangle.branch")
+            }
+            Divider()
+            ForEach(servers, id: \.name) { server in
+                Button {
+                    pin(s.name, server.name)
+                } label: {
+                    let state = server.alive == false ? l.t(" · не отвечает", " · not answering")
+                        : server.delay.map { " · \($0) ms" } ?? ""
+                    Label(server.name + state, systemImage: s.pinned == server.name ? "checkmark" : "server.rack")
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: s.pinned == nil ? "arrow.triangle.branch" : "pin.fill").font(.system(size: 10))
+                Text(s.pinned ?? l.t("авто", "auto")).lineLimit(1).truncationMode(.middle)
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(s.pinned == nil ? Ink.muted : Ink.teal)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .frame(maxWidth: 180)
+            .background(Capsule().fill(s.pinned == nil ? Ink.card : Ink.tealChip))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(s.pinned == nil
+              ? l.t("Выход выбирает fallback: первый живой сервер, IP может меняться. Можно закрепить один сервер.",
+                    "Fallback picks the exit: the first live server, the IP may change. You can pin one server.")
+              : l.t("Выход держится на \(s.pinned!), пока он отвечает и выходит в нужной стране. Если он упадет, сессии уйдут на запасные и вернутся, когда он оживет.",
+                    "The exit stays on \(s.pinned!) while it answers and exits in the right country. If it goes down, sessions move to the backups and come back once it's alive."))
+    }
+
+    private func pin(_ sub: String, _ server: String) {
+        problem = nil
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { Backend.runForText(["proxy", "pin", sub, server]) }.value
+            await reload()
+            if !result.ok {
+                problem = result.text.split(separator: "\n").first.map(String.init)?
+                    .replacingOccurrences(of: "^[✗!✓] ", with: "", options: .regularExpression)
+            }
+        }
     }
 
     @ViewBuilder private func action(_ name: String) -> some View {

@@ -328,6 +328,16 @@ struct AppState: Decodable, Equatable {
             var only: String? = nil
             /// Свой прокси вместо подписки (--upstream).
             var own: Bool? = nil
+            /// Закрепленный сервер (proxy pin) и серверы подписки. Только в ответе для настроек.
+            var pinned: String? = nil
+            var servers: [Server]? = nil
+
+            struct Server: Decodable, Hashable {
+                let name: String
+                /// Отвечает ли сервер по проверке mihomo. Nil, когда mihomo не запущен.
+                let alive: Bool?
+                let delay: Int?
+            }
         }
 
         /// Порт mihomo для вкладки: каскад или порт ее подписки. Nil, если подписки больше нет: открывать
