@@ -1975,6 +1975,9 @@ struct InfoBar: View {
                             ? (l.t("песочница agy", "agy sandbox"), l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)") + exit)
                             : tab.spec.agent != .claude
                             ? (l.t("строгий профиль", "strict profile"), l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo") + exit)
+                            : tab.spec.strictSandbox
+                            ? (l.t("строго", "strict"), l.t("строгий режим: без прямой сети и DNS, кроме localhost, сеть через 127.0.0.1:\(port)",
+                                                           "strict mode: no direct network or DNS except localhost, network via 127.0.0.1:\(port)") + exit)
                             : ("sandbox", l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)") + exit)
                         Chip(background: Ink.tealChip, foreground: Ink.teal, action: { openProxySettings() }) {
                             Text(short.map { kind + " · " + $0 } ?? full)
@@ -2852,6 +2855,10 @@ struct TabInspector: View {
                 tab.spec.agent == .agy && tab.spec.utility == nil
                     // agy идет без sandbox-exec agentmeister: команды держит его песочница, в mihomo его ведут переменные
                     ? .init(title: l.t("песочница agy", "agy sandbox"), detail: l.t("proxy через переменные", "proxy via env"))
+                    : tab.spec.strictSandbox
+                    ? .init(title: l.t("sandbox-exec, строго", "sandbox-exec, strict"), detail: l.t("без прямой сети и DNS", "no direct network or DNS"))
+                    : tab.spec.agent == .claude && tab.spec.utility == nil
+                    ? .init(title: "sandbox-exec", detail: l.t("80 и 443 только через mihomo", "80 and 443 only via mihomo"))
                     : .init(title: "sandbox-exec", detail: l.t("без прямой сети", "no direct network")),
                 .init(title: "mihomo", detail: "127.0.0.1:\(port)", mono: true),
                 .init(title: exit?.title ?? "proxy", detail: exit?.ip ?? "", color: Ink.teal, mono: true)]

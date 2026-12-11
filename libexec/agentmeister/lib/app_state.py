@@ -396,6 +396,11 @@ def proxy_state():
             "defaultSubscription": default_sub,
             # свои маршруты агентов, терминала и браузера: значения как у proxy remember
             "routes": proxy.target_routes() if configured else {},
+            # строгий режим для всех Claude-сессий (proxy strict on) и часовой пояс сессий (proxy timezone):
+            # auto, off или имя пояса; timezoneZone это пояс, который получит новая сессия по стране выхода
+            "strict": proxy.strict_setting(),
+            "timezone": proxy.timezone_setting(),
+            "timezoneZone": proxy.session_timezone(loc.upper() if isinstance(loc, str) and len(loc) == 2 else None),
             "subscriptions": subs}
 
 

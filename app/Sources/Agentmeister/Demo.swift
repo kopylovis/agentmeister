@@ -80,6 +80,8 @@ enum Demo {
         let agent: String?
         let direct: Bool?
         let subscription: String?
+        /// Строгий режим proxy вкладки (-x --strict).
+        var strict: Bool? = nil
         let terminal: Bool?
         let remoteControl: Bool?
         /// Файл с текстом, который печатается во вкладке, относительно папки демо.
