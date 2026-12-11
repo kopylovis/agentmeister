@@ -1,4 +1,7 @@
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
+import urllib.parse
 import os
 from pathlib import Path
 import shutil
@@ -295,8 +298,13 @@ class FakeMihomo:
     def __init__(self, groups, providers):
         self.groups, self.providers, self.puts = dict(groups), providers, []
 
+    dead = ()  # серверы, у которых проверка задержки не проходит
+
     def __call__(self, path, method="GET", body=None, timeout=2):
         kind, _, name = path.strip("/").partition("/")
+        if "/delay?" in path:
+            node = urllib.parse.unquote(path.split("/")[2].split("?")[0])
+            return {"message": "timeout"} if node in self.dead else {"delay": 120}
         if path.startswith("/providers/proxies/"):
             return {"proxies": self.providers.get(path.rsplit("/", 1)[1], [])}
         if method == "PUT":
@@ -391,6 +399,84 @@ class CountryGuard(Folder):
         g.step(None)
         self.assertEqual(self.api.groups["GATE"], "REJECT")
 
+
+class PinnedServer(CountryGuard):
+    def pin(self, sub, node):
+        proxy.write_pins(dict(proxy.read_pins(), **{sub: node}))
+
+    def test_pinned_server_holds_the_gate_while_it_answers(self):
+        g = self.guard({"VPS-home": "se-1", "GATE-home": "VPS-home"}, [("se-1", True), ("se-2", True)],
+                       {"se-1": "SE", "se-2": "SE"})
+        self.pin("home", "se-2")
+        g.step("home")
+        self.assertEqual(self.api.groups["GATE-home"], "se-2")
+        self.assertEqual(proxy.read_exit("home")["node"], "se-2")
+        # fallback меняет сервер, а выход остается на закрепленном
+        self.api.groups["VPS-home"] = "se-1"
+        g.step("home")
+        self.assertEqual(self.api.groups["GATE-home"], "se-2")
+
+    def test_dead_pin_falls_back_and_returns_when_alive(self):
+        g = self.guard({"VPS-home": "se-1", "GATE-home": "VPS-home"}, [("se-1", True), ("se-2", True)],
+                       {"se-1": "SE", "se-2": "SE"})
+        self.pin("home", "se-2")
+        g.step("home")
+        self.assertEqual(self.api.groups["GATE-home"], "se-2")
+        self.api.dead = ("se-2",)
+        g.pin_alive.clear()
+        g.step("home")
+        self.assertEqual(self.api.groups["GATE-home"], "VPS-home")  # запасные после проверки страны
+        self.api.dead = ()
+        g.pin_alive.clear()
+        g.step("home")
+        self.assertEqual(self.api.groups["GATE-home"], "se-2")
+
+    def test_pin_in_the_wrong_country_is_ignored(self):
+        g = self.guard({"VPS-home": "se-1", "GATE-home": "VPS-home"}, [("se-1", True), ("us-1", True)],
+                       {"se-1": "SE", "us-1": "US"})
+        self.pin("home", "us-1")
+        g.step("home")
+        self.assertNotIn(("GATE-home", "us-1"), self.api.puts)
+        self.assertEqual(self.api.groups["GATE-home"], "VPS-home")
+
+    def test_unpin_returns_the_gate_to_fallback(self):
+        g = self.guard({"VPS-home": "se-1", "GATE-home": "VPS-home"}, [("se-1", True), ("se-2", True)],
+                       {"se-1": "SE", "se-2": "SE"})
+        self.pin("home", "se-2")
+        g.step("home")
+        proxy.write_pins({})
+        g.step("home")
+        self.assertEqual(self.api.groups["GATE-home"], "VPS-home")
+        self.assertFalse(os.path.exists(proxy.pins_file()))
+
+    def test_cascade_takes_the_pin_of_the_first_subscription(self):
+        g = self.guard({"VPS": "kz-1", "GATE": "VPS"}, [], {"kz-1": "KZ", "kz-2": "KZ"})
+        self.api.providers["vps"].append({"name": "kz-2", "alive": True})
+        self.pin("main", "kz-2")
+        g.step(None)
+        self.assertEqual(self.api.groups["GATE"], "kz-2")
+
+
+class PinCommand(Folder):
+    def test_pin_and_unpin_from_the_command_line(self):
+        self.main()
+        Path(proxy.SUB_FILE).write_text("proxies:\n  - name: kz-1\n    type: socks5\n  - name: \"kz 2\"\n    type: socks5\n")
+        with patch.object(proxy, "read_pid", return_value=None):
+            self.assertEqual([n["name"] for n in proxy.server_names("main")], ["kz-1", "kz 2"])
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(proxy.pin_cmd(["kz 2"]), 0)
+                self.assertEqual(proxy.pin_cmd(["main", "nope"]), 2)
+                self.assertEqual(proxy.pin_cmd(["nosub", "kz-1"]), 2)
+            self.assertEqual(proxy.read_pins(), {"main": "kz 2"})
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(proxy.pin_cmd(["-"]), 0)
+            self.assertEqual(proxy.read_pins(), {})
+
+    def test_link_subscription_names_come_from_the_fragment(self):
+        self.main()
+        Path(proxy.SUB_FILE).write_text("vless://u@a.example:443?security=tls#Georgia%20one\nhysteria2://p@b.example:443#kz\n")
+        with patch.object(proxy, "read_pid", return_value=None):
+            self.assertEqual([n["name"] for n in proxy.server_names("main")], ["Georgia one", "kz"])
 
 class Owner(Folder):
     def test_launch_is_refused_when_another_program_holds_the_port(self):

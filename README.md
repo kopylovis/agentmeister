@@ -465,6 +465,12 @@ settings) and `ping`, `dig` and `mosh` don't work. `agentmeister proxy strict on
 Code session strict, including app tabs and restarts, and `off` turns that back off. A strict session opens strict
 windows (`open_claude`) and restarts strict.
 
+mihomo's fallback takes the first live server of a subscription, so the exit IP can change between sessions.
+`agentmeister proxy pin [<sub>] <server>` keeps the exit on one server while it answers and exits in the right country.
+If it goes down, sessions move to the other servers and come back once it's alive. `proxy servers [<sub>]` lists the
+servers with their latency, `proxy pin <sub> -` unpins. The cascade (plain `-x`) takes the pinned server of the first
+subscription in its queue. In the app the server is picked in the subscription row of Settings → Proxy.
+
 More subscriptions can be added next to the main one. Each gets its own name and port:
 
 ```bash

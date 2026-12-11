@@ -1085,6 +1085,64 @@ def revive(state, now):
     return True
 
 
+PIN_CHECK = 30  # так часто сторож проверяет, что закрепленный сервер отвечает
+
+
+def pins_file():
+    return os.path.join(CONF_DIR, "pins.json")
+
+
+def read_pins():
+    """Закрепленные серверы: подписка -> имя сервера в mihomo (agentmeister proxy pin)."""
+    try:
+        with open(pins_file()) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str) and v} if isinstance(data, dict) else {}
+
+
+def write_pins(pins):
+    if pins:
+        write_private(pins_file(), (json.dumps(pins, ensure_ascii=False, indent=2) + "\n").encode())
+    else:
+        Path(pins_file()).unlink(missing_ok=True)
+
+
+def link_name(word):
+    """Имя сервера из ссылки vless://...#имя, как его назовет mihomo."""
+    try:
+        return urllib.parse.unquote(urllib.parse.urlsplit(word).fragment).strip() or None
+    except ValueError:
+        return None
+
+
+def server_names(sub):
+    """Серверы подписки по порядку: [{name, alive, delay}]. При работающем mihomo из его ответа (с живостью и
+    задержкой), иначе имена из скачанной подписки."""
+    provider = "vps" if sub == MAIN else sub
+    listed = mihomo_api(f"/providers/proxies/{urllib.parse.quote(provider, safe='')}").get("proxies") \
+        if read_pid() else None
+    if isinstance(listed, list) and listed:
+        out = []
+        for n in listed:
+            if not isinstance(n, dict) or not isinstance(n.get("name"), str):
+                continue
+            history = n.get("history") if isinstance(n.get("history"), list) else []
+            delay = history[-1].get("delay") if history and isinstance(history[-1], dict) else None
+            out.append({"name": n["name"], "alive": n.get("alive") is not False,
+                        "delay": delay if isinstance(delay, int) and delay > 0 else None})
+        return out
+    try:
+        with open(sub_files(sub)[1], "rb") as f:
+            text = subscription_text(f.read())
+    except OSError:
+        return []
+    names = re.findall(r"^\s*-?\s*name:\s*['\"]?([^'\"\n]+?)['\"]?\s*$", text, re.M) if "proxies:" in text else \
+        [n for n in (link_name(w) for w in text.split() if "://" in w) if n]
+    return [{"name": n, "alive": None, "delay": None} for n in names]
+
+
 class Guard:
     """Страна выхода во время работы. Сторож видит, что mihomo переключился на другой сервер, сразу закрывает
     ворота подписки (REJECT), проверяет страну нового сервера через порт PROBE и открывает ворота, только если
@@ -1100,12 +1158,16 @@ class Guard:
         self.seen = {}      # подписка -> сервер, который выбрал fallback при прошлом взгляде
         self.cache = {}     # сервер -> (страна или None, когда проверен)
         self.searched = {}  # подписка с закрытыми воротами -> когда искали сервер нужной страны
+        self.pinned = {}    # ворота -> сервер, который сторож поставил в них по proxy pin
+        self.pin_alive = {}  # ворота -> (отвечает ли закрепленный сервер, когда проверен)
         self.pid = None
 
     def reset(self, pid=None):
         """mihomo перезапущен или перечитал конфиг: ворота снова на выборе fallback, проверять заново."""
         self.seen.clear()
         self.searched.clear()
+        self.pinned.clear()
+        self.pin_alive.clear()
         self.pid = pid
         for key in all_ports():
             info = read_exit(key)
@@ -1173,12 +1235,72 @@ class Guard:
         self.log(f"{gate}: живого сервера нужной страны нет, подписка закрыта")
         return False
 
+    def pin_for(self, key):
+        """Закрепленный сервер этих ворот: (сервер, подписка). У каскада первый закрепленный в его очереди."""
+        pins = read_pins()
+        for sub in ([key] if key is not None else cascade_subs()):
+            if pins.get(sub):
+                return pins[sub], sub
+        return None
+
+    def node_alive(self, gate, node):
+        """Отвечает ли сервер: проверка задержки mihomo через него, не чаще раза в PIN_CHECK секунд."""
+        alive, at = self.pin_alive.get(gate, (None, 0))
+        if alive is None or self.clock() - at >= PIN_CHECK:
+            got = self.api(f"/proxies/{urllib.parse.quote(node, safe='')}/delay?timeout=1800&url="
+                           f"{urllib.parse.quote(probe_url(), safe='')}")
+            alive = isinstance(got.get("delay"), int) and got["delay"] > 0
+            self.pin_alive[gate] = (alive, self.clock())
+        return alive
+
+    def pin_step(self, key, gate, fallback, current):
+        """proxy pin: держать в воротах выбранный сервер, пока он отвечает и выходит в нужной стране. True,
+        если ворота держит закрепленный сервер и обычная проверка не нужна."""
+        pin = self.pin_for(key)
+        held = self.pinned.get(gate)
+        if not pin:
+            if held:
+                self.pinned.pop(gate, None)
+                if current == held:
+                    # закрепление сняли: ворота снова у fallback, а его сервер проверит обычный шаг
+                    self.api(f"/proxies/{gate}", "PUT", {"name": "REJECT"})
+                    self.seen.pop(key, None)
+                    self.log(f"{gate}: сервер {held} больше не закреплен")
+                    return None
+            return False
+        node, sub = pin
+        if not self.node_alive(gate, node):
+            if current == node:
+                self.api(f"/proxies/{gate}", "PUT", {"name": "REJECT"})
+                self.seen.pop(key, None)
+                self.log(f"{gate}: закрепленный сервер {node} не отвечает, выход через запасные")
+                return None
+            return False
+        want = self.want(key, sub)
+        loc = self.country(node)
+        if want and loc != want:
+            if self.pinned.get(gate) != f"!{node}":
+                self.log(f"{gate}: закрепленный сервер {node} выходит в {loc or 'неизвестно где'}, а нужен {want}")
+                self.pinned[gate] = f"!{node}"
+            return False
+        if current != node:
+            self.api(f"/proxies/{gate}", "PUT", {"name": node})
+            self.record(key, node, sub, loc)
+            self.log(f"{gate}: выход через закрепленный сервер {node} ({loc or '?'})")
+        self.pinned[gate] = node
+        return True
+
     def step(self, key):
         fallback, gate = sub_group(key), gate_group(key)
         chosen = self.api(f"/proxies/{fallback}").get("now")
         current = self.api(f"/proxies/{gate}").get("now")
         if not current or not chosen:
             return  # mihomo не ответил или конфиг без ворот
+        pinned = self.pin_step(key, gate, fallback, current)
+        if pinned:
+            return
+        if pinned is None:
+            current = "REJECT"  # закрепленный ушел из ворот: дальше как закрытые ворота
         changed = self.seen.get(key) != chosen
         self.seen[key] = chosen
         if chosen == "REJECT" and current in (fallback, "REJECT"):
@@ -2627,6 +2749,11 @@ agentmeister proxy restart         перезапустить mihomo, не за�
 agentmeister proxy remove          удалить настройку
 agentmeister proxy check-url <адрес>|default  где проверять IP и страну выхода (формат /cdn-cgi/trace)
 agentmeister proxy probe-url <адрес>|default  чем mihomo проверяет живость серверов (ответ 204 или 200)
+agentmeister proxy servers [<имя>] серверы подписки, живы ли они и задержка
+agentmeister proxy pin [<имя>] <сервер>|-
+                                  держать выход (и IP) на одном сервере, пока он отвечает и выходит в
+                                  нужной стране, "-" снимает. Каскад берет закрепленный сервер первой
+                                  подписки в очереди. Без аргументов список закрепленных
 agentmeister proxy strict [on|off]
                                   строгий режим для всех сессий Claude Code через proxy, как -x --strict:
                                   без прямой сети, кроме localhost, и без DNS системы. ssh, scp, sftp и git
@@ -2674,6 +2801,11 @@ agentmeister proxy restart         restart mihomo without closing proxied sessio
 agentmeister proxy remove          remove the setup
 agentmeister proxy check-url <url>|default  where to check the exit IP and country (/cdn-cgi/trace format)
 agentmeister proxy probe-url <url>|default  how mihomo checks that servers are alive (204 or 200 response)
+agentmeister proxy servers [<name>] the subscription's servers, whether they're alive, and latency
+agentmeister proxy pin [<name>] <server>|-
+                                  keep the exit (and IP) on one server while it answers and exits in the
+                                  right country, "-" unpins. The cascade takes the pinned server of the
+                                  first subscription in its queue. Without arguments, lists the pins
 agentmeister proxy strict [on|off]
                                   strict mode for every proxied Claude Code session, like -x --strict: no
                                   direct network except localhost and no system DNS. ssh, scp, sftp and git
@@ -2692,6 +2824,60 @@ You need mihomo: brew install mihomo.
 It listens on 127.0.0.1:{port}, starts with the first such session and stops after the last one.
 mihomo reaches the server over Wi-Fi or Ethernet, bypassing the TUN of Happ and other VPNs, so you can
 turn Happ on and off during a session. If there are no live servers, connections are refused, not sent direct."""
+
+
+def servers_cmd(sub):
+    """agentmeister proxy servers [<подписка>]: серверы подписки, живость, задержка и закрепленный."""
+    if sub not in sub_names():
+        print(f"{BAD} " + tr(f"нет подписки {sub}: agentmeister proxy list", f"no subscription {sub}: agentmeister proxy list"),
+              file=sys.stderr)
+        return 2
+    pinned = read_pins().get(sub)
+    for n in server_names(sub):
+        mark = "📌 " if n["name"] == pinned else "   "
+        state = "" if n["alive"] is None else (f"  {n['delay']} ms" if n["delay"] else "") if n["alive"] else \
+            tr("  не отвечает", "  not answering")
+        print(f"{mark}{n['name']}{state}")
+    return 0
+
+
+def pin_cmd(rest):
+    """agentmeister proxy pin [<подписка>] <сервер>|-: держать выход на одном сервере, пока он отвечает."""
+    if not rest:
+        pins = read_pins()
+        if not pins:
+            print(tr("Закрепленных серверов нет: выход выбирает fallback, IP может меняться.",
+                     "No pinned servers: fallback picks the exit, the IP may change."))
+        for sub, node in pins.items():
+            print(f"📌 {sub}: {node}")
+        return 0
+    sub, node = (rest[0], rest[1]) if len(rest) == 2 else (MAIN, rest[0])
+    if sub not in sub_names():
+        print(f"{BAD} " + tr(f"нет подписки {sub}: agentmeister proxy list", f"no subscription {sub}: agentmeister proxy list"),
+              file=sys.stderr)
+        return 2
+    pins = read_pins()
+    if node == "-":
+        pins.pop(sub, None)
+        write_pins(pins)
+        print(f"{OK} " + tr(f"{sub}: сервер не закреплен, выход снова выбирает fallback",
+                            f"{sub}: no pinned server, fallback picks the exit again"))
+        return 0
+    names = [n["name"] for n in server_names(sub)]
+    if names and node not in names:
+        print(f"{BAD} " + tr(f"в подписке {sub} нет сервера {node}: agentmeister proxy servers {sub}",
+                             f"subscription {sub} has no server {node}: agentmeister proxy servers {sub}"), file=sys.stderr)
+        return 2
+    pins[sub] = node
+    write_pins(pins)
+    print(f"{OK} " + tr(f"{sub}: выход через {node}, пока он отвечает и выходит в нужной стране. Если перестанет, "
+                        "сессии уйдут на запасные серверы и вернутся, когда он оживет",
+                        f"{sub}: exit through {node} while it answers and exits in the right country. If it stops, "
+                        "sessions move to the backup servers and come back when it's alive again"))
+    if not (read_pid() and listening(port())):
+        print(tr("mihomo сейчас не запущен: закрепление включится с первой сессией через proxy.",
+                 "mihomo isn't running now: the pin applies with the first proxied session."))
+    return 0
 
 
 def strict_cmd(value):
@@ -2782,6 +2968,10 @@ def main(argv):
                     "\nmihomo picks up the new server check address after agentmeister proxy restart.")
                  if cmd == "probe-url" else ""))
         return 0
+    if cmd == "servers" and len(rest) <= 1:
+        return servers_cmd(rest[0] if rest else MAIN)
+    if cmd == "pin" and len(rest) <= 2:
+        return pin_cmd(rest)
     if cmd == "strict" and len(rest) <= 1:
         return strict_cmd(rest[0].strip() if rest else None)
     if cmd == "timezone" and len(rest) <= 1:
