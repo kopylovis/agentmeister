@@ -471,6 +471,13 @@ If it goes down, sessions move to the other servers and come back once it's aliv
 servers with their latency, `proxy pin <sub> -` unpins. The cascade (plain `-x`) takes the pinned server of the first
 subscription in its queue. In the app the server is picked in the subscription row of Settings → Proxy.
 
+`agentmeister proxy chain <sub> <via>` makes an extra subscription go out through the servers of another one (mihomo's
+`dialer-proxy`). For example, a residential proxy added with `proxy add res --upstream http://user:pass@host:port`,
+chained through the VPS of `main`, so the outside sees the residential IP and the residential provider sees the VPS.
+A chain has one link, `proxy chain <sub> -` removes it, `proxy chain` lists them. mihomo restarts and the exit is
+checked, a failed check rolls the change back. In the app it's the "direct / via …" menu in the subscription row, and
+the tab's route shows the middle hop.
+
 More subscriptions can be added next to the main one. Each gets its own name and port:
 
 ```bash

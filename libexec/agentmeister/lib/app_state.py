@@ -374,6 +374,8 @@ def proxy_state():
                      # отбор серверов и свой прокси вместо подписки: для листа правки подписки
                      "only": (proxy.main_only() if n == proxy.MAIN else (extras.get(n) or {}).get("only")) or None,
                      "own": own_proxy(proxy, n),
+                     # цепочка (proxy chain): подписка выходит в сеть через серверы этой
+                     "via": (extras.get(n) or {}).get("via") or None,
                      # сторож закрыл подписку: ни один живой сервер не выходит в ее стране
                      "blocked": bool(one.get("blocked"))})
     current = None

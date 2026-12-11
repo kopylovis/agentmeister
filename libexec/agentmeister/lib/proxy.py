@@ -183,7 +183,7 @@ listeners:
 # подпискам по очереди (сначала основная), а порт подписки ведет только через ее серверы.
 PROVIDER = """  {name}:
     type: file
-    path: ./subs/{name}.txt{filter}
+    path: ./subs/{name}.txt{filter}{override}
     health-check:
       enable: true
       url: {probe_url}
@@ -272,12 +272,14 @@ def good_port(p):
 
 
 def extra_subs():
-    """Дополнительные подписки по порядку каскада: {имя: {"port", "country", "only"}}."""
+    """Дополнительные подписки по порядку каскада: {имя: {"port", "country", "only"}}, у цепочки еще "via"."""
     out = {}
     for name, v in read_subs().items():
         if name in RESERVED or not SUB_NAME.match(name) or not isinstance(v, dict) or not good_port(v.get("port")):
             continue
         out[name] = {"port": v["port"], "country": str(v.get("country") or "").upper(), "only": str(v.get("only") or "")}
+        if isinstance(v.get("via"), str) and SUB_NAME.match(v["via"]):
+            out[name]["via"] = v["via"]
     return out
 
 
@@ -974,9 +976,16 @@ def start(strict=True, sub=None):
         raise
     since = time.strftime("%Y-%m-%d %H:%M")
 
+    chains = {n: v["via"] for n, v in extra_subs().items() if (v or {}).get("via")}
+
     def ready_and_exit(item):
         # каждый порт ждет свои 15 секунд: мертвая подписка не съедает время у остальных
         name, q = item
+        if name in chains:
+            # серверы цепочки mihomo проверяет при старте через группу промежуточной подписки, а она в этот момент
+            # бывает еще без живого сервера: тогда цепочка до следующей проверки (5 минут) стоит на REJECT
+            wait_ready(sub_port(chains[name]), time.time() + 15)
+            recheck_provider(name)
         ok = wait_ready(q, time.time() + 15)
         return ok, exit_info(name, q, since, len(sub_names()))
 
@@ -1304,6 +1313,11 @@ class Guard:
         changed = self.seen.get(key) != chosen
         self.seen[key] = chosen
         if chosen == "REJECT" and current in (fallback, "REJECT"):
+            via = (extra_subs().get(key) or {}).get("via") if key is not None else None
+            if via and self.clock() - self.searched.get(f"chain:{key}", 0) >= PIN_CHECK:
+                # цепочку mihomo мог счесть мертвой, пока промежуточная подписка была без сервера
+                self.searched[f"chain:{key}"] = self.clock()
+                self.api(f"/providers/proxies/{urllib.parse.quote(key, safe='')}/healthcheck", "GET", None, 12)
             return  # живых серверов нет, трафик и так отклоняется
         if current == fallback:
             if not changed:
@@ -1859,6 +1873,14 @@ def main_only(text=None):
     return value if isinstance(value, str) else ""
 
 
+def chain_line(via, extras):
+    """Цепочка (proxy chain): серверы подписки mihomo набирает через запасную группу подписки via. Через
+    VPS-<via>, а не ворота: страна промежуточного сервера выходу не важна, выход у последнего звена."""
+    if not isinstance(via, str) or not (via == MAIN or (via in extras and not (extras[via] or {}).get("via"))):
+        return ""
+    return f"\n    override:\n      dialer-proxy: {json.dumps('VPS-' + via)}"
+
+
 def only_line(only):
     return f"\n    filter: {json.dumps(only)}" if only else ""
 
@@ -1882,6 +1904,7 @@ def render_config(p, country, only, data):
     return TEMPLATE.format(port=p, country=country.upper(), filter=only_line(only),
                            probe_url=probe_url(),
                            providers="".join(PROVIDER.format(name=n, filter=only_line(str(v.get("only") or "")),
+                                                             override=chain_line(v.get("via"), extras),
                                                              probe_url=probe_url())
                                              for n, v in extras.items()),
                            chain=", ".join(["vps"] + [n for n, v in extras.items()
@@ -2207,6 +2230,11 @@ def remove_sub(name):
     if name not in extra_subs():
         print(f"{BAD} " + tr(f"нет подписки {name}, есть {', '.join(sub_names())}",
                              f"no subscription {name}, available: {', '.join(sub_names())}"))
+        return 1
+    users = [n for n, v in extra_subs().items() if (v or {}).get("via") == name]
+    if users:
+        print(f"{WARN} " + tr(f"через {name} идет цепочка {', '.join(users)}. Сначала agentmeister proxy chain {users[0]} -",
+                              f"{', '.join(users)} chains through {name}. First agentmeister proxy chain {users[0]} -"))
         return 1
     with locked():
         data = read_subs()
@@ -2750,6 +2778,9 @@ agentmeister proxy remove          удалить настройку
 agentmeister proxy check-url <адрес>|default  где проверять IP и страну выхода (формат /cdn-cgi/trace)
 agentmeister proxy probe-url <адрес>|default  чем mihomo проверяет живость серверов (ответ 204 или 200)
 agentmeister proxy servers [<имя>] серверы подписки, живы ли они и задержка
+agentmeister proxy chain [<имя> <через>|-]
+                                  цепочка: подписка <имя> выходит в сеть через серверы <через>, например
+                                  резидентный прокси (proxy add res --upstream …) через VPS. "-" убирает
 agentmeister proxy pin [<имя>] <сервер>|-
                                   держать выход (и IP) на одном сервере, пока он отвечает и выходит в
                                   нужной стране, "-" снимает. Каскад берет закрепленный сервер первой
@@ -2802,6 +2833,9 @@ agentmeister proxy remove          remove the setup
 agentmeister proxy check-url <url>|default  where to check the exit IP and country (/cdn-cgi/trace format)
 agentmeister proxy probe-url <url>|default  how mihomo checks that servers are alive (204 or 200 response)
 agentmeister proxy servers [<name>] the subscription's servers, whether they're alive, and latency
+agentmeister proxy chain [<name> <via>|-]
+                                  a chain: subscription <name> goes out through the servers of <via>, e.g. a
+                                  residential proxy (proxy add res --upstream …) through a VPS. "-" removes it
 agentmeister proxy pin [<name>] <server>|-
                                   keep the exit (and IP) on one server while it answers and exits in the
                                   right country, "-" unpins. The cascade takes the pinned server of the
@@ -2824,6 +2858,96 @@ You need mihomo: brew install mihomo.
 It listens on 127.0.0.1:{port}, starts with the first such session and stops after the last one.
 mihomo reaches the server over Wi-Fi or Ethernet, bypassing the TUN of Happ and other VPNs, so you can
 turn Happ on and off during a session. If there are no live servers, connections are refused, not sent direct."""
+
+
+def recheck_provider(sub):
+    """Проверить живость серверов подписки сейчас, не дожидаясь проверки mihomo раз в 5 минут."""
+    provider = "vps" if sub == MAIN else sub
+    mihomo_api(f"/providers/proxies/{urllib.parse.quote(provider, safe='')}/healthcheck", timeout=12)
+
+
+def chain_cmd(rest):
+    """agentmeister proxy chain <подписка> <через>|-: подписка выходит в сеть через серверы другой подписки, например
+    резидентный прокси через VPS. mihomo перезапускается, выход проверяется, при ошибке все возвращается назад."""
+    extras = extra_subs()
+    if not rest:
+        chains = {n: v["via"] for n, v in extras.items() if (v or {}).get("via")}
+        if not chains:
+            print(tr("Цепочек нет: каждая подписка выходит в сеть сама.", "No chains: every subscription goes out on its own."))
+        for n, via in chains.items():
+            print(f"⛓ {n}: {tr('через', 'through')} {via}")
+        return 0
+    if in_session():
+        print(f"{WARN} {in_session_note()}: agentmeister proxy chain")
+        return 1
+    name, via = rest
+    if name not in extras:
+        print(f"{BAD} " + tr(f"цепочку можно задать только дополнительной подписке, есть {', '.join(extras) or 'только main'}",
+                             f"only an extra subscription can be chained, available: {', '.join(extras) or 'main only'}"),
+              file=sys.stderr)
+        return 2
+    if via != "-":
+        problem = None
+        if via == name:
+            problem = tr("подписка не может идти через саму себя", "a subscription can't go through itself")
+        elif via != MAIN and via not in extras:
+            problem = tr(f"нет подписки {via}", f"no subscription {via}")
+        elif via != MAIN and (extras[via] or {}).get("via"):
+            problem = tr(f"{via} сама идет через {extras[via]['via']}: цепочка бывает в одно звено",
+                         f"{via} itself goes through {extras[via]['via']}: a chain has one link")
+        elif any((v or {}).get("via") == name for v in extras.values()):
+            problem = tr(f"через {name} уже идет другая подписка: цепочка бывает в одно звено",
+                         f"another subscription already goes through {name}: a chain has one link")
+        if problem:
+            print(f"{BAD} {problem}", file=sys.stderr)
+            return 2
+    with locked():
+        if name in held_subs():
+            print(f"{WARN} " + tr(f"через {name} идут сессии. Закрой их и повтори.",
+                                  f"sessions are running through {name}. Close them and try again."))
+            return 1
+        running = bool(read_pid() and listening(port()))
+        previous = snapshot((CONFIG, subs_meta()))
+        verified = False
+        try:
+            data = read_subs()
+            entry = dict(data.get(name) or {})
+            if via == "-":
+                entry.pop("via", None)
+            else:
+                entry["via"] = via
+            data[name] = entry
+            save_subs(place_main_port(data))
+            rerender()
+            if via != "-" or running:
+                restart_mihomo() if running else start(strict=False)
+                _, got = check_exit(name)
+                if not got:
+                    raise ProxyError(tr(f"через {name} не подключиться", f"couldn't connect through {name}"))
+                want = (entry.get("country") or "").upper()
+                if want and (got[1] or "").upper() != want:
+                    raise ProxyError(tr(f"через {name} выход {fmt(got)}, а нужен {want}",
+                                        f"the exit via {name} is {fmt(got)}, but {want} is required"))
+                print(f"{OK} " + tr(f"выход через {name}: {fmt(got)}", f"exit via {name}: {fmt(got)}"))
+            verified = True
+        except (OSError, ProxyError) as error:
+            print(f"{BAD} {error}")
+            return 1
+        finally:
+            if not verified:
+                restore(previous)
+            try:
+                if running and not verified:
+                    restart_mihomo()
+                elif not running and not holders():
+                    stop()
+            except (OSError, ProxyError) as error:
+                print(f"{WARN} " + tr(f"mihomo после отката: {error}", f"mihomo after the rollback: {error}"))
+            if running:
+                ensure_watch()
+    print(f"{OK} " + (tr(f"{name} выходит в сеть сама", f"{name} goes out on its own") if via == "-" else
+                      tr(f"{name} выходит в сеть через серверы {via}", f"{name} goes out through the servers of {via}")))
+    return 0
 
 
 def servers_cmd(sub):
@@ -2968,6 +3092,8 @@ def main(argv):
                     "\nmihomo picks up the new server check address after agentmeister proxy restart.")
                  if cmd == "probe-url" else ""))
         return 0
+    if cmd == "chain" and len(rest) in (0, 2):
+        return chain_cmd(rest)
     if cmd == "servers" and len(rest) <= 1:
         return servers_cmd(rest[0] if rest else MAIN)
     if cmd == "pin" and len(rest) <= 2:
