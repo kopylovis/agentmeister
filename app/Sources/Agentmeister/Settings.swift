@@ -1938,6 +1938,7 @@ struct EditSubscriptionSheet: View {
                     VStack(alignment: .leading, spacing: 4) {
                         SecureField(l.t("пусто, оставить прежнюю", "empty keeps the current one"), text: $secret)
                             .textFieldStyle(.roundedBorder)
+                        if !own { SubscriptionSourcePicker(secret: $secret) }
                         if let linkProblem { Text(linkProblem).font(.system(size: 11)).foregroundStyle(Ink.red) }
                     }
                 }
@@ -2044,6 +2045,7 @@ struct AddSubscriptionSheet: View {
                     Text(ownProxy ? l.t("Адрес", "Address") : l.t("Ссылка", "Link")).foregroundStyle(Ink.muted)
                     VStack(alignment: .leading, spacing: 4) {
                         SecureField(ownProxy ? "socks5://127.0.0.1:1080" : "https://…", text: $secret).textFieldStyle(.roundedBorder)
+                        if !ownProxy { SubscriptionSourcePicker(secret: $secret) }
                         if let problem { Text(problem).font(.system(size: 11)).foregroundStyle(Ink.red) }
                     }
                 }

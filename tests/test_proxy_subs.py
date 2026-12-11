@@ -524,6 +524,71 @@ class StrictTest(Folder):
         self.assertTrue(Path(cmd[1]).exists())
         self.assertEqual(run.call_args.kwargs, {"claude": True, "strict": True})
 
+class Sources(Folder):
+    LINK = "vless://11111111-1111-1111-1111-111111111111@a.example.com:443?security=tls&type=tcp#one"
+
+    def test_pasted_links_become_a_subscription(self):
+        source, problem = proxy.resolve_source(f"{self.LINK}\n hysteria2://p@b.example.com:443#two junk")
+        self.assertIsNone(problem)
+        self.assertTrue(source.startswith(proxy.LINKS))
+        self.main()
+        Path(proxy.SUB_URL).write_text(source)
+        self.assertTrue(proxy.refresh_subscription())
+        text = proxy.subscription_text(Path(proxy.SUB_FILE).read_bytes())
+        self.assertEqual(proxy.proxy_links(text), [self.LINK, "hysteria2://p@b.example.com:443#two"])
+
+    def test_file_subscription_is_reread_and_kept_when_it_breaks(self):
+        self.main()
+        sub = Path(self.tmp.name) / "my sub.yaml"
+        sub.write_text("proxies:\n  - name: a\n    type: socks5\n    server: 192.0.2.1\n    port: 1080\n")
+        source, problem = proxy.resolve_source(str(sub))
+        self.assertIsNone(problem)
+        self.assertEqual(source, proxy.FILE + str(sub))
+        Path(proxy.SUB_URL).write_text(source)
+        self.assertTrue(proxy.refresh_subscription())
+        sub.write_text("<html>nothing</html>")
+        with redirect_stderr(io.StringIO()):
+            self.assertFalse(proxy.refresh_subscription())  # прошлая копия остается
+        self.assertIn("server: 192.0.2.1", Path(proxy.SUB_FILE).read_text())
+
+    def test_bad_sources_are_refused(self):
+        empty = Path(self.tmp.name) / "empty.yaml"
+        empty.write_text("rules: []\n")
+        for given in (str(empty), "/nonexistent/sub.yaml", "client:verge:9"):
+            with patch.object(proxy, "local_profiles", return_value=[]):
+                self.assertIsNotNone(proxy.resolve_source(given)[1], given)
+        self.assertEqual(proxy.resolve_source("https://panel.example/sub/x"), ("https://panel.example/sub/x", None))
+
+    def test_ask_url_reads_several_links_from_stdin(self):
+        with patch("sys.stdin", io.StringIO(f"{self.LINK}\n{self.LINK.replace('#one', '#two')}\n")):
+            url = proxy.ask_url("-", "usage")
+        self.assertTrue(url.startswith(proxy.LINKS))
+        import base64
+        self.assertEqual(base64.b64decode(url[len(proxy.LINKS):]).decode().count("vless://"), 2)
+
+    def test_client_profiles_are_found(self):
+        home = Path(self.tmp.name) / "home"
+        verge = home / "Library/Application Support/io.github.clash-verge-rev.clash-verge-rev"
+        (verge / "profiles").mkdir(parents=True)
+        (verge / "profiles.yaml").write_text(
+            "current: R1\nitems:\n- uid: R1\n  type: remote\n  name: Work VPN\n  file: R1.yaml\n"
+            "  url: https://panel.example/sub/abc\n  option:\n    with_proxy: false\n"
+            "- uid: L2\n  type: local\n  name: Local one\n  file: L2.yaml\n- uid: m1\n  type: merge\n  file: m1.yaml\n")
+        yaml = "proxies:\n  - name: a\n    type: socks5\n    server: 192.0.2.1\n    port: 1080\n"
+        (verge / "profiles/R1.yaml").write_text(yaml)
+        (verge / "profiles/L2.yaml").write_text(yaml)
+        party = home / "Library/Application Support/mihomo-party"
+        (party / "profiles").mkdir(parents=True)
+        (party / "profile.yaml").write_text("items:\n  - id: p1\n    name: Party sub\n    type: remote\n"
+                                            "    url: 'https://other.example/sub'\n")
+        found = proxy.local_profiles(str(home))
+        self.assertEqual([(p["id"], p["name"], p["source"]) for p in found],
+                         [("verge:1", "Work VPN", "https://panel.example/sub/abc"),
+                          ("verge:2", "Local one", proxy.FILE + str(verge / "profiles/L2.yaml")),
+                          ("party:1", "Party sub", "https://other.example/sub")])
+        with patch.object(proxy, "local_profiles", return_value=found):
+            self.assertEqual(proxy.resolve_source("client:verge:2"), (proxy.FILE + str(verge / "profiles/L2.yaml"), None))
+
 class ChainGuard(CountryGuard):
     def test_stuck_chain_is_rechecked(self):
         data = proxy.read_subs()

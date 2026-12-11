@@ -482,6 +482,12 @@ the tab's route shows the middle hop.
 real strict sandbox: direct TCP and DNS are closed, localhost resolves, the exit via proxy and ssh via mihomo's SOCKS
 work. It has to run outside a proxied session, macOS doesn't allow a nested sandbox.
 
+Instead of an `https://` link, `proxy setup` and `proxy add` take a subscription file (a path or `file://`, Clash or
+mihomo YAML, base64 or links, reread on every update), the `vless://`, `hysteria2://`, `trojan://`… links themselves
+(several can come through stdin), or a profile of Clash Verge, Mihomo Party, FlClash or ClashX Meta on this Mac:
+`agentmeister proxy import` lists them as `client:<id>`. If the client keeps the profile's link, that link is used and
+stays updated. In the app the subscription sheets have "File…" and "From a client" buttons under the link field.
+
 More subscriptions can be added next to the main one. Each gets its own name and port:
 
 ```bash

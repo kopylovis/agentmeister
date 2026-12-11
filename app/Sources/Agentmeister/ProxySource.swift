@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Откуда берутся серверы основной подписки: ссылка на подписку или свой прокси. Вместо вопросов
@@ -37,8 +38,12 @@ struct ProxySourceSheet: View {
             return l.t("Это зашифрованная ссылка Happ, ее читает только сам Happ. Нужна обычная https:// ссылка.",
                        "This is an encrypted Happ link, only Happ can read it. It needs a plain https:// link.")
         }
-        return clean.hasPrefix("http://") || clean.hasPrefix("https://") ? nil
-            : l.t("Ссылка начинается с https://", "The link starts with https://")
+        // ссылка на подписку, путь к файлу, профиль клиента или сами ссылки серверов: разбирает agentmeister proxy
+        let ok = clean.hasPrefix("http://") || clean.hasPrefix("https://") || clean.hasPrefix("/") || clean.hasPrefix("~")
+            || clean.hasPrefix("file://") || clean.hasPrefix("client:")
+            || clean.range(of: #"(?i)\b(vless|vmess|trojan|ss|ssr|hysteria2?|hy2|tuic|anytls|wireguard|wg)://"#, options: .regularExpression) != nil
+        return ok ? nil : l.t("Нужна ссылка https://, ссылки vless:// и т. п., файл или профиль клиента",
+                              "It needs an https:// link, vless:// and similar links, a file or a client profile")
     }
 
     var body: some View {
@@ -58,10 +63,12 @@ struct ProxySourceSheet: View {
                         SecureField(ownProxy ? "socks5://127.0.0.1:1080" : "https://…", text: $secret)
                             .textFieldStyle(.roundedBorder)
                             .onSubmit(start)
+                        if !ownProxy { SubscriptionSourcePicker(secret: $secret) }
                         Text(problem ?? (ownProxy
                             ? l.t("socks5://, http:// или https:// с портом, логин и пароль можно в адресе.",
                                   "socks5://, http:// or https:// with a port, a login and password can go in the address.")
-                            : l.t("Для Clash, mihomo или v2ray, та же, что в Happ.", "For Clash, mihomo or v2ray, the same one as in Happ.")))
+                            : l.t("Для Clash, mihomo или v2ray, та же, что в Happ. Можно вставить ссылки vless://, hysteria2://… или выбрать файл.",
+                                  "For Clash, mihomo or v2ray, the same one as in Happ. You can paste vless://, hysteria2://… links or pick a file.")))
                             .font(.system(size: 11))
                             .foregroundStyle(problem == nil ? Ink.faint : Ink.red)
                             .fixedSize(horizontal: false, vertical: true)
@@ -140,5 +147,56 @@ struct ProxySourceSheet: View {
                 await after?()
             }
         }
+    }
+}
+
+/// Под полем ссылки: файл подписки с диска и профили клиентов Clash и mihomo на этом Mac (proxy import). Поле
+/// скрытое, поэтому выбранное подписано ниже. Сама подписка уходит в команду так же, через stdin.
+struct SubscriptionSourcePicker: View {
+    @EnvironmentObject var backend: Backend
+    @Binding var secret: String
+
+    var l: L { L(backend.state.lang) }
+    private var clients: [AppState.Proxy.Client] { backend.state.proxy?.clients ?? [] }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(l.t("Файл…", "File…"), action: pickFile)
+                .buttonStyle(PillStyle(small: true))
+            if !clients.isEmpty {
+                Menu {
+                    ForEach(clients, id: \.id) { c in
+                        Button("\(c.app) · \(c.name)" + (c.kind == "file" ? l.t(" (файл)", " (file)") : "")) {
+                            secret = "client:" + c.id
+                        }
+                    }
+                } label: {
+                    Text(l.t("Из клиента", "From a client"))
+                }
+                .menuStyle(.button)
+                .buttonStyle(PillStyle(small: true))
+                .fixedSize()
+            }
+            if let chosen {
+                Text(chosen).font(.system(size: 11)).foregroundStyle(Ink.muted).lineLimit(1).truncationMode(.middle)
+            }
+        }
+    }
+
+    /// Что выбрано кнопками: имя файла или профиль клиента. Вставленную ссылку не показываем, поле скрытое.
+    private var chosen: String? {
+        let value = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasPrefix("client:"), let c = clients.first(where: { "client:" + $0.id == value }) { return "\(c.app) · \(c.name)" }
+        if value.hasPrefix("/") { return (value as NSString).lastPathComponent }
+        return nil
+    }
+
+    private func pickFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = l.t("Файл подписки: YAML Clash или mihomo, base64 или ссылки", "A subscription file: Clash or mihomo YAML, base64 or links")
+        if panel.runModal() == .OK, let url = panel.url { secret = url.path }
     }
 }
