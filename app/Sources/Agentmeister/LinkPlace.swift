@@ -116,8 +116,8 @@ enum ChromeProfile {
     }
 
     /// Без Chrome ссылка уходит браузеру системы. Без ссылки профиль открывается с новой вкладкой.
-    /// identity: пояс и язык страны выхода. Chrome берет пояс из TZ своего процесса, язык из --lang, --accept-lang и
-    /// AppleLanguages, поэтому подмена полная, и в Web Workers тоже. Как и --proxy-server, это действует только на
+    /// identity: пояс и язык страны выхода. Chrome берет пояс из TZ своего процесса, язык страниц из --accept-lang,
+    /// поэтому подмена полная, и в Web Workers тоже. Язык интерфейса Chrome остается системным. Как и --proxy-server, это действует только на
     /// новый процесс профиля: если профиль уже запущен с другими настройками, приложение спрашивает, перезапустить ли
     /// его, иначе ссылка ушла бы в Chrome со старым proxy, поясом и языком.
     static func open(_ link: URL?, profile: String, proxyPort: Int?, identity: BrowserIdentity = BrowserIdentity()) {
@@ -185,8 +185,10 @@ enum ChromeProfile {
             // WebRTC иначе шлет UDP напрямую, мимо proxy, и сайт видит настоящий IP
             args.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
         }
-        if let language = identity.language, let accept = identity.acceptLanguage {
-            args += ["--lang=" + language, "--accept-lang=" + accept, "-AppleLanguages", "(\(language))"]
+        // --accept-lang задает и Accept-Language, и navigator.language(s). --lang на macOS Chrome не берет, а
+        // -AppleLanguages он принимает за адрес и открывает вкладку "(en-us)"
+        if let accept = identity.acceptLanguage {
+            args.append("--accept-lang=" + accept)
         }
         if let link { args.append(link.absoluteString) }
         let config = NSWorkspace.OpenConfiguration()

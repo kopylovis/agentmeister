@@ -467,7 +467,7 @@ The language works the same way: `LANG` and `LC_ALL` get the exit country's loca
 and host-run commands get the Mac's `LANG` and `LC_ALL` back.
 
 Browser windows through the proxy follow the same settings. The proxied Chrome profile gets both the zone (`TZ` of
-its process) and the language (`--lang`, `--accept-lang`). The built-in window gets only the zone: a script at the
+its process) and the language (`--accept-lang`, for both the header and `navigator.language`). The built-in window gets only the zone: a script at the
 start of every page and frame makes `Date` and `Intl` use it (not in Web Workers). Its language stays the Mac's,
 since WebKit always sets `Accept-Language` from the system and a different `navigator.language` would stand out.
 Like `--proxy-server`, Chrome flags apply to a new profile process. If the profile is already running with another
