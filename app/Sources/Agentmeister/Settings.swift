@@ -164,6 +164,9 @@ struct SettingsData: Decodable {
         var strict: Bool? = nil
         var timezone: String? = nil
         var timezoneZone: String? = nil
+        /// proxy locale, nil в старом ответе.
+        var locale: String? = nil
+        var localeName: String? = nil
     }
 
     struct Agent: Decodable {
@@ -1406,6 +1409,9 @@ struct ProxyProtection: View {
     @State private var custom = false
     @State private var zone = ""
     @State private var zoneError = false
+    @State private var customLocale = false
+    @State private var localeText = ""
+    @State private var localeError = false
 
     var l: L { L(settings.state.lang) }
 
@@ -1414,6 +1420,15 @@ struct ProxyProtection: View {
         if custom { return "custom" }
         switch proxy.timezone ?? "auto" {
         case "auto", "off": return proxy.timezone ?? "auto"
+        default: return "custom"
+        }
+    }
+
+    /// auto, off или custom для своей локали.
+    private var localeMode: String {
+        if customLocale { return "custom" }
+        switch proxy.locale ?? "auto" {
+        case "auto", "off": return proxy.locale ?? "auto"
         default: return "custom"
         }
     }
@@ -1480,8 +1495,72 @@ struct ProxyProtection: View {
                     }
                 }
             }
+            localeRow
         }
-        .onAppear { zone = proxy.timezone.flatMap { ["auto", "off"].contains($0) ? nil : $0 } ?? "" }
+        .onAppear {
+            zone = proxy.timezone.flatMap { ["auto", "off"].contains($0) ? nil : $0 } ?? ""
+            localeText = proxy.locale.flatMap { ["auto", "off"].contains($0) ? nil : $0 } ?? ""
+        }
+    }
+
+    @ViewBuilder private var localeRow: some View {
+        SettingsRow(l.t("Язык сессий", "Session language"), localeNote, titleFont: .system(size: 13)) {
+            Picker(l.t("Язык сессий", "Session language"), selection: Binding(
+                get: { localeMode },
+                set: { value in
+                    if value == "custom" {
+                        customLocale = true
+                        localeText = proxy.localeName ?? ""
+                    } else {
+                        customLocale = false
+                        Task { _ = await backend.perform(["proxy", "locale", value]); await reload() }
+                    }
+                })) {
+                Text(l.t("По стране выхода", "From the exit country")).tag("auto")
+                Text(l.t("Как у Mac", "Same as the Mac")).tag("off")
+                Text(l.t("Свой", "Custom")).tag("custom")
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+        if localeMode == "custom" {
+            HStack(spacing: 8) {
+                TextField("en_US.UTF-8", text: $localeText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 220)
+                    .onSubmit(applyLocale)
+                Button(l.t("Применить", "Apply"), action: applyLocale)
+                    .buttonStyle(PillStyle())
+                    .disabled(localeText.trimmingCharacters(in: .whitespaces).isEmpty)
+                if localeError {
+                    Text(l.t("Нет такой локали", "No such locale")).font(.system(size: 12)).foregroundStyle(Ink.red)
+                }
+            }
+        }
+    }
+
+    private var localeNote: String {
+        switch proxy.locale ?? "auto" {
+        case "off":
+            return l.t("Сессии через proxy видят язык Mac.", "Proxied sessions see the Mac's language.")
+        case "auto":
+            let name = proxy.localeName.map { " (\($0))" } ?? ""
+            return l.t("LANG и LC_ALL страны выхода\(name). Если у macOS нет ее языка, английский. Некоторые программы начнут отвечать на этом языке.",
+                       "LANG and LC_ALL of the exit country\(name). English if macOS lacks its language. Some programs will answer in that language.")
+        case let name:
+            return l.t("Все сессии через proxy получают LANG \(name).", "Every proxied session gets LANG \(name).")
+        }
+    }
+
+    private func applyLocale() {
+        let value = localeText.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty else { return }
+        Task {
+            let ok = await backend.perform(["proxy", "locale", value])
+            localeError = !ok
+            if ok { customLocale = false }
+            await reload()
+        }
     }
 
     private var zoneNote: String {

@@ -339,6 +339,68 @@ class SessionTimezone(unittest.TestCase):
         for bad in ("../etc/passwd", "Asia", "Asia/../../etc/hosts", "", None, "/etc/hosts"):
             self.assertFalse(proxy.valid_zone(bad), bad)
 
+class SessionLocale(unittest.TestCase):
+    VARS = ("LANG", "LC_ALL", "MNRH_PROXY_LOCALE", "MNRH_PROXY_LANG_WAS", "MNRH_PROXY_LC_ALL_WAS")
+
+    def env_for(self, exit_json, config=None, base=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            exit_file = Path(tmp) / "exit.json"
+            exit_file.write_text(exit_json)
+            with patch.object(proxy, "EXIT", str(exit_file)), patch.object(proxy, "port_key", return_value=None), \
+                    patch.object(proxy.mnrhlib, "read_config", return_value=config or {}), \
+                    patch.dict(os.environ):
+                for name in self.VARS:
+                    os.environ.pop(name, None)
+                os.environ.update(base or {})
+                return proxy.proxy_env(17890, claude=True)
+
+    def test_country_locale(self):
+        self.assertEqual(proxy.country_locale("kz"), "kk_KZ.UTF-8")
+        self.assertEqual(proxy.country_locale("DE"), "de_DE.UTF-8")
+        self.assertEqual(proxy.country_locale("CH"), "de_CH.UTF-8")
+        self.assertEqual(proxy.country_locale("US"), "en_US.UTF-8")
+        # у macOS нет грузинской локали: английский
+        self.assertEqual(proxy.country_locale("GE"), "en_US.UTF-8")
+        self.assertIsNone(proxy.country_locale(None))
+        self.assertIsNone(proxy.country_locale("../x"))
+
+    def test_session_gets_the_exit_country_locale_and_remembers_the_mac_one(self):
+        env = self.env_for('{"loc": "DE"}', base={"LANG": "ru_RU.UTF-8"})
+        self.assertEqual(env["LANG"], "de_DE.UTF-8")
+        self.assertEqual(env["LC_ALL"], "de_DE.UTF-8")
+        self.assertEqual(env["MNRH_PROXY_LOCALE"], "de_DE.UTF-8")
+        self.assertEqual(env["MNRH_PROXY_LANG_WAS"], "ru_RU.UTF-8")
+        self.assertNotIn("MNRH_PROXY_LC_ALL_WAS", env)
+        # прямая сессия из нее возвращает язык Mac
+        back = proxy.mnrhlib.drop_proxy_locale(dict(env))
+        self.assertEqual(back["LANG"], "ru_RU.UTF-8")
+        self.assertNotIn("LC_ALL", back)
+        self.assertFalse(any(k.startswith("MNRH_PROXY_L") for k in back))
+
+    def test_nested_session_keeps_the_original_mac_locale(self):
+        first = self.env_for('{"loc": "DE"}', base={"LANG": "ru_RU.UTF-8", "LC_ALL": "ru_RU.UTF-8"})
+        inner = {k: first[k] for k in self.VARS if k in first}
+        second = self.env_for('{"loc": "FR"}', base=inner)
+        self.assertEqual(second["LANG"], "fr_FR.UTF-8")
+        self.assertEqual(second["MNRH_PROXY_LANG_WAS"], "ru_RU.UTF-8")
+        self.assertEqual(second["MNRH_PROXY_LC_ALL_WAS"], "ru_RU.UTF-8")
+
+    def test_off_and_explicit_locale(self):
+        env = self.env_for('{"loc": "DE"}', {"proxy_locale": "off"}, base={"LANG": "ru_RU.UTF-8"})
+        self.assertEqual(env["LANG"], "ru_RU.UTF-8")
+        self.assertNotIn("MNRH_PROXY_LOCALE", env)
+        env = self.env_for('{"loc": "DE"}', {"proxy_locale": "en_GB.UTF-8"})
+        self.assertEqual(env["LANG"], "en_GB.UTF-8")
+        # чужое значение в config считается auto
+        env = self.env_for('{"loc": "DE"}', {"proxy_locale": "../../etc"})
+        self.assertEqual(env["LANG"], "de_DE.UTF-8")
+
+    def test_own_locale_set_inside_the_session_stays(self):
+        back = proxy.mnrhlib.drop_proxy_locale({"LANG": "ja_JP.UTF-8", "MNRH_PROXY_LOCALE": "de_DE.UTF-8",
+                                                "MNRH_PROXY_LANG_WAS": "ru_RU.UTF-8"})
+        self.assertEqual(back, {"LANG": "ja_JP.UTF-8"})
+
+
 class InSessionCheck(unittest.TestCase):
     def test_leaked_variable_outside_a_sandbox_is_not_a_session(self):
         with patch.object(proxy, "_sandboxed", None), patch.dict(os.environ, MNRH_PROXY="17890"), \

@@ -406,6 +406,9 @@ def proxy_state():
                          "kind": "file" if c["source"].startswith(proxy.FILE) else "link"} for c in proxy.local_profiles()],
             "timezone": proxy.timezone_setting(),
             "timezoneZone": proxy.session_timezone(loc.upper() if isinstance(loc, str) and len(loc) == 2 else None),
+            # язык сессий (proxy locale): auto, off или локаль; localeName это локаль новой сессии
+            "locale": proxy.locale_setting(),
+            "localeName": proxy.session_locale(loc.upper() if isinstance(loc, str) and len(loc) == 2 else None),
             "subscriptions": subs}
 
 

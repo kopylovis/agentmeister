@@ -313,6 +313,9 @@ struct AppState: Decodable, Equatable {
         /// Часовой пояс сессий: auto, off или имя пояса (proxy timezone). timezoneZone это пояс новой сессии.
         var timezone: String? = nil
         var timezoneZone: String? = nil
+        /// Язык сессий: auto, off или локаль (proxy locale). localeName это LANG новой сессии.
+        var locale: String? = nil
+        var localeName: String? = nil
 
         /// Закрыта ли вкладка с этой подпиской (nil у каскада).
         func isBlocked(_ subscription: String?) -> Bool {

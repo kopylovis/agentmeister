@@ -378,6 +378,16 @@ else
   # часовой пояс страны выхода, который поставил proxy, прямой сессии не нужен
   if [ -n "${MNRH_PROXY_TZ:-}" ] && [ "${TZ:-}" = "$MNRH_PROXY_TZ" ]; then unset TZ; fi
   unset MNRH_PROXY_TZ MNRH_PROXY_STRICT
+  # и язык страны выхода: LANG и LC_ALL возвращаются к тем, что были до proxy
+  if [ -n "${MNRH_PROXY_LOCALE:-}" ]; then
+    if [ "${LANG:-}" = "$MNRH_PROXY_LOCALE" ]; then
+      if [ -n "${MNRH_PROXY_LANG_WAS+x}" ]; then export LANG="$MNRH_PROXY_LANG_WAS"; else unset LANG; fi
+    fi
+    if [ "${LC_ALL:-}" = "$MNRH_PROXY_LOCALE" ]; then
+      if [ -n "${MNRH_PROXY_LC_ALL_WAS+x}" ]; then export LC_ALL="$MNRH_PROXY_LC_ALL_WAS"; else unset LC_ALL; fi
+    fi
+  fi
+  unset MNRH_PROXY_LOCALE MNRH_PROXY_LANG_WAS MNRH_PROXY_LC_ALL_WAS
   if [[ ${AGENTMEISTER_METER_AGENT:-} == 1 ]]; then
     pre=(/usr/bin/python3 "$LIB/agent_traffic.py" direct)
   fi
