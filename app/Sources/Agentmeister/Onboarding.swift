@@ -320,8 +320,8 @@ struct OnboardingView: View {
                                      compact: true)
                     card {
                         if ownProxy {
-                            Text(l.t("Корпоративный HTTP-прокси, клиент Clash на этом Mac или туннель ssh -D. Адрес с портом: socks5://, http:// или https://, логин и пароль можно в адресе.",
-                                     "A corporate HTTP proxy, a Clash client on this Mac or an ssh -D tunnel. The address with its port: socks5://, http:// or https://, a login and password can go in it."))
+                            Text(l.t("Корпоративный HTTP-прокси, клиент Clash на этом Mac или свой сервер по ssh. Адрес с портом: socks5://, http:// или https://, логин и пароль можно в адресе, или ssh://user@host.",
+                                     "A corporate HTTP proxy, a Clash client on this Mac or your own server over ssh. The address with its port: socks5://, http:// or https://, a login and password can go in it, or ssh://user@host."))
                                 .font(.system(size: 12)).foregroundStyle(Ink.muted)
                                 .fixedSize(horizontal: false, vertical: true)
                             SecureField("socks5://127.0.0.1:1080", text: $upstream)

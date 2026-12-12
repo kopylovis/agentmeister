@@ -444,6 +444,12 @@ login and password go in the address (`http://user:pass@proxy.corp:3128`). mihom
 does, through lo0 for localhost and through the route's own interface otherwise (so a proxy behind a corporate
 VPN works), and `proxy add <name> --upstream …` adds one as another subscription.
 
+`--upstream ssh://user@host[:port]` goes through your own server over SSH, no tunnel to keep running. mihomo uses
+the `~/.ssh/id_*` key, another one with `?key=~/.ssh/name`, or a password in the address. The key isn't copied:
+mihomo gets read access (`SAFE_PATHS`) only to the folder of the keys named in `ssh://` subscriptions. The server's
+host key is taken from `~/.ssh/known_hosts` and pinned. Without it mihomo would accept any, so log in once with plain
+ssh first.
+
 The exit check asks `https://1.1.1.1/cdn-cgi/trace` and mihomo checks servers with
 `https://www.gstatic.com/generate_204`. Where either is blocked, `agentmeister proxy check-url <url>` (any Cloudflare
 `/cdn-cgi/trace`) and `agentmeister proxy probe-url <url>` (answers 204 or 200) replace them; the probe URL applies

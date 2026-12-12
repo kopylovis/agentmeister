@@ -30,9 +30,10 @@ struct ProxySourceSheet: View {
     static func problem(_ clean: String, own ownProxy: Bool, _ l: L) -> String? {
         guard !clean.isEmpty else { return nil }
         if ownProxy {
-            return clean.range(of: #"^(socks5h?|https?)://\S+:\d+/?$"#, options: .regularExpression) == nil
-                ? l.t("Нужен адрес с портом: socks5://127.0.0.1:1080 или http://proxy.corp:3128",
-                      "It needs an address with a port: socks5://127.0.0.1:1080 or http://proxy.corp:3128") : nil
+            let ssh = clean.range(of: #"^ssh://[^@\s/]+@[^\s/?]+(:\d+)?/?(\?key=\S+)?$"#, options: .regularExpression) != nil
+            return !ssh && clean.range(of: #"^(socks5h?|https?)://\S+:\d+/?$"#, options: .regularExpression) == nil
+                ? l.t("Нужен адрес с портом: socks5://127.0.0.1:1080 или http://proxy.corp:3128, или сервер ssh://user@host",
+                      "It needs an address with a port: socks5://127.0.0.1:1080 or http://proxy.corp:3128, or an ssh://user@host server") : nil
         }
         if clean.hasPrefix("happ://") {
             return l.t("Это зашифрованная ссылка Happ, ее читает только сам Happ. Нужна обычная https:// ссылка.",
@@ -65,8 +66,8 @@ struct ProxySourceSheet: View {
                             .onSubmit(start)
                         if !ownProxy { SubscriptionSourcePicker(secret: $secret) }
                         Text(problem ?? (ownProxy
-                            ? l.t("socks5://, http:// или https:// с портом, логин и пароль можно в адресе.",
-                                  "socks5://, http:// or https:// with a port, a login and password can go in the address.")
+                            ? l.t("socks5://, http:// или https:// с портом, логин и пароль можно в адресе. Или свой сервер ssh://user@host: mihomo ходит через него с ключом ~/.ssh/id_* (другой ключ: ?key=~/.ssh/имя).",
+                                  "socks5://, http:// or https:// with a port, a login and password can go in the address. Or your own ssh://user@host server: mihomo goes through it with the ~/.ssh/id_* key (another key: ?key=~/.ssh/name).")
                             : l.t("Для Clash, mihomo или v2ray, та же, что в Happ. Можно вставить ссылки vless://, hysteria2://… или выбрать файл.",
                                   "For Clash, mihomo or v2ray, the same one as in Happ. You can paste vless://, hysteria2://… links or pick a file.")))
                             .font(.system(size: 11))
