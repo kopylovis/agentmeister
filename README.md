@@ -487,6 +487,8 @@ the tab's route shows the middle hop.
 `agentmeister proxy test --strict` (the "Check" button next to the strict switch in Settings) runs checks from inside a
 real strict sandbox: direct TCP and DNS are closed, localhost resolves, the exit via proxy and ssh via mihomo's SOCKS
 work. It has to run outside a proxied session, macOS doesn't allow a nested sandbox.
+The sandbox part of these checks (direct TCP and UDP, system DNS, localhost, about 60 ms) also runs before every
+strict session starts: if something gets out past the proxy, the session doesn't start. Settings show the last result.
 
 Instead of an `https://` link, `proxy setup` and `proxy add` take a subscription file (a path or `file://`, Clash or
 mihomo YAML, base64 or links, reread on every update), the `vless://`, `hysteria2://`, `trojan://`… links themselves

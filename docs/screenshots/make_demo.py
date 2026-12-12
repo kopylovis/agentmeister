@@ -285,7 +285,7 @@ def build(out):
                                        stamp(NOW - 4 * 60) + " 3f9c2a1e 131 зн 1380 мс переведен"],
                       "translateMedianMs": 1380,
                       "translateLogPath": H + "/Library/Logs/mnrh-translate.log"},
-        "proxy": dict(proxy, country="KZ"), "modes": modes,
+        "proxy": dict(proxy, country="KZ", strictCheck={"time": int(NOW - 25 * 60), "ok": True, "failed": []}), "modes": modes,
         "claude": {"installed": True, "path": "/opt/homebrew/bin/claude", "version": "2.3.1", "installedVia": "brew",
                    "model": "opus", "signedIn": True, "email": "dev@example.com", "plan": "Max 5x"},
         "codex": {"installed": True, "path": "/opt/homebrew/bin/codex", "version": "0.98.0", "installedVia": "brew",

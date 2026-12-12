@@ -855,6 +855,8 @@ def settings():
             for sub in base.get("subscriptions") or []:
                 sub["pinned"] = pins.get(sub["name"])
                 sub["servers"] = proxy.server_names(sub["name"])
+            # проверка песочницы перед последним запуском строгой сессии: когда, все ли закрыто
+            base["strictCheck"] = proxy.read_strict_check()
         return base
 
     part("notify", notify)

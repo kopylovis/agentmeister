@@ -611,6 +611,11 @@ assert {a[4][0] for a in socket.getaddrinfo("localhost", 80, type=socket.SOCK_ST
             cmd = [sys.executable, "-c", client, str(local.getsockname()[1]), path]
             subprocess.run(proxy.session_command(17890, cmd, claude=True, strict=True), check=True, timeout=10)
 
+    def test_preflight_passes_in_the_real_strict_sandbox(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(proxy, "STRICT_CHECK", f"{tmp}/check.json"):
+            self.assertIsNone(proxy.strict_preflight(17890, dict(os.environ)))
+            self.assertTrue(proxy.read_strict_check()["ok"])
+
     def test_strict_env_puts_ssh_wrappers_first_and_plain_env_drops_them(self):
         with patch.dict(os.environ, PATH="/usr/bin:/bin"):
             env = proxy.proxy_env(17890, claude=True, strict=True)

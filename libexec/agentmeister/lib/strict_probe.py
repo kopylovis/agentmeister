@@ -13,12 +13,15 @@ from mnrhlib import tr  # noqa: E402
 OK, BAD = "✓", "✗"
 
 
-def main():
+def main(quick=False):
+    """quick: только проверки самой песочницы, без сети (перед каждым запуском строгой сессии). Печатает только
+    то, что не так."""
     port = os.environ.get("MNRH_PROXY", "")
     results = []
 
     def check(ok, good, bad):
-        print(f"{OK} {good}" if ok else f"{BAD} {bad}")
+        if not quick or not ok:
+            print(f"{OK} {good}" if ok else f"{BAD} {bad}")
         results.append(ok)
 
     # прямой TCP наружу, в том числе на порты, которые обычный -x оставляет открытыми
@@ -49,6 +52,8 @@ def main():
     except socket.gaierror:
         local = False
     check(local, tr("localhost разрешается", "localhost resolves"), tr("localhost не разрешается", "localhost doesn't resolve"))
+    if quick:
+        return 0 if all(results) else 1
     # DNS через proxy: dig из strict-bin спрашивает туннель mihomo этой сессии, а не систему
     dig = shutil.which("dig") or ""
     answer = ""
@@ -89,4 +94,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(quick=sys.argv[1:] == ["--quick"]))
