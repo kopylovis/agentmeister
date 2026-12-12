@@ -77,7 +77,7 @@ def exec_session(cmd, cwd, mode, net, *, sandbox=True):
     env = dict(os.environ)
     if net == "direct":
         for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-                     "http_proxy", "https_proxy", "all_proxy", "no_proxy", "MNRH_PROXY", "MNRH_PROXY_SUB",
+                     "http_proxy", "https_proxy", "all_proxy", "no_proxy", "MNRH_PROXY", "MNRH_PROXY_SUB", "MNRH_PROXY_DNS",
                      "PROMPTSILL_PROXY_LABEL", "PROMPTSILL_PROXY_DETAIL", "PROMPTSILL_PROXY_URL", "PROMPTSILL_PROXY_FILE",
                      "AGENTMEISTER_METER_PORT"):
             env.pop(name, None)

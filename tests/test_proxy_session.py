@@ -316,6 +316,25 @@ class SessionTimezone(unittest.TestCase):
         self.assertEqual(env["TZ"], "Asia/Almaty")
         self.assertEqual(env["MNRH_PROXY_TZ"], "Asia/Almaty")
 
+    def test_session_knows_its_dns_port(self):
+        env = self.env_for('{}')
+        self.assertEqual(env["MNRH_PROXY_DNS"], f"127.0.0.1:{17890 + proxy.PORT_WINDOW}")
+
+    def test_strict_bin_dig_asks_the_session_dns_only_in_strict_mode(self):
+        dig = os.path.join(proxy.STRICT_BIN, "dig")
+        with tempfile.TemporaryDirectory() as tmp:
+            # вместо /usr/bin/dig подставляем echo: обертка вызывает его по абсолютному пути, поэтому правим копию
+            text = Path(dig).read_text().replace("/usr/bin/dig", "echo")
+            copy = Path(tmp) / "dig"
+            copy.write_text(text)
+            copy.chmod(0o755)
+            env = {"PATH": "/usr/bin:/bin", "MNRH_PROXY_STRICT": "1", "MNRH_PROXY_DNS": "127.0.0.1:17940"}
+            out = subprocess.run([str(copy), "example.com"], capture_output=True, text=True, env=env).stdout
+            self.assertEqual(out.strip(), "@127.0.0.1 -p 17940 +tcp example.com")
+            env.pop("MNRH_PROXY_STRICT")
+            out = subprocess.run([str(copy), "example.com"], capture_output=True, text=True, env=env).stdout
+            self.assertEqual(out.strip(), "example.com")
+
     def test_off_keeps_the_mac_zone_and_explicit_zone_wins(self):
         env = self.env_for('{"loc": "KZ"}', {"proxy_timezone": "off"})
         self.assertNotIn("TZ", env)

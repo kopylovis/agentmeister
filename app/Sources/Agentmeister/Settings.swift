@@ -1437,8 +1437,8 @@ struct ProxyProtection: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(l.t("Защита сессий", "Session protection")).font(.system(size: 13, weight: .semibold))
             SettingsRow(l.t("Строгий режим для всех сессий Claude Code", "Strict mode for every Claude Code session"),
-                        l.t("Без прямой сети и DNS, кроме localhost. ssh и git по ssh идут через mihomo, домашняя сеть доступна по IP, ping и dig не работают. Действует в новых сессиях, одну можно запустить командой agentmeister -x --strict. У открытой вкладки режим включается и снимается в ее меню.",
-                            "No direct network or DNS except localhost. ssh and git over ssh go through mihomo, the home network is reachable by IP, ping and dig don't work. Applies to new sessions, a single one starts with agentmeister -x --strict. An open tab turns it on or off in its menu."),
+                        l.t("Без прямой сети и DNS системы, кроме localhost. ssh, git по ssh, dig и nslookup идут через mihomo, домашняя сеть доступна по IP, ping не работает. Действует в новых сессиях, одну можно запустить командой agentmeister -x --strict. У открытой вкладки режим включается и снимается в ее меню.",
+                            "No direct network or system DNS except localhost. ssh, git over ssh, dig and nslookup go through mihomo, the home network is reachable by IP, ping doesn't work. Applies to new sessions, a single one starts with agentmeister -x --strict. An open tab turns it on or off in its menu."),
                         titleFont: .system(size: 13)) {
                 HStack(spacing: 12) {
                     // проверка идет в настоящей строгой песочнице, даже когда режим для всех выключен

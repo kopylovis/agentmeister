@@ -1,0 +1,12 @@
+#!/bin/sh
+# agentmeister -x --strict: DNS системы сессии закрыт, поэтому dig спрашивает DNS mihomo этой сессии
+# (MNRH_PROXY_DNS, туннель к 1.1.1.1 через ту же подписку). По TCP: UDP умеет не каждый сервер proxy.
+# Вне строгой сессии это обычный /usr/bin/dig.
+if [ "${MNRH_PROXY_STRICT:-}" = 1 ]; then
+  port=${MNRH_PROXY_DNS##*:}
+  case "$port" in
+    ''|*[!0-9]*) ;;
+    *) exec /usr/bin/dig @127.0.0.1 -p "$port" +tcp "$@" ;;
+  esac
+fi
+exec /usr/bin/dig "$@"
