@@ -1488,6 +1488,7 @@ struct ProxyProtection: View {
                 Picker(l.t("Часовой пояс сессий", "Session time zone"), selection: Binding(
                     get: { mode },
                     set: { value in
+                        zoneError = false
                         if value == "custom" {
                             custom = true
                             zone = proxy.timezoneZone ?? ""
@@ -1509,6 +1510,7 @@ struct ProxyProtection: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 220)
                         .onSubmit(applyZone)
+                        .onChange(of: zone) { zoneError = false }
                     Button(l.t("Применить", "Apply"), action: applyZone)
                         .buttonStyle(PillStyle())
                         .disabled(zone.trimmingCharacters(in: .whitespaces).isEmpty)

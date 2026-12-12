@@ -106,8 +106,12 @@ struct AgentsPane: View {
         PaneTitle(l.t("Агенты", "Agents"))
         GlassSection(spacing: 0) {
             SettingsRow(l.t("Агент для новых сессий", "Agent for new sessions")) {
-                SegmentedCapsule(selection: $defaultAgent, options: [("claude", "Claude Code", nil), ("codex", "Codex", nil),
-                                                                      ("agy", "Antigravity", nil), ("ask", l.t("Спрашивать", "Ask each time"), nil)],
+                // неустановленный агент в выборе не нужен, кроме уже выбранного: его выбор виден, пока его не сменят
+                SegmentedCapsule(selection: $defaultAgent,
+                                 options: [("claude", "Claude Code", nil), ("codex", "Codex", nil), ("agy", "Antigravity", nil)]
+                                    .filter { id, _, _ in
+                                        id == defaultAgent || LaunchSpec.Agent(rawValue: id).map { info($0)?.installed != false } != false
+                                    } + [("ask", l.t("Спрашивать", "Ask each time"), nil)],
                                  compact: true)
             }
             if let d = settings.state.sessionDefaults {

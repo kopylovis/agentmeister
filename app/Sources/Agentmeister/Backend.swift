@@ -485,6 +485,12 @@ struct AppState: Decodable, Equatable {
 
     /// Агенты для выбора: установленные, в обычном порядке.
     var availableAgents: [LaunchSpec.Agent] { LaunchSpec.Agent.allCases.filter(hasAgent) }
+    /// Агент для новой сессии: из настроек, а если его удалили, первый из установленных. Иначе "+" и быстрый запуск
+    /// открывали бы вкладку, которая сразу завершается.
+    var preferredAgent: LaunchSpec.Agent {
+        let wanted = AgentPrefs.preferredAgent
+        return hasAgent(wanted) ? wanted : availableAgents.first ?? wanted
+    }
     /// Сколько дней Claude Code хранит переписки.
     var retentionDays: Int?
     /// Модель и усилие из настроек агентов, "opus high" и "gpt-5.5 high". Nil, если не выбраны.

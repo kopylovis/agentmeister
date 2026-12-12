@@ -304,7 +304,7 @@ struct PaletteView: View {
             })
         }
 
-        let quick = RouteTarget(AgentPrefs.preferredAgent)
+        let quick = RouteTarget(backend.state.preferredAgent)
         let quickRoute = backend.state.askRoute(quick) ? l.t("маршрут спросит", "asks for the route")
             : backend.state.routeDirect(quick) ? l.t("напрямую", "direct")
             : l.t("через proxy", "via proxy") + (backend.state.defaultSubscription(quick).map { " " + $0 } ?? "")

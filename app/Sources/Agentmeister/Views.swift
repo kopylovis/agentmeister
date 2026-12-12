@@ -231,8 +231,11 @@ struct MainView: View {
         .sheet(isPresented: $ui.showOnboarding) {
             OnboardingView()
         }
-        // лист обновлений агентов ждет, пока закроются восстановление вкладок и мастер первого запуска
-        .sheet(isPresented: Binding(get: { agentUpdates.showing && workspace.pendingRestore == nil && !ui.showOnboarding },
+        // лист обновлений агентов ждет, пока закроются восстановление вкладок, мастер первого запуска и другие листы:
+        // поверх открытого листа SwiftUI второй не показывает, и проверка по расписанию думала бы, что он открыт
+        .sheet(isPresented: Binding(get: { agentUpdates.showing && workspace.pendingRestore == nil && !ui.showOnboarding
+                                        && !ui.showNewSession && !ui.showParallel && !ui.showNewTab && !ui.showBrowser
+                                        && !ui.showPalette && ui.renaming == nil && ui.signingIn == nil },
                                     set: { if !$0 { agentUpdates.showing = false } })) {
             AgentUpdatesSheet()
         }
@@ -342,6 +345,10 @@ struct MainView: View {
             if !ui.showOnboarding {
                 AgentUpdates.shared.start(proxied: backend.state.proxy?.configured == true)
             }
+        }
+        // мастер закрылся: теперь часы проверки обновлений нужны, иначе первая сессия жила бы без них до перезапуска
+        .onChange(of: ui.showOnboarding) { _, showing in
+            if !showing { AgentUpdates.shared.start(proxied: backend.state.proxy?.configured == true) }
         }
         .frame(minWidth: 900, minHeight: 560)
         .modifier(ReopenWindows())
@@ -625,6 +632,7 @@ struct Sidebar: View {
                     }
                     // двигаются только проекты с вкладками: порядок повторяет полосу вкладок
                     .onDrag {
+                        ReorderDrop.began = Date()
                         dragging = workspace.hasTabs(in: project, state: backend.state) ? project.path : nil
                         return NSItemProvider(object: project.path as NSString)
                     }
@@ -918,8 +926,11 @@ struct ProjectRow: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(disclosure.wrappedValue ? l.t("Свернуть сессии", "Collapse sessions")
-                                                                    : l.t("Показать сессии", "Show sessions"))
+                        // VoiceOver слышит этот шеврон у каждого проекта: имя проекта и состояние в подписи
+                        .accessibilityLabel(l.t("Сессии \(project.name)", "\(project.name) sessions"))
+                        .accessibilityValue(disclosure.wrappedValue ? l.t("развернуто", "expanded") : l.t("свернуто", "collapsed"))
+                        .accessibilityHint(disclosure.wrappedValue ? l.t("Свернуть сессии", "Collapse sessions")
+                                                                   : l.t("Показать сессии", "Show sessions"))
                     } else {
                         Color.clear.frame(width: 12, height: 22)
                     }
@@ -2202,10 +2213,7 @@ extension InfoBar {
             Button { tab.restartPreferred(note: l.updating) } label: { Label(l.restart, systemImage: "arrow.clockwise") }
                 .buttonStyle(ChipStyle(iconOnly: true))
                 .accessibilityLabel(l.restart)
-                .help(tab.spec.utility == nil
-                      ? l.restart + ". " + (tab.spec.proxied ? l.t("Та же сессия, снова через proxy", "The same session, again through the proxy")
-                                                             : l.t("Та же сессия, снова напрямую", "The same session, again without the proxy"))
-                      : l.restart)
+                .help(restartHelp)
             if tab.spec.utility == nil {
                 // обратно на proxy можно одной кнопкой: это безопасная сторона
                 if !tab.spec.proxied {
@@ -2236,6 +2244,19 @@ extension InfoBar {
 
     /// Полоска заполнения окна модели, цифры в подсказке. Если окно неизвестно, вместо полоски число токенов.
     /// С 200 тыс. (или 80% окна поменьше) желтая. Клик открывает выбор, чем сжать.
+    /// Подсказка кнопки перезапуска: что именно произойдет у этой вкладки.
+    private var restartHelp: String {
+        guard tab.spec.utility == nil else { return l.restart }
+        // у Antigravity без id сессии перезапуск открывает новую
+        let what = tab.spec.agent == .agy && tab.sessionId == nil
+            ? l.t("Новая сессия Antigravity", "A new Antigravity session")
+            : l.t("Та же сессия", "The same session")
+        let route = tab.spec.proxied ? l.t(", снова через proxy", ", again through the proxy") : l.t(", снова напрямую", ", again without the proxy")
+        let update = TerminalTab.restartUpdates && tab.spec.agent == .claude
+            ? l.t(". Сначала claude update", ". Runs claude update first") : ""
+        return l.restart + ". " + what + route + update
+    }
+
     func contextChip(_ usage: SessionContext.Usage) -> some View {
         let over = usage.over
         let numbers = SessionContext.short(usage.used) + (usage.size.map { " / " + SessionContext.short($0) } ?? "")
@@ -3411,8 +3432,7 @@ struct NewSessionSheet: View {
             projectPath = initialProject.flatMap { p in backend.state.project(containing: p)?.path }
                 ?? (projects.first { !$0.isHome } ?? projects.first)?.path ?? ""
             // агент по умолчанию удалили: первый из установленных, а без агентов терминал
-            agent = backend.state.hasAgent(AgentPrefs.preferredAgent) ? AgentPrefs.preferredAgent
-                : backend.state.availableAgents.first ?? AgentPrefs.preferredAgent
+            agent = backend.state.preferredAgent
             if !backend.state.hasAgent(agent) { terminal = true }
             defaultRoute()
             remoteControl = backend.state.remoteControlDefault
@@ -3810,8 +3830,12 @@ struct ReorderDrop: DropDelegate {
     @Binding var dragging: String?
     let move: (String, String) -> Void
 
+    /// Когда начали тащить проект. Перетаскивание, брошенное мимо списка, performDrop не получает, и dragging
+    /// оставался бы: чужой текст, протащенный над строкой позже, переставил бы проект. Через минуту он не в счет.
+    nonisolated(unsafe) static var began = Date.distantPast
+
     func dropEntered(info: DropInfo) {
-        guard let from = dragging, from != target else { return }
+        guard let from = dragging, from != target, Date().timeIntervalSince(Self.began) < 60 else { return }
         withAnimation(.snappy(duration: 0.2)) { move(from, target) }
     }
 
