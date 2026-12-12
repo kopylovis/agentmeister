@@ -41,8 +41,6 @@ struct SettingsData: Decodable {
             let topic: String?
             let body: String
             let token: Bool
-        /// Общий ретранслятор Agentmeister (relay.monoroh.com): токен администратора не нужен.
-        var shared: Bool? = nil
             let `public`: Bool
             let subscribe: String?
             var error: SendError? = nil
@@ -226,6 +224,8 @@ struct SettingsData: Decodable {
         var page: String? = nil
         let enabled: Bool
         let token: Bool
+        /// Общий ретранслятор Agentmeister (relay.monoroh.com): токен администратора не нужен.
+        var shared: Bool? = nil
         var key: String? = nil
         /// Проект Firebase, если ключ для push задан.
         var push: String? = nil
