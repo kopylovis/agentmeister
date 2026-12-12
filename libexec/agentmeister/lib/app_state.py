@@ -467,6 +467,8 @@ def collect():
     for name, part, empty in (("projects", projects, []), ("sessions", sessions, []), ("live", live, []),
                               ("proxy", proxy_state, None), ("modes", modes, {}), ("hostRun", host_run_summary, None),
                               ("signedIn", lambda: {b: signed_in(b)["signedIn"] for b in ("claude", "codex", "agy")}, None),
+                              # какие агенты стоят: неустановленных нет в выборе агента. Только поиск в PATH, без запуска
+                              ("installed", installed_agents, None),
                               ("retentionDays", retention_days, None),
                               # модель из настроек агентов для панели сессии: два маленьких файла, без запуска бинарников
                               ("models", lambda: {b: agent_model(b) for b in ("claude", "codex", "agy")}, None)):
@@ -605,6 +607,11 @@ def usage(days=7):
             "models": sorted(by_model.values(), key=lambda m: -sum(m["tokens"][:4])),
             "heavy": heavy,
             "daily": [{"day": k, "active": v, "projects": by_day[k]} for k, v in sorted(daily.items())]}
+
+
+def installed_agents():
+    import agent_update
+    return {b: bool(agent_update.binary_path(b)) for b in ("claude", "codex", "agy")}
 
 
 def agent_info(binary):

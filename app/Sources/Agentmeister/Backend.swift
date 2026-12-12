@@ -464,6 +464,14 @@ struct AppState: Decodable, Equatable {
 
     /// Выполнен ли вход в агентов, по их собственным файлам.
     var signedIn: [String: Bool]?
+    /// Какие агенты стоят на этом Mac. Nil в старом ответе: тогда показываются все.
+    var installed: [String: Bool]? = nil
+
+    /// Агент есть на Mac. Неустановленного нет в выборе агента: вкладка с ним сразу завершилась бы.
+    func hasAgent(_ agent: LaunchSpec.Agent) -> Bool { installed?[agent.rawValue] ?? true }
+
+    /// Агенты для выбора: установленные, в обычном порядке.
+    var availableAgents: [LaunchSpec.Agent] { LaunchSpec.Agent.allCases.filter(hasAgent) }
     /// Сколько дней Claude Code хранит переписки.
     var retentionDays: Int?
     /// Модель и усилие из настроек агентов, "opus high" и "gpt-5.5 high". Nil, если не выбраны.

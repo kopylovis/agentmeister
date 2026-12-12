@@ -79,15 +79,28 @@ def main(quick=False):
     wrapper = shutil.which("ssh") or ""
     check(wrapper.endswith("/strict-bin/ssh"), tr("ssh идет через обертку strict-bin", "ssh goes through the strict-bin wrapper"),
           tr(f"ssh в PATH не обертка: {wrapper or 'нет'}", f"ssh in PATH isn't the wrapper: {wrapper or 'none'}"))
-    banner = b""
-    if port.isdigit():
+    def ssh_banner(host, ssh_port):
+        """Приветствие SSH-сервера через SOCKS mihomo этой сессии. Вход и ключи не нужны."""
+        if not port.isdigit():
+            return b""
         try:
-            banner = subprocess.run(["/usr/bin/nc", "-X", "5", "-x", f"127.0.0.1:{port}", "-w", "10", "github.com", "22"],
-                                    input=b"", capture_output=True, timeout=20).stdout
+            return subprocess.run(["/usr/bin/nc", "-X", "5", "-x", f"127.0.0.1:{port}", "-w", "10", host, str(ssh_port)],
+                                  input=b"", capture_output=True, timeout=20).stdout
         except subprocess.TimeoutExpired:
-            pass
-    check(banner.startswith(b"SSH-"), tr("SSH через SOCKS mihomo доходит до github.com", "SSH via mihomo's SOCKS reaches github.com"),
-          tr("SSH через SOCKS mihomo до github.com не дошел", "SSH via mihomo's SOCKS didn't reach github.com"))
+            return b""
+
+    if ssh_banner("github.com", 22).startswith(b"SSH-"):
+        check(True, tr("SSH через SOCKS mihomo доходит до github.com", "SSH via mihomo's SOCKS reaches github.com"), "")
+    elif ssh_banner("ssh.github.com", 443).startswith(b"SSH-"):
+        # SOCKS работает, но сервер proxy не выпускает порт 22: это ограничение выхода, а не строгого режима
+        check(True, tr("SSH через SOCKS mihomo доходит до ssh.github.com:443", "SSH via mihomo's SOCKS reaches ssh.github.com:443"), "")
+        print("! " + tr("порт 22 через этот выход закрыт: ssh на обычный порт не пройдет, только серверы на других портах",
+                        "port 22 is closed on this exit: ssh to the usual port won't get through, only servers on other ports"))
+    else:
+        check(False, "", tr("SSH через SOCKS mihomo не дошел ни до github.com:22, ни до ssh.github.com:443 "
+                            "(вход в GitHub для проверки не нужен, она читает только приветствие сервера)",
+                            "SSH via mihomo's SOCKS reached neither github.com:22 nor ssh.github.com:443 "
+                            "(no GitHub sign-in needed, the check only reads the server greeting)"))
     print(tr("Строгий режим работает." if all(results) else "Строгий режим работает не полностью, смотри строки с ✗.",
              "Strict mode works." if all(results) else "Strict mode isn't fully working, see the ✗ lines."))
     return 0 if all(results) else 1

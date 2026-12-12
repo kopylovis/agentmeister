@@ -181,7 +181,7 @@ struct AgentsPane: View {
 
     /// Версия и короткое состояние под именем агента в списке.
     private func subtitle(_ agent: LaunchSpec.Agent) -> String {
-        guard let info = info(agent), info.installed else { return l.t("не найден", "not found") }
+        guard let info = info(agent), info.installed else { return l.t("не установлен", "not installed") }
         let version = info.version ?? "?"
         switch runner.state(agent) {
         case .running:
