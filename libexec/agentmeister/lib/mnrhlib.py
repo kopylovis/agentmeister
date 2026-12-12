@@ -166,6 +166,24 @@ def tr(ru, en):
     return en if lang() == "en" else ru
 
 
+LOCALE_VARS = ("LANG", "LC_ALL")
+
+
+def drop_proxy_locale(env):
+    """Вернуть LANG и LC_ALL, какими они были до сессии через proxy. MNRH_PROXY_LOCALE отмечает язык, который
+    поставил proxy, а MNRH_PROXY_<имя>_WAS хранит прежнее значение (нет переменной значит, что его не было).
+    Свой язык, заданный уже внутри сессии, остается."""
+    locale = env.pop("MNRH_PROXY_LOCALE", None)
+    for name in LOCALE_VARS:
+        was = env.pop(f"MNRH_PROXY_{name}_WAS", None)
+        if locale and env.get(name) == locale:
+            if was is None:
+                env.pop(name, None)
+            else:
+                env[name] = was
+    return env
+
+
 def settings_name(key):
     names = SETTINGS_NAMES.get(key)
     return (names[1] if system_english() else names[0]) if names else key

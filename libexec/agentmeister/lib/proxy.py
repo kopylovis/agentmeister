@@ -1720,6 +1720,16 @@ def proxy_env(p, *, claude=False, sub=None, strict=False):
     if zone:
         # MNRH_PROXY_TZ отмечает, что TZ поставил proxy: прямая сессия и host-run его снимут
         env["TZ"] = env["MNRH_PROXY_TZ"] = zone
+    # язык страны выхода: Claude Code и Node берут локаль из LC_ALL и LANG. Прежние значения запоминаются,
+    # чтобы прямая сессия и host-run вернули язык Mac, а не остались без локали
+    mnrhlib.drop_proxy_locale(env)
+    locale = session_locale(country)
+    if locale:
+        for name in mnrhlib.LOCALE_VARS:
+            if name in env:
+                env[f"MNRH_PROXY_{name}_WAS"] = env[name]
+            env[name] = locale
+        env["MNRH_PROXY_LOCALE"] = locale
     label = " ".join(v for v in (strict, country) if v)
     if label:
         env["PROMPTSILL_PROXY_LABEL"] = label
@@ -1785,6 +1795,55 @@ def session_timezone(country):
     if value == "off":
         return None
     return country_zone(country) if value == "auto" else value
+
+
+LOCALES = "/usr/share/locale"
+# язык страны выхода там, где в стране их несколько или код языка не совпадает с кодом страны. Если у macOS нет
+# локали страны (Грузия, Сербия без латиницы и т. п.), сессия получает en_US: английский не выдает ничью страну
+COUNTRY_LANGS = {"US": "en", "GB": "en", "IE": "en", "AU": "en", "NZ": "en", "CA": "en", "IN": "en", "SG": "en",
+                 "ZA": "en", "PH": "en", "HK": "zh", "CH": "de", "BE": "nl", "AT": "de", "FI": "fi", "NO": "nb",
+                 "ES": "es", "FR": "fr", "IT": "it", "PT": "pt", "BR": "pt", "MX": "es", "AR": "es", "CR": "es",
+                 "SE": "sv", "DK": "da", "CZ": "cs", "EE": "et", "UA": "uk", "BY": "be", "KZ": "kk", "AM": "hy",
+                 "RS": "sr", "JP": "ja", "KR": "ko", "CN": "zh", "TW": "zh", "IL": "he", "IR": "fa", "AE": "ar",
+                 "EG": "ar", "SA": "ar", "QA": "ar", "JO": "ar", "MA": "ar", "GR": "el", "SI": "sl", "AD": "ca"}
+FALLBACK_LOCALE = "en_US.UTF-8"
+
+
+def valid_locale(name):
+    return isinstance(name, str) and re.match(r"^[a-z]{2,3}_[A-Z]{2}\.UTF-8$", name) is not None \
+        and os.path.isdir(os.path.join(LOCALES, name))
+
+
+def country_locale(country):
+    """Локаль страны выхода: язык из COUNTRY_LANGS или первая локаль macOS с этой страной, иначе en_US."""
+    if not isinstance(country, str) or not re.match(r"^[A-Za-z]{2}$", country):
+        return None
+    country = country.upper()
+    lang = COUNTRY_LANGS.get(country)
+    if lang and valid_locale(f"{lang}_{country}.UTF-8"):
+        return f"{lang}_{country}.UTF-8"
+    try:
+        names = sorted(os.listdir(LOCALES))
+    except OSError:
+        names = []
+    for name in names:
+        if name.endswith(f"_{country}.UTF-8") and valid_locale(name):
+            return name
+    return FALLBACK_LOCALE if valid_locale(FALLBACK_LOCALE) else None
+
+
+def locale_setting():
+    """proxy_locale в config: auto (по умолчанию) по стране выхода, off оставляет язык Mac, или имя локали."""
+    value = mnrhlib.read_config().get("proxy_locale", "").strip()
+    return value if value == "off" or valid_locale(value) else "auto"
+
+
+def session_locale(country):
+    """LANG и LC_ALL сессии через proxy или None, если менять их не нужно."""
+    value = locale_setting()
+    if value == "off":
+        return None
+    return country_locale(country) if value == "auto" else value
 
 
 def traffic_routes():
@@ -2926,6 +2985,9 @@ agentmeister proxy strict [on|off]
 agentmeister proxy timezone [auto|off|<пояс>]
                                   часовой пояс сессий: auto по стране выхода (по умолчанию),
                                   off как у Mac, или свой, например Asia/Almaty
+agentmeister proxy locale [auto|off|<локаль>]
+                                  язык сессий (LANG, LC_ALL): auto по стране выхода (по умолчанию),
+                                  off как у Mac, или свой, например en_US.UTF-8
 agentmeister proxy run [--via <имя>] -- <cmd>
                                   запустить команду с доступом к сети только через mihomo
 
@@ -2986,6 +3048,9 @@ agentmeister proxy strict [on|off]
 agentmeister proxy timezone [auto|off|<zone>]
                                   time zone of sessions: auto from the exit country (default),
                                   off keeps the Mac's, or your own, e.g. Asia/Almaty
+agentmeister proxy locale [auto|off|<locale>]
+                                  language of sessions (LANG, LC_ALL): auto from the exit country
+                                  (default), off keeps the Mac's, or your own, e.g. en_US.UTF-8
 agentmeister proxy run [--via <name>] -- <cmd>
                                   run a command with network access only through mihomo
 
@@ -3219,6 +3284,31 @@ def timezone_cmd(value):
     return 0
 
 
+def locale_cmd(value):
+    """agentmeister proxy locale [auto|off|<локаль>]: без аргумента показать, с аргументом сохранить."""
+    changed = value is not None
+    if changed:
+        if value not in ("auto", "off") and not valid_locale(value):
+            print(f"{BAD} " + tr(f"нет такой локали: {value}. Нужен auto, off или локаль вроде en_US.UTF-8 (ls {LOCALES})",
+                                 f"no such locale: {value}. Use auto, off or a locale like en_US.UTF-8 (ls {LOCALES})"),
+                  file=sys.stderr)
+            return 2
+        mnrhlib.write_config(proxy_locale=None if value == "auto" else value)
+    value = locale_setting()
+    if value == "off":
+        print(f"{OK} " + tr("язык сессий через proxy: как у Mac", "language of proxied sessions: same as the Mac"))
+    elif value == "auto":
+        name = country_locale(read_exit().get("loc"))
+        print(f"{OK} " + tr("язык сессий через proxy: по стране выхода", "language of proxied sessions: from the exit country")
+              + (f" ({name})" if name else ""))
+    else:
+        print(f"{OK} " + tr(f"язык сессий через proxy: {value}", f"language of proxied sessions: {value}"))
+    if changed:
+        print(tr("Уже открытые сессии сохраняют прежний язык, новый действует в следующих.",
+                 "Sessions already open keep their language, new ones get this one."))
+    return 0
+
+
 def usage():
     return tr(USAGE, USAGE_EN).format(port=port())
 
@@ -3279,6 +3369,8 @@ def main(argv):
         return strict_cmd(rest[0].strip() if rest else None)
     if cmd == "timezone" and len(rest) <= 1:
         return timezone_cmd(rest[0].strip() if rest else None)
+    if cmd == "locale" and len(rest) <= 1:
+        return locale_cmd(rest[0].strip() if rest else None)
     if cmd == "restart":
         return restart_cmd()
     if cmd == "watch":

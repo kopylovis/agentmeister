@@ -67,6 +67,9 @@ class Rules(unittest.TestCase):
         self.assertEqual(env, {"PATH": "/bin"})
         env = host_run.command_env({"TZ": "Europe/Paris", "PATH": "/bin"})
         self.assertEqual(env, {"TZ": "Europe/Paris", "PATH": "/bin"})
+        env = host_run.command_env({"LANG": "de_DE.UTF-8", "LC_ALL": "de_DE.UTF-8", "MNRH_PROXY_LOCALE": "de_DE.UTF-8",
+                                    "MNRH_PROXY_LANG_WAS": "ru_RU.UTF-8", "PATH": "/bin"})
+        self.assertEqual(env, {"LANG": "ru_RU.UTF-8", "PATH": "/bin"})
 
 
 class TrustedRead(unittest.TestCase):

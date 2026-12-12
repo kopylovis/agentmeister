@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from mnrhlib import find_project, tr
+from mnrhlib import drop_proxy_locale, find_project, tr
 
 
 def launch_args(argv, *, harness, description, epilog=None):
@@ -85,6 +85,7 @@ def exec_session(cmd, cwd, mode, net, *, sandbox=True):
             env.pop("TZ", None)
         env.pop("MNRH_PROXY_TZ", None)
         env.pop("MNRH_PROXY_STRICT", None)
+        drop_proxy_locale(env)
     if net == "direct" and env.get("AGENTMEISTER_METER_AGENT") == "1":
         cmd = [sys.executable, str(Path(__file__).with_name("agent_traffic.py")), "direct", *cmd]
     os.execvpe(cmd[0], cmd, env)

@@ -455,6 +455,11 @@ the Mac's. The zone is set at launch, so a cascade that moves to another country
 `auto` goes back to the default. Direct sessions and host-run commands drop this `TZ`. Git commits from such a session
 carry the exit country's offset.
 
+The language works the same way: `LANG` and `LC_ALL` get the exit country's locale (`de_DE.UTF-8` through Germany,
+`en_US.UTF-8` where macOS has no locale for the country, such as Georgia). Some programs then answer in that language.
+`agentmeister proxy locale off` keeps the Mac's, `agentmeister proxy locale en_GB.UTF-8` sets your own. Direct sessions
+and host-run commands get the Mac's `LANG` and `LC_ALL` back.
+
 `agentmeister <project> -x --strict` (or `-x <sub> --strict`) gives Claude Code no direct network at all. Plain `-x`
 only closes outside ports 80 and 443. In strict mode the sandbox allows only localhost and the session's own mihomo
 port, and closes the system DNS, so the proxy server resolves names. `ssh`, `scp`, `sftp`, and git and rsync over ssh
