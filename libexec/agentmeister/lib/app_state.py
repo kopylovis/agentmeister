@@ -442,7 +442,8 @@ def host_run_summary():
         count = len(hr.load())
     except Exception:
         count = 0
-    return {"running": running, "commands": count, "log": hr.LOG}
+    # только что запущен сессией и еще не слушает: приложение пишет "запускается", а не "не запущен"
+    return {"running": running, "starting": not running and hr.starting(), "commands": count, "log": hr.LOG}
 
 
 def notify_sound_name():

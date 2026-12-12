@@ -82,7 +82,13 @@ struct TabAlert: View {
                               primary: (l.t("Войти", "Sign in"), { ui.signingIn = .codex }),
                               secondary: nil))
         }
-        if tab.spec.proxied, tab.spec.utility == nil, let h = backend.state.hostRun, !h.running {
+        if tab.spec.proxied, tab.spec.utility == nil, let h = backend.state.hostRun, h.isStarting {
+            items.append(Item(id: "hostrun-starting", tone: .teal, icon: "hourglass",
+                              title: l.t("host-run запускается", "host-run is starting"),
+                              body: l.t("Сессия только что подняла исполнитель. Команды вне песочницы пойдут через пару секунд.",
+                                        "The session has just started the runner. Commands outside the sandbox will work in a couple of seconds."),
+                              primary: nil, secondary: nil))
+        } else if tab.spec.proxied, tab.spec.utility == nil, let h = backend.state.hostRun, !h.running {
             items.append(Item(id: "hostrun", tone: .amber, icon: "stop.circle",
                               title: l.t("Исполнитель host-run не запущен", "The host-run runner is not running"),
                               body: l.t("Команды вне песочницы не пройдут, пока он не запущен.", "Commands outside the sandbox will fail until it runs."),
