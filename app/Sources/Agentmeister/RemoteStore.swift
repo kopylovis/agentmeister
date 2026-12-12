@@ -1,0 +1,128 @@
+import CryptoKit
+import Foundation
+
+// Хранилище удаленного доступа с телефона, общее с libexec/agentmeister/lib/remote.py: папка
+// ~/.config/agentmeister/remote (права 700), сессиям в песочнице proxy закрыта целиком.
+
+extension Data {
+    /// base64url без "=", как в remote/PROTOCOL.md.
+    var b64u: String {
+        base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    init?(b64u: String) {
+        guard b64u.range(of: "^[A-Za-z0-9_-]*$", options: .regularExpression) != nil else { return nil }
+        var s = b64u.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        s += String(repeating: "=", count: (4 - s.count % 4) % 4)
+        self.init(base64Encoded: s)
+    }
+
+    static func random(_ count: Int) -> Data {
+        var g = SystemRandomNumberGenerator()
+        return Data((0..<count).map { _ in UInt8.random(in: 0...255, using: &g) })
+    }
+
+    var hex: String { map { String(format: "%02x", $0) }.joined() }
+}
+
+enum RemoteStore {
+    /// Подмена папки для тестов.
+    nonisolated(unsafe) static var overrideDir: String?
+
+    static var dir: String { overrideDir ?? (AppDirs.config as NSString).appendingPathComponent("remote") }
+    static func path(_ name: String) -> String { (dir as NSString).appendingPathComponent(name) }
+
+    struct Relay: Codable, Equatable {
+        var url: String?
+        var page: String?
+        var mailbox: String?
+        var enabled: Bool?
+
+        /// Все, без чего к ретранслятору не подключиться.
+        var ready: Bool { enabled == true && url != nil && page != nil && mailbox != nil }
+    }
+
+    struct Phone: Codable, Equatable, Identifiable {
+        var id: String
+        var name: String?
+        var device: String?
+        /// Постоянный ключ телефона, base64url 65 байт.
+        var pub: String
+        /// SHA-256 его токена ретранслятора, hex. Сам токен только на телефоне.
+        var token_sha256: String
+        var added: Double?
+    }
+
+    private struct PhonesFile: Codable { var phones: [Phone] }
+    private struct MacKeyFile: Codable { var kind: String; var data: String }
+
+    static func relay() -> Relay? {
+        guard let data = FileManager.default.contents(atPath: path("relay.json")) else { return nil }
+        return try? JSONDecoder().decode(Relay.self, from: data)
+    }
+
+    static func adminToken() -> String? {
+        guard let data = FileManager.default.contents(atPath: path("admin-token")),
+              let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty else { return nil }
+        return token
+    }
+
+    static func phones() -> [Phone] {
+        guard let data = FileManager.default.contents(atPath: path("phones.json")),
+              let file = try? JSONDecoder().decode(PhonesFile.self, from: data) else { return [] }
+        return file.phones
+    }
+
+    static func savePhones(_ phones: [Phone]) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try write("phones.json", encoder.encode(PhonesFile(phones: phones)))
+    }
+
+    /// Время изменения файла: по нему мост замечает правки из agentmeister remote.
+    static func modified(_ name: String) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: path(name)))?[.modificationDate] as? Date
+    }
+
+    /// Атомарная запись с правами 600 в папке с правами 700.
+    static func write(_ name: String, _ data: Data) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir)
+        let tmp = path(".\(name).\(getpid()).tmp")
+        guard fm.createFile(atPath: tmp, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if rename(tmp, path(name)) != 0 {
+            try? fm.removeItem(atPath: tmp)
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    enum KeyError: Error { case unreadable }
+
+    /// Постоянный ключ Mac: в Secure Enclave, если он есть, иначе программный. Ключ из Secure Enclave на другом
+    /// Mac не открыть: тогда ошибка, и телефоны нужно сопрячь заново после сброса ключа.
+    static func macKey() throws -> (key: NoiseKey, kind: String) {
+        if let data = FileManager.default.contents(atPath: path("mac-key")) {
+            guard let file = try? JSONDecoder().decode(MacKeyFile.self, from: data), let raw = Data(b64u: file.data)
+            else { throw KeyError.unreadable }
+            switch file.kind {
+            case "enclave": return (EnclaveNoiseKey(key: try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: raw)), "enclave")
+            case "software": return (SoftwareNoiseKey(try P256.KeyAgreement.PrivateKey(rawRepresentation: raw)), "software")
+            default: throw KeyError.unreadable
+            }
+        }
+        let made: (NoiseKey, String, Data)
+        if SecureEnclave.isAvailable, let key = try? SecureEnclave.P256.KeyAgreement.PrivateKey() {
+            made = (EnclaveNoiseKey(key: key), "enclave", key.dataRepresentation)
+        } else {
+            let key = P256.KeyAgreement.PrivateKey()
+            made = (SoftwareNoiseKey(key), "software", key.rawRepresentation)
+        }
+        try write("mac-key", JSONEncoder().encode(MacKeyFile(kind: made.1, data: made.2.b64u)))
+        return (made.0, made.1)
+    }
+}

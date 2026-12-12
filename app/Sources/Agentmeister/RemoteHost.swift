@@ -1,0 +1,344 @@
+import CryptoKit
+import Foundation
+
+// Сторона Mac в почтовом ящике ретранслятора (remote/PROTOCOL.md, разделы 4–7), без сети: кадры приходят в
+// receive, уходят через send. Все на главном потоке, одно последовательное место для шифров каждого канала.
+
+enum RelayFrame {
+    static let ready: UInt8 = 0x00, data: UInt8 = 0x01, open: UInt8 = 0x02, close: UInt8 = 0x03
+    static let tokenAdd: UInt8 = 0x10, tokenDel: UInt8 = 0x11, tokensClear: UInt8 = 0x12
+
+    static func sid(_ kind: UInt8, _ sid: UInt32, _ payload: Data = Data()) -> Data {
+        Data([kind]) + withUnsafeBytes(of: sid.bigEndian) { Data($0) } + payload
+    }
+
+    static func tokenAdd(_ hash: Data, once: Bool, expires: UInt64) -> Data {
+        Data([tokenAdd]) + hash + [once ? 1 : 0] + withUnsafeBytes(of: expires.bigEndian) { Data($0) }
+    }
+}
+
+/// Состояние сопряжения для окна настроек.
+enum RemotePairing: Equatable {
+    case idle
+    /// QR показан: ссылка на страницу телефона с кодом сопряжения после #.
+    case waiting(link: String, expires: Date)
+    /// Телефон прошел рукопожатие: нужно вписать шесть цифр с его экрана. device прислал сам телефон.
+    case confirm(device: String, attemptsLeft: Int, expires: Date)
+    case paired(name: String)
+    case failed(Failure)
+
+    enum Failure: Equatable { case relayDropped, phoneLeft, timedOut, wrongCode }
+}
+
+@MainActor
+final class RemoteHost {
+    static let skew: TimeInterval = 120
+    static let replayWindow: TimeInterval = 300
+    static let pairingLifetime: TimeInterval = 120
+
+    private final class Channel {
+        enum Phase { case handshake, waitingFirst, live, closed }
+        let sid: UInt32
+        var phase = Phase.handshake
+        var send: NoiseCipher?
+        var recv: NoiseCipher?
+        /// Чей канал: сопряженный телефон или сопряжение (nil, пока его не подтвердили).
+        var phoneId: String?
+        var pairing = false
+        var phonePub: Data?
+        var device = ""
+        var sas = ""
+        init(sid: UInt32) { self.sid = sid }
+    }
+
+    private struct Offer {
+        let psk: Data
+        let token: String
+        let expires: Date
+        var sid: UInt32?
+        var attempts = 3
+    }
+
+    private let macKey: NoiseKey
+    private let mailbox: String
+    private let relayURL: String
+    private let pageURL: String
+    private let now: () -> Date
+    private let sendFrame: (Data) -> Void
+    private(set) var phones: [RemoteStore.Phone]
+    private var channels: [UInt32: Channel] = [:]
+    private var seenEphemeral: [Data: Date] = [:]
+    private var offer: Offer?
+    private(set) var connected = false
+
+    var onPairing: (RemotePairing) -> Void = { _ in }
+    /// Список телефонов изменился здесь (сопряжение): сохранить в phones.json.
+    var onPhonesChanged: ([RemoteStore.Phone]) -> Void = { _ in }
+    var onLiveChanged: (Int) -> Void = { _ in }
+
+    init(macKey: NoiseKey, mailbox: String, relayURL: String, pageURL: String, phones: [RemoteStore.Phone],
+         now: @escaping () -> Date = Date.init, send: @escaping (Data) -> Void) {
+        self.macKey = macKey
+        self.mailbox = mailbox
+        self.relayURL = relayURL
+        self.pageURL = pageURL
+        self.phones = phones
+        self.now = now
+        self.sendFrame = send
+    }
+
+    var liveCount: Int { channels.values.filter { $0.phase == .live }.count }
+
+    private static func hash(_ token: String) -> Data { Data(SHA256.hash(data: Data(token.utf8))) }
+
+    // MARK: ретранслятор
+
+    /// READY: ретранслятор все держит в памяти, поэтому после каждого подключения токены заново.
+    func ready() {
+        connected = true
+        sendFrame(Data([RelayFrame.tokensClear]))
+        for p in phones {
+            if let h = Data(hexString: p.token_sha256), h.count == 32 { sendFrame(RelayFrame.tokenAdd(h, once: false, expires: 0)) }
+        }
+        if let offer, offer.sid == nil {
+            sendFrame(RelayFrame.tokenAdd(Self.hash(offer.token), once: true, expires: UInt64(offer.expires.timeIntervalSince1970)))
+        }
+    }
+
+    /// Ящик закрыт: каналы пропали вместе с ним.
+    func disconnected() {
+        connected = false
+        channels.removeAll()
+        onLiveChanged(0)
+        if offer?.sid != nil { failPairing(.relayDropped) }
+    }
+
+    func receive(_ frame: Data) {
+        let f = Data(frame)
+        guard let kind = f.first else { return }
+        guard kind != RelayFrame.ready else { return ready() }
+        guard f.count >= 5 else { return }
+        let sid = f[1..<5].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        switch kind {
+        case RelayFrame.open:
+            channels[sid] = Channel(sid: sid)
+        case RelayFrame.close:
+            drop(sid, tellRelay: false)
+        case RelayFrame.data:
+            guard let ch = channels[sid] else { return }
+            let payload = Data(f.dropFirst(5))
+            ch.phase == .handshake ? handshake(ch, payload) : transport(ch, payload)
+        default:
+            break
+        }
+    }
+
+    private func drop(_ sid: UInt32, tellRelay: Bool) {
+        guard let ch = channels.removeValue(forKey: sid) else { return }
+        ch.phase = .closed
+        if tellRelay { sendFrame(RelayFrame.sid(RelayFrame.close, sid)) }
+        if ch.pairing, offer?.sid == sid {
+            failPairing(.phoneLeft)
+        }
+        onLiveChanged(liveCount)
+    }
+
+    // MARK: рукопожатие
+
+    /// Сначала IK для сопряженных телефонов, потом IKpsk1, если идет сопряжение. Какой шаблон у телефона,
+    /// Mac заранее не знает: неудачная попытка ничего не меняет, второе рукопожатие начинается с чистого листа.
+    private func handshake(_ ch: Channel, _ msg1: Data) {
+        let t = now()
+        seenEphemeral = seenEphemeral.filter { t.timeIntervalSince($0.value) < Self.replayWindow }
+        guard msg1.count > NoiseP256.publicLength else { return drop(ch.sid, tellRelay: true) }
+        let e = Data(msg1.prefix(NoiseP256.publicLength))
+        guard seenEphemeral[e] == nil else { return drop(ch.sid, tellRelay: true) }
+
+        if !phones.isEmpty, let hs = try? NoiseHandshake(pattern: .ik, initiator: false, mailbox: mailbox, s: macKey),
+           let payload = try? hs.read(msg1), let rs = hs.remoteStatic,
+           let phone = phones.first(where: { Data(b64u: $0.pub) == rs }), fresh(payload, t) {
+            seenEphemeral[e] = t
+            ch.phoneId = phone.id
+            return answer(ch, hs)
+        }
+        if let offer, offer.sid == nil, t < offer.expires,
+           let hs = try? NoiseHandshake(pattern: .ikpsk1, initiator: false, mailbox: mailbox, s: macKey, psk: offer.psk),
+           let payload = try? hs.read(msg1), let rs = hs.remoteStatic, fresh(payload, t) {
+            seenEphemeral[e] = t
+            ch.pairing = true
+            ch.phonePub = rs
+            ch.device = Self.device(payload)
+            self.offer?.sid = ch.sid
+            answer(ch, hs)
+            if ch.phase != .closed, let hash = try? hs.handshakeHash { ch.sas = NoiseCrypto.sas(hash) }
+            return
+        }
+        drop(ch.sid, tellRelay: true)
+    }
+
+    /// Первое сообщение телефона: ts не дальше 120 секунд от часов Mac. По нему Mac больше ничего не делает:
+    /// полезная нагрузка первого сообщения не защищена от повтора (PROTOCOL.md, раздел 4).
+    private func fresh(_ payload: Data, _ t: Date) -> Bool {
+        guard let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              let ts = obj["ts"] as? NSNumber else { return false }
+        return abs(t.timeIntervalSince1970 - ts.doubleValue) <= Self.skew
+    }
+
+    /// Модель телефона со слов телефона: до 40 символов, без управляющих.
+    nonisolated static func device(_ payload: Data) -> String {
+        guard let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              let raw = (obj["name"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) ?? obj["device"] as? String
+        else { return "" }
+        let clean = String(String.UnicodeScalarView(raw.unicodeScalars.filter {
+            !CharacterSet.controlCharacters.contains($0) && !CharacterSet.illegalCharacters.contains($0)
+        })).trimmingCharacters(in: .whitespaces)
+        return String(clean.prefix(40))
+    }
+
+    private func answer(_ ch: Channel, _ hs: NoiseHandshake) {
+        guard let msg2 = try? hs.write(Data(#"{"v":1}"#.utf8)), let ciphers = try? hs.split() else {
+            return drop(ch.sid, tellRelay: true)
+        }
+        ch.send = ciphers.send
+        ch.recv = ciphers.recv
+        ch.phase = .waitingFirst
+        sendFrame(RelayFrame.sid(RelayFrame.data, ch.sid, msg2))
+    }
+
+    // MARK: канал
+
+    private func transport(_ ch: Channel, _ data: Data) {
+        guard let recv = ch.recv, let plain = try? NoiseCrypto.open(recv, data),
+              let msg = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else {
+            return drop(ch.sid, tellRelay: true)
+        }
+        if ch.phase == .waitingFirst {
+            // только первое сообщение телефона подтверждает его эфемерный ключ: до этого Mac ему ничего не шлет
+            ch.phase = .live
+            if ch.pairing {
+                guard let offer, offer.sid == ch.sid else { return drop(ch.sid, tellRelay: true) }
+                return onPairing(.confirm(device: ch.device, attemptsLeft: offer.attempts, expires: offer.expires))
+            }
+            onLiveChanged(liveCount)
+        }
+        if ch.pairing && ch.phoneId == nil { return }  // пока код не введен, канал пропускает только ожидание
+        handle(ch, msg)
+    }
+
+    private func reply(_ ch: Channel, _ obj: [String: Any]) {
+        guard let send = ch.send, let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+              let sealed = try? NoiseCrypto.seal(send, data) else { return drop(ch.sid, tellRelay: true) }
+        sendFrame(RelayFrame.sid(RelayFrame.data, ch.sid, sealed))
+    }
+
+    /// Прикладные сообщения (раздел 8). Здесь только hello, остальное приходит с этапом 1d.
+    private func handle(_ ch: Channel, _ msg: [String: Any]) {
+        let id = msg["id"]
+        switch msg["t"] as? String {
+        case "hello":
+            reply(ch, ["t": "hello", "v": 1])
+        default:
+            var out: [String: Any] = ["t": "error", "error": "unsupported"]
+            if let id { out["id"] = id }
+            reply(ch, out)
+        }
+    }
+
+    // MARK: сопряжение
+
+    /// Новый QR: одноразовый токен ретранслятора на 2 минуты и секрет сопряжения. Прежний код больше не годится.
+    @discardableResult
+    func startPairing() -> RemotePairing {
+        cancelPairing(silently: true)
+        let psk = Data.random(32), token = Data.random(32).b64u
+        let expires = now().addingTimeInterval(Self.pairingLifetime)
+        offer = Offer(psk: psk, token: token, expires: expires)
+        if connected {
+            sendFrame(RelayFrame.tokenAdd(Self.hash(token), once: true, expires: UInt64(expires.timeIntervalSince1970)))
+        }
+        let code: [String: Any] = ["v": 1, "r": relayURL, "m": mailbox, "k": macKey.publicKey.b64u, "p": psk.b64u,
+                                   "t": token, "x": Int(expires.timeIntervalSince1970)]
+        let json = (try? JSONSerialization.data(withJSONObject: code, options: [.sortedKeys])) ?? Data()
+        let state = RemotePairing.waiting(link: pageURL + "/#amr1:" + json.b64u, expires: expires)
+        onPairing(state)
+        return state
+    }
+
+    func cancelPairing(silently: Bool = false) {
+        guard let o = offer else { return }
+        offer = nil
+        if connected { sendFrame(Data([RelayFrame.tokenDel]) + Self.hash(o.token)) }
+        if let sid = o.sid { drop(sid, tellRelay: true) }
+        if !silently { onPairing(.idle) }
+    }
+
+    private func failPairing(_ reason: RemotePairing.Failure) {
+        guard let o = offer else { return }
+        offer = nil
+        if connected { sendFrame(Data([RelayFrame.tokenDel]) + Self.hash(o.token)) }
+        if let sid = o.sid, channels[sid] != nil { drop(sid, tellRelay: true) }
+        onPairing(.failed(reason))
+    }
+
+    /// Срок QR вышел: вызывает таймер моста.
+    func tick() {
+        if let o = offer, now() >= o.expires { failPairing(.timedOut) }
+    }
+
+    /// Шесть цифр с экрана телефона. Три неверных попытки обрывают сопряжение.
+    func confirm(code: String, name: String = "") {
+        guard var o = offer, let sid = o.sid, let ch = channels[sid], ch.phase == .live, let pub = ch.phonePub else { return }
+        let digits = code.filter(\.isNumber)
+        guard digits == ch.sas else {
+            o.attempts -= 1
+            offer = o
+            if o.attempts <= 0 { return failPairing(.wrongCode) }
+            return onPairing(.confirm(device: ch.device, attemptsLeft: o.attempts, expires: o.expires))
+        }
+        let token = Data.random(32).b64u
+        let phone = RemoteStore.Phone(id: Data.random(4).hex, name: name.isEmpty ? nil : String(name.prefix(40)),
+                                      device: ch.device, pub: pub.b64u, token_sha256: Self.hash(token).hex,
+                                      added: now().timeIntervalSince1970)
+        offer = nil
+        sendFrame(Data([RelayFrame.tokenDel]) + Self.hash(o.token))
+        sendFrame(RelayFrame.tokenAdd(Self.hash(token), once: false, expires: 0))
+        phones.append(phone)
+        onPhonesChanged(phones)
+        ch.phoneId = phone.id
+        reply(ch, ["t": "paired", "id": phone.id, "token": token, "relay": relayURL, "mailbox": mailbox])
+        onLiveChanged(liveCount)
+        onPairing(.paired(name: phone.name ?? phone.device ?? ""))
+    }
+
+    // MARK: отзыв
+
+    /// Список из phones.json (agentmeister remote forget или кнопка в настройках): отозванным телефонам токен
+    /// снимается на ретрансляторе, а их каналы закрываются.
+    func update(phones new: [RemoteStore.Phone]) {
+        let keep = Set(new.map(\.id))
+        for gone in phones where !keep.contains(gone.id) {
+            if connected, let h = Data(hexString: gone.token_sha256) { sendFrame(Data([RelayFrame.tokenDel]) + h) }
+            for ch in channels.values where ch.phoneId == gone.id { drop(ch.sid, tellRelay: true) }
+        }
+        let known = Set(phones.map(\.id))
+        for added in new where !known.contains(added.id) {
+            if connected, let h = Data(hexString: added.token_sha256) { sendFrame(RelayFrame.tokenAdd(h, once: false, expires: 0)) }
+        }
+        phones = new
+    }
+}
+
+extension Data {
+    init?(hexString: String) {
+        guard hexString.count % 2 == 0 else { return nil }
+        var out = Data()
+        var i = hexString.startIndex
+        while i < hexString.endIndex {
+            let j = hexString.index(i, offsetBy: 2)
+            guard let b = UInt8(hexString[i..<j], radix: 16) else { return nil }
+            out.append(b)
+            i = j
+        }
+        self = out
+    }
+}
