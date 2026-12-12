@@ -10,6 +10,8 @@ export const PUBLEN = 65;
 const HASHLEN = 32;
 const TAGLEN = 16;
 export const MAX_MESSAGE = 65535;
+// самый длинный открытый текст канала: дополненный до кратного 256 и с тегом влезает в MAX_MESSAGE
+export const MAX_PLAINTEXT = 65280;
 const PATTERNS = {
   IK: [["e", "es", "s", "ss"], ["e", "ee", "se"]],
   IKpsk1: [["e", "es", "s", "ss", "psk"], ["e", "ee", "se"]],
@@ -17,6 +19,22 @@ const PATTERNS = {
 const EC = { name: "ECDH", namedCurve: "P-256" };
 
 export class NoiseError extends Error {}
+
+function bytes(x) {
+  // WebSocket с binaryType "arraybuffer" отдает ArrayBuffer: у него нет length, и проверки длины молча прошли бы
+  if (!(x instanceof Uint8Array)) throw new NoiseError("expected Uint8Array");
+  return x;
+}
+
+/** Очередь: операции выполняются строго по одной и в порядке вызова, даже если вызвавший их не ждал. */
+class Serial {
+  constructor() { this.tail = Promise.resolve(); }
+  run(fn) {
+    const p = this.tail.then(fn, fn);
+    this.tail = p.catch(() => {});
+    return p;
+  }
+}
 
 export function concat(...parts) {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -58,8 +76,11 @@ function nonce(n) {
   return iv;
 }
 
+/** Шифр одного направления. encrypt и decrypt идут через очередь, а nonce берется до первого await: два
+ * одновременных encrypt (ввод и таймер) иначе взяли бы один nonce, а повтор nonce в GCM раскрывает текст и
+ * дает подделывать сообщения. */
 export class CipherState {
-  constructor(k = null) { this.k = k; this.n = 0n; this.key = null; }
+  constructor(k = null) { this.k = k; this.n = 0n; this.key = null; this.serial = new Serial(); }
 
   async aes() {
     this.key ??= await subtle.importKey("raw", this.k, "AES-GCM", false, ["encrypt", "decrypt"]);
@@ -67,26 +88,36 @@ export class CipherState {
   }
 
   async encrypt(ad, plaintext) {
-    if (!this.k) return plaintext;
-    if (this.n >= 0xffffffffffffffffn) throw new NoiseError("nonce exhausted");
-    const c = await subtle.encrypt({ name: "AES-GCM", iv: nonce(this.n), additionalData: ad, tagLength: 128 },
-      await this.aes(), plaintext);
-    this.n += 1n;
-    return new Uint8Array(c);
+    bytes(ad);
+    if (bytes(plaintext).length > MAX_MESSAGE - TAGLEN) throw new NoiseError("message too long");
+    return this.serial.run(async () => {
+      if (!this.k) return plaintext;
+      if (this.n >= 0xffffffffffffffffn) throw new NoiseError("nonce exhausted");
+      const n = this.n;
+      this.n += 1n; // nonce занят сразу; если шифрование сорвется, он просто пропадет
+      const c = await subtle.encrypt({ name: "AES-GCM", iv: nonce(n), additionalData: ad, tagLength: 128 },
+        await this.aes(), plaintext);
+      return new Uint8Array(c);
+    });
   }
 
   async decrypt(ad, ciphertext) {
-    if (!this.k) return ciphertext;
-    if (this.n >= 0xffffffffffffffffn) throw new NoiseError("nonce exhausted");
-    let p;
-    try {
-      p = await subtle.decrypt({ name: "AES-GCM", iv: nonce(this.n), additionalData: ad, tagLength: 128 },
-        await this.aes(), ciphertext);
-    } catch {
-      throw new NoiseError("decrypt failed");
-    }
-    this.n += 1n;
-    return new Uint8Array(p);
+    bytes(ad);
+    if (bytes(ciphertext).length > MAX_MESSAGE) throw new NoiseError("message too long");
+    return this.serial.run(async () => {
+      if (!this.k) return ciphertext;
+      if (this.n >= 0xffffffffffffffffn) throw new NoiseError("nonce exhausted");
+      const n = this.n;
+      let p;
+      try {
+        p = await subtle.decrypt({ name: "AES-GCM", iv: nonce(n), additionalData: ad, tagLength: 128 },
+          await this.aes(), ciphertext);
+      } catch {
+        throw new NoiseError("decrypt failed");
+      }
+      this.n = n + 1n; // подделка счетчик не двигает
+      return new Uint8Array(p);
+    });
   }
 }
 
@@ -139,9 +170,9 @@ export async function generateKeyPair({ extractable = false } = {}) {
   return { privateKey: kp.privateKey, pub: new Uint8Array(await subtle.exportKey("raw", kp.publicKey)) };
 }
 
-/** Ключ из JWK-полей d, x, y (base64url), для векторов. */
+/** Только для тестов: ключ из JWK-полей d, x, y (base64url). Настоящий ключ телефона создает generateKeyPair. */
 export async function importKeyPair({ d, x, y }) {
-  const privateKey = await subtle.importKey("jwk", { kty: "EC", crv: "P-256", d, x, y, ext: true }, EC, true,
+  const privateKey = await subtle.importKey("jwk", { kty: "EC", crv: "P-256", d, x, y }, EC, false,
     ["deriveBits"]);
   const pub = concat(Uint8Array.of(4), fromB64u(x), fromB64u(y));
   return { privateKey, pub };
@@ -171,7 +202,7 @@ export class Handshake {
     }
     if (initiator && !rs) throw new NoiseError("initiator needs the responder static key");
     const hs = new Handshake();
-    Object.assign(hs, { pattern, initiator, s, rs, psk, e, re: null, step: 0 });
+    Object.assign(hs, { pattern, initiator, s, rs, psk, e, re: null, step: 0, failed: false, serial: new Serial() });
     hs.ss = await SymmetricState.create(`Noise_${pattern}_P256_AESGCM_SHA256`);
     await hs.ss.mixHash(prologue(mailbox));
     await hs.ss.mixHash(initiator ? rs : s.pub);
@@ -190,7 +221,40 @@ export class Handshake {
     return PATTERNS[this.pattern][this.step];
   }
 
+  /** Сообщение рукопожатия. После любой ошибки рукопожатие негодно: каждый следующий вызов тоже ошибка. */
+  // async: ошибки, и проверка типа тоже, всегда приходят отказом промиса. Очередь занимается синхронно, до
+  // первого await, поэтому порядок вызовов сохраняется
   async write(payload = new Uint8Array(0)) {
+    bytes(payload);
+    return this.serial.run(async () => {
+      if (this.failed) throw new NoiseError("handshake failed");
+      try {
+        return await this.writeNow(payload);
+      } catch (err) {
+        this.failed = true;
+        throw err;
+      }
+    });
+  }
+
+  /** Принять сообщение. re и rs видны только после проверки всего сообщения: в IK чужак может зашифровать любой
+   * s, и он расшифруется, пока не сорвется полезная нагрузка. */
+  async read(msg) {
+    bytes(msg);
+    return this.serial.run(async () => {
+      if (this.failed) throw new NoiseError("handshake failed");
+      const prev = [this.re, this.rs];
+      try {
+        return await this.readNow(msg);
+      } catch (err) {
+        this.failed = true;
+        [this.re, this.rs] = prev;
+        throw err;
+      }
+    });
+  }
+
+  async writeNow(payload) {
     if ((this.step === 0) !== this.initiator) throw new NoiseError("not our turn");
     const out = [];
     for (const t of this.tokens()) {
@@ -214,7 +278,7 @@ export class Handshake {
     return msg;
   }
 
-  async read(msg) {
+  async readNow(msg) {
     if ((this.step === 0) === this.initiator) throw new NoiseError("not their turn");
     if (msg.length > MAX_MESSAGE) throw new NoiseError("message too long");
     for (const t of this.tokens()) {
@@ -240,8 +304,12 @@ export class Handshake {
     return payload;
   }
 
-  get finished() { return this.step === 2; }
-  get hash() { return this.ss.h; }
+  get finished() { return this.step === 2 && !this.failed; }
+  /** Хеш рукопожатия, из него код сверки. Только у завершенного: после ошибки код был бы чужим. */
+  get hash() {
+    if (!this.finished) throw new NoiseError("handshake not finished");
+    return this.ss.h;
+  }
 
   /** [send, recv] для этой стороны. */
   async split() {
@@ -260,8 +328,23 @@ export async function sas(handshakeHash) {
 
 /** JSON дополняется пробелами до кратного 256: по размеру не отличить короткие сообщения. */
 export function pad(plaintext) {
-  const extra = (256 - (plaintext.length % 256)) % 256;
+  const extra = (256 - (bytes(plaintext).length % 256)) % 256;
   return concat(plaintext, new Uint8Array(extra).fill(0x20));
+}
+
+/** Сообщение канала: дополнить и зашифровать. Длиннее MAX_PLAINTEXT делит прикладной уровень. */
+export async function seal(cipher, plaintext) {
+  if (!bytes(plaintext).length) throw new NoiseError("empty message");
+  const padded = pad(plaintext);
+  if (padded.length > MAX_PLAINTEXT) throw new NoiseError("message too long");
+  return cipher.encrypt(new Uint8Array(0), padded);
+}
+
+/** Расшифровать сообщение канала. Не дополненное до кратного 256 отвергается: размер выдал бы содержимое. */
+export async function open(cipher, ciphertext) {
+  const p = await cipher.decrypt(new Uint8Array(0), ciphertext);
+  if (!p.length || p.length % 256 || p.length > MAX_PLAINTEXT) throw new NoiseError("bad padding");
+  return p;
 }
 
 export function fromB64u(s) {

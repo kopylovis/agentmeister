@@ -64,9 +64,9 @@ private func key(_ k: Vectors.Key) throws -> SoftwareNoiseKey {
         let m2 = try res.write(hex(c.msg2_payload))
         #expect(hex(m2) == c.msg2, "\(c.name) msg2")
         #expect(hex(try ini.read(m2)) == c.msg2_payload)
-        #expect(hex(ini.handshakeHash) == c.handshake_hash)
-        #expect(hex(res.handshakeHash) == c.handshake_hash)
-        #expect(NoiseCrypto.sas(ini.handshakeHash) == c.sas)
+        #expect(hex(try ini.handshakeHash) == c.handshake_hash)
+        #expect(hex(try res.handshakeHash) == c.handshake_hash)
+        #expect(NoiseCrypto.sas(try ini.handshakeHash) == c.sas)
         let i = try ini.split(), r = try res.split()
         for t in c.transport {
             let (send, recv) = t.from == "phone" ? (i.send, r.recv) : (r.send, i.recv)
@@ -133,4 +133,76 @@ private func pair(_ pattern: NoiseHandshake.Pattern, phonePsk: Data? = nil, macK
     }
     #expect(NoiseCrypto.pad(Data("{}".utf8)).count == 256)
     #expect(NoiseCrypto.pad(Data(count: 256)).count == 256)
+}
+
+private func channel() throws -> (send: NoiseCipher, recv: NoiseCipher) {
+    let (ini, res) = try pair(.ik)
+    _ = try res.read(try ini.write())
+    _ = try ini.read(try res.write())
+    return (try ini.split().send, try res.split().recv)
+}
+
+@Test func remoteNoiseConcurrentEncryptsNeverShareANonce() throws {
+    let (send, _) = try channel()
+    let out = NSMutableSet()
+    let lock = NSLock()
+    DispatchQueue.concurrentPerform(iterations: 200) { _ in
+        let c = try! send.encrypt(Data(), Data(count: 32))
+        lock.withLock { _ = out.add(c) }
+    }
+    // одинаковый текст с разными nonce дает разные шифротексты; повтор nonce дал бы совпадения
+    #expect(out.count == 200)
+    #expect(send.n == 200)
+}
+
+/// Ключ, который выдает себя за чужую точку: шлет в s одно, а DH считает своим настоящим ключом.
+private struct LyingKey: NoiseKey {
+    let real: SoftwareNoiseKey
+    let publicKey: Data
+    func dh(_ pub: Data) throws -> Data { try real.dh(pub) }
+}
+
+@Test func remoteNoiseRejectsOffCurveStaticInMessageOne() throws {
+    let mac = SoftwareNoiseKey(), phone = SoftwareNoiseKey()
+    var bad = phone.publicKey
+    bad[64] ^= 1 // та же x, другой y: такой точки на кривой нет
+    let ini = try NoiseHandshake(pattern: .ik, initiator: true, mailbox: "m", s: LyingKey(real: phone, publicKey: bad),
+                                 remoteStatic: mac.publicKey)
+    let res = try NoiseHandshake(pattern: .ik, initiator: false, mailbox: "m", s: mac)
+    #expect(throws: NoiseError.badPublicKey) { try res.read(try ini.write()) }
+    #expect(res.remoteStatic == nil)
+}
+
+@Test func remoteNoiseFailedReadLeavesNoPeerKeyAndBlocksReuse() throws {
+    let (ini, res) = try pair(.ik)
+    var m1 = try ini.write(Data("payload".utf8))
+    m1[m1.count - 1] ^= 1
+    #expect(throws: NoiseError.decryptFailed) { try res.read(m1) }
+    #expect(res.remoteStatic == nil)
+    #expect(!res.finished)
+    #expect(throws: NoiseError.handshakeFailed) { try res.read(m1) }
+    #expect(throws: NoiseError.handshakeFailed) { try res.write() }
+    #expect(throws: NoiseError.notFinished) { try res.handshakeHash }
+}
+
+@Test func remoteNoiseForgedTransportDoesNotAdvanceNonce() throws {
+    let (send, recv) = try channel()
+    let good = try send.encrypt(Data(), Data([1]))
+    var forged = good
+    forged[0] ^= 1
+    #expect(throws: NoiseError.decryptFailed) { try recv.decrypt(Data(), forged) }
+    #expect(try recv.decrypt(Data(), good) == Data([1]))
+}
+
+@Test func remoteNoiseSealAndOpen() throws {
+    var (send, recv) = try channel()
+    let c = try NoiseCrypto.seal(send, Data(#"{"t":"x"}"#.utf8))
+    #expect(c.count == 256 + 16)
+    #expect(try JSONSerialization.jsonObject(with: NoiseCrypto.open(recv, c)) as? [String: String] == ["t": "x"])
+    #expect(try NoiseCrypto.seal(send, Data(count: NoiseCrypto.maxPlaintext)).count == NoiseCrypto.maxPlaintext + 16)
+    #expect(throws: NoiseError.messageTooLong) { try NoiseCrypto.seal(send, Data(count: NoiseCrypto.maxPlaintext + 1)) }
+    (send, recv) = try channel()
+    #expect(throws: NoiseError.badPadding) { try NoiseCrypto.open(recv, try send.encrypt(Data(), Data("{}".utf8))) }
+    #expect(throws: NoiseError.messageTooLong) { try send.encrypt(Data(), Data(count: NoiseCrypto.maxMessage - 15)) }
+    #expect(throws: NoiseError.emptyMessage) { try NoiseCrypto.seal(send, Data()) }
 }

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
-  Handshake, NoiseError, generateKeyPair, importKeyPair, sas, pad, fromHex, toHex,
+  Handshake, NoiseError, generateKeyPair, importKeyPair, sas, pad, seal, open, fromHex, toHex, MAX_PLAINTEXT,
 } from "./noise.js";
 
 const vectors = JSON.parse(readFileSync(fileURLToPath(new URL("../vectors/noise.json", import.meta.url)), "utf8"));
@@ -123,4 +123,81 @@ test("pad", () => {
   assert.equal(pad(new TextEncoder().encode("{}")).length, 256);
   assert.deepEqual(JSON.parse(new TextDecoder().decode(pad(new TextEncoder().encode('{"t":"x"}')))), { t: "x" });
   assert.equal(pad(new Uint8Array(256)).length, 256);
+});
+
+async function channel() {
+  const { ini, res } = await pair("IK");
+  await res.read(await ini.write());
+  await ini.read(await res.write());
+  const [send] = await ini.split();
+  const [, recv] = await res.split();
+  return { send, recv };
+}
+
+test("concurrent encrypts never share a nonce", async () => {
+  // повтор nonce: XOR двух шифротекстов равен XOR открытых текстов
+  const { send, recv } = await channel();
+  const empty = new Uint8Array(0);
+  const [a, b] = await Promise.all([send.encrypt(empty, new Uint8Array(32)),
+    send.encrypt(empty, new Uint8Array(32).fill(0xff))]);
+  const xor = a.slice(0, 32).map((x, i) => x ^ b[i]);
+  assert.notEqual(toHex(xor), "ff".repeat(32));
+  assert.equal(send.n, 2n);
+  const [pa, pb] = await Promise.all([recv.decrypt(empty, a), recv.decrypt(empty, b)]);
+  assert.equal(toHex(pa), "00".repeat(32));
+  assert.equal(toHex(pb), "ff".repeat(32));
+});
+
+test("off-curve static in message one", async () => {
+  const mac = await generateKeyPair();
+  const phone = await generateKeyPair();
+  const bad = phone.pub.slice();
+  bad[64] ^= 1; // та же x, другой y: такой точки на кривой нет
+  const ini = await Handshake.create({ pattern: "IK", initiator: true, mailbox: "m", s: { ...phone, pub: bad },
+    rs: mac.pub });
+  const res = await Handshake.create({ pattern: "IK", initiator: false, mailbox: "m", s: mac });
+  await assert.rejects(res.read(await ini.write()), /bad public key/);
+  assert.equal(res.rs, null);
+});
+
+test("failed read leaves no peer key and blocks reuse", async () => {
+  const { ini, res } = await pair("IK");
+  const m1 = await ini.write(new TextEncoder().encode("payload"));
+  m1[m1.length - 1] ^= 1;
+  await assert.rejects(res.read(m1), NoiseError);
+  assert.equal(res.rs, null);
+  assert.equal(res.re, null);
+  assert.equal(res.finished, false);
+  await assert.rejects(res.read(m1), /handshake failed/);
+  await assert.rejects(res.write(), /handshake failed/);
+  assert.throws(() => res.hash, /not finished/);
+});
+
+test("forged transport does not advance the nonce", async () => {
+  const { send, recv } = await channel();
+  const empty = new Uint8Array(0);
+  const good = await send.encrypt(empty, Uint8Array.of(1));
+  const forged = good.slice();
+  forged[0] ^= 1;
+  await assert.rejects(recv.decrypt(empty, forged), NoiseError);
+  assert.equal(toHex(await recv.decrypt(empty, good)), "01");
+});
+
+test("seal and open", async () => {
+  let { send, recv } = await channel();
+  const c = await seal(send, new TextEncoder().encode('{"t":"x"}'));
+  assert.equal(c.length, 256 + 16);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(await open(recv, c))), { t: "x" });
+  assert.equal((await seal(send, new Uint8Array(MAX_PLAINTEXT))).length, MAX_PLAINTEXT + 16);
+  await assert.rejects(seal(send, new Uint8Array(MAX_PLAINTEXT + 1)), /too long/);
+  await assert.rejects(seal(send, new Uint8Array(0)), /empty/);
+  ({ send, recv } = await channel());
+  await assert.rejects(open(recv, await send.encrypt(new Uint8Array(0), new TextEncoder().encode("{}"))), /bad padding/);
+});
+
+test("ArrayBuffer is refused instead of skipping length checks", async () => {
+  const { res } = await pair("IK");
+  await assert.rejects(res.read(new ArrayBuffer(10)), NoiseError);
+  const { send } = await channel();
+  await assert.rejects(send.encrypt(new Uint8Array(0), new ArrayBuffer(4)), NoiseError);
 });

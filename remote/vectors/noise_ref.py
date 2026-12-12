@@ -20,6 +20,8 @@ DHLEN = 32
 PUBLEN = 65
 TAGLEN = 16
 MAX_MESSAGE = 65535
+# самый длинный открытый текст канала: дополненный до кратного 256 и с тегом влезает в MAX_MESSAGE
+MAX_PLAINTEXT = 65280
 PROTOCOL = b"agentmeister-remote/1"
 PATTERNS = {
     # токены сообщений; "<- s" в предварительном сообщении общий для обоих: телефон заранее знает ключ Mac
@@ -97,6 +99,8 @@ class CipherState:
         self.k, self.n = k, 0
 
     def encrypt(self, ad, plaintext):
+        if len(plaintext) > MAX_MESSAGE - TAGLEN:
+            raise NoiseError("message too long")
         if self.k is None:
             return plaintext
         if self.n >= 2 ** 64 - 1:
@@ -106,6 +110,8 @@ class CipherState:
         return c
 
     def decrypt(self, ad, ciphertext):
+        if len(ciphertext) > MAX_MESSAGE:
+            raise NoiseError("message too long")
         if self.k is None:
             return ciphertext
         if self.n >= 2 ** 64 - 1:
@@ -163,6 +169,7 @@ class Handshake:
             raise NoiseError("initiator needs the responder static key")
         self.pattern, self.initiator, self.s, self.rs, self.psk, self.e = pattern, initiator, s, rs, psk, e
         self.re = None
+        self.failed = False
         self.publen = type(s).publen
         self.ss = SymmetricState(protocol_name(pattern, type(s).curve))
         self.ss.mix_hash(prologue(mailbox) if raw_prologue is None else raw_prologue)
@@ -183,6 +190,29 @@ class Handshake:
         return PATTERNS[self.pattern][self.step]
 
     def write(self, payload=b""):
+        """Сообщение рукопожатия. После любой ошибки рукопожатие негодно: каждый следующий вызов тоже ошибка."""
+        if self.failed:
+            raise NoiseError("handshake failed")
+        try:
+            return self._write(payload)
+        except Exception:
+            self.failed = True
+            raise
+
+    def read(self, msg):
+        """Принять сообщение. Ключи собеседника (re, rs) видны только после проверки всего сообщения: в IK
+        чужак может зашифровать любой s, и он расшифруется, пока не сорвется полезная нагрузка."""
+        if self.failed:
+            raise NoiseError("handshake failed")
+        prev = (self.re, self.rs)
+        try:
+            return self._read(msg)
+        except Exception:
+            self.failed = True
+            self.re, self.rs = prev
+            raise
+
+    def _write(self, payload):
         if (self.step == 0) != self.initiator:
             raise NoiseError("not our turn")
         out = b""
@@ -205,7 +235,7 @@ class Handshake:
         self.step += 1
         return out
 
-    def read(self, msg):
+    def _read(self, msg):
         if (self.step == 0) == self.initiator:
             raise NoiseError("not their turn")
         if len(msg) > MAX_MESSAGE:
@@ -234,7 +264,7 @@ class Handshake:
 
     @property
     def finished(self):
-        return self.step == 2
+        return self.step == 2 and not self.failed
 
     def split(self):
         """(send, recv) для этой стороны и хеш рукопожатия."""
@@ -245,6 +275,9 @@ class Handshake:
 
     @property
     def hash(self):
+        """Хеш рукопожатия, из него код сверки. Только у завершенного: после ошибки код был бы чужим."""
+        if not self.finished:
+            raise NoiseError("handshake not finished")
         return self.ss.h
 
 
@@ -257,6 +290,25 @@ def sas(handshake_hash):
 def pad(plaintext):
     """JSON дополняется пробелами до кратного 256, чтобы по размеру нельзя было отличить короткие сообщения."""
     return plaintext + b" " * (-len(plaintext) % 256)
+
+
+def seal(cipher, plaintext):
+    """Сообщение канала: дополнить и зашифровать. Длиннее MAX_PLAINTEXT делит прикладной уровень."""
+    if not plaintext:
+        raise NoiseError("empty message")
+    padded = pad(plaintext)
+    if len(padded) > MAX_PLAINTEXT:
+        raise NoiseError("message too long")
+    return cipher.encrypt(b"", padded)
+
+
+def open_(cipher, ciphertext):
+    """Расшифровать сообщение канала. Не дополненное до кратного 256 отвергается: значит, отправитель
+    забыл дополнить, и размер выдал бы содержимое."""
+    p = cipher.decrypt(b"", ciphertext)
+    if not p or len(p) % 256 or len(p) > MAX_PLAINTEXT:
+        raise NoiseError("bad padding")
+    return p
 
 
 # --- векторы ---

@@ -173,6 +173,66 @@ class Negative(unittest.TestCase):
         with self.assertRaises(nr.NoiseError):
             nr.Handshake("IK", True, "m", self.phone)
 
+    def test_off_curve_static_in_message_one(self):
+        """Чужак шлет в зашифрованном s точку вне кривой: Mac считает ss своим постоянным ключом, это классическая
+        атака на неверную кривую. Mac должен отказаться до DH, а ключ собеседника не должен остаться."""
+        bad = bytearray(self.phone.pub)
+        bad[-1] ^= 1  # та же x, другой y: точки на кривой с такими координатами нет
+
+        class Liar(nr.KeyPair):
+            pub = bytes(bad)
+
+            def __init__(self, real):
+                self.priv = real.priv
+
+        ini = nr.Handshake("IK", True, "m", Liar(self.phone), rs=self.mac.pub, e=nr.KeyPair.generate())
+        res = nr.Handshake("IK", False, "m", self.mac)
+        with self.assertRaisesRegex(nr.NoiseError, "bad public key"):
+            res.read(ini.write(b""))
+        self.assertIsNone(res.rs)
+
+    def test_failed_read_leaves_no_peer_key_and_blocks_reuse(self):
+        """Чужак шифрует в s ключ сопряженного телефона: s расшифруется, а полезная нагрузка нет. Mac не должен
+        увидеть этот ключ, и рукопожатие после ошибки не годится ни на что."""
+        ini, res = self.pair("IK")
+        m1 = bytearray(ini.write(b"payload"))
+        m1[-1] ^= 1
+        with self.assertRaises(nr.NoiseError):
+            res.read(bytes(m1))
+        self.assertIsNone(res.rs)
+        self.assertIsNone(res.re)
+        self.assertFalse(res.finished)
+        for call in (lambda: res.read(bytes(m1)), lambda: res.write(b"")):
+            with self.assertRaisesRegex(nr.NoiseError, "handshake failed"):
+                call()
+        with self.assertRaisesRegex(nr.NoiseError, "not finished"):
+            res.hash  # noqa: B018
+
+    def test_forged_transport_does_not_advance_nonce(self):
+        send, recv = self.channel()
+        good = send.encrypt(b"", b"one")
+        forged = bytearray(good)
+        forged[0] ^= 1
+        with self.assertRaises(nr.NoiseError):
+            recv.decrypt(b"", bytes(forged))
+        self.assertEqual(recv.decrypt(b"", good), b"one")
+
+    def test_seal_and_open(self):
+        send, recv = self.channel()
+        c = nr.seal(send, b'{"t":"x"}')
+        self.assertEqual(len(c), 256 + 16)
+        self.assertEqual(json.loads(nr.open_(recv, c)), {"t": "x"})
+        self.assertEqual(len(nr.seal(send, b"x" * nr.MAX_PLAINTEXT)), nr.MAX_PLAINTEXT + 16)
+        with self.assertRaises(nr.NoiseError):
+            nr.seal(send, b"x" * (nr.MAX_PLAINTEXT + 1))
+        send, recv = self.channel()
+        with self.assertRaisesRegex(nr.NoiseError, "bad padding"):
+            nr.open_(recv, send.encrypt(b"", b'{"t":"x"}'))  # отправитель забыл дополнить
+        with self.assertRaisesRegex(nr.NoiseError, "too long"):
+            send.encrypt(b"", b"x" * (nr.MAX_MESSAGE - 15))
+        with self.assertRaisesRegex(nr.NoiseError, "empty"):
+            nr.seal(send, b"")
+
     def test_pad(self):
         self.assertEqual(len(nr.pad(b"{}")), 256)
         self.assertEqual(json.loads(nr.pad(b'{"t":"x"}')), {"t": "x"})
