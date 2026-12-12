@@ -28,6 +28,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mnrhlib import CACHE, HOME, HOOK_TIMEOUTS, UUID_RE, read_config, tilde, tr, write_config, write_json  # noqa: E402
+import remote_approve  # noqa: E402
 import telegram  # noqa: E402
 
 DIR = os.path.join(CACHE, "notify", "approve")
@@ -241,26 +242,43 @@ def answer_of(rid, tokens):
     return None
 
 
-def wait_answer(rid, chat_id, deadline, tokens):
-    """'allow', 'deny', 'back' (ты вернулся к Mac) или 'timeout'."""
+def wait_answer(rid, chat_id, deadline, tokens, phone=None):
+    """('allow' | 'deny', откуда) или (исход, None): 'back' (ты вернулся к Mac), 'timeout', 'conflict'.
+    tokens None: Telegram не ждем. phone: хеш запроса, который ждет ответа с телефона (remote_approve)."""
+    tg = tokens is not None
     while True:
-        answer = answer_of(rid, tokens)
-        if answer:
-            return answer
-        if not telegram.away():
-            return "back"
+        if phone:
+            answer = remote_approve.answer(rid, phone)
+            if answer:
+                return answer, "phone"
+        if tg:
+            answer = answer_of(rid, tokens)
+            if answer:
+                return answer, "telegram"
+            if not telegram.away():
+                if not phone:
+                    return "back", None
+                # к Mac вернулся, а телефон еще может ответить: Telegram больше не опрашиваем
+                tg = False
+                continue
         left = deadline - time.time()
         if left <= 1:
-            return "timeout"
+            return "timeout", None
+        if not tg:
+            time.sleep(1)
+            continue
         with poll_lock() as mine:
             if mine:
                 try:
-                    poll_once(chat_id, int(min(POLL, left - 1)))
+                    poll_once(chat_id, int(min(2 if phone else POLL, left - 1)))
                     continue
                 except telegram.TelegramConflict as e:
                     # бота опрашивает другая программа: не перебивать ее, ответ будет на Mac
                     log_error(str(e))
-                    return "conflict"
+                    if not phone:
+                        return "conflict", None
+                    tg = False
+                    continue
                 except telegram.TelegramError as e:
                     # сеть пропала на минуту: ждем дальше, а не бросаем запрос
                     log_error(str(e))
@@ -269,10 +287,12 @@ def wait_answer(rid, chat_id, deadline, tokens):
         time.sleep(1)
 
 
-def decision(answer):
+def decision(answer, where="telegram"):
     d = {"behavior": answer}
     if answer == "deny":
-        d["message"] = tr("Пользователь отклонил запрос в Telegram", "The user denied the request in Telegram")
+        d["message"] = (tr("Пользователь отклонил запрос на телефоне", "The user denied the request on the phone")
+                        if where == "phone" else
+                        tr("Пользователь отклонил запрос в Telegram", "The user denied the request in Telegram"))
     return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": d}}
 
 
@@ -307,13 +327,18 @@ def log_error(text):
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} approve: {text}\n")
 
 
-def wanted(payload):
-    """Брать ли этот запрос в Telegram. Сначала дешевые проверки: хук стоит на каждом запросе разрешения."""
+def answerable(payload):
+    """Запрос, на который можно ответить не из терминала. Дешевые проверки: хук стоит на каждом запросе."""
     if os.environ.get("MNRH_CHILD") == "1" or not isinstance(payload, dict):
         return False
     if payload.get("hook_event_name") != "PermissionRequest" or payload.get("tool_name") in SKIP_TOOLS:
         return False
-    if not UUID_RE.match(str(payload.get("session_id") or "")):
+    return bool(UUID_RE.match(str(payload.get("session_id") or "")))
+
+
+def wanted(payload):
+    """Брать ли этот запрос в Telegram."""
+    if not answerable(payload):
         return False
     if not enabled() or not telegram.chat():
         return False
@@ -339,39 +364,60 @@ def hook(stdin=sys.stdin, out=sys.stdout):
         payload = json.load(stdin)
     except ValueError:
         return 0
-    if not wanted(payload):
+    phone = answerable(payload) and remote_approve.wanted(payload)
+    tg = wanted(payload)
+    if not tg and not phone:
         return 0
     deadline = time.time() + WAIT
     os.makedirs(DIR, exist_ok=True)
     rid = secrets.token_hex(8)
-    tokens = new_tokens()
-    chat_id = str(telegram.chat())
-    text = message(payload, session_title(payload))
+    tokens = new_tokens() if tg else None
+    chat_id = str(telegram.chat()) if tg else ""
+    title = session_title(payload)
+    text = message(payload, title) if tg else ""
     msg_id = None
-    outcome = "error"
+    outcome, where = "error", None
+    want = None
     # Claude Code снимает хук, если ответ пришел другим путем (в терминале или из приложения Claude)
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, _gone)
     try:
-        sent = telegram.call("sendMessage", chat_id=chat_id, text=text, parse_mode="HTML",
-                             disable_web_page_preview="true", reply_markup=keyboard(rid, tokens))
-        msg_id = sent.get("message_id")
-        write_json(path(rid, "pending"), {"sid": payload["session_id"], "message_id": msg_id, "at": time.time()})
-        outcome = wait_answer(rid, chat_id, deadline, tokens)
+        if phone:
+            tool = str(payload.get("tool_name") or "?")
+            want = remote_approve.request(rid, payload, title, render,
+                                          guard_warning(tool, payload.get("tool_input"), payload.get("cwd")),
+                                          project_name(payload.get("cwd")))
+        if tg:
+            try:
+                sent = telegram.call("sendMessage", chat_id=chat_id, text=text, parse_mode="HTML",
+                                     disable_web_page_preview="true", reply_markup=keyboard(rid, tokens))
+                msg_id = sent.get("message_id")
+                write_json(path(rid, "pending"), {"sid": payload["session_id"], "message_id": msg_id, "at": time.time()})
+            except telegram.TelegramError as e:
+                # Telegram недоступен, телефон все равно может ответить
+                log_error(str(e))
+                if not phone:
+                    raise
+                tokens = None
+        outcome, where = wait_answer(rid, chat_id, deadline, tokens, want)
     except Gone:
         outcome = "gone"
     except telegram.TelegramError as e:
         log_error(str(e))
+    except OSError as e:
+        log_error(f"remote: {e}")
     finally:
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(sig, signal.SIG_DFL)
         for ext in ("pending", "answer"):
             with contextlib.suppress(OSError):
                 os.remove(path(rid, ext))
+        if phone:
+            remote_approve.done(rid)
         if msg_id:
             finish(msg_id, text, outcome)
     if outcome in ("allow", "deny"):
-        json.dump(decision(outcome), out)
+        json.dump(decision(outcome, where), out)
         out.write("\n")
     return 0
 

@@ -74,6 +74,8 @@ final class RemoteHost {
     private(set) var connected = false
     /// Вкладки для телефона. Без источника Mac отвечает на запросы о вкладках отказом.
     weak var source: RemoteTabSource?
+    /// Запросы разрешения Claude Code (этап 1e).
+    weak var approvals: RemoteApprovalSource?
     private var lastTabs: [RemoteTab]?
     /// Номера недавних запросов send: повтор после обрыва связи не отправит запрос агенту второй раз.
     private var seenRequests: [String] = []
@@ -272,12 +274,31 @@ final class RemoteHost {
             seenRequests.append(req)
             if seenRequests.count > 256 { seenRequests.removeFirst(seenRequests.count - 256) }
             answer(["t": "sent", "req": req])
+        case "approvals":
+            guard let approvals else { return refuse("unsupported") }
+            ch.watching = true
+            answer(["t": "approvals", "approvals": approvals.remoteApprovals().map(\.json)])
+        case "approval":
+            guard let approvals else { return refuse("unsupported") }
+            let decision = msg["decision"] as? String
+            guard let rid = msg["rid"] as? String, decision == "allow" || decision == "deny" else { return refuse("bad-request") }
+            guard approvals.remoteAnswer(rid, allow: decision == "allow") else { return refuse("gone") }
+            answer(["t": "ok"])
         case "key":
             guard let source else { return refuse("unsupported") }
             if let r = source.remoteKey(tab, key: msg["key"] as? String ?? "") { return refuse(r.rawValue) }
             answer(["t": "ok"])
         default:
             refuse("unsupported")
+        }
+    }
+
+    /// Новые и закрытые запросы разрешения: телефонам, которые смотрят вкладки или запросы.
+    func approvalsChanged(added: [RemoteApproval], gone: [String]) {
+        guard !added.isEmpty || !gone.isEmpty else { return }
+        for ch in channels.values where ch.watching && ch.phase == .live && ch.phoneId != nil {
+            for a in added { reply(ch, ["t": "approval-needed", "approval": a.json]) }
+            for rid in gone { reply(ch, ["t": "approval-gone", "rid": rid]) }
         }
     }
 

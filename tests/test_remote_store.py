@@ -34,7 +34,8 @@ class Store(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         fake = io.StringIO(stdin)
         fake.isatty = lambda: False
-        with redirect_stdout(out), redirect_stderr(err), mock.patch.object(sys, "stdin", fake):
+        with redirect_stdout(out), redirect_stderr(err), mock.patch.object(sys, "stdin", fake), \
+                mock.patch.object(remote, "ensure_approve_hook", lambda: None):
             code = remote.main(list(argv))
         return code, out.getvalue(), err.getvalue()
 

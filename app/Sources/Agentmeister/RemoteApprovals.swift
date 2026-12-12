@@ -1,0 +1,145 @@
+import CryptoKit
+import Foundation
+
+/// Запрос разрешения Claude Code для телефона (libexec/agentmeister/lib/remote_approve.py). Хук кладет его файлом,
+/// приложение показывает телефону и пишет ответ. Ответ несет хеш показанного: хук сверяет его со своим, так что
+/// переписанный агентом файл запроса ответа не получит.
+struct RemoteApproval: Equatable {
+    var rid: String
+    var sid: String
+    var tool: String
+    var text: String
+    var note: String
+    var cut: Bool
+    var warning: String
+    var project: String
+    var title: String
+    var agent: String
+    var at: Double
+    /// Вкладка этой сессии, если она открыта в приложении.
+    var tab: String?
+
+    var hash: String { Self.digest(rid: rid, sid: sid, tool: tool, text: text, note: note, warning: warning, project: project) }
+
+    /// Тот же счет, что remote_approve.digest.
+    static func digest(rid: String, sid: String, tool: String, text: String, note: String, warning: String, project: String) -> String {
+        let joined = ["agentmeister-approval/1", rid, sid, tool, text, note, warning, project].joined(separator: "\0")
+        return SHA256.hash(data: Data(joined.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    var json: [String: Any] {
+        var out: [String: Any] = ["rid": rid, "tool": tool, "text": text, "note": note, "cut": cut, "warning": warning,
+                                  "project": project, "title": title, "agent": agent, "at": at]
+        if let tab { out["tab"] = tab }
+        return out
+    }
+
+    /// Файл запроса, если он похож на настоящий: имя совпадает с rid, поля строками и не длиннее разумного.
+    static func parse(_ data: Data, name rid: String) -> RemoteApproval? {
+        guard rid.range(of: "^[0-9a-f]{16}$", options: .regularExpression) != nil,
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], o["rid"] as? String == rid,
+              let sid = o["sid"] as? String, sid.range(of: "^[0-9a-fA-F-]{36}$", options: .regularExpression) != nil,
+              let tool = o["tool"] as? String, let text = o["text"] as? String, let at = (o["at"] as? NSNumber)?.doubleValue
+        else { return nil }
+        func s(_ key: String, _ limit: Int) -> String? {
+            let v = o[key] as? String ?? ""
+            return v.utf8.count <= limit ? v : nil
+        }
+        guard tool.utf8.count <= 100, text.utf8.count <= 8000, let note = s("note", 2000), let warning = s("warning", 1000),
+              let project = s("project", 200), let title = s("title", 300), let agent = s("agent", 100) else { return nil }
+        return RemoteApproval(rid: rid, sid: sid, tool: tool, text: text, note: note, cut: o["cut"] as? Bool ?? false,
+                              warning: warning, project: project, title: title, agent: agent, at: at)
+    }
+}
+
+/// Откуда мост берет запросы разрешения и куда пишет ответы. В приложении это папки (RemoteApprovals),
+/// в тестах подделка.
+@MainActor
+protocol RemoteApprovalSource: AnyObject {
+    func remoteApprovals() -> [RemoteApproval]
+    /// false: такого запроса уже нет (ответили на Mac, в Telegram или время вышло).
+    func remoteAnswer(_ rid: String, allow: Bool) -> Bool
+}
+
+@MainActor
+final class RemoteApprovals: RemoteApprovalSource {
+    /// Хук ждет ответа 9,5 минуты (telegram_approve.WAIT), старше этого запрос никто не ждет.
+    static let lifetime: TimeInterval = 600
+    var requestsDir = (AppDirs.cache as NSString).appendingPathComponent("remote/requests")
+    var answersDir = (AppDirs.config as NSString).appendingPathComponent("remote-answers")
+    var now: () -> Date = Date.init
+    /// id сессии → id вкладки.
+    var tabFor: (String) -> String? = { sid in
+        Workspace.main?.tabs.first { $0.sessionId?.lowercased() == sid.lowercased() }.map(\.id.uuidString)
+    }
+    var hiddenTabs: () -> Set<String> = { RemoteBridge.shared.hiddenTabs }
+
+    /// Запросы такими, какими их впервые прочли: что показано телефону, то и подписано хешем.
+    private var pinned: [String: RemoteApproval] = [:]
+    private var order: [String] = []
+    private var lastState: (on: Bool, phones: Int, at: Date)?
+
+    func remoteApprovals() -> [RemoteApproval] {
+        let hidden = hiddenTabs()
+        return order.compactMap { pinned[$0] }.filter { $0.tab.map { !hidden.contains($0) } ?? true }
+    }
+
+    /// Новые и исчезнувшие запросы с прошлого раза.
+    func scan() -> (added: [RemoteApproval], gone: [String]) {
+        let fm = FileManager.default
+        let t = now().timeIntervalSince1970
+        let names = Set(((try? fm.contentsOfDirectory(atPath: requestsDir)) ?? []).filter { $0.hasSuffix(".json") }
+            .map { String($0.dropLast(5)) })
+        var added: [RemoteApproval] = []
+        for rid in names.sorted() where pinned[rid] == nil {
+            let path = (requestsDir as NSString).appendingPathComponent(rid + ".json")
+            guard let attrs = try? fm.attributesOfItem(atPath: path), (attrs[.size] as? Int ?? 0) <= 64_000,
+                  let data = fm.contents(atPath: path), var a = RemoteApproval.parse(data, name: rid),
+                  abs(t - a.at) < Self.lifetime else { continue }
+            a.tab = tabFor(a.sid)
+            pinned[rid] = a
+            order.append(rid)
+            added.append(a)
+        }
+        var gone: [String] = []
+        for rid in order where !names.contains(rid) || t - (pinned[rid]?.at ?? 0) >= Self.lifetime {
+            gone.append(rid)
+            pinned[rid] = nil
+            // хук в песочнице свой ответ стереть не может: убирает приложение
+            try? fm.removeItem(atPath: (answersDir as NSString).appendingPathComponent(rid + ".json"))
+        }
+        order.removeAll { gone.contains($0) }
+        let hidden = hiddenTabs()
+        return (added.filter { $0.tab.map { !hidden.contains($0) } ?? true }, gone)
+    }
+
+    func remoteAnswer(_ rid: String, allow: Bool) -> Bool {
+        guard let a = pinned[rid] else { return false }
+        let obj: [String: Any] = ["decision": allow ? "allow" : "deny", "hash": a.hash]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return false }
+        return write(data, name: rid + ".json")
+    }
+
+    /// Хук спрашивает телефон, только если мост включен и телефон есть. Переписывается раз в 10 секунд: старый файл
+    /// значит, что приложение не запущено.
+    func writeState(on: Bool, phones: Int) {
+        let t = now()
+        if let s = lastState, s.on == on, s.phones == phones, t.timeIntervalSince(s.at) < 10 { return }
+        let obj: [String: Any] = ["on": on, "phones": phones, "at": t.timeIntervalSince1970]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return }
+        if write(data, name: "state.json") { lastState = (on, phones, t) }
+    }
+
+    private func write(_ data: Data, name: String) -> Bool {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(atPath: answersDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+            let path = (answersDir as NSString).appendingPathComponent(name)
+            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+            return true
+        } catch {
+            return false
+        }
+    }
+}
