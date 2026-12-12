@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Вкладка глазами телефона (remote/PROTOCOL.md, раздел 8). Только то, что телефону нужно для списка:
@@ -33,6 +34,23 @@ enum RemoteRefusal: String, Error {
     case exited
     case badText = "bad-text"
     case badKey = "bad-key"
+    case noProject = "no-project"
+    case badAgent = "bad-agent"
+    /// Маршрут новой сессии по умолчанию напрямую или "спрашивать": с телефона такую не запустить, маршрут
+    /// телефон никогда не ослабляет.
+    case route
+}
+
+/// Проект для списка «Новая сессия» на телефоне: имя и id без пути.
+struct RemoteProject: Equatable {
+    var id: String
+    var name: String
+    var json: [String: Any] { ["id": id, "name": name] }
+
+    /// Короткий хеш пути: телефону не нужен путь с именем пользователя.
+    static func id(_ path: String) -> String {
+        SHA256.hash(data: Data(path.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 /// Откуда мост берет вкладки. В приложении это Workspace, в тестах подделка.
@@ -43,12 +61,19 @@ protocol RemoteTabSource: AnyObject {
     func remoteScreen(_ id: String) -> [String]?
     func remoteSend(_ id: String, text: String) -> RemoteRefusal?
     func remoteKey(_ id: String, key: String) -> RemoteRefusal?
+    func remoteProjects() -> [RemoteProject]
+    /// Новая вкладка агента в проекте маршрутом по умолчанию (не напрямую). Возвращает id вкладки.
+    func remoteOpen(project: String, agent: String, prompt: String?) -> Result<String, RemoteRefusal>
+    /// Закрыть вкладку агента: процесс завершается, как кнопкой закрытия.
+    func remoteClose(_ id: String) -> RemoteRefusal?
 }
 
 enum RemoteInput {
     /// Клавиши, которые телефон может нажать во вкладке агента.
+    /// y, n и цифры отвечают на диалоги Codex и Antigravity, у которых нет хука разрешений.
     static let keys: [String: String] = ["esc": "\u{1b}", "ctrl-c": "\u{03}", "up": "\u{1b}[A", "down": "\u{1b}[B",
-                                         "enter": "\r", "tab": "\t"]
+                                         "enter": "\r", "tab": "\t", "y": "y", "n": "n", "1": "1", "2": "2", "3": "3",
+                                         "4": "4", "5": "5"]
     static let maxText = 16_000
 
     /// Текст запроса без управляющих символов, кроме перевода строки. Иначе телефон мог бы вписать ESC и
@@ -136,6 +161,34 @@ extension Workspace: RemoteTabSource {
             t.view.send(txt: RemoteInput.typed(clean))
             return nil
         }
+    }
+
+    func remoteProjects() -> [RemoteProject] {
+        (Backend.main?.state.projects ?? []).map { RemoteProject(id: RemoteProject.id($0.path), name: $0.name) }
+    }
+
+    func remoteOpen(project: String, agent: String, prompt: String?) -> Result<String, RemoteRefusal> {
+        guard let state = Backend.main?.state,
+              let p = state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
+        guard let a = LaunchSpec.Agent(rawValue: agent) else { return .failure(.badAgent) }
+        let target = RouteTarget(a)
+        guard state.route(for: target).hasPrefix("vps") else { return .failure(.route) }
+        var spec = LaunchSpec(projectName: p.name, projectPath: p.path, agent: a, direct: false,
+                              subscription: state.defaultSubscription(target))
+        if let prompt {
+            guard let clean = RemoteInput.clean(prompt) else { return .failure(.badText) }
+            spec.firstPrompt = clean
+        }
+        open(spec, select: false)
+        guard let tab = tabs.last(where: { $0.spec.projectPath == p.path && $0.spec.agent == a }) else { return .failure(.noProject) }
+        return .success(tab.id.uuidString)
+    }
+
+    func remoteClose(_ id: String) -> RemoteRefusal? {
+        guard let t = tab(id) else { return .noTab }
+        if t.spec.terminal || t.spec.utility != nil { return .readOnly }
+        close(t.id)
+        return nil
     }
 
     func remoteKey(_ id: String, key: String) -> RemoteRefusal? {

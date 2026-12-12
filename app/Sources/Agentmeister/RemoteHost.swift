@@ -295,6 +295,20 @@ final class RemoteHost {
             let note = (msg["message"] as? String).map { String($0.prefix(2000)) }
             guard approvals.remoteAnswer(rid, allow: decision == "allow", answers: answers, message: note) else { return refuse("gone") }
             answer(["t": "ok"])
+        case "projects":
+            guard let source else { return refuse("unsupported") }
+            answer(["t": "projects", "projects": source.remoteProjects().map(\.json)])
+        case "new":
+            guard let source else { return refuse("unsupported") }
+            switch source.remoteOpen(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
+                                     prompt: msg["text"] as? String) {
+            case .success(let id): answer(["t": "opened", "tab": id])
+            case .failure(let r): refuse(r.rawValue)
+            }
+        case "close":
+            guard let source else { return refuse("unsupported") }
+            if let r = source.remoteClose(tab) { return refuse(r.rawValue) }
+            answer(["t": "ok"])
         case "push":
             // токен FCM для push без содержимого; пустая строка выключает push на этот телефон
             guard let phoneId = ch.phoneId, let i = phones.firstIndex(where: { $0.id == phoneId }),

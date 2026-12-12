@@ -243,6 +243,22 @@ private final class FakeTabs: RemoteTabSource {
         typed.append((id, seq))
         return nil
     }
+    var directDefault = false
+    func remoteProjects() -> [RemoteProject] { [RemoteProject(id: RemoteProject.id("/Users/x/ledger"), name: "ledger")] }
+    func remoteOpen(project: String, agent: String, prompt: String?) -> Result<String, RemoteRefusal> {
+        guard project == RemoteProject.id("/Users/x/ledger") else { return .failure(.noProject) }
+        guard ["claude", "codex", "agy"].contains(agent) else { return .failure(.badAgent) }
+        if directDefault { return .failure(.route) }
+        tabs.append(RemoteTab(id: "new", title: prompt ?? "", project: "ledger", agent: agent, status: "busy", direct: false,
+                              subscription: nil, exit: "KZ", strict: false, readOnly: false))
+        return .success("new")
+    }
+    func remoteClose(_ id: String) -> RemoteRefusal? {
+        guard let i = tabs.firstIndex(where: { $0.id == id }) else { return .noTab }
+        if tabs[i].readOnly { return .readOnly }
+        tabs.remove(at: i)
+        return nil
+    }
 }
 
 @MainActor
@@ -436,4 +452,32 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(rig.host.watchingPhones.isEmpty)
     _ = try ask(["t": "approvals", "id": 4])
     #expect(rig.host.watchingPhones.isEmpty)  // без источника запросов канал не считается смотрящим
+}
+
+
+@MainActor
+@Test func remotePhoneStartsAndClosesSessionsButNeverDirect() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let tabs = FakeTabs()
+    rig.host.source = tabs
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(1, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+    let projects = try #require(try ask(["t": "projects", "id": 1])["projects"] as? [[String: Any]])
+    let pid = try #require(projects.first?["id"] as? String)
+    #expect(pid.count == 16 && projects.first?["path"] == nil)  // без пути с именем пользователя
+    #expect(try ask(["t": "new", "id": 2, "project": pid, "agent": "codex", "text": "тесты"])["tab"] as? String == "new")
+    #expect(try ask(["t": "new", "id": 3, "project": pid, "agent": "bash"])["error"] as? String == "bad-agent")
+    #expect(try ask(["t": "new", "id": 4, "project": "nope", "agent": "claude"])["error"] as? String == "no-project")
+    tabs.directDefault = true
+    #expect(try ask(["t": "new", "id": 5, "project": pid, "agent": "claude"])["error"] as? String == "route")
+    #expect(try ask(["t": "close", "id": 6, "tab": "t"])["error"] as? String == "read-only")
+    #expect(try ask(["t": "close", "id": 7, "tab": "new"])["t"] as? String == "ok")
+    #expect(!tabs.tabs.contains { $0.id == "new" })
+    #expect(try ask(["t": "key", "id": 8, "tab": "a", "key": "y"])["t"] as? String == "ok")
 }
