@@ -228,6 +228,7 @@ def build(out):
              "inCascade": False, "blocked": False}]
     proxy = {"configured": True, "running": True, "port": 17890, "current": "main", "blocked": False, "exit": "KZ",
              "protocol": "vless", "ip": "203.0.113.24", "node": "kz-almaty-1", "defaultRoute": "proxy", "sessions": 3,
+             "timezoneZone": "Asia/Almaty", "localeName": "kk_KZ.UTF-8",
              "defaultSubscription": None, "routes": {"codex": "vps:backup", "browser": "ask"}, "subscriptions": subs}
     modes = {"humanize": True, "translate": True, "guard": True, "buildlog": True, "notify": True, "lid": False, "alias": True}
     state = {

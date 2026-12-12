@@ -68,7 +68,7 @@ final class ProxyBrowser {
             return
         }
         let store = WKWebsiteDataStore(forIdentifier: via.map(Self.storeId(for:)) ?? Self.storeId)
-        let model = BrowserModel(store: store, port: port, via: via)
+        let model = BrowserModel(store: store, port: port, via: via, identity: BrowserIdentity.of(BrowserRoute(via: via), proxy))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 780),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -152,13 +152,19 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     /// Подписка окна, nil у каскада.
     let via: String?
     var route: BrowserRoute { BrowserRoute(via: via) }
+    /// Пояс страны выхода, который видят страницы окна. Задается при создании окна. Язык WebKit остается
+    /// системным, см. BrowserIdentity.install.
+    let identity: BrowserIdentity
 
-    init(store: WKWebsiteDataStore, port: Int, proxied: Bool = true, via: String? = nil) {
+    init(store: WKWebsiteDataStore, port: Int, proxied: Bool = true, via: String? = nil,
+         identity: BrowserIdentity = BrowserIdentity()) {
         self.port = port
         self.proxied = proxied
         self.via = via
+        self.identity = proxied ? BrowserIdentity(zone: identity.zone, language: nil) : BrowserIdentity()
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store
+        self.identity.install(in: config)
         // proxy WebKit касается только HTTP, а WebRTC шлет UDP напрямую и выдает сайту настоящий IP. Через proxy
         // RTCPeerConnection выключен. Публичного ключа нет, скрытый сеттер _setPeerConnectionEnabled: ищет KVC
         if proxied && config.preferences.responds(to: NSSelectorFromString("_setPeerConnectionEnabled:")) {
@@ -279,6 +285,10 @@ struct BrowserStartPage: View {
                 if route == .cascade, let node = proxy?.node { chip(node, Ink.text2, Ink.chip) }
                 if route == .cascade, let current = proxy?.current { chip(current, Ink.text2, Ink.chip) }
                 chip("127.0.0.1:\(model.port)", Ink.text2, Ink.chip)
+            }
+            // пояс, который видят сайты: как у сессий через этот выход
+            if let zone = model.identity.zone {
+                Label(zone, systemImage: "clock").font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
             Text(l.t("Адрес вводится в строке сверху, ⌘L", "Type an address in the bar above, ⌘L"))
                 .font(.system(size: 12))

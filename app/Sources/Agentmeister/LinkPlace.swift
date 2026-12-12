@@ -87,7 +87,10 @@ enum ChromeProfile {
     }
 
     /// Без Chrome ссылка уходит браузеру системы. Без ссылки профиль открывается с новой вкладкой.
-    static func open(_ link: URL?, profile: String, proxyPort: Int?) {
+    /// identity: пояс и язык страны выхода. Chrome берет пояс из TZ своего процесса, язык из --lang, --accept-lang и
+    /// AppleLanguages, поэтому подмена полная, и в Web Workers тоже. Как и --proxy-server, действует на новый процесс
+    /// профиля: открытое до этого окно профиля надо закрыть.
+    static func open(_ link: URL?, profile: String, proxyPort: Int?, identity: BrowserIdentity = BrowserIdentity()) {
         guard let app else {
             if let link { NSWorkspace.shared.open(link) }
             return
@@ -100,9 +103,13 @@ enum ChromeProfile {
             // Chrome: окно профиля, открытое до него, надо закрыть
             args.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
         }
+        if let language = identity.language, let accept = identity.acceptLanguage {
+            args += ["--lang=" + language, "--accept-lang=" + accept, "-AppleLanguages", "(\(language))"]
+        }
         if let link { args.append(link.absoluteString) }
         let config = NSWorkspace.OpenConfiguration()
         config.arguments = args
+        if let zone = identity.zone { config.environment = ["TZ": zone] }
         config.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: app, configuration: config) { _, _ in }
     }
@@ -123,7 +130,8 @@ enum LinkOpener {
         case .chrome where ChromeProfile.app == nil: DispatchQueue.main.async { ask(url, window: window, port: port, via: via) }
         // у каждой подписки свой профиль Chrome: --proxy-server Chrome берет только при первом запуске профиля
         case .chrome: ChromeProfile.open(url, profile: "chrome-links-proxy" + (via.map { "-" + $0 } ?? ""),
-                                         proxyPort: port ?? ProxyBrowser.shared.port)
+                                         proxyPort: port ?? ProxyBrowser.shared.port,
+                                         identity: BrowserIdentity.of(BrowserRoute(via: via), ProxyBrowser.shared.proxy))
         case .system: NSWorkspace.shared.open(url)
         }
     }

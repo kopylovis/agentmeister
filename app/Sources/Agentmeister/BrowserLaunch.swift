@@ -119,7 +119,8 @@ enum BrowserLauncher {
         // без Chrome остается встроенное окно: браузер системы ушел бы мимо proxy
         if chrome, ChromeProfile.app != nil {
             // у каждой подписки свой профиль: --proxy-server Chrome берет только при первом запуске профиля
-            ChromeProfile.open(url, profile: "chrome-links-proxy" + (route.via.map { "-" + $0 } ?? ""), proxyPort: port)
+            ChromeProfile.open(url, profile: "chrome-links-proxy" + (route.via.map { "-" + $0 } ?? ""), proxyPort: port,
+                               identity: BrowserIdentity.of(route, proxy))
         } else {
             ProxyBrowser.shared.open(url, port: port, via: route.via)
         }

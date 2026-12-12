@@ -219,7 +219,9 @@
    "time": 1797057640,
    "ok": true,
    "failed": []
-  }
+  },
+  "timezoneZone": "Asia/Almaty",
+  "localeName": "kk_KZ.UTF-8"
  },
  "modes": {
   "humanize": true,
