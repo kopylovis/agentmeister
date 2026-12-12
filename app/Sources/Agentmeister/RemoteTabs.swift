@@ -79,11 +79,16 @@ enum RemoteInput {
 
 @MainActor
 extension Workspace: RemoteTabSource {
-    private func tab(_ id: String) -> TerminalTab? { tabs.first { $0.id.uuidString == id } }
+    /// Скрытая с телефона вкладка для телефона не существует.
+    private func tab(_ id: String) -> TerminalTab? {
+        guard !RemoteBridge.shared.hiddenTabs.contains(id) else { return nil }
+        return tabs.first { $0.id.uuidString == id }
+    }
 
     func remoteTabs() -> [RemoteTab] {
         let proxy = Backend.main?.state.proxy
-        return tabs.map { t in
+        let hidden = RemoteBridge.shared.hiddenTabs
+        return tabs.filter { !hidden.contains($0.id.uuidString) }.map { t in
             let s = t.spec
             let readOnly = s.terminal || s.utility != nil
             let status: String

@@ -114,6 +114,8 @@ struct MainView: View {
                 ui.showNewSession = true
             case "new-tab":
                 ui.showNewTab = true
+            case "remote-choice":
+                RemoteBridge.shared.demo(status: .online, pairing: .idle, live: 1, keyKind: "enclave")
             case "remote-qr":
                 // вкладка подключена к Remote Control: у нее кнопка QR-кода, окно открыто
                 workspace.current?.remoteConnected = true
@@ -1999,11 +2001,23 @@ struct InfoBar: View {
     @State private var context: SessionContext.Usage?
     @State private var contextOpen = false
     @State private var qrOpen = Demo.active && Demo.scene == "remote-qr"
+    @State private var phoneOpen = Demo.active && Demo.scene == "remote-choice"
+    @ObservedObject private var remote = RemoteBridge.shared
     /// Прокрутка левой части: где затухает край и нужен ли разделитель перед кнопками.
     @State private var scroll = TabStrip.StripScroll()
 
     private func revealFolder() {
         NSWorkspace.shared.open(URL(fileURLWithPath: tab.spec.projectPath, isDirectory: true))
+    }
+
+    /// Кнопка телефона горит, когда вкладку видит телефон: через свой ретранслятор (он включен, вкладка не
+    /// скрыта) или через Claude Remote Control.
+    private var phoneOn: Bool {
+        if tab.remoteControlOn { return true }
+        switch remote.status {
+        case .online, .connecting, .offline: return !remote.hidden(tab.id)
+        default: return false
+        }
     }
 
     /// Подсказка кнопки Remote Control: что включено для запусков и что идет в сессии сейчас.
@@ -2178,17 +2192,25 @@ extension InfoBar {
                           ? l.t("Тред Codex появится после первого запроса", "The Codex thread appears after the first request")
                           : l.t("Новая вкладка Claude Code с контекстом этой сессии Codex", "A new Claude Code tab with this Codex session's context")))
             }
-            if tab.spec.utility == nil && tab.spec.agent == .claude {
-                Button {
-                    if !tab.setRemoteControl(!tab.remoteControlOn) { ui.confirmingRemote = tab }
-                } label: {
-                    Label("Remote Control", systemImage: "iphone")
+            if tab.spec.utility == nil {
+                Button { phoneOpen.toggle() } label: {
+                    Label(l.t("Телефон", "Phone"), systemImage: "iphone")
                 }
-                .buttonStyle(ChipStyle(on: tab.remoteControlOn, iconOnly: true))
-                .accessibilityLabel("Remote Control")
-                .help("Remote Control. " + remoteControlHelp
-                      + (tab.spec.proxied ? "\n\n" + RemoteControlQR.regionWarning(l) : ""))
-                .accessibilityAddTraits(tab.remoteControlOn ? .isSelected : [])
+                .buttonStyle(ChipStyle(on: phoneOn, iconOnly: true))
+                .accessibilityLabel(l.t("Телефон", "Phone"))
+                .help(l.t("Телефон для этой вкладки: Agentmeister или Claude Remote Control", "Phone for this tab: Agentmeister or Claude Remote Control")
+                      + (tab.spec.agent == .claude && !tab.spec.terminal ? ". Remote Control. " + remoteControlHelp : ""))
+                .accessibilityAddTraits(phoneOn ? .isSelected : [])
+                .popover(isPresented: $phoneOpen, arrowEdge: .bottom) {
+                    RemoteTabPopover(tab: tab, l: l, openRemoteSettings: {
+                        phoneOpen = false
+                        UserDefaults.standard.set("remote", forKey: "settingsSection")
+                        openSettings()
+                        NSApp.activate()
+                    }, confirmRestart: { ui.confirmingRemote = $0 })
+                }
+            }
+            if tab.spec.utility == nil && tab.spec.agent == .claude && !tab.spec.terminal {
                 if let url = tab.remoteURL {
                     Button { qrOpen.toggle() } label: {
                         Label(l.t("QR-код для телефона", "QR code for the phone"), systemImage: "qrcode")
