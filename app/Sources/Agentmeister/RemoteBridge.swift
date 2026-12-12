@@ -38,6 +38,7 @@ final class RemoteBridge: ObservableObject {
     }
 
     private var config: RemoteStore.Relay?
+    let approvals = RemoteApprovals()
     private var host: RemoteHost?
     private var task: URLSessionWebSocketTask?
     private let session = URLSession(configuration: .ephemeral)
@@ -71,6 +72,12 @@ final class RemoteBridge: ObservableObject {
         }
         host?.tick()
         host?.refreshTabs()
+        if !Demo.active {
+            let on = config?.enabled == true && host != nil
+            approvals.writeState(on: on, phones: on ? phones.count : 0)
+            let changes = approvals.scan()
+            host?.approvalsChanged(added: changes.added, gone: changes.gone)
+        }
         if task == nil, host != nil, let at = retryAt, Date() >= at { connect() }
     }
 
@@ -107,6 +114,7 @@ final class RemoteBridge: ObservableObject {
         }
         host.onLiveChanged = { [weak self] in self?.live = $0 }
         host.source = Workspace.main
+        host.approvals = approvals
         self.host = host
         connect()
     }

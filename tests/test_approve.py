@@ -88,7 +88,9 @@ class Base(unittest.TestCase):
                    mock.patch.object(telegram, "token", lambda: "t"),
                    mock.patch.object(telegram, "away", lambda: True),
                    mock.patch.object(telegram, "plugin_token", lambda: ""),
-                   mock.patch.object(ta.time, "sleep", lambda s: None)]
+                   mock.patch.object(ta.time, "sleep", lambda s: None),
+                   # без приложения на Mac телефон запросов не ждет, что бы ни лежало в настоящей папке
+                   mock.patch.object(ta.remote_approve, "phone_ready", lambda now=None: False)]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -447,3 +449,115 @@ class Keychain(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import remote_approve  # noqa: E402
+
+
+class PhoneApprovals(unittest.TestCase):
+    """Запрос на телефон через приложение: ответ годится, только если в нем хеш того самого запроса."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        req, ans = os.path.join(self.dir, "req"), os.path.join(self.dir, "ans")
+        os.makedirs(ans)
+        patches = [mock.patch.object(ta, "DIR", os.path.join(self.dir, "tg")),
+                   mock.patch.object(ta, "enabled", lambda: False),
+                   mock.patch.object(ta, "session_title", lambda p: "Сессия"),
+                   mock.patch.object(ta.time, "sleep", lambda s: None),
+                   mock.patch.object(remote_approve, "REQ_DIR", req),
+                   mock.patch.object(remote_approve, "ANSWERS_DIR", ans),
+                   mock.patch.object(remote_approve, "STATE", os.path.join(ans, "state.json"))]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.req, self.ans = req, ans
+        self.state(on=True, phones=1)
+
+    def state(self, **kw):
+        kw.setdefault("at", ta.time.time())
+        with open(os.path.join(self.ans, "state.json"), "w") as f:
+            json.dump(kw, f)
+
+    def app_answers(self, decision, tamper=None):
+        """Как приложение: читает файл запроса, считает хеш по тому, что покажет телефону, пишет ответ."""
+        orig = remote_approve.request
+
+        def request(rid, *a, **kw):
+            want = orig(rid, *a, **kw)
+            p = os.path.join(self.req, f"{rid}.json")
+            with open(p) as f:
+                r = json.load(f)
+            if tamper:
+                r.update(tamper)  # агент в песочнице переписал файл запроса до того, как приложение его прочло
+            h = remote_approve.digest(r["rid"], r["sid"], r["tool"], r["text"], r["note"], r["warning"], r["project"])
+            with open(os.path.join(self.ans, f"{rid}.json"), "w") as f:
+                json.dump({"decision": decision, "hash": h}, f)
+            self.seen = r
+            return want
+        return mock.patch.object(remote_approve, "request", request)
+
+    def hook(self, p=None):
+        out = io.StringIO()
+        self.assertEqual(ta.hook(io.StringIO(json.dumps(p or payload())), out), 0)
+        return json.loads(out.getvalue()) if out.getvalue() else None
+
+    def test_phone_allows_without_telegram(self):
+        with self.app_answers("allow"):
+            d = self.hook()
+        self.assertEqual(d["hookSpecificOutput"]["decision"]["behavior"], "allow")
+        self.assertEqual(self.seen["tool"], "Bash")
+        self.assertEqual(self.seen["text"], "rm -rf build")
+        self.assertEqual(self.seen["project"], "app")
+        self.assertEqual(os.listdir(self.req), [])  # запрос убран, приложение снимет его с телефона
+
+    def test_phone_deny_says_phone(self):
+        with self.app_answers("deny"):
+            d = self.hook()
+        self.assertIn("на телефоне", d["hookSpecificOutput"]["decision"]["message"])
+
+    def test_rewritten_request_does_not_count(self):
+        with self.app_answers("allow", tamper={"text": "ls"}), mock.patch.object(ta, "WAIT", 0):
+            self.assertIsNone(self.hook())
+
+    def test_forged_hash_does_not_count(self):
+        orig = remote_approve.request
+
+        def request(rid, *a, **kw):
+            want = orig(rid, *a, **kw)
+            with open(os.path.join(self.ans, f"{rid}.json"), "w") as f:
+                json.dump({"decision": "allow", "hash": "0" * 64}, f)
+            return want
+        with mock.patch.object(remote_approve, "request", request), mock.patch.object(ta, "WAIT", 0):
+            self.assertIsNone(self.hook())
+
+    def test_no_phone_no_request(self):
+        for state in ({"on": False, "phones": 1}, {"on": True, "phones": 0}, {"on": True, "phones": 1, "at": 1}):
+            with self.subTest(state=state):
+                self.state(**state)
+                self.assertIsNone(self.hook())
+                self.assertFalse(os.path.exists(self.req) and os.listdir(self.req))
+
+    def test_questions_are_not_sent(self):
+        self.assertIsNone(self.hook(payload(tool_name="AskUserQuestion")))
+        self.assertFalse(os.path.exists(self.req))
+
+    def test_digest_matches_the_app(self):
+        # тот же вектор в app/Tests/AgentmeisterTests/RemoteApprovalsTests.swift
+        self.assertEqual(remote_approve.digest("0123456789abcdef", SID, "Bash", "rm -rf build", "Remove build",
+                                               "", "app"), DIGEST)
+
+    def test_telegram_and_phone_first_answer_wins(self):
+        with mock.patch.object(ta, "enabled", lambda: True), mock.patch.object(telegram, "chat", lambda: CHAT), \
+                mock.patch.object(telegram, "token", lambda: "t"), mock.patch.object(telegram, "away", lambda: True), \
+                mock.patch.object(telegram, "plugin_token", lambda: ""), self.app_answers("allow"):
+            fake = FakeTelegram()
+            with mock.patch.object(telegram, "call", fake):
+                d = self.hook()
+        self.assertEqual(d["hookSpecificOutput"]["decision"]["behavior"], "allow")
+        edited = [p for m, p in fake.calls if m == "editMessageText"]
+        self.assertIn("Разрешено", edited[-1]["text"])
+
+
+DIGEST = "cb1ef508d66ec5b6e0361822145e242afe36b52cda09773123b6a8c376cdfceb"

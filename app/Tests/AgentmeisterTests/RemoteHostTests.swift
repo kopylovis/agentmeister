@@ -297,3 +297,100 @@ private final class FakeTabs: RemoteTabSource {
     #expect(RemoteInput.clean(String(repeating: "я", count: 9000)) == nil)
     #expect(RemoteInput.typed("one") == "one\r")
 }
+
+@MainActor
+@Test func remoteApprovalHashMatchesTheHook() {
+    // тот же вектор, что DIGEST в tests/test_approve.py
+    #expect(RemoteApproval.digest(rid: "0123456789abcdef", sid: "11111111-2222-3333-4444-555555555555", tool: "Bash",
+                                  text: "rm -rf build", note: "Remove build", warning: "", project: "app")
+            == "cb1ef508d66ec5b6e0361822145e242afe36b52cda09773123b6a8c376cdfceb")
+}
+
+@MainActor
+@Test func remoteApprovalsPinWhatThePhoneSawAndAnswerWithItsHash() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("am-approvals-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let ap = RemoteApprovals()
+    ap.requestsDir = root + "/req"
+    ap.answersDir = root + "/ans"
+    let t = Date(timeIntervalSince1970: 1_765_500_000)
+    ap.now = { t }
+    ap.tabFor = { $0 == "11111111-2222-3333-4444-555555555555" ? "TAB" : nil }
+    ap.hiddenTabs = { [] }
+    try FileManager.default.createDirectory(atPath: ap.requestsDir, withIntermediateDirectories: true)
+    func put(_ rid: String, _ obj: [String: Any]) throws {
+        try JSONSerialization.data(withJSONObject: obj).write(to: URL(fileURLWithPath: ap.requestsDir + "/\(rid).json"))
+    }
+    let req: [String: Any] = ["rid": "0123456789abcdef", "sid": "11111111-2222-3333-4444-555555555555", "tool": "Bash",
+                              "text": "rm -rf build", "note": "Remove build", "warning": "", "project": "app",
+                              "title": "Сессия", "agent": "", "cut": false, "at": t.timeIntervalSince1970]
+    try put("0123456789abcdef", req)
+    try put("fedcba9876543210", req)                       // rid в файле не совпадает с именем
+    try put("bad", req)
+    var stale = req; stale["rid"] = "aaaaaaaaaaaaaaaa"; stale["at"] = t.timeIntervalSince1970 - 700
+    try put("aaaaaaaaaaaaaaaa", stale)
+
+    let first = ap.scan()
+    #expect(first.added.map(\.rid) == ["0123456789abcdef"] && first.added.first?.tab == "TAB")
+    // агент переписал файл после того, как телефон его увидел: показанное не меняется
+    var forged = req; forged["text"] = "ls"
+    try put("0123456789abcdef", forged)
+    #expect(ap.scan().added.isEmpty)
+    #expect(ap.remoteApprovals().first?.text == "rm -rf build")
+
+    #expect(ap.remoteAnswer("0123456789abcdef", allow: true))
+    let answer = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: ap.answersDir + "/0123456789abcdef.json"))) as! [String: Any]
+    #expect(answer["decision"] as? String == "allow")
+    #expect(answer["hash"] as? String == "cb1ef508d66ec5b6e0361822145e242afe36b52cda09773123b6a8c376cdfceb")
+    #expect(!ap.remoteAnswer("1111111111111111", allow: true))
+
+    // хук ушел: запрос пропадает с телефона, ответ стирает приложение
+    try FileManager.default.removeItem(atPath: ap.requestsDir + "/0123456789abcdef.json")
+    #expect(ap.scan().gone == ["0123456789abcdef"])
+    #expect(!FileManager.default.fileExists(atPath: ap.answersDir + "/0123456789abcdef.json"))
+    #expect(!ap.remoteAnswer("0123456789abcdef", allow: true))
+
+    ap.writeState(on: true, phones: 2)
+    let state = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: ap.answersDir + "/state.json"))) as! [String: Any]
+    #expect(state["on"] as? Bool == true && state["phones"] as? Int == 2)
+}
+
+@MainActor
+private final class FakeApprovals: RemoteApprovalSource {
+    var list: [RemoteApproval] = []
+    var answered: [(String, Bool)] = []
+    func remoteApprovals() -> [RemoteApproval] { list }
+    func remoteAnswer(_ rid: String, allow: Bool) -> Bool {
+        guard list.contains(where: { $0.rid == rid }) else { return false }
+        answered.append((rid, allow))
+        return true
+    }
+}
+
+@MainActor
+@Test func remotePhoneSeesAndAnswersApprovals() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let fake = FakeApprovals()
+    let a = RemoteApproval(rid: "0123456789abcdef", sid: "s", tool: "Bash", text: "rm -rf build", note: "", cut: false,
+                           warning: "рекурсивное удаление", project: "app", title: "", agent: "", at: 1, tab: "TAB")
+    fake.list = [a]
+    rig.host.approvals = fake
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(1, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+    let list = try ask(["t": "approvals", "id": 1])
+    #expect((list["approvals"] as? [[String: Any]])?.first?["warning"] as? String == "рекурсивное удаление")
+    #expect(try ask(["t": "approval", "id": 2, "rid": "0123456789abcdef", "decision": "allow"])["t"] as? String == "ok")
+    #expect(fake.answered.first?.1 == true)
+    #expect(try ask(["t": "approval", "id": 3, "rid": "ffffffffffffffff", "decision": "deny"])["error"] as? String == "gone")
+    #expect(try ask(["t": "approval", "id": 4, "rid": "0123456789abcdef", "decision": "maybe"])["error"] as? String == "bad-request")
+
+    rig.host.approvalsChanged(added: [], gone: ["0123456789abcdef"])
+    let ev = try phone.open(try #require(rig.lastData(1)))
+    #expect(ev["t"] as? String == "approval-gone" && ev["rid"] as? String == "0123456789abcdef")
+}

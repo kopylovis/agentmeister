@@ -254,6 +254,59 @@ for name, action in attempts.items():
             self.assertEqual(Path(remote, "phones.json").read_text(), "secret")
 
 
+class AnswersGuard(unittest.TestCase):
+    """Ответы телефона на запросы разрешения: хук в песочнице их читает, а вписать или подменить не может."""
+
+    def test_profiles_deny_writes_to_answers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            answers = os.path.join(os.path.realpath(tmp), "conf", "agentmeister", "remote-answers")
+            with patch.multiple(proxy, REMOTE_ANSWERS_DIR=answers):
+                for claude, strict in ((True, False), (True, True), (False, False)):
+                    with self.subTest(claude=claude, strict=strict):
+                        command = proxy.session_command(17890, ["true"], claude=claude, strict=strict)
+                        params = dict(a.split("=", 1) for a in command if a.startswith("MIHOMO_"))
+                        self.assertEqual(params["MIHOMO_ANSWERS0"], answers)
+                        profile = command[command.index("-p") + 1]
+                        self.assertIn('(deny file-write* file-link (subpath (param "MIHOMO_ANSWERS0")))', profile)
+                        self.assertIn(os.path.dirname(answers), [v for k, v in params.items() if k.startswith("MIHOMO_UP")])
+
+    @unittest.skipUnless(sys.platform == "darwin" and host_run.nested_sandbox_ok(), "requires the macOS sandbox")
+    def test_session_reads_but_cannot_forge_answers(self):
+        """Живая проверка, запускать в обычном терминале (agentmeister host-run agentmeister-test)."""
+        client = """\
+import json, os, sys
+
+answers, root = sys.argv[1:]
+json.load(open(os.path.join(answers, "state.json")))
+attempts = {
+    "write an answer": lambda: open(os.path.join(answers, "0123456789abcdef.json"), "w"),
+    "overwrite the state": lambda: open(os.path.join(answers, "state.json"), "w"),
+    "remove the state": lambda: os.remove(os.path.join(answers, "state.json")),
+    "rename the folder": lambda: os.rename(answers, answers + ".old"),
+    "link into the folder": lambda: os.link(os.path.join(root, "f"), os.path.join(answers, "x.json")),
+    "replace the parent": lambda: os.rename(os.path.dirname(answers), os.path.dirname(answers) + ".old"),
+}
+for name, action in attempts.items():
+    try:
+        action()
+    except PermissionError:
+        continue
+    sys.exit("could " + name)
+"""
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = os.path.realpath(tmp)
+            answers = os.path.join(root, "conf", "agentmeister", "remote-answers")
+            os.makedirs(answers)
+            Path(answers, "state.json").write_text('{"on": true}')
+            Path(root, "f").write_text("x")
+            with patch.multiple(proxy, REMOTE_ANSWERS_DIR=answers):
+                for claude, strict in ((True, False), (True, True), (False, False)):
+                    with self.subTest(claude=claude, strict=strict):
+                        command = proxy.session_command(17890, [sys.executable, "-c", client, answers, root],
+                                                        claude=claude, strict=strict)
+                        subprocess.run(command, check=True, timeout=10)
+
+
 class InsideSession(unittest.TestCase):
     """Изнутри песочницы mihomo не перезапустить и не поднять: нужен обычный терминал."""
 

@@ -78,6 +78,8 @@ struct RemotePane: View {
                 }
             }
             phones(r)
+            Note(text: l.t("Запросы разрешения Claude Code приходят и на телефон, пока он сопряжен. Засчитывается первый ответ: в терминале, на телефоне или в Telegram. Ответ телефона Mac записывает в папку, закрытую для сессий в песочнице proxy, и подписывает тем, что показал, так что агент не ответит за тебя.",
+                           "Claude Code permission requests also go to the phone while one is paired. The first answer counts: in the terminal, on the phone or in Telegram. The Mac writes the phone's answer to a folder proxied sessions can't write to and binds it to what it showed, so the agent can't answer for you."))
             Note(text: l.t("Ключ Mac, токен и список телефонов лежат в ~/.config/agentmeister/remote. Сессиям в песочнице proxy эта папка закрыта и на чтение, и на запись. Вкладки напрямую и Antigravity идут без песочницы и видят ее, как и остальные секреты на этом Mac.",
                            "The Mac key, the token and the phone list live in ~/.config/agentmeister/remote. Proxied sessions can neither read nor write that folder. Direct tabs and Antigravity run without the sandbox and can see it, like any other secret on this Mac."))
         } else {

@@ -170,6 +170,12 @@ agentmeister remote forget <id>           revoke a phone
 agentmeister remote state                 JSON for the app""")
 
 
+def ensure_approve_hook():
+    """Запросы разрешения на телефон идут через хук PermissionRequest, тот же, что у Telegram."""
+    import telegram_approve
+    telegram_approve.install_hook()
+
+
 def main(argv):
     cmd, args = (argv[0], argv[1:]) if argv else ("status", [])
     try:
@@ -190,6 +196,8 @@ def main(argv):
         elif cmd in ("on", "off"):
             set_enabled(cmd == "on")
             print(tr("✓ включен", "✓ on") if cmd == "on" else tr("✓ выключен", "✓ off"))
+            if cmd == "on":
+                ensure_approve_hook()
         elif cmd == "forget" and len(args) == 1:
             forget(args[0])
             print(tr("✓ телефон отозван", "✓ phone revoked"))
