@@ -1,0 +1,169 @@
+import Foundation
+
+/// Мост к ретранслятору удаленного доступа (remote/PROTOCOL.md). Подключается сам, исходящим WebSocket: у
+/// приложения нет слушающего порта, до которого дотянулась бы сессия из песочницы. Настройки берет из
+/// ~/.config/agentmeister/remote и раз в 2 секунды смотрит, не поменял ли их agentmeister remote.
+@MainActor
+final class RemoteBridge: ObservableObject {
+    static let shared = RemoteBridge()
+
+    enum Status: Equatable {
+        case off
+        /// Включен, но не хватает адресов или токена.
+        case incomplete
+        case connecting
+        case online
+        /// Ретранслятор недоступен или не принял Mac. code: код закрытия WebSocket, если он был.
+        case offline(code: Int?)
+        /// Ключ Mac не открывается (например, папку перенесли на другой Mac).
+        case keyError
+    }
+
+    @Published private(set) var status = Status.off
+    @Published private(set) var pairing = RemotePairing.idle
+    @Published private(set) var live = 0
+    @Published private(set) var phones: [RemoteStore.Phone] = []
+    @Published private(set) var keyKind: String?
+
+    private var config: RemoteStore.Relay?
+    private var host: RemoteHost?
+    private var task: URLSessionWebSocketTask?
+    private let session = URLSession(configuration: .ephemeral)
+    private var timer: Timer?
+    private var stamps: [String: Date?] = [:]
+    private var retry: TimeInterval = 2
+    private var retryAt: Date?
+    /// Номер подключения: ответы старого WebSocket после переподключения не трогают новое.
+    private var generation = 0
+
+    func start() {
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        poll()
+    }
+
+    private func changed(_ name: String) -> Bool {
+        let now = RemoteStore.modified(name)
+        defer { stamps[name] = now }
+        return stamps[name] == nil || stamps[name]! != now
+    }
+
+    /// Таймер зовет раз в 2 секунды; живой тест зовет сам.
+    func poll() {
+        if changed("relay.json") || changed("admin-token") { reconfigure() }
+        if changed("phones.json") {
+            phones = RemoteStore.phones()
+            host?.update(phones: phones)
+        }
+        host?.tick()
+        if task == nil, host != nil, let at = retryAt, Date() >= at { connect() }
+    }
+
+    /// Адреса, ящик или включатель поменялись: старое подключение закрыть, новое по новым настройкам.
+    private func reconfigure() {
+        let next = RemoteStore.relay()
+        guard next != config || host == nil || RemoteStore.adminToken() == nil else { return }
+        config = next
+        disconnect()
+        host = nil
+        pairing = .idle
+        guard let c = next, c.enabled == true else { status = .off; return }
+        guard c.ready, RemoteStore.adminToken() != nil, let mailbox = c.mailbox, let url = c.url, let page = c.page else {
+            status = .incomplete
+            return
+        }
+        let key: NoiseKey
+        do {
+            let k = try RemoteStore.macKey()
+            key = k.key
+            keyKind = k.kind
+        } catch {
+            status = .keyError
+            return
+        }
+        let host = RemoteHost(macKey: key, mailbox: mailbox, relayURL: url, pageURL: page, phones: phones) { [weak self] frame in
+            self?.task?.send(.data(frame)) { _ in }
+        }
+        host.onPairing = { [weak self] in self?.pairing = $0 }
+        host.onPhonesChanged = { [weak self] list in
+            try? RemoteStore.savePhones(list)
+            self?.phones = list
+            self?.stamps["phones.json"] = RemoteStore.modified("phones.json")
+        }
+        host.onLiveChanged = { [weak self] in self?.live = $0 }
+        self.host = host
+        connect()
+    }
+
+    private static func hostURL(_ relay: String, _ mailbox: String) -> URL? {
+        guard relay.hasPrefix("https://") else { return nil }
+        return URL(string: "wss://" + relay.dropFirst("https://".count) + "/v1/mailbox/" + mailbox + "/host")
+    }
+
+    private func connect() {
+        retryAt = nil
+        guard let c = config, let mailbox = c.mailbox, let relay = c.url, let url = Self.hostURL(relay, mailbox),
+              let token = RemoteStore.adminToken(),
+              let auth = try? JSONSerialization.data(withJSONObject: ["admin": token]) else { return }
+        generation += 1
+        let gen = generation
+        let task = session.webSocketTask(with: url)
+        self.task = task
+        status = .connecting
+        task.resume()
+        // токен первым сообщением, как у телефона: так ретранслятор одинаково принимает обе стороны
+        task.send(.string(String(decoding: auth, as: UTF8.self))) { _ in }
+        receive(task, gen)
+    }
+
+    private func receive(_ task: URLSessionWebSocketTask, _ gen: Int) {
+        task.receive { [weak self] result in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, gen == self.generation else { return }
+                    switch result {
+                    case .success(.data(let frame)):
+                        if frame.first == RelayFrame.ready {
+                            self.status = .online
+                            self.retry = 2
+                        }
+                        self.host?.receive(frame)
+                        self.receive(task, gen)
+                    case .success:
+                        self.receive(task, gen)
+                    case .failure:
+                        self.lost(task)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Связь пропала: через 2, 4, 8… до 60 секунд попробовать снова.
+    private func lost(_ task: URLSessionWebSocketTask) {
+        let code = task.closeCode.rawValue
+        self.task = nil
+        generation += 1
+        host?.disconnected()
+        status = .offline(code: code == 0 ? nil : code)
+        retryAt = Date().addingTimeInterval(retry)
+        retry = min(retry * 2, 60)
+    }
+
+    private func disconnect() {
+        generation += 1
+        task?.cancel(with: .goingAway, reason: nil)
+        task = nil
+        host?.disconnected()
+        retryAt = nil
+        retry = 2
+    }
+
+    // MARK: для окна настроек
+
+    func startPairing() { _ = host?.startPairing() }
+    func cancelPairing() { host?.cancelPairing() }
+    func confirm(code: String, name: String = "") { host?.confirm(code: code, name: name) }
+}
