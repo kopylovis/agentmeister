@@ -24,6 +24,18 @@ final class RemoteBridge: ObservableObject {
     @Published private(set) var live = 0
     @Published private(set) var phones: [RemoteStore.Phone] = []
     @Published private(set) var keyKind: String?
+    /// Вкладки, скрытые с телефона (окно у кнопки телефона). id вкладок переживают перезапуск приложения.
+    @Published private(set) var hiddenTabs: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "remoteHiddenTabs") ?? [])
+
+    func hidden(_ id: UUID) -> Bool { hiddenTabs.contains(id.uuidString) }
+
+    func setHidden(_ id: UUID, _ on: Bool) {
+        if on { hiddenTabs.insert(id.uuidString) } else { hiddenTabs.remove(id.uuidString) }
+        // закрытые вкладки из списка выпадают
+        if let open = Workspace.main?.tabs.map(\.id.uuidString) { hiddenTabs.formIntersection(open) }
+        UserDefaults.standard.set(Array(hiddenTabs).sorted(), forKey: "remoteHiddenTabs")
+        host?.refreshTabs()
+    }
 
     private var config: RemoteStore.Relay?
     private var host: RemoteHost?
