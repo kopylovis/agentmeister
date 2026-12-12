@@ -533,6 +533,8 @@ struct Sidebar: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     @State private var expanded: Set<String> = []
+    /// Проект, который сейчас тащат. Тащить можно только проект с вкладками.
+    @State private var dragging: String?
     @AppStorage("layout.projectsOpen") private var projectsOpen = true
 
     var l: L { L(backend.state.lang) }
@@ -543,7 +545,6 @@ struct Sidebar: View {
         Group {
             if projectsOpen {
                 projectList
-                    .scrollContentBackground(.hidden)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             } else {
                 Color.clear
@@ -596,44 +597,48 @@ struct Sidebar: View {
         return text
     }
 
+    /// Список проектов на ScrollView, а не на List: List на Mac построен на NSTableView, и на macOS 26.6 его строки
+    /// уходили в бесконечный пересчет ограничений (NSTableCellView setFrameSize -> NSHostingView setNeedsUpdate),
+    /// AppKit бросал исключение и приложение падало при запуске. Рельса на ScrollView при этом работала.
     private var projectList: some View {
         // порядок проектов считается один раз за перерисовку: он нужен и списку, и анимации перестановки
         let projects = workspace.sidebarProjects(backend.state)
-        return List {
-            ForEach(projects) { project in
-                let sessions = backend.state.sessions(in: project).prefix(6)
-                Group {
-                    if sessions.isEmpty {
-                        ProjectRow(project: project)
-                    } else {
-                        DisclosureGroup(isExpanded: binding(for: project)) {
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(projects) { project in
+                    let sessions = backend.state.sessions(in: project).prefix(6)
+                    VStack(alignment: .leading, spacing: 2) {
+                        ProjectRow(project: project, disclosure: sessions.isEmpty ? nil : binding(for: project))
+                        if !sessions.isEmpty && expanded.contains(project.path) {
                             ForEach(sessions) { session in
+                                // точка статуса сессии под иконкой проекта, как было в List
                                 SessionRow(session: session, project: project)
+                                    .padding(.leading, 26)
                             }
-                        } label: {
-                            ProjectRow(project: project)
                         }
                     }
+                    // двигаются только проекты с вкладками: порядок повторяет полосу вкладок
+                    .onDrag {
+                        dragging = workspace.hasTabs(in: project, state: backend.state) ? project.path : nil
+                        return NSItemProvider(object: project.path as NSString)
+                    }
+                    .onDrop(of: [.text], delegate: ReorderDrop(target: project.path, dragging: $dragging) { from, to in
+                        workspace.moveProject(from, to: to, state: backend.state)
+                    })
                 }
-                // двигаются только проекты с вкладками: порядок повторяет полосу вкладок
-                .moveDisabled(!workspace.hasTabs(in: project, state: backend.state))
-            }
-            .onMove { from, to in
-                guard let i = from.first else { return }
-                // при движении вниз проект встает после того, что был над местом вставки, вверх перед тем, что под ним
-                let target = to > i ? projects[to - 1] : projects[min(to, projects.count - 1)]
-                withAnimation(.snappy) { workspace.moveProject(projects[i].path, to: target.path, state: backend.state) }
-            }
-            if let error = backend.lastError {
-                Section {
+                if let error = backend.lastError {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Ink.amber)
                         .font(.caption)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 8)
                 }
             }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 4)
+            .animation(.snappy, value: projects.map(\.path))
         }
-        .listStyle(.sidebar)
-        .animation(.snappy, value: projects.map(\.path))
+        .scrollIndicators(.automatic)
     }
 
     private func binding(for project: AppState.Project) -> Binding<Bool> {
@@ -880,6 +885,8 @@ struct ProjectRow: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     let project: AppState.Project
+    /// Раскрыты ли сессии проекта. Nil у проекта без сессий: стрелки нет, но место под нее остается.
+    var disclosure: Binding<Bool>? = nil
     @State private var hover = false
 
     var l: L { L(backend.state.lang) }
@@ -895,7 +902,24 @@ struct ProjectRow: View {
         HStack(spacing: 8) {
             // клик открывает экран проекта, повторный клик закрывает его. Жест висит на всем, кроме "+":
             // simultaneousGesture на всей строке срабатывал и вместе с кнопкой новой сессии
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Group {
+                    if let disclosure {
+                        Button { withAnimation(.snappy(duration: 0.2)) { disclosure.wrappedValue.toggle() } } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Ink.faint)
+                                .rotationEffect(.degrees(disclosure.wrappedValue ? 90 : 0))
+                                .frame(width: 12, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(disclosure.wrappedValue ? l.t("Свернуть сессии", "Collapse sessions")
+                                                                    : l.t("Показать сессии", "Show sessions"))
+                    } else {
+                        Color.clear.frame(width: 12, height: 22)
+                    }
+                }
                 ProjectIconView(path: project.path, size: 18)
                     .overlay(alignment: .bottomTrailing) {
                         if count > 0 {
@@ -933,12 +957,18 @@ struct ProjectRow: View {
             }
         }
         .frame(minHeight: 28)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         // выбранный проект на подложке, под курсором легкая подсветка; развернутый проект без своей подложки
-        .listRowBackground(ui.projectScreen == project.path
-                           ? RoundedRectangle(cornerRadius: 10).fill(Ink.thumb).padding(.horizontal, 10)
-                           : hover ? RoundedRectangle(cornerRadius: 10).fill(Ink.hover).padding(.horizontal, 10) : nil)
+        .background {
+            if ui.projectScreen == project.path {
+                RoundedRectangle(cornerRadius: 10).fill(Ink.thumb)
+            } else if hover {
+                RoundedRectangle(cornerRadius: 10).fill(Ink.hover)
+            }
+        }
         .contextMenu {
             Button(l.newSession) {
                 workspace.launch(LaunchSpec.quick(project, state: backend.state), state: backend.state, ui: ui)
@@ -1011,9 +1041,16 @@ struct SessionRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
         .onHover { hover = $0 }
-        .listRowBackground(current ? RoundedRectangle(cornerRadius: 10).fill(Ink.thumb).padding(.horizontal, 10)
-                           : hover ? RoundedRectangle(cornerRadius: 10).fill(Ink.hover).padding(.horizontal, 10) : nil)
+        .background {
+            if current {
+                RoundedRectangle(cornerRadius: 10).fill(Ink.thumb)
+            } else if hover {
+                RoundedRectangle(cornerRadius: 10).fill(Ink.hover)
+            }
+        }
         .contextMenu {
             Button(l.resume) {
                 ui.projectScreen = nil
