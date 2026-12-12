@@ -1744,6 +1744,12 @@ struct TabMenu: View {
                      : l.t("перезапуск той же сессии", "restarts the same session"))
             }
             SubscriptionSwitchMenu(tab: tab)
+            if tab.spec.proxied && tab.spec.agent == .claude && !tab.spec.terminal {
+                Toggle(isOn: Binding(get: { tab.spec.strict }, set: { _ in tab.switchStrict() })) {
+                    Text(l.t("Строгий режим", "Strict mode"))
+                    Text(l.t("перезапуск той же сессии", "restarts the same session"))
+                }
+            }
         }
         if tab.spec.agent == .codex && tab.spec.utility == nil {
             Button {
