@@ -407,7 +407,11 @@ def country_problem(sub):
     start пишет для каждого порта. У каскада проверяется его выход, а еще каждая подписка очереди со своим
     портом: если она уже выходит не там, mihomo перешел бы на нее посреди сессии."""
     def where(info):
-        return fmt((info["ip"], info.get("loc")) if info.get("ip") else None)
+        """"выход через main 203.0.113.7 (GE)" или "выход через main не открылся"."""
+        if info.get("ip"):
+            got = fmt((info["ip"], info.get("loc")))
+            return tr(got, "is " + got)
+        return tr("не открылся", "didn't open")
 
     for key in {sub, port_key(sub)}:
         if read_exit(key).get("blocked"):
@@ -417,19 +421,19 @@ def country_problem(sub):
         want, info = sub_country(sub), read_exit(sub)
         if want and (info.get("loc") or "").upper() != want:
             return tr(f"выход через {sub} {where(info)}, а нужен {want}",
-                      f"the exit via {sub} is {where(info)}, but {want} is required")
+                      f"the exit via {sub} {where(info)}, but {want} is required")
         return None
     info = read_exit(None)
     want = sub_country(info.get("sub") or MAIN)
     if want and (info.get("loc") or "").upper() != want:
-        return tr(f"выход через {where(info)}, а нужен {want}", f"the exit is {where(info)}, but {want} is required")
+        return tr(f"выход {where(info)}, а нужен {want}", f"the exit {where(info)}, but {want} is required")
     if main_strict_port():
         for name in cascade_subs():
             need, one = sub_country(name), read_exit(name)
             # подписка без ответа не опасна: mihomo на нее не перейдет, пока ее серверы лежат
             if need and one.get("loc") and one["loc"].upper() != need:
-                return tr(f"подписка {name} из очереди выходит через {where(one)}, а нужен {need}",
-                          f"subscription {name} in the order exits via {where(one)}, but {need} is required")
+                return tr(f"выход подписки {name} из очереди {where(one)}, а нужен {need}",
+                          f"the exit of subscription {name} in the order {where(one)}, but {need} is required")
     return None
 
 
@@ -1225,8 +1229,11 @@ def start(strict=True, sub=None, adopted=False):
         if listening(q):
             where = tr(f"mixed-port в {tilde(CONFIG)}", f"mixed-port in {tilde(CONFIG)}") if name is None else \
                 tr(f"port у {name} в {tilde(subs_meta())}", f"port of {name} in {tilde(subs_meta())}")
-            # порт держит наш же mihomo, потерявший pid-файл: работаем с ним, а не запускаем второй
+            # порт держит наш же mihomo, потерявший pid-файл. Принимаем его, чтобы остановить, и запускаем заново:
+            # его exit-файлы могли устареть, а сервер отвалиться (так и было), и проверка выхода отказала бы сессии
             if name is None and not adopted and adopt_orphan(q):
+                watch_log("mihomo без pid-файла перезапускается начисто")
+                stop()
                 return start(strict=strict, sub=sub, adopted=True)
             # без порта каскада и порта этой сессии запускать нечего, чужой порт mihomo просто пропустит
             if name is None or name == port_key(sub):
