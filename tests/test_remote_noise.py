@@ -251,3 +251,26 @@ class Web(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(nr is None, "нет пакета cryptography")
+class Wycheproof(unittest.TestCase):
+    """ECDH P-256 из Wycheproof: точки вне кривой, на чужой кривой и в неверной кодировке отвергаются, верные дают
+    тот же общий секрет. Сжатые точки протокол не принимает вовсе (раздел 2), даже если Wycheproof считает их верными."""
+
+    def test_ecdh_p256(self):
+        data = load("wycheproof_ecdh_p256.json")
+        self.assertEqual(data["numberOfTests"], len(data["tests"]))
+        checked = 0
+        for t in data["tests"]:
+            with self.subTest(tcId=t["tcId"], comment=t["flags"]):
+                pub, d = bytes.fromhex(t["public"]), int(t["private"], 16)
+                key = nr.KeyPair.from_d(d.to_bytes(32, "big"))
+                ours = len(pub) == 65 and pub[0] == 4
+                if not ours or t["result"] == "invalid":
+                    with self.assertRaises(nr.NoiseError):
+                        key.dh(pub)
+                    continue
+                self.assertEqual(key.dh(pub).hex(), t["shared"])
+                checked += 1
+        self.assertGreater(checked, 300)

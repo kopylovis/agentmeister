@@ -206,3 +206,28 @@ private struct LyingKey: NoiseKey {
     #expect(throws: NoiseError.messageTooLong) { try send.encrypt(Data(), Data(count: NoiseCrypto.maxMessage - 15)) }
     #expect(throws: NoiseError.emptyMessage) { try NoiseCrypto.seal(send, Data()) }
 }
+
+/// ECDH P-256 из Wycheproof (remote/vectors/wycheproof_ecdh_p256.json): точки вне кривой и в неверной кодировке
+/// отвергаются, верные дают тот же секрет. Сжатые точки протокол не принимает вовсе.
+@Test func remoteNoiseWycheproofECDH() throws {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("remote/vectors/wycheproof_ecdh_p256.json")
+    let data = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+    let tests = data["tests"] as! [[String: Any]]
+    var checked = 0
+    for t in tests {
+        let pub = try #require(Data(hexString: t["public"] as! String))
+        var d = try #require(Data(hexString: t["private"] as! String))
+        while d.count > 32, d.first == 0 { d.removeFirst() }
+        if d.count < 32 { d = Data(repeating: 0, count: 32 - d.count) + d }
+        let key = SoftwareNoiseKey(try P256.KeyAgreement.PrivateKey(rawRepresentation: d))
+        let ours = pub.count == 65 && pub.first == 4
+        if !ours || t["result"] as? String == "invalid" {
+            #expect(throws: NoiseError.self, "tcId \(t["tcId"] ?? "")") { try key.dh(pub) }
+            continue
+        }
+        #expect(try key.dh(pub) == Data(hexString: t["shared"] as! String), "tcId \(t["tcId"] ?? "")")
+        checked += 1
+    }
+    #expect(checked > 300)
+}
