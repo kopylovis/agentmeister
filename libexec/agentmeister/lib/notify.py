@@ -931,6 +931,14 @@ def status():
 
 
 def tossling_describe():
+    import remote_approve
+    if remote_approve.phone_push():
+        return tossling_describe_base() + tr(" · молчит: уведомления идут в приложение Agentmeister на телефоне",
+                                             " · quiet: notifications go to the Agentmeister phone app")
+    return tossling_describe_base()
+
+
+def tossling_describe_base():
     if not ntfy_alert.configured():
         return tr(f"Tossling: не найден на этом Mac или не подключен к серверу, {ntfy_alert.INSTALL_DOCS}",
                   f"Tossling: not installed on this Mac or not connected to a server, {ntfy_alert.INSTALL_DOCS}")

@@ -41,6 +41,8 @@ class Channel:
     label = ""
     # канал сам отвечает на запросы разрешений (кнопки в Telegram): обычное уведомление о таком запросе не нужно
     handles_approvals = False
+    # канал молчит, пока приложение Agentmeister на телефоне получает свои push (remote_approve.phone_push)
+    yields_to_phone_app = False
 
     def configured(self):
         raise NotImplementedError
@@ -89,6 +91,7 @@ class Tossling(Channel):
     """Пресет ntfy: сервер Tossling, канал agentmeister, сервер и токен у tossling на этом Mac или вручную."""
     name = "tossling"
     label = "Tossling"
+    yields_to_phone_app = True
 
     def configured(self):
         return ntfy_alert.configured()
@@ -227,11 +230,17 @@ def targets(approval_pending=lambda: False):
     """Каналы, в которые это сообщение надо отправить сейчас. Проверка "не за Mac" дергает ioreg, поэтому
     делается один раз и только если какому-то каналу она нужна. approval_pending зовется лишь для каналов,
     которые сами отвечают на запросы разрешений."""
-    out, away = [], None
+    out, away, app = [], None, None
     for ch in ALL:
         mode = ch.mode()
         if mode == "off":
             continue
+        if ch.yields_to_phone_app:
+            if app is None:
+                import remote_approve
+                app = remote_approve.phone_push()
+            if app:
+                continue
         if mode == "away":
             if away is None:
                 away = presence.away()

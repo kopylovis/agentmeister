@@ -77,7 +77,8 @@ final class RemoteBridge: ObservableObject {
         host?.refreshTabs()
         if !Demo.active {
             let on = config?.enabled == true && host != nil
-            approvals.writeState(on: on, phones: on ? phones.count : 0)
+            let pushed = on && push.configured ? phones.filter { !($0.fcm ?? "").isEmpty }.count : 0
+            approvals.writeState(on: on, phones: on ? phones.count : 0, push: pushed)
             let changes = approvals.scan()
             host?.approvalsChanged(added: changes.added, gone: changes.gone)
             if on { wake(newApprovals: !changes.added.isEmpty) }

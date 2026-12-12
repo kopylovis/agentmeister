@@ -52,6 +52,15 @@ def phone_ready(now=None):
     return s.get("on") is True and isinstance(s.get("phones"), int) and s["phones"] > 0
 
 
+def phone_push(now=None):
+    """Push приложения Agentmeister доходит хотя бы до одного телефона: тогда Tossling о тех же событиях молчит."""
+    s = _read(STATE)
+    at = s.get("at")
+    if not isinstance(at, (int, float)) or abs((now or time.time()) - at) > STATE_FRESH:
+        return False
+    return s.get("on") is True and isinstance(s.get("push"), int) and s["push"] > 0
+
+
 def digest(rid, sid, tool, text, note, warning, project):
     """Хеш того, что показано телефону. Тот же счет в приложении: RemoteApprovals.digest."""
     parts = ["agentmeister-approval/1", rid, sid, tool, text, note, warning, project]

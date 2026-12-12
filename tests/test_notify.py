@@ -309,6 +309,28 @@ class PhoneTargets(unittest.TestCase):
         chans = (self.Fake("tg", "always", approvals=True), self.Fake("ts", "always"))
         self.assertEqual(self.names(chans, away=True, pending=True), (["ts"], 0))
 
+    def test_tossling_yields_to_the_agentmeister_phone_app(self):
+        import remote_approve
+        ts = self.Fake("tossling", "always")
+        ts.yields_to_phone_app = True
+        chans = (ts, self.Fake("tg", "always"))
+        with tempfile.TemporaryDirectory() as tmp:
+            state = os.path.join(tmp, "state.json")
+            with mock.patch.object(remote_approve, "STATE", state):
+                for push, want in ((1, ["tg"]), (0, ["tossling", "tg"])):
+                    with self.subTest(push=push):
+                        with open(state, "w") as f:
+                            json.dump({"on": True, "phones": 1, "push": push, "at": time.time()}, f)
+                        self.assertEqual(self.names(chans, away=True)[0], want)
+                # приложение на Mac не запущено: state.json устарел, и Tossling снова получает уведомления
+                with open(state, "w") as f:
+                    json.dump({"on": True, "phones": 1, "push": 1, "at": time.time() - 3600}, f)
+                self.assertEqual(self.names(chans, away=True)[0], ["tossling", "tg"])
+
+    def test_real_tossling_channel_yields(self):
+        self.assertTrue(notify.channels.Tossling.yields_to_phone_app)
+        self.assertFalse(notify.channels.Telegram.yields_to_phone_app)
+
     def test_send_error_is_logged_and_other_channels_still_get_it(self):
         bad, good = self.Fake("bad", "always"), self.Fake("good", "always")
         bad.send = mock.Mock(side_effect=notify.channels.SendError("HTTP 500"))
