@@ -338,6 +338,15 @@ private final class FakeTabs: RemoteTabSource {
     #expect(ap.scan().added.isEmpty)
     #expect(ap.remoteApprovals().first?.text == "rm -rf build")
 
+    var question = req; question["rid"] = "bbbbbbbbbbbbbbbb"; question["tool"] = "AskUserQuestion"
+    question["text"] = #"[{"header":"Повторы","multiSelect":false,"options":[{"description":"","label":"5"}],"question":"Сколько попыток?"}]"#
+    try put("bbbbbbbbbbbbbbbb", question)
+    let q = try #require(ap.scan().added.first)
+    #expect(q.kind == "question" && (q.json["questions"] as? [[String: Any]])?.first?["question"] as? String == "Сколько попыток?")
+    #expect(ap.remoteAnswer("bbbbbbbbbbbbbbbb", allow: true, answers: ["Сколько попыток?": "5"]))
+    let qa = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: ap.answersDir + "/bbbbbbbbbbbbbbbb.json"))) as! [String: Any]
+    #expect(qa["answers"] as? [String: String] == ["Сколько попыток?": "5"])
+
     #expect(ap.remoteAnswer("0123456789abcdef", allow: true))
     let answer = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: ap.answersDir + "/0123456789abcdef.json"))) as! [String: Any]
     #expect(answer["decision"] as? String == "allow")
@@ -359,10 +368,14 @@ private final class FakeTabs: RemoteTabSource {
 private final class FakeApprovals: RemoteApprovalSource {
     var list: [RemoteApproval] = []
     var answered: [(String, Bool)] = []
+    var answers: [String: String]?
+    var message: String?
     func remoteApprovals() -> [RemoteApproval] { list }
-    func remoteAnswer(_ rid: String, allow: Bool) -> Bool {
+    func remoteAnswer(_ rid: String, allow: Bool, answers: [String: String]?, message: String?) -> Bool {
         guard list.contains(where: { $0.rid == rid }) else { return false }
         answered.append((rid, allow))
+        self.answers = answers
+        self.message = message
         return true
     }
 }
@@ -389,6 +402,15 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(fake.answered.first?.1 == true)
     #expect(try ask(["t": "approval", "id": 3, "rid": "ffffffffffffffff", "decision": "deny"])["error"] as? String == "gone")
     #expect(try ask(["t": "approval", "id": 4, "rid": "0123456789abcdef", "decision": "maybe"])["error"] as? String == "bad-request")
+
+    #expect(try ask(["t": "approval", "id": 5, "rid": "0123456789abcdef", "decision": "allow",
+                     "answers": ["Сколько попыток?": "5"]])["t"] as? String == "ok")
+    #expect(fake.answers == ["Сколько попыток?": "5"])
+    #expect(try ask(["t": "approval", "id": 6, "rid": "0123456789abcdef", "decision": "allow",
+                     "answers": ["q": 5]])["error"] as? String == "bad-request")
+    #expect(try ask(["t": "approval", "id": 7, "rid": "0123456789abcdef", "decision": "deny",
+                     "message": "Сначала тесты"])["t"] as? String == "ok")
+    #expect(fake.message == "Сначала тесты")
 
     rig.host.approvalsChanged(added: [], gone: ["0123456789abcdef"])
     let ev = try phone.open(try #require(rig.lastData(1)))

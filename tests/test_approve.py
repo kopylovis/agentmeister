@@ -480,7 +480,7 @@ class PhoneApprovals(unittest.TestCase):
         with open(os.path.join(self.ans, "state.json"), "w") as f:
             json.dump(kw, f)
 
-    def app_answers(self, decision, tamper=None):
+    def app_answers(self, decision, tamper=None, **extra):
         """Как приложение: читает файл запроса, считает хеш по тому, что покажет телефону, пишет ответ."""
         orig = remote_approve.request
 
@@ -493,7 +493,7 @@ class PhoneApprovals(unittest.TestCase):
                 r.update(tamper)  # агент в песочнице переписал файл запроса до того, как приложение его прочло
             h = remote_approve.digest(r["rid"], r["sid"], r["tool"], r["text"], r["note"], r["warning"], r["project"])
             with open(os.path.join(self.ans, f"{rid}.json"), "w") as f:
-                json.dump({"decision": decision, "hash": h}, f)
+                json.dump(dict({"decision": decision, "hash": h}, **extra), f)
             self.seen = r
             return want
         return mock.patch.object(remote_approve, "request", request)
@@ -539,9 +539,33 @@ class PhoneApprovals(unittest.TestCase):
                 self.assertIsNone(self.hook())
                 self.assertFalse(os.path.exists(self.req) and os.listdir(self.req))
 
-    def test_questions_are_not_sent(self):
-        self.assertIsNone(self.hook(payload(tool_name="AskUserQuestion")))
-        self.assertFalse(os.path.exists(self.req))
+    QUESTIONS = {"questions": [{"question": "Сколько попыток?", "header": "Повторы", "multiSelect": False,
+                                "options": [{"label": "5", "description": "до 8 секунд"}, {"label": "10", "description": ""}]}]}
+
+    def test_question_answers_go_to_updated_input(self):
+        p = payload(tool_name="AskUserQuestion", tool_input=self.QUESTIONS)
+        with self.app_answers("allow", answers={"Сколько попыток?": "5", "Чужой вопрос": "x"}):
+            d = self.hook(p)["hookSpecificOutput"]["decision"]
+        self.assertEqual(d["behavior"], "allow")
+        self.assertEqual(d["updatedInput"]["answers"], {"Сколько попыток?": "5"})
+        self.assertEqual(d["updatedInput"]["questions"], self.QUESTIONS["questions"])
+        self.assertEqual(json.loads(self.seen["text"])[0]["options"][0]["label"], "5")
+
+    def test_question_without_answers_falls_back_to_the_terminal(self):
+        p = payload(tool_name="AskUserQuestion", tool_input=self.QUESTIONS)
+        with self.app_answers("allow", answers={}):
+            self.assertIsNone(self.hook(p))
+
+    def test_plan_rejected_with_feedback(self):
+        p = payload(tool_name="ExitPlanMode", tool_input={"plan": "1. Переписать retry"})
+        with self.app_answers("deny", message="Сначала тесты"):
+            d = self.hook(p)["hookSpecificOutput"]["decision"]
+        self.assertEqual((d["behavior"], d["message"]), ("deny", "Сначала тесты"))
+        self.assertEqual(self.seen["text"], "1. Переписать retry")
+
+    def test_questions_never_reach_telegram(self):
+        self.assertFalse(ta.wanted(payload(tool_name="AskUserQuestion", tool_input=self.QUESTIONS)))
+        self.assertFalse(ta.answerable(payload(tool_name="EnterPlanMode"), questions=True))
 
     def test_digest_matches_the_app(self):
         # тот же вектор в app/Tests/AgentmeisterTests/RemoteApprovalsTests.swift

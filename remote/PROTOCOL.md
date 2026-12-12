@@ -235,9 +235,9 @@
 | Запрос | Ответ | Что делает |
 |---|---|---|
 | `approvals` | `approvals {approvals}` | ждущие запросы; дальше Mac сам шлет `approval-needed {approval}` и `approval-gone {rid}` |
-| `approval {rid, decision}` | `ok` | `decision`: `allow` или `deny`; `gone`, если запрос уже не ждет; `bad-request` |
+| `approval {rid, decision, answers?, message?}` | `ok` | `decision`: `allow` или `deny`; `gone`, если запрос уже не ждет; `bad-request` |
 
-Запрос: `rid` (16 hex), `tab` (если сессия открыта во вкладке), `tool`, `text` (команда или путь, похожее на
+Запрос: `rid` (16 hex), `kind` (`permission`, `question`, `plan`), `tab` (если сессия открыта во вкладке), `tool`, `text` (команда или путь, похожее на
 секреты скрыто как `•••`), `note`, `cut` (показано не целиком), `warning` (почему придержал guard), `project`,
 `title`, `agent` (субагент), `at`.
 
@@ -252,9 +252,16 @@
    запроса, но тогда телефон увидит не то, что ждет хук, и ответ не засчитается. Вписать ответ сам он не может.
 5. Хук ушел (ответили в терминале, в Telegram или время вышло): файл запроса пропадает, и Mac шлет `approval-gone`.
 
+Вопрос (`AskUserQuestion`): `text` это JSON вопросов, Mac присылает их и разобранными в `questions`
+(`question`, `header`, `options[].label/description`, `multiSelect`). Телефон отвечает `allow` и `answers`:
+вопрос → подпись варианта или свой текст, у нескольких вариантов через запятую. Хук отдает Claude Code
+`updatedInput` с этими `answers`. План (`ExitPlanMode`): `text` это план (до 12 000 символов, `cut`, если
+длиннее), `allow` принимает его, `deny` с `message` возвращает агенту пояснение. Оба пути проверены на живой
+сессии Claude Code. В Telegram вопросы и планы не идут.
+
 Хук спрашивает телефон, только если `remote-answers/state.json` свежий (приложение переписывает его раз в
 10 секунд), мост включен и сопряжен хотя бы один телефон. Вопросы и планы (`AskUserQuestion`, `ExitPlanMode`)
-на телефон не идут: это этап 2. Вкладки напрямую и Antigravity идут без песочницы и могут вписать ответ сами.
+на телефон идут (этап 2), в Telegram нет. Вкладки напрямую и Antigravity идут без песочницы и могут вписать ответ сами.
 
 ## 9. Отзыв доступа
 
