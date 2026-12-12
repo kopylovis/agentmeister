@@ -26,7 +26,7 @@ struct BrowserIdentity: Equatable {
 
     /// en_US.UTF-8 -> en-US. Только язык и страна из букв.
     static func tag(_ locale: String?) -> String? {
-        guard let locale, locale.range(of: #"^[a-z]{2,3}_[A-Z]{2}(\.[A-Za-z0-9-]+)?$"#, options: .regularExpression) != nil
+        guard let locale, locale.range(of: #"^[a-z]{2,3}_[A-Z]{2}(\.[A-Za-z0-9-]+)?\z"#, options: .regularExpression) != nil
         else { return nil }
         let pair = locale.split(separator: ".")[0].split(separator: "_")
         return "\(pair[0])-\(pair[1])"
@@ -34,7 +34,7 @@ struct BrowserIdentity: Equatable {
 
     /// Имя пояса без кавычек и путей: оно попадает в текст скрипта.
     static func valid(_ zone: String?) -> String? {
-        guard let zone, zone.range(of: #"^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$"#, options: .regularExpression) != nil,
+        guard let zone, zone.range(of: #"^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}\z"#, options: .regularExpression) != nil,
               TimeZone(identifier: zone) != nil else { return nil }
         return zone
     }

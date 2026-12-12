@@ -357,6 +357,7 @@ struct SidebarRail: View {
                         }
                         // перетаскивание двигает вкладки проекта, поэтому тащить можно только проект с вкладками
                         .onDrag {
+                            ReorderDrop.began = Date()
                             dragging = workspace.hasTabs(in: project, state: backend.state) ? project.path : nil
                             return NSItemProvider(object: project.path as NSString)
                         }

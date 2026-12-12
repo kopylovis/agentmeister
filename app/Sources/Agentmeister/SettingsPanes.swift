@@ -840,14 +840,16 @@ struct CommitField: View {
             .focused($focused)
             .onAppear { text = value }
             .onChange(of: value) { text = value; sent = nil }
-            .onSubmit(save)
+            .onSubmit { save(again: true) }
             .onChange(of: focused) { if !focused { save() } }
             .onDisappear { if focused { save() } }
     }
 
-    private func save() {
+    /// again: ↩ шлет значение и повторно. Если сохранение не прошло, value не изменилось, и без этого повторить
+    /// было бы нельзя. Потеря фокуса сразу после ↩ второй раз не шлет.
+    private func save(again: Bool = false) {
         let v = text.trimmingCharacters(in: .whitespaces)
-        guard v != value, v != sent else { return }
+        guard v != value, again || v != sent else { return }
         sent = v
         commit(v)
     }

@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// заменяется на session_.
 enum RemoteControlLink {
     static func url(_ bridgeSessionId: String) -> URL? {
-        guard bridgeSessionId.range(of: "^(session|cse)_[A-Za-z0-9_-]{1,184}$", options: .regularExpression) != nil
+        guard bridgeSessionId.range(of: #"^(session|cse)_[A-Za-z0-9_-]{1,184}\z"#, options: .regularExpression) != nil
         else { return nil }
         let id = bridgeSessionId.hasPrefix("cse_") ? "session_" + bridgeSessionId.dropFirst(4) : bridgeSessionId
         return URL(string: "https://claude.ai/code/" + id)
@@ -229,7 +229,7 @@ extension LaunchSpec {
     }
 
     static func quick(_ project: AppState.Project, state: AppState) -> LaunchSpec {
-        var spec = LaunchSpec(projectName: project.name, projectPath: project.path, agent: AgentPrefs.preferredAgent)
+        var spec = LaunchSpec(projectName: project.name, projectPath: project.path, agent: state.preferredAgent)
         spec.applyDefaultRoute(state)
         return spec
     }

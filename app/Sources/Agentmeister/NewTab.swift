@@ -42,7 +42,8 @@ struct NewTabSheet: View {
     private var routeSubscription: String? { asking ? AskRoute.subscription(asked) : subscription }
     private var baseAgent: LaunchSpec.Agent? { base.flatMap { $0.terminal ? nil : $0.agent } }
     private var proxyReady: Bool { backend.state.proxy?.configured == true }
-    private static let choices: [LaunchSpec.Agent?] = [.claude, .codex, .agy, nil]
+    /// Установленные агенты и терминал: неустановленного агента в плитках нет, как и в меню.
+    private var choices: [LaunchSpec.Agent?] { backend.state.availableAgents.map(Optional.some) + [nil] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -52,7 +53,7 @@ struct NewTabSheet: View {
                 if let base { Text(projectName(base)).foregroundStyle(Ink.muted) }
             }
             HStack(spacing: 12) {
-                ForEach(Self.choices, id: \.self) { choice in tile(choice) }
+                ForEach(choices, id: \.self) { choice in tile(choice) }
             }
             VStack(alignment: .leading, spacing: 8) {
                 if asking {
@@ -200,8 +201,9 @@ struct NewTabSheet: View {
 
     private func step(_ delta: Int) {
         guard !agentLocked else { return }
-        let index = Self.choices.firstIndex(of: agent) ?? 0
-        agent = Self.choices[(index + delta + Self.choices.count) % Self.choices.count]
+        let choices = self.choices
+        let index = choices.firstIndex(of: agent) ?? 0
+        agent = choices[(index + delta + choices.count) % choices.count]
     }
 
     private func preselect() {
@@ -214,7 +216,7 @@ struct NewTabSheet: View {
             if !proxyReady { direct = true; asked = "direct" }
             return
         }
-        agent = baseRepeatable ? baseAgent : AgentPrefs.preferredAgent
+        agent = baseRepeatable && baseAgent.map(backend.state.hasAgent) != false ? baseAgent : backend.state.preferredAgent
         defaultRoute()
     }
 

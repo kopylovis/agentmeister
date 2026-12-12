@@ -142,7 +142,7 @@ struct ProjectView: View {
             (prompt, images) = ProjectDrafts.get(path)
             startError = nil
             asParallel = false
-            agent = AgentPrefs.preferredAgent
+            agent = backend.state.preferredAgent
             routePicked = false
             defaultRoute()
             await reload()

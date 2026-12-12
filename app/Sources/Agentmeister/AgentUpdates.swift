@@ -35,6 +35,8 @@ final class AgentUpdates: ObservableObject {
     @Published private(set) var lastCheck: Date?
     private var started = false
     private var checking = false
+    /// Версии, отложенные кнопкой "Позже": до перезапуска приложения о них не спрашиваем, как и до расписания.
+    private var postponed: [String: String] = [:]
     private var timer: Timer?
 
     /// Проверять при запуске. Переключатель в Настройки › Основные и флажок в самом листе.
@@ -64,8 +66,16 @@ final class AgentUpdates: ObservableObject {
         return lastCheck.addingTimeInterval(TimeInterval(Self.intervalHours) * 3600)
     }
 
+    /// Пора ли проверять по расписанию. Без прошлой проверки (при запуске ее не было: выключена или шел мастер)
+    /// пора сразу.
+    private var due: Bool {
+        guard Self.atLaunch, Self.intervalHours > 0 else { return false }
+        guard let next = nextCheck else { return true }
+        return Date() >= next
+    }
+
     private func tick() {
-        guard let next = nextCheck, Date() >= next else { return }
+        guard due else { return }
         // лист уже открыт или агенты обновляются: спрашивать снова незачем
         guard !showing, !AgentUpdateRunner.shared.busy else { return }
         check(proxied: Backend.main?.state.proxy?.configured == true, delay: 0)
@@ -100,6 +110,7 @@ final class AgentUpdates: ObservableObject {
     }
 
     private func present(_ found: [Item], _ fine: [Item]) {
+        let found = found.filter { postponed[$0.id] != $0.latest }
         guard !found.isEmpty, !showing, !AgentUpdateRunner.shared.busy else { return }
         offer = found
         current = fine
@@ -125,6 +136,12 @@ final class AgentUpdates: ObservableObject {
         guard !items.isEmpty else { return }
         begun = true
         for item in items { AgentUpdateRunner.shared.enqueue(item.agent, proxied: proxied) }
+    }
+
+    /// Отложить показанные версии до перезапуска приложения: проверка по расписанию о них не напомнит.
+    func later() {
+        for item in offer { postponed[item.id] = item.latest }
+        showing = false
     }
 
     /// Пропустить показанные версии: лист вернется со следующей версией.
@@ -292,7 +309,7 @@ struct AgentUpdatesSheet: View {
                 Spacer(minLength: 8)
                 PillButton(title: l.t("Пропустить", "Skip")) { model.skip() }
                     .help(l.t("Не спрашивать про эти версии, следующая покажет лист снова", "Don't ask about these versions, the next one shows the sheet again"))
-                PillButton(title: l.t("Позже", "Later")) { model.showing = false }
+                PillButton(title: l.t("Позже", "Later")) { model.later() }
                 PillButton(title: l.t("Обновить", "Update") + (model.chosen.count > 1 ? " \(model.chosen.count)" : ""), prominent: true) {
                     model.update(proxied: proxied)
                 }
@@ -398,7 +415,10 @@ struct AgentUpdatePopover: View {
                         AgentBadge(agent: agent, size: 18)
                         Text(agent.name).font(.system(size: 13, weight: .medium))
                         Spacer(minLength: 8)
-                        if let item = model.offer.first(where: { $0.agent == agent }) {
+                        // свежая проверка (карточка в Настройки › Агенты) важнее листа, показанного часы назад
+                        if let check = UpdateCheck.cache[agent.rawValue]?.result, let from = check.current, let to = check.latest {
+                            Text("\(from) → \(to)").font(.system(size: 12)).foregroundStyle(Ink.muted).monospacedDigit()
+                        } else if let item = model.offer.first(where: { $0.agent == agent }) {
                             Text("\(item.current) → \(item.latest)").font(.system(size: 12)).foregroundStyle(Ink.muted).monospacedDigit()
                         }
                     }
