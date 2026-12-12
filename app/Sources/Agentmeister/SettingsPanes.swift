@@ -822,22 +822,34 @@ struct NotifyPane: View {
 
 /// Узкое числовое поле, 64 точки. Значение уходит по Enter или при потере фокуса.
 /// Текстовое поле, которое отправляет значение по Enter. Пустое значение тоже отправляется.
+/// Поле, которое сохраняет значение по ↩ и когда из него уходят (клик в другое место, ⇥). Раньше только по ↩:
+/// введенная модель перевода без ↩ молча возвращалась к прежней.
 struct CommitField: View {
     let value: String
     var placeholder = ""
     let commit: (String) -> Void
     @State private var text = ""
+    @FocusState private var focused: Bool
+    /// Уже отправленное значение: ↩ и следующая потеря фокуса не шлют команду дважды.
+    @State private var sent: String?
 
     var body: some View {
         TextField(placeholder, text: $text)
             .textFieldStyle(.roundedBorder)
             .font(.system(size: 12, design: .monospaced))
+            .focused($focused)
             .onAppear { text = value }
-            .onChange(of: value) { text = value }
-            .onSubmit {
-                let v = text.trimmingCharacters(in: .whitespaces)
-                if v != value { commit(v) }
-            }
+            .onChange(of: value) { text = value; sent = nil }
+            .onSubmit(save)
+            .onChange(of: focused) { if !focused { save() } }
+            .onDisappear { if focused { save() } }
+    }
+
+    private func save() {
+        let v = text.trimmingCharacters(in: .whitespaces)
+        guard v != value, v != sent else { return }
+        sent = v
+        commit(v)
     }
 }
 
