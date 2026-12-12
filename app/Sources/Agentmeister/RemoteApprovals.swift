@@ -82,7 +82,7 @@ final class RemoteApprovals: RemoteApprovalSource {
     /// Запросы такими, какими их впервые прочли: что показано телефону, то и подписано хешем.
     private var pinned: [String: RemoteApproval] = [:]
     private var order: [String] = []
-    private var lastState: (on: Bool, phones: Int, at: Date)?
+    private var lastState: (on: Bool, phones: Int, push: Int, at: Date)?
 
     func remoteApprovals() -> [RemoteApproval] {
         let hidden = hiddenTabs()
@@ -129,12 +129,13 @@ final class RemoteApprovals: RemoteApprovalSource {
 
     /// Хук спрашивает телефон, только если мост включен и телефон есть. Переписывается раз в 10 секунд: старый файл
     /// значит, что приложение не запущено.
-    func writeState(on: Bool, phones: Int) {
+    /// push: сколько телефонов получают push приложения. Пока он больше нуля, Tossling о тех же событиях молчит.
+    func writeState(on: Bool, phones: Int, push: Int = 0) {
         let t = now()
-        if let s = lastState, s.on == on, s.phones == phones, t.timeIntervalSince(s.at) < 10 { return }
-        let obj: [String: Any] = ["on": on, "phones": phones, "at": t.timeIntervalSince1970]
+        if let s = lastState, s.on == on, s.phones == phones, s.push == push, t.timeIntervalSince(s.at) < 10 { return }
+        let obj: [String: Any] = ["on": on, "phones": phones, "push": push, "at": t.timeIntervalSince1970]
         guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return }
-        if write(data, name: "state.json") { lastState = (on, phones, t) }
+        if write(data, name: "state.json") { lastState = (on, phones, push, t) }
     }
 
     private func write(_ data: Data, name: String) -> Bool {
