@@ -482,6 +482,7 @@ struct ProxyBadge: View {
 struct ProxyPopover: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var ui: UIState
 
     var l: L { L(backend.state.lang) }
 
@@ -513,6 +514,11 @@ struct ProxyPopover: View {
                 ProxyActions(columns: 1) { backend.refresh() }
             }
             HStack {
+                // браузер через proxy и без сессий: окно само поднимет mihomo и подержит его, пока открыто
+                if p?.configured == true {
+                    Button(l.t("Браузер через proxy…", "Proxy browser…")) { ui.showBrowser = true }
+                        .buttonStyle(.textLink)
+                }
                 Spacer()
                 SettingsLink {
                     Text(l.t("Настройки proxy", "Proxy settings"))
