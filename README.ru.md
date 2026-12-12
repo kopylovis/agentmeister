@@ -470,7 +470,8 @@ Shadowsocks, туннель SSH `-D`. Адреса `socks5://`, `http://` и `ht
 идут через SOCKS mihomo (обертки в `libexec/agentmeister/strict-bin`). Адреса частных сетей (10/8, 172.16/12,
 192.168/16, 169.254/16) mihomo выпускает напрямую, поэтому роутер и машины дома доступны по IP, но не по именам
 `.local` и не через Tailscale. Программы, которые не смотрят на `HTTPS_PROXY` (psql, Gradle без настроек proxy),
-а также `ping`, `dig` и `mosh` не работают. `agentmeister proxy strict on` делает строгими все Claude-сессии через
+а также `ping` и `mosh` не работают. `dig` и `nslookup` из `strict-bin` спрашивают DNS через подписку сессии:
+у каждого порта mihomo на 50 выше есть туннель DNS к 1.1.1.1 (`MNRH_PROXY_DNS`). `agentmeister proxy strict on` делает строгими все Claude-сессии через
 proxy, в том числе вкладки приложения и перезапуски, `off` возвращает как было. Строгая сессия открывает строгие
 окна (`open_claude`) и перезапускается строгой.
 

@@ -131,6 +131,33 @@ class Config(Folder):
         self.assertNotIn("sub-rules", single)
         self.assertIn(proxy.LAN_MARK, single)
 
+    def test_every_session_port_has_a_dns_tunnel_through_its_own_subscription(self):
+        text = proxy.render_config(17890, "", "", {"main": {"port": 17892}, "home": {"port": 17893}})
+        listeners = text.split("listeners:\n", 1)[1].split("sub-rules:", 1)[0]
+        for name, port, rule in (("cascade", 17940, None), ("main", 17942, "sub-main"), ("home", 17943, "sub-home")):
+            block = listeners.split(f"  - name: dns-{name}\n", 1)[1].split("  - name:", 1)[0]
+            self.assertIn(f"    port: {port}\n", block)
+            self.assertIn("    type: tunnel\n", block)
+            self.assertIn(f"    target: {proxy.DNS_TARGET}\n", block)
+            if rule:
+                self.assertIn(f"    rule: {rule}\n", block)
+            else:
+                self.assertNotIn("rule:", block)  # каскад идет по общим правилам
+        single = proxy.render_config(17890, "", "", {})
+        self.assertIn("  - name: dns-cascade\n", single)
+        self.assertNotIn("dns-main", single)
+        self.assertIn(proxy.DNS_MARK, single)
+
+    def test_foreign_dns_ports_are_guarded_like_foreign_proxy_ports(self):
+        with patch.object(proxy, "all_ports", return_value={None: 17890, "main": 17892, "home": 17893}):
+            guarded = proxy.guarded_ports(17893)
+            self.assertNotIn(17893, guarded)
+            self.assertNotIn(proxy.dns_port(17893), guarded)
+            for q in (17890, 17892):
+                self.assertIn(q, guarded)
+                self.assertIn(proxy.dns_port(q), guarded)
+            self.assertIn(proxy.dns_port(17893), proxy.guarded_ports(None))
+
     @unittest.skipUnless(shutil.which("mihomo"), "requires mihomo")
     def test_mihomo_accepts_the_config(self):
         self.main("KZ", "KZ")

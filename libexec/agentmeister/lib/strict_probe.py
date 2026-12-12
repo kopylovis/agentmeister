@@ -49,6 +49,20 @@ def main():
     except socket.gaierror:
         local = False
     check(local, tr("localhost разрешается", "localhost resolves"), tr("localhost не разрешается", "localhost doesn't resolve"))
+    # DNS через proxy: dig из strict-bin спрашивает туннель mihomo этой сессии, а не систему
+    dig = shutil.which("dig") or ""
+    answer = ""
+    if dig.endswith("/strict-bin/dig"):
+        try:
+            answer = subprocess.run([dig, "+short", "+time=5", "+tries=1", "example.com", "A"],
+                                    capture_output=True, text=True, timeout=15).stdout.strip()
+        except subprocess.TimeoutExpired:
+            pass
+    resolved_ip = next((line for line in answer.splitlines() if line.count(".") == 3), "")
+    check(bool(resolved_ip), tr(f"DNS через proxy отвечает: dig example.com → {resolved_ip}",
+                                f"DNS via proxy answers: dig example.com → {resolved_ip}"),
+          tr("DNS через proxy не отвечает (dig из strict-bin). Если mihomo запущен до этой версии, перезапусти его: agentmeister proxy restart",
+             "DNS via proxy doesn't answer (dig from strict-bin). If mihomo started before this version, restart it: agentmeister proxy restart"))
     # выход через proxy: curl берет HTTPS_PROXY из окружения сессии
     url = os.environ.get("AGENTMEISTER_CHECK_URL", "https://1.1.1.1/cdn-cgi/trace")
     r = subprocess.run(["curl", "-q", "-sS", "--max-time", "15", url], capture_output=True, text=True)

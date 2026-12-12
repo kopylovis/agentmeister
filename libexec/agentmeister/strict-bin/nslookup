@@ -1,0 +1,13 @@
+#!/bin/sh
+# agentmeister -x --strict: DNS системы сессии закрыт, поэтому nslookup спрашивает DNS mihomo этой сессии
+# (MNRH_PROXY_DNS) по TCP. Сервер в аргументах указывать не нужно. Вне строгой сессии это обычный /usr/bin/nslookup.
+if [ "${MNRH_PROXY_STRICT:-}" = 1 ]; then
+  port=${MNRH_PROXY_DNS##*:}
+  case "$port" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ $# -eq 0 ]; then exec /usr/bin/nslookup -port="$port" -vc - 127.0.0.1; fi
+      exec /usr/bin/nslookup -port="$port" -vc "$@" 127.0.0.1 ;;
+  esac
+fi
+exec /usr/bin/nslookup "$@"

@@ -171,7 +171,7 @@ proxy-providers:
     proxies: [REJECT]
     use: [{every}]
 listeners:
-{listeners}  - name: in-probe
+{listeners}{dns}  - name: in-probe
     type: mixed
     port: {probe}
     listen: 127.0.0.1
@@ -211,6 +211,29 @@ LISTENER = """  - name: in-{name}
     listen: 127.0.0.1
     rule: sub-{name}
 """
+
+# DNS сессии через proxy: у каждого порта mihomo рядом свой порт DNS (порт + PORT_WINDOW), туннель к DNS_TARGET
+# через ту же подписку. Строгой сессии системный DNS закрыт, dig и nslookup из strict-bin спрашивают этот порт
+DNS_LISTENER = """  - name: dns-{name}
+    type: tunnel
+    port: {port}
+    listen: 127.0.0.1
+    network: [tcp, udp]
+    target: {target}
+{rule}"""
+DNS_TARGET = "1.1.1.1:53"
+DNS_MARK = "type: tunnel"
+
+
+def dns_port(p):
+    """Порт DNS для порта сессии p."""
+    return p + PORT_WINDOW
+
+
+def dns_listener(name, p, sub_rule=None):
+    return DNS_LISTENER.format(name=name, port=dns_port(p), target=DNS_TARGET,
+                               rule=f"    rule: sub-{sub_rule}\n" if sub_rule else "")
+
 
 MAIN = "main"  # основная подписка (из proxy setup); в mihomo ее провайдер vps
 SUB_NAME = re.compile(r"^[a-z][a-z0-9-]{0,19}$")
@@ -415,7 +438,9 @@ def guarded_ports(own):
     которого proxy add берет порты новым подпискам. Иначе сессия только через home вышла бы через каскад, а
     каскадная через подписку другой страны."""
     ports = set(range(DEFAULT_PORT, DEFAULT_PORT + PORT_WINDOW)) | set(all_ports().values())
-    return sorted(ports - {own} if own else ports)
+    # и порты DNS при них: DNS чужой подписки ушел бы через ее сервер
+    ports |= {dns_port(q) for q in ports}
+    return sorted(ports - {own, dns_port(own)} if own else ports)
 
 
 def all_ports():
@@ -1048,8 +1073,8 @@ def start(strict=True, sub=None):
         # mihomo из песочницы не смог бы ни поправить свою настройку, ни выйти к серверу напрямую
         raise ProxyError(tr("mihomo не запущен. ", "mihomo isn't running. ") + f"{in_session_note()}: agentmeister proxy restart")
     text = Path(CONFIG).read_text()
-    if "GATE" not in text or LAN_MARK not in text:
-        # конфиг до ворот и проверки страны или без правил локальной сети: собрать заново. mixed-port, страна, --only и подписки остаются, а
+    if "GATE" not in text or LAN_MARK not in text or DNS_MARK not in text:
+        # конфиг до ворот и проверки страны, без правил локальной сети или без DNS сессий: собрать заново. mixed-port, страна, --only и подписки остаются, а
         # ручные правки уходят, поэтому прежний файл остается рядом
         write_private(CONFIG + ".bak", text.encode())
         rerender()
@@ -1690,6 +1715,8 @@ def proxy_env(p, *, claude=False, sub=None, strict=False):
     env["ALL_PROXY"] = env["all_proxy"] = f"socks5h://127.0.0.1:{p}"
     env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1,::1" if claude else ""
     env["MNRH_PROXY"] = str(p)
+    # DNS через ту же подписку: dig и nslookup строгой сессии спрашивают его, а не систему
+    env["MNRH_PROXY_DNS"] = f"127.0.0.1:{dns_port(p)}"
     # счетчик прямой вкладки (agent_traffic.py) сюда не относится: proxy-сессия идет прямо на порт mihomo
     env.pop("AGENTMEISTER_METER_PORT", None)
     # подписка сессии: перезапуск и новые окна из нее пойдут через нее же
@@ -2070,11 +2097,14 @@ def render_config(p, country, only, data):
               and good_port(v.get("port"))}
     strict = (data.get(MAIN) or {}).get("port") if extras else None
     groups = listeners = subrules = ""
+    # DNS каскада идет по общим правилам, как и сам каскад
+    dns = dns_listener("cascade", p)
     if extras and good_port(strict):
         groups = GROUP.format(name=MAIN, provider="vps", probe_url=probe_url()) + \
             "".join(GROUP.format(name=n, provider=n, probe_url=probe_url()) for n in extras)
         listeners = LISTENER.format(name=MAIN, port=strict) + \
             "".join(LISTENER.format(name=n, port=v["port"]) for n, v in extras.items())
+        dns += dns_listener(MAIN, strict, MAIN) + "".join(dns_listener(n, v["port"], n) for n, v in extras.items())
         # порт подписки идет по своим правилам: частные сети напрямую, остальное в ворота этой подписки
         subrules = "sub-rules:\n" + "".join(f"  sub-{n}:\n" + "".join("  " + line + "\n" for line in
                                                                       lan_rules(f"GATE-{n}").splitlines())
@@ -2088,7 +2118,7 @@ def render_config(p, country, only, data):
                            chain=", ".join(["vps"] + [n for n, v in extras.items()
                                                       if not want or str(v.get("country") or "").upper() == want]),
                            every=", ".join(["vps"] + list(extras)), probe=PROBE_PORT,
-                           groups=groups, listeners=listeners, subrules=subrules, rules=lan_rules("GATE"))
+                           groups=groups, listeners=listeners, dns=dns, subrules=subrules, rules=lan_rules("GATE"))
 
 
 def save_subs(data):

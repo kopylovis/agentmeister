@@ -466,7 +466,8 @@ port, and closes the system DNS, so the proxy server resolves names. `ssh`, `scp
 go through mihomo's SOCKS (wrappers in `libexec/agentmeister/strict-bin`). Addresses in private networks (10/8,
 172.16/12, 192.168/16, 169.254/16) leave mihomo directly, so the router and home machines stay reachable by IP,
 but not by `.local` names or through Tailscale. Tools that ignore `HTTPS_PROXY` (psql, Gradle without proxy
-settings) and `ping`, `dig` and `mosh` don't work. `agentmeister proxy strict on` makes every proxied Claude
+settings), `ping` and `mosh` don't work. `dig` and `nslookup` from `strict-bin` ask DNS through the session's own
+subscription: each mihomo port has a DNS tunnel to 1.1.1.1 on the port 50 above it (`MNRH_PROXY_DNS`). `agentmeister proxy strict on` makes every proxied Claude
 Code session strict, including app tabs and restarts, and `off` turns that back off. A strict session opens strict
 windows (`open_claude`) and restarts strict.
 
