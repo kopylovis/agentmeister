@@ -114,6 +114,10 @@ struct MainView: View {
                 ui.showNewSession = true
             case "new-tab":
                 ui.showNewTab = true
+            case "remote-qr":
+                // вкладка подключена к Remote Control: у нее кнопка QR-кода, окно открыто
+                workspace.current?.remoteConnected = true
+                workspace.current?.remoteURL = RemoteControlLink.url("session_01HqDemoRemoteCtl7wX")
             case "palette":
                 ui.showPalette = true
             case "new-browser":
@@ -1871,6 +1875,39 @@ struct SubscriptionSwitchMenu: View {
     }
 }
 
+/// QR-код и ссылка на сессию Remote Control: открыть ее на телефоне, не ища в списке сессий.
+struct RemoteControlQR: View {
+    let url: URL
+    let l: L
+    @State private var copied = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text(l.t("Открыть на телефоне", "Open on the phone")).font(.system(size: 13, weight: .semibold))
+            QRCode(text: url.absoluteString)
+                .frame(width: 200, height: 200)
+            Text(url.absoluteString)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Ink.muted)
+                .textSelection(.enabled)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 240)
+            HStack(spacing: 8) {
+                Button(copied ? l.t("Скопировано", "Copied") : l.t("Скопировать ссылку", "Copy link")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                    copied = true
+                }
+                .buttonStyle(PillStyle(small: true))
+                Button(l.t("Открыть", "Open")) { NSWorkspace.shared.open(url) }
+                    .buttonStyle(PillStyle(small: true))
+            }
+        }
+        .padding(16)
+    }
+}
+
 struct InfoBar: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
@@ -1885,6 +1922,7 @@ struct InfoBar: View {
     /// Токены в контексте сессии Claude Code, из ее переписки. Читается раз в 10 секунд, как и ветка.
     @State private var context: SessionContext.Usage?
     @State private var contextOpen = false
+    @State private var qrOpen = Demo.active && Demo.scene == "remote-qr"
     /// Прокрутка левой части: где затухает край и нужен ли разделитель перед кнопками.
     @State private var scroll = TabStrip.StripScroll()
 
@@ -2074,6 +2112,18 @@ extension InfoBar {
                 .accessibilityLabel("Remote Control")
                 .help("Remote Control. " + remoteControlHelp)
                 .accessibilityAddTraits(tab.remoteControlOn ? .isSelected : [])
+                if let url = tab.remoteURL {
+                    Button { qrOpen.toggle() } label: {
+                        Label(l.t("QR-код для телефона", "QR code for the phone"), systemImage: "qrcode")
+                    }
+                    .buttonStyle(ChipStyle(iconOnly: true))
+                    .accessibilityLabel(l.t("QR-код для телефона", "QR code for the phone"))
+                    .help(l.t("QR-код этой сессии в Remote Control: наведите камеру телефона, и сессия откроется в Claude",
+                              "QR code of this session in Remote Control: point the phone camera at it to open the session in Claude"))
+                    .popover(isPresented: $qrOpen, arrowEdge: .bottom) {
+                        RemoteControlQR(url: url, l: l)
+                    }
+                }
             }
             if tab.spec.utility == nil {
                 Button {

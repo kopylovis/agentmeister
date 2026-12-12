@@ -5,6 +5,17 @@ import Quartz
 import SwiftTerm
 import UniformTypeIdentifiers
 
+/// Ссылка на сессию Remote Control, как ее строит Claude Code: claude.ai/code/<id>, где cse_ в начале id
+/// заменяется на session_.
+enum RemoteControlLink {
+    static func url(_ bridgeSessionId: String) -> URL? {
+        guard bridgeSessionId.range(of: "^(session|cse)_[A-Za-z0-9_-]{1,184}$", options: .regularExpression) != nil
+        else { return nil }
+        let id = bridgeSessionId.hasPrefix("cse_") ? "session_" + bridgeSessionId.dropFirst(4) : bridgeSessionId
+        return URL(string: "https://claude.ai/code/" + id)
+    }
+}
+
 /// Что запустить во вкладке. agentmeister сам поднимает proxy, sandbox-exec и агента, как во вкладке iTerm2.
 struct LaunchSpec: Hashable {
     /// Цель маршрута по умолчанию: терминал или агент вкладки.
@@ -258,6 +269,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     /// Сессия сейчас подключена к Remote Control: в реестре Claude Code у нее есть bridgeSessionId.
     /// spec.remoteControl это настройка запуска, а это то, что идет на самом деле.
     @Published var remoteConnected = false
+    /// Ссылка на эту сессию в Remote Control (claude.ai/code), пока она подключена. Для QR-кода на телефон.
+    @Published var remoteURL: URL?
     /// В терминале прозвенел звонок, пока вкладка не была выбрана. Сбрасывается при выборе.
     @Published var rang = false
     private var completionToken: Int32 = -1
@@ -1426,6 +1439,8 @@ final class Workspace: ObservableObject {
                     tab.status = match.status
                 }
                 let connected = match.bridgeSessionId != nil
+                let url = match.bridgeSessionId.flatMap(RemoteControlLink.url)
+                if tab.remoteURL != url { tab.remoteURL = url }
                 if tab.remoteConnected != connected {
                     tab.remoteConnected = connected
                     // Remote Control подключили или отключили в самой сессии (/remote-control, Disconnect в его
@@ -1435,6 +1450,7 @@ final class Workspace: ObservableObject {
             } else {
                 if tab.status != nil { tab.status = nil }
                 if tab.remoteConnected { tab.remoteConnected = false }
+                if tab.remoteURL != nil { tab.remoteURL = nil }
             }
         }
         DockAttention.update(waiting: tabs.filter { $0.running && $0.status == "waiting" }.count)
