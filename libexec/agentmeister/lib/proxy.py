@@ -3230,6 +3230,8 @@ agentmeister proxy locale [auto|off|<локаль>]
                                   off как у Mac, или свой, например en_US.UTF-8
 agentmeister proxy run [--via <имя>] -- <cmd>
                                   запустить команду с доступом к сети только через mihomo
+agentmeister proxy hold [--via <имя>]
+                                  держать mihomo запущенным, пока открыт stdin (браузер приложения без сессий)
 
 Claude Code с -x обращается к API Anthropic через mihomo. При обрыве proxy запросы завершаются
 ошибкой. Обычный SSH и локальные сервисы доступны. Внешние HTTP и HTTPS на портах 80 и 443 требуют proxy.
@@ -3294,6 +3296,8 @@ agentmeister proxy locale [auto|off|<locale>]
                                   (default), off keeps the Mac's, or your own, e.g. en_US.UTF-8
 agentmeister proxy run [--via <name>] -- <cmd>
                                   run a command with network access only through mihomo
+agentmeister proxy hold [--via <name>]
+                                  keep mihomo running while stdin stays open (the app's browser without sessions)
 
 With -x, Claude Code reaches the Anthropic API through mihomo. If the proxy drops, requests fail.
 Regular SSH and local services stay reachable. Outside HTTP and HTTPS on ports 80 and 443 need the proxy.
@@ -3549,6 +3553,25 @@ def locale_cmd(value):
     return 0
 
 
+def hold_cmd(rest):
+    """agentmeister proxy hold [--via <подписка>]: поднять mihomo и держать его, пока открыт stdin. Так браузер
+    приложения ходит через proxy и без единой сессии: приложение держит stdin этой команды, пока окно открыто,
+    и закрывает его (или он закрывается сам, если приложение упало), тогда mihomo уходит вместе с последней сессией."""
+    via = None
+    while rest:
+        flag = rest.pop(0)
+        if flag == "--via" and rest:
+            via = rest.pop(0)
+        elif flag.startswith("--via="):
+            via = flag.partition("=")[2]
+        else:
+            print(tr("agentmeister proxy hold [--via <подписка>]", "agentmeister proxy hold [--via <subscription>]"),
+                  file=sys.stderr)
+            return 2
+    # cat ждет конца stdin: ничего не печатает и выходит, когда держатель его закрыл
+    return run(["/bin/cat"], claude=False, sandbox=False, sub=via)
+
+
 def usage():
     return tr(USAGE, USAGE_EN).format(port=port())
 
@@ -3616,6 +3639,8 @@ def main(argv):
     if cmd == "watch":
         watch()
         return 0
+    if cmd == "hold":
+        return hold_cmd(rest)
     if cmd == "run":
         claude, sandbox, via, strict = False, True, None, False
         while rest[:1] and rest[0] in ("--claude", "--no-sandbox", "--via", "--strict") or rest[:1] and rest[0].startswith("--via="):

@@ -21,7 +21,7 @@ final class ProxyBrowser {
 
     /// Окно на каждый порт mihomo: страница из вкладки только через home идет через порт home и в своем окне,
     /// чтобы следующая страница каскада не переключила ее на другой выход.
-    private var windows: [Int: (window: NSWindow, model: BrowserModel, watch: AnyCancellable)] = [:]
+    private var windows: [Int: (window: NSWindow, model: BrowserModel, watch: AnyCancellable, close: AnyCancellable)] = [:]
 
     /// Перехват страниц для диалога входа: пока он ждет страницу входа, он забирает ее себе и открывает там,
     /// где выбрано (в своем окне, в Chrome или в браузере системы). true значит, что ссылка взята.
@@ -62,6 +62,8 @@ final class ProxyBrowser {
         if let url, offer(url) { return }
         let port = port ?? self.port
         if let entry = windows[port] {
+            // закрытое окно отпустило proxy: открытое снова держит его опять
+            entry.model.hold()
             if let url { entry.model.load(url) }
             entry.window.makeKeyAndOrderFront(nil)
             NSApp.activate()
@@ -69,6 +71,7 @@ final class ProxyBrowser {
         }
         let store = WKWebsiteDataStore(forIdentifier: via.map(Self.storeId(for:)) ?? Self.storeId)
         let model = BrowserModel(store: store, port: port, via: via, identity: BrowserIdentity.of(BrowserRoute(via: via), proxy))
+        model.holdsProxy = true
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 780),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -82,8 +85,12 @@ final class ProxyBrowser {
         window.title = fallback
         // NSHostingView в своем NSWindow не берет navigationTitle, заголовок для меню Window ставим сами
         let watch = model.$title.sink { [weak window] title in window?.title = title.isEmpty ? fallback : title }
-        windows[port] = (window, model, watch)
-        if let url { model.load(url) } else { model.proxyUp = Self.listening(port) }
+        // окно закрыли: mihomo ему больше не нужен, без сессий он остановится
+        let close = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
+            .sink { [weak model] _ in MainActor.assumeIsolated { model?.unhold() } }
+        windows[port] = (window, model, watch, close)
+        model.hold()
+        if let url { model.load(url) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
@@ -144,6 +151,15 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     @Published var canForward = false
     @Published var error: String?
     @Published var proxyUp = true
+    /// mihomo поднимается для этого окна (нет ни одной сессии через proxy, ProxyHold).
+    @Published var starting = false
+    /// mihomo для окна не поднялся: текст ошибки от agentmeister proxy hold.
+    @Published var holdError: String?
+    /// Окно само держит mihomo, пока открыто (окна ProxyBrowser). Окно входа в агента не держит: mihomo
+    /// держит команда входа.
+    var holdsProxy = false
+    private var holding = false
+    private var pending: URL?
     var port: Int {
         didSet { applyProxy() }
     }
@@ -203,9 +219,44 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         webView.configuration.websiteDataStore.proxyConfigurations = [proxy]
     }
 
+    /// Взять mihomo для окна. Страница, открытая до того, как он поднялся, загрузится потом.
+    func hold() {
+        guard proxied, holdsProxy, !holding else { return }
+        holding = true
+        starting = true
+        holdError = nil
+        ProxyHold.shared.acquire(via: via, port: port) { [weak self] problem in
+            guard let self else { return }
+            self.starting = false
+            if let problem {
+                self.holding = false
+                self.holdError = problem
+                self.proxyUp = false
+            } else {
+                self.proxyUp = true
+                if let url = self.pending {
+                    self.pending = nil
+                    self.load(url)
+                }
+            }
+        }
+    }
+
+    func unhold() {
+        guard holding else { return }
+        holding = false
+        pending = nil
+        ProxyHold.shared.release(via: via)
+    }
+
     func load(_ url: URL) {
         address = url.absoluteString
         error = nil
+        if holdsProxy && proxied && (!holding || starting) {
+            pending = url
+            hold()
+            return
+        }
         proxyUp = !proxied || ProxyBrowser.listening(port)
         guard proxyUp else { return }
         webView.load(URLRequest(url: url))
@@ -220,6 +271,14 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     func reload() {
+        if holdsProxy && proxied && !holding, let url = webView.url ?? URL(string: address) {
+            load(url)
+            return
+        }
+        if holdsProxy && proxied && !holding {
+            hold()
+            return
+        }
         proxyUp = !proxied || ProxyBrowser.listening(port)
         guard proxyUp else { return }
         if webView.url == nil, let url = URL(string: address) { webView.load(URLRequest(url: url)) } else { webView.reload() }
@@ -358,7 +417,8 @@ struct BrowserView: View {
                 Menu {
                     routeMenu
                 } label: {
-                    Label(model.proxyUp ? model.route.label(l, ProxyBrowser.shared.proxy) : l.t("proxy выключен", "proxy is off"),
+                    Label(model.starting ? l.t("proxy запускается…", "proxy starting…")
+                          : model.proxyUp ? model.route.label(l, ProxyBrowser.shared.proxy) : l.t("proxy выключен", "proxy is off"),
                           systemImage: "shield.lefthalf.filled")
                         .font(.callout)
                         .foregroundStyle(model.proxyUp ? Ink.teal : Ink.amber)
@@ -385,12 +445,25 @@ struct BrowserView: View {
             }
             ZStack {
                 WebViewHost(webView: model.webView)
-                if !model.proxyUp {
+                if model.starting {
+                    VStack(spacing: 12) {
+                        ProgressView().controlSize(.regular)
+                        Text(l.t("Поднимаю proxy…", "Starting the proxy…")).font(.system(size: 15, weight: .medium))
+                        Text(l.t("mihomo проверяет страну выхода. Окно держит proxy, пока открыто, даже без сессий.",
+                                 "mihomo is checking the exit country. The window keeps the proxy up while it's open, even without sessions."))
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted).multilineTextAlignment(.center).frame(maxWidth: 380)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.background)
+                } else if !model.proxyUp {
                     ContentUnavailableView {
-                        Label(l.t("mihomo не запущен", "mihomo isn't running"), systemImage: "shield.slash")
+                        Label(model.holdError == nil ? l.t("mihomo не запущен", "mihomo isn't running") : l.t("Proxy не поднялся", "The proxy didn't start"),
+                              systemImage: "shield.slash")
                     } description: {
-                        Text(l.t("Браузер ходит в сеть только через proxy. mihomo работает, пока открыта хотя бы одна вкладка через proxy. Открой ее и нажми ⌘R.",
-                                 "The browser reaches the network only through the proxy. mihomo runs while at least one proxied tab is open. Open one and press ⌘R."))
+                        Text(model.holdError ?? l.t("Браузер ходит в сеть только через proxy. Нажмите ⌘R, чтобы поднять его.",
+                                                    "The browser reaches the network only through the proxy. Press ⌘R to start it."))
+                    } actions: {
+                        Button(l.t("Повторить", "Retry")) { model.reload() }
                     }
                     .background(.background)
                 } else if let error = model.error {

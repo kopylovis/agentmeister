@@ -120,12 +120,57 @@ enum ChromeProfile {
     /// поэтому подмена полная, и в Web Workers тоже. Язык интерфейса Chrome остается системным. Как и --proxy-server, это действует только на
     /// новый процесс профиля: если профиль уже запущен с другими настройками, приложение спрашивает, перезапустить ли
     /// его, иначе ссылка ушла бы в Chrome со старым proxy, поясом и языком.
-    static func open(_ link: URL?, profile: String, proxyPort: Int?, identity: BrowserIdentity = BrowserIdentity()) {
+    static func open(_ link: URL?, profile: String, proxyPort: Int?, via: String? = nil,
+                     identity: BrowserIdentity = BrowserIdentity()) {
         guard let app else {
             if let link { NSWorkspace.shared.open(link) }
             return
         }
         let path = dir(profile)
+        // профиль через proxy держит mihomo, пока запущен: без сессий иначе ходить было бы не через что
+        if let proxyPort, !holding.contains(path) {
+            holding.insert(path)
+            ProxyHold.shared.acquire(via: via, port: proxyPort) { problem in
+                if let problem {
+                    holding.remove(path)
+                    let alert = NSAlert()
+                    alert.messageText = L(ProxyBrowser.shared.lang).t("Proxy не поднялся", "The proxy didn't start")
+                    alert.informativeText = problem
+                    alert.runModal()
+                    return
+                }
+                watch(path, via: via)
+                launchChecked(app, link: link, path: path, proxyPort: proxyPort, identity: identity)
+            }
+            return
+        }
+        launchChecked(app, link: link, path: path, proxyPort: proxyPort, identity: identity)
+    }
+
+    /// Профили, которые сейчас держат mihomo.
+    private static var holding: Set<String> = []
+
+    /// Отпустить mihomo, когда процесс профиля закрылся. Пока профиль не успел стартовать (до минуты), ждем его.
+    private static func watch(_ path: String, via: String?) {
+        let started = Date()
+        var seen = false
+        let timer = Timer(timeInterval: 10, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                if runningPid(path) != nil {
+                    seen = true
+                } else if seen || Date().timeIntervalSince(started) > 60 {
+                    timer.invalidate()
+                    holding.remove(path)
+                    ProxyHold.shared.release(via: via)
+                }
+            }
+        }
+        timer.tolerance = 2
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    /// Открыть профиль: если он уже запущен с другими proxy, поясом или языком, сначала спросить про перезапуск.
+    private static func launchChecked(_ app: URL, link: URL?, path: String, proxyPort: Int?, identity: BrowserIdentity) {
         let want = Launch(proxyPort: proxyPort, zone: identity.zone, language: identity.language)
         guard let pid = runningPid(path) else {
             launch(app, link: link, dir: path, want: want, identity: identity)
@@ -219,7 +264,7 @@ enum LinkOpener {
         case .chrome where ChromeProfile.app == nil: DispatchQueue.main.async { ask(url, window: window, port: port, via: via) }
         // у каждой подписки свой профиль Chrome: --proxy-server Chrome берет только при первом запуске профиля
         case .chrome: ChromeProfile.open(url, profile: "chrome-links-proxy" + (via.map { "-" + $0 } ?? ""),
-                                         proxyPort: port ?? ProxyBrowser.shared.port,
+                                         proxyPort: port ?? ProxyBrowser.shared.port, via: via,
                                          identity: BrowserIdentity.of(BrowserRoute(via: via), ProxyBrowser.shared.proxy))
         case .system: NSWorkspace.shared.open(url)
         }

@@ -597,6 +597,19 @@ class OrphanMihomo(Folder):
             self.assertEqual(Path(proxy.WATCH_PID).read_text(), "777")
 
 
+class Hold(Folder):
+    def test_hold_runs_cat_without_sandbox_through_the_subscription(self):
+        with patch.object(proxy, "run", return_value=0) as run:
+            self.assertEqual(proxy.main(["hold", "--via", "kz"]), 0)
+        run.assert_called_once_with(["/bin/cat"], claude=False, sandbox=False, sub="kz")
+        with patch.object(proxy, "run", return_value=0) as run:
+            proxy.main(["hold"])
+        run.assert_called_once_with(["/bin/cat"], claude=False, sandbox=False, sub=None)
+        with patch.object(proxy, "run") as run, redirect_stderr(io.StringIO()):
+            self.assertEqual(proxy.main(["hold", "--bogus"]), 2)
+        run.assert_not_called()
+
+
 class StrictPreflight(Folder):
     def test_failed_lines_are_saved_for_the_app(self):
         os.makedirs(proxy.STATE, exist_ok=True)
