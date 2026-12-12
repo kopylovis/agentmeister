@@ -159,6 +159,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     /// держит команда входа.
     var holdsProxy = false
     private var holding = false
+    private var ticket: ProxyHold.Ticket?
     private var pending: URL?
     var port: Int {
         didSet { applyProxy() }
@@ -219,34 +220,47 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         webView.configuration.websiteDataStore.proxyConfigurations = [proxy]
     }
 
-    /// Взять mihomo для окна. Страница, открытая до того, как он поднялся, загрузится потом.
+    /// Взять mihomo для окна. Страница, открытая до того, как он поднялся, загрузится потом, уже с поясом выхода.
     func hold() {
         guard proxied, holdsProxy, !holding else { return }
         holding = true
         starting = true
         holdError = nil
-        ProxyHold.shared.acquire(via: via, port: port) { [weak self] problem in
+        ticket = ProxyHold.shared.acquire(via: via, done: { [weak self] problem in
             guard let self else { return }
             self.starting = false
             if let problem {
-                self.holding = false
-                self.holdError = problem
-                self.proxyUp = false
-            } else {
-                self.proxyUp = true
-                if let url = self.pending {
-                    self.pending = nil
-                    self.load(url)
-                }
+                self.dropHold(problem)
+                return
             }
-        }
+            self.proxyUp = true
+            // страна выхода могла смениться, а без сессий она и не была известна при создании окна
+            self.setIdentity(BrowserIdentity.of(self.route, ProxyBrowser.shared.proxy))
+            if let url = self.pending {
+                self.pending = nil
+                self.load(url)
+            }
+        }, lost: { [weak self] problem in
+            // держатель умер после ready (выход не прошел проверку, mihomo упал): ⌘R и «Повторить» возьмут снова
+            self?.dropHold(problem)
+        })
+    }
+
+    private func dropHold(_ problem: String) {
+        holding = false
+        starting = false
+        ticket = nil
+        holdError = problem
+        proxyUp = false
     }
 
     func unhold() {
         guard holding else { return }
         holding = false
+        starting = false
         pending = nil
-        ProxyHold.shared.release(via: via)
+        ProxyHold.shared.release(ticket)
+        ticket = nil
     }
 
     func load(_ url: URL) {

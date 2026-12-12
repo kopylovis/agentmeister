@@ -80,8 +80,12 @@ struct BrowserIdentity: Equatable {
       const toString = asNative(function toString() {
         return native.has(this) ? native.get(this) : fnToString.call(this);
       }, "toString");
-      const put = (obj, key, fn) => Object.defineProperty(obj, key, {
-        value: asNative(fn, key), writable: true, configurable: true, enumerable: false });
+      // у заменителя та же length, что у встроенной функции: по ней тоже отличают подмену
+      const put = (obj, key, fn) => {
+        const old = obj[key];
+        if (typeof old === "function") Object.defineProperty(fn, "length", { value: old.length, configurable: true });
+        return Object.defineProperty(obj, key, { value: asNative(fn, key), writable: true, configurable: true, enumerable: false });
+      };
       put(Function.prototype, "toString", toString);
 
       if (!TZ) return;
@@ -100,7 +104,7 @@ struct BrowserIdentity: Equatable {
       }, "DateTimeFormat");
       Object.defineProperty(DateTimeFormat, "prototype", { value: OTF.prototype });
       Object.defineProperty(DateTimeFormat, "length", { value: 0 });
-      DateTimeFormat.supportedLocalesOf = OTF.supportedLocalesOf;
+      Object.defineProperty(DateTimeFormat, "supportedLocalesOf", { value: OTF.supportedLocalesOf, writable: true, configurable: true });
       Object.defineProperty(OTF.prototype, "constructor", { value: DateTimeFormat, writable: true, configurable: true });
       Object.defineProperty(Intl, "DateTimeFormat", { value: DateTimeFormat, writable: true, configurable: true, enumerable: false });
 
@@ -141,6 +145,10 @@ struct BrowserIdentity: Equatable {
         });
       }
       put(ODate.prototype, "getYear", function getYear() { return this.getFullYear() - 1900; });
+      put(ODate.prototype, "setYear", function setYear(year) {
+        const y = Number(year);
+        return this.setFullYear(Number.isInteger(y) && y >= 0 && y <= 99 ? 1900 + y : y);
+      });
       for (const unit of ["FullYear", "Month", "Date", "Hours", "Minutes", "Seconds", "Milliseconds"]) {
         const utc = ODate.prototype["setUTC" + unit];
         put(ODate.prototype, "set" + unit, function (...args) {
@@ -172,8 +180,9 @@ struct BrowserIdentity: Equatable {
       put(ODate.prototype, "toTimeString", function toTimeString() { return invalid(this) ? "Invalid Date" : timePart(this); });
 
       // строки без пояса ("2026-01-02T10:00", "Jan 2 2026 10:00") Date читает как местное время Mac: пересчет в пояс
-      // выхода. Только дата в ISO и строки с Z, GMT, UTC или смещением остаются как есть
-      const explicit = /(Z|GMT|UTC|[+-]\d{2}:?\d{2})\s*(\(.*\))?\s*$/i;
+      // выхода. Только дата в ISO и строки с Z, GMT, UTC, зоной США (EST, PDT) или смещением после времени остаются
+      // как есть. Смещение считается только после времени или пробела: "01-02-2026" не смещение -2026
+      const explicit = /(\dZ|\b(?:GMT|UTC|UT|[ECMP][SD]T)\b(?:\s*[+-]\d{2}:?\d{2})?|\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*[+-]\d{2}:?\d{2}|\s[+-]\d{4})\s*(\(.*\))?\s*$/i;
       const parseLocal = (text) => {
         const t = ODate.parse(text);
         const s = String(text).trim();
