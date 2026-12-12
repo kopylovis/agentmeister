@@ -124,7 +124,13 @@ struct LaunchSpec: Hashable {
         if let utility { return utility }
         var args = agent == .claude ? [] : ["--harness", agent.rawValue]
         args += [projectPath, "-n", direct ? "-d" : subscription.map { "--proxy=" + $0 } ?? "-x"]
-        if strictSandbox { args.append("--strict") }
+        // строгость вкладки передается явно и в обе стороны: без --no-strict включенный в настройках proxy strict
+        // сделал бы строгой вкладку, у которой его сняли в меню
+        if strictSandbox {
+            args.append("--strict")
+        } else if !direct && claudeSession {
+            args.append("--no-strict")
+        }
         // флаги после -- agentmeister передает самому агенту
         var agentArgs: [String] = resumeId == nil ? extraFlags : []
         if remoteControl && agent == .claude { agentArgs += ["--remote-control", projectName] }

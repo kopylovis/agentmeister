@@ -70,6 +70,7 @@ Start
   agentmeister ... -x | -d         through the proxy or direct, without asking
   agentmeister ... -x <sub>        only through this proxy subscription (agentmeister proxy list)
   agentmeister ... -x --strict     through the proxy with no direct network or DNS except localhost
+  agentmeister ... -x --no-strict  not strict, even with proxy strict on
   agentmeister ... --new           new session, don't offer saved ones
   agentmeister ... -i              nothing written to disk: no transcript, no prompt history
   agentmeister ... -- <args>       arguments for claude: agentmeister kcalm -- --continue
@@ -146,6 +147,7 @@ EOF
   agentmeister ... -x | -d         через proxy или напрямую, без вопроса
   agentmeister ... -x <подписка>   только через эту подписку proxy (agentmeister proxy list)
   agentmeister ... -x --strict     через proxy без прямой сети и DNS, кроме localhost
+  agentmeister ... -x --no-strict  не строго, даже при включенном proxy strict
   agentmeister ... --new           новая сессия, не предлагать сохраненные
   agentmeister ... -i              без записи на диск: ни переписки, ни истории промптов
   agentmeister ... -- <аргументы>  аргументы для claude: agentmeister kcalm -- --continue
@@ -249,7 +251,7 @@ proxy_sub() {
   /usr/bin/python3 "$LIB/proxy.py" names 2>/dev/null | grep -qx -- "$1"
 }
 
-target="" mode="" net="" new=0 strict=0 passthrough=()
+target="" mode="" net="" new=0 strict="" passthrough=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) help; exit 0 ;;
@@ -264,6 +266,7 @@ while [ $# -gt 0 ]; do
       net="vps:${1#*=}" ;;
     -d|--direct) net=direct ;;
     --strict) strict=1 ;;
+    --no-strict) strict=0 ;;
     --new) new=1 ;;
     -i|--incognito) new=1; export CLAUDE_CODE_SKIP_PROMPT_HISTORY=1 ;;
     --) shift; passthrough=("$@"); break ;;
@@ -369,15 +372,20 @@ if [ "${net%%:*}" = vps ]; then
   /usr/bin/python3 "$PROXY" configured || { msg "agentmeister: прокси не настроен или нет mihomo: agentmeister proxy setup" \
     "agentmeister: the proxy isn't set up or mihomo is missing: agentmeister proxy setup" >&2; exit 1; }
   strict_arg=()
+  # без флага строгость берется из proxy strict в настройках, --no-strict снимает ее у этой сессии
   [ "$strict" = 1 ] && strict_arg=(--strict)
+  [ "$strict" = 0 ] && strict_arg=(--no-strict)
   pre=(/usr/bin/python3 "$PROXY" run --claude ${via:+--via "$via"} ${strict_arg[@]+"${strict_arg[@]}"} --)
 else
   unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
   unset MNRH_PROXY MNRH_PROXY_SUB MNRH_PROXY_DNS PROMPTSILL_PROXY_LABEL PROMPTSILL_PROXY_DETAIL PROMPTSILL_PROXY_URL PROMPTSILL_PROXY_FILE \
     AGENTMEISTER_METER_PORT
   # часовой пояс страны выхода, который поставил proxy, прямой сессии не нужен
-  if [ -n "${MNRH_PROXY_TZ:-}" ] && [ "${TZ:-}" = "$MNRH_PROXY_TZ" ]; then unset TZ; fi
-  unset MNRH_PROXY_TZ MNRH_PROXY_STRICT
+  # свой TZ пользователя (MNRH_PROXY_TZ_WAS) возвращается
+  if [ -n "${MNRH_PROXY_TZ:-}" ] && [ "${TZ:-}" = "$MNRH_PROXY_TZ" ]; then
+    if [ -n "${MNRH_PROXY_TZ_WAS+x}" ]; then export TZ="$MNRH_PROXY_TZ_WAS"; else unset TZ; fi
+  fi
+  unset MNRH_PROXY_TZ MNRH_PROXY_TZ_WAS MNRH_PROXY_STRICT
   # и язык страны выхода: LANG и LC_ALL возвращаются к тем, что были до proxy
   if [ -n "${MNRH_PROXY_LOCALE:-}" ]; then
     if [ "${LANG:-}" = "$MNRH_PROXY_LOCALE" ]; then

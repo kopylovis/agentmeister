@@ -129,7 +129,7 @@ def plan(update=True, forget=False, slim=False, fresh=False):
             tty = given
     if not tty or tty in ("??", "-"):
         if proxy_restart:
-            strict = ["--strict"] if os.environ.get("MNRH_PROXY_STRICT") == "1" else []
+            strict = ["--strict"] if os.environ.get("MNRH_PROXY_STRICT") == "1" else ["--no-strict"]
             command = shlex.join(["agentmeister", "-x", *proxy_sub_args(), *strict, cwd, "--", "--resume", sid])
             raise RestartError(tr(f"не удалось определить терминал этой прокси-сессии. Введи /exit, "
                                   f"затем выполни в терминале:\n{command}",

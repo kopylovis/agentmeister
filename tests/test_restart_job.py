@@ -79,7 +79,7 @@ class Validate(unittest.TestCase):
         argvs = [argv for argv, _ in rj.steps(job)]
         self.assertEqual(argvs[0][1:], ["lid", "keep"])
         self.assertEqual(argvs[1][1:], ["sessions", "slim", SID, "-y", "--notice"])
-        self.assertEqual(argvs[2][1:], ["proxy", "run", "--claude", "--", "caffeinate", "-is", rj.CLAUDE_BIN,
+        self.assertEqual(argvs[2][1:], ["proxy", "run", "--claude", "--no-strict", "--", "caffeinate", "-is", rj.CLAUDE_BIN,
                                         "--resume", SID, "--verbose"])
         fresh = rj.claude_job(self.dir, "fresh", SID, NEW)
         self.assertEqual([argv for argv, _ in rj.steps(fresh)],

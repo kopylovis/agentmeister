@@ -237,7 +237,8 @@ def dns_listener(name, p, sub_rule=None):
 
 MAIN = "main"  # основная подписка (из proxy setup); в mihomo ее провайдер vps
 SUB_NAME = re.compile(r"^[a-z][a-z0-9-]{0,19}$")
-RESERVED = {MAIN, "vps", "direct", "reject", "all"}
+# cascade и probe заняты именами слушателей mihomo (dns-cascade, in-probe): подписка с таким именем их бы перекрыла
+RESERVED = {MAIN, "vps", "direct", "reject", "all", "cascade", "probe"}
 
 
 class ProxyError(Exception):
@@ -525,15 +526,29 @@ def holders():
     return live
 
 
+def holder_mark(pid):
+    """Запись держателя: (подписка или "", держит ли окно браузера). Первая строка подписка, вторая "browser"."""
+    try:
+        with open(os.path.join(HOLDERS, str(pid))) as f:
+            lines = f.read().split("\n")
+    except OSError:
+        lines = [""]
+    return lines[0].strip(), len(lines) > 1 and lines[1].strip() == BROWSER_MARK
+
+
+BROWSER_MARK = "browser"
+
+
+def session_holders():
+    """Держатели без окон браузера (proxy hold): сессии, про которые спрашивают setup, remove и приложение."""
+    return [pid for pid in holders() if not holder_mark(pid)[1]]
+
+
 def held_subs():
     """Через какие подписки идут сессии: None у каскада, иначе имя. Подписку пишет в запись о сессии лаунчер."""
     used = set()
     for pid in holders():
-        try:
-            with open(os.path.join(HOLDERS, str(pid))) as f:
-                name = f.read().strip()
-        except OSError:
-            name = ""
+        name = holder_mark(pid)[0]
         used.add(name if name == MAIN or SUB_NAME.match(name) else None)
     return used
 
@@ -1191,6 +1206,13 @@ def adopt_orphan(p):
     return True
 
 
+def claim_orphan():
+    """Наш mihomo на основном порту без pid-файла принять обратно, чтобы restart, setup и remove его видели и
+    останавливали. Под locked(). -> взят ли он."""
+    p = port()
+    return not read_pid() and listening(p) and adopt_orphan(p)
+
+
 def start(strict=True, sub=None, adopted=False):
     """mihomo на нашем порту: уже запущенный или новый. Вызывать под locked(). sub: подписка сессии (None — каскад
     по всем). strict: если выход не в стране из настройки подписки, выдать ProxyError (новую сессию не
@@ -1313,6 +1335,16 @@ def stop():
             if not alive(pid):
                 break
             time.sleep(0.1)
+        else:
+            # не вышел за 3 секунды: без pid-файла он остался бы сиротой на порту, и новый mihomo не поднялся бы
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            for _ in range(20):
+                if not alive(pid):
+                    break
+                time.sleep(0.1)
     extra = [os.path.join(STATE, n) for n in (os.listdir(STATE) if os.path.isdir(STATE) else [])
              if re.match(r"^exit-[a-z][a-z0-9-]*\.(json|html)$", n)]
     for path in [PIDFILE, EXIT, PAGE] + extra:
@@ -1561,7 +1593,8 @@ class Guard:
         if not pin:
             if held:
                 self.pinned.pop(gate, None)
-                if current == held:
+                # "!node": закрепленный выходил не в той стране. Ворота на нем быть не должны, но сбрасываем и тогда
+                if current == held.lstrip("!"):
                     # закрепление сняли: ворота снова у fallback, а его сервер проверит обычный шаг
                     self.api(f"/proxies/{gate}", "PUT", {"name": "REJECT"})
                     self.seen.pop(key, None)
@@ -1582,6 +1615,12 @@ class Guard:
             if self.pinned.get(gate) != f"!{node}":
                 self.log(f"{gate}: закрепленный сервер {node} выходит в {loc or 'неизвестно где'}, а нужен {want}")
                 self.pinned[gate] = f"!{node}"
+            if current == node:
+                # закрепленный сменил страну, пока держал ворота: снимаем его, дальше как закрытые ворота. Иначе
+                # обычный шаг видел бы живой сервер в воротах и оставил трафик идти через чужую страну
+                self.api(f"/proxies/{gate}", "PUT", {"name": "REJECT"})
+                self.seen.pop(key, None)
+                return None
             return False
         if current != node:
             self.api(f"/proxies/{gate}", "PUT", {"name": node})
@@ -1902,9 +1941,11 @@ def proxy_env(p, *, claude=False, sub=None, strict=False):
     # часовой пояс страны выхода, а не Mac: иначе сессия из Казахстана показывает московское время. Задается при
     # запуске, как и подпись, поэтому смена страны каскадом посреди сессии его не меняет
     zone = session_timezone(country)
-    drop_proxy_tz(env)
+    mnrhlib.drop_proxy_tz(env)
     if zone:
-        # MNRH_PROXY_TZ отмечает, что TZ поставил proxy: прямая сессия и host-run его снимут
+        # MNRH_PROXY_TZ отмечает, что TZ поставил proxy: прямая сессия и host-run его снимут и вернут свой TZ
+        if "TZ" in env:
+            env["MNRH_PROXY_TZ_WAS"] = env["TZ"]
         env["TZ"] = env["MNRH_PROXY_TZ"] = zone
     # язык страны выхода: Claude Code и Node берут локаль из LC_ALL и LANG. Прежние значения запоминаются,
     # чтобы прямая сессия и host-run вернули язык Mac, а не остались без локали
@@ -1969,10 +2010,8 @@ def timezone_setting():
 
 
 def drop_proxy_tz(env):
-    """Убрать из окружения TZ, который поставил proxy, а свой TZ пользователя оставить."""
-    zone = env.pop("MNRH_PROXY_TZ", None)
-    if zone and env.get("TZ") == zone:
-        env.pop("TZ", None)
+    """Убрать из окружения TZ, который поставил proxy, и вернуть свой TZ пользователя."""
+    return mnrhlib.drop_proxy_tz(env)
 
 
 def session_timezone(country):
@@ -2091,10 +2130,19 @@ def read_strict_check():
             "failed": [x for x in data.get("failed") or [] if isinstance(x, str)][:8]}
 
 
-def run(cmd, *, claude=False, sandbox=True, sub=None, strict=False):
+def session_strict(claude, sandbox, strict):
+    """Строгая ли сессия: только Claude Code в песочнице. Флаг сессии (--strict, --no-strict) сильнее настройки."""
+    return claude and sandbox and (strict_setting() if strict is None else strict)
+
+
+def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False):
     """sandbox=False (proxy run --no-sandbox): mihomo и переменные proxy без sandbox-exec. Для обновления
     агентов: brew upgrade распаковывает в своей песочнице macOS, а вложенную песочницу macOS не дает.
-    sub (proxy run --via <имя>): только через эту подписку, без него каскад по всем."""
+    sub (proxy run --via <имя>): только через эту подписку, без него каскад по всем.
+    strict: True (--strict) и False (--no-strict) решают за сессию, None берет proxy strict из настроек. Вкладка
+    приложения помнит свою строгость и передает ее явно: иначе включенный в настройках режим ее перекрыл бы.
+    hold (proxy hold): держатель для окна браузера. Его запись помечена, и когда mihomo поднят и страна выхода
+    проверена, в stdout выходит строка ready: по ней приложение открывает страницу."""
     if not cmd:
         print(tr("agentmeister proxy run [--via <подписка>] -- <команда>",
                  "agentmeister proxy run [--via <subscription>] -- <command>"), file=sys.stderr)
@@ -2114,7 +2162,7 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=False):
     if in_session():
         return run_inside(cmd, claude=claude, sub=sub)
     # строгим бывает только Claude Code в песочнице: у Codex и proxy run свой строгий профиль и так
-    strict = claude and sandbox and (strict or strict_setting())
+    strict = session_strict(claude, sandbox, strict)
     with locked():
         try:
             start(sub=sub)
@@ -2127,7 +2175,9 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=False):
         os.makedirs(HOLDERS, exist_ok=True)
         mark = os.path.join(HOLDERS, str(os.getpid()))
         with open(mark, "w") as f:
-            f.write(sub or "")
+            f.write((sub or "") + ("\n" + BROWSER_MARK if hold else ""))
+    if hold:
+        print("ready", flush=True)
     # Ctrl+C и Ctrl+\ достаются Claude Code, а не нам: мы только ждём и убираем за собой.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     signal.signal(signal.SIGQUIT, signal.SIG_IGN)
@@ -2369,7 +2419,8 @@ def write_config(url, p, country="", only=""):
 
 def free_port(taken=()):
     p = DEFAULT_PORT
-    while (p in taken or listening(p) or p == PROBE_PORT) and p < DEFAULT_PORT + PORT_WINDOW - 2:
+    # порт DNS (p + PORT_WINDOW) тоже должен быть свободен, иначе mihomo не поднимет его слушателя
+    while (p in taken or listening(p) or listening(dns_port(p)) or p == PROBE_PORT) and p < DEFAULT_PORT + PORT_WINDOW - 2:
         p += 1
     return p
 
@@ -2510,10 +2561,12 @@ def setup(args):
     if not url:
         return 2
     with locked():
-        if holders():
-            print(f"{WARN} " + tr(f"сейчас идут сессии через proxy ({len(holders())}). Закрой их и повтори setup.",
-                                  f"proxied sessions are running now ({len(holders())}). Close them and run setup again."))
+        if session_holders():
+            print(f"{WARN} " + tr(f"сейчас идут сессии через proxy ({len(session_holders())}). Закрой их и повтори setup.",
+                                  f"proxied sessions are running now ({len(session_holders())}). Close them and run setup again."))
             return 1
+        if configured():
+            claim_orphan()
         stop()
         old = port() if configured() else None
         taken = {v.get("port") for n, v in read_subs().items() if n != MAIN and isinstance(v, dict)}
@@ -2988,6 +3041,8 @@ def restart_cmd():
     if in_session():
         print(f"{WARN} {in_session_note()}: agentmeister proxy restart")
         return 1
+    with locked():
+        claim_orphan()
     if not (read_pid() and listening(port())):
         print(paint("  " + tr("mihomo не запущен: он поднимется вместе с первой сессией через proxy",
                               "mihomo isn't running: it starts with the first proxied session"), "2"))
@@ -3100,10 +3155,12 @@ def remove():
         print(f"{WARN} {in_session_note()}: agentmeister proxy remove")
         return 1
     with locked():
-        if holders():
+        if session_holders():
             print(f"{WARN} " + tr("сейчас идут сессии через proxy. Закрой их и повтори.",
                                   "proxied sessions are running now. Close them and try again."))
             return 1
+        if configured():
+            claim_orphan()
         stop()
     if os.path.isdir(CONF_DIR):
         shutil.rmtree(CONF_DIR)
@@ -3443,6 +3500,9 @@ def pin_cmd(rest):
         for sub, node in pins.items():
             print(f"📌 {sub}: {node}")
         return 0
+    if in_session():
+        print(f"{WARN} {in_session_note()}: agentmeister proxy pin")
+        return 1
     sub, node = (rest[0], rest[1]) if len(rest) == 2 else (MAIN, rest[0])
     if sub not in sub_names():
         print(f"{BAD} " + tr(f"нет подписки {sub}: agentmeister proxy list", f"no subscription {sub}: agentmeister proxy list"),
@@ -3569,7 +3629,7 @@ def hold_cmd(rest):
                   file=sys.stderr)
             return 2
     # cat ждет конца stdin: ничего не печатает и выходит, когда держатель его закрыл
-    return run(["/bin/cat"], claude=False, sandbox=False, sub=via)
+    return run(["/bin/cat"], claude=False, sandbox=False, sub=via, hold=True)
 
 
 def usage():
@@ -3642,13 +3702,14 @@ def main(argv):
     if cmd == "hold":
         return hold_cmd(rest)
     if cmd == "run":
-        claude, sandbox, via, strict = False, True, None, False
-        while rest[:1] and rest[0] in ("--claude", "--no-sandbox", "--via", "--strict") or rest[:1] and rest[0].startswith("--via="):
+        claude, sandbox, via, strict = False, True, None, None
+        while rest[:1] and rest[0] in ("--claude", "--no-sandbox", "--via", "--strict", "--no-strict") \
+                or rest[:1] and rest[0].startswith("--via="):
             flag = rest.pop(0)
             if flag == "--claude":
                 claude = True
-            elif flag == "--strict":
-                strict = True
+            elif flag in ("--strict", "--no-strict"):
+                strict = flag == "--strict"
             elif flag == "--no-sandbox":
                 sandbox = False
             elif flag == "--via":

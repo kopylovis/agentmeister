@@ -178,7 +178,8 @@ def steps(job):
         program = LOCAL_CLI if job["proxy"] else shutil.which("agentmeister") or LOCAL_CLI
         return [([program, "--harness", "codex", "restart", job["session"]]
                  + (["--update"] if job["update"] else []) + ((via or ["--proxy"]) if job["proxy"] else []), False)]
-    strict = ["--strict"] if job.get("strict") else []
+    # строгость сессии передается явно: перезапуск той же сессии не должен менять ее из-за proxy strict в настройках
+    strict = ["--strict"] if job.get("strict") else ["--no-strict"]
     proxy = [LOCAL_CLI, "proxy", "run", "--claude", *via, *strict, "--"] if job["proxy"] else []
     new = job["mode"] in ("forget", "fresh")
     out = []
