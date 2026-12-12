@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SwiftTerm
 
 /// Вкладка глазами телефона (remote/PROTOCOL.md, раздел 8). Только то, что телефону нужно для списка:
 /// без путей проекта, переменных окружения и id сессий.
@@ -93,6 +94,17 @@ enum RemoteInput {
         text.contains("\n") ? "\u{1b}[200~" + text + "\u{1b}[201~\r" : text + "\r"
     }
 
+    /// Строки экрана для телефона. row.text: пустые ячейки пробелами, вторые половины широких символов пропущены.
+    /// Строки, которые терминал перенес сам (isWrapped), склеиваются: телефон уже и переносит их по своей ширине.
+    static func screenLines(_ rows: [TerminalContentRowSnapshot]) -> [String] {
+        var lines: [String] = []
+        for row in rows {
+            let text = row.text
+            if row.isWrapped, !lines.isEmpty { lines[lines.count - 1] += text } else { lines.append(text) }
+        }
+        return lines.map { String($0.reversed().drop(while: \.isWhitespace).reversed()) }
+    }
+
     /// Экран не больше limit байт UTF-8: лишнее срезается сверху, низ экрана важнее.
     static func fit(_ lines: [String], limit: Int) -> [String] {
         var out = lines
@@ -139,9 +151,7 @@ extension Workspace: RemoteTabSource {
         guard let viewport = t.view.terminalContentSnapshot(region: .viewport) else { return [] }
         let top = viewport.liveTopRow
         let rows = t.view.terminalContentSnapshot(region: .rows(top..<(top + viewport.dimensions.rows)))?.rows ?? viewport.rows
-        var lines = rows.map { row in
-            String(row.cells.map(\.text).joined().reversed().drop(while: \.isWhitespace).reversed())
-        }
+        var lines = RemoteInput.screenLines(rows)
         while lines.last?.isEmpty == true { lines.removeLast() }
         return lines
     }
