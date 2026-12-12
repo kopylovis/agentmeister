@@ -39,11 +39,12 @@ struct BrowserIdentity: Equatable {
         return zone
     }
 
-    /// Accept-Language как у браузера с этим языком: en-US,en;q=0.9.
-    var acceptLanguage: String? {
+    /// Языки для --accept-lang Chrome: en-US,en. Только список, веса q Chrome расставляет сам, а с весом в списке
+    /// navigator.languages получал "en;q=0.9".
+    var languageList: String? {
         guard let language else { return nil }
         let base = language.split(separator: "-").first.map(String.init) ?? language
-        return base == language ? language : "\(language),\(base);q=0.9"
+        return base == language ? language : "\(language),\(base)"
     }
 
     /// Скрипт пояса для страницы WebKit. Nil, если пояс как у Mac.

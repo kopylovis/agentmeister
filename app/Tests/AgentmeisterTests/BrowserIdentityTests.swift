@@ -72,7 +72,8 @@ private func js(_ view: WKWebView, _ code: String) async throws -> String {
     #expect(BrowserIdentity.valid("Asia/Tbilisi") == "Asia/Tbilisi")
     #expect(BrowserIdentity.valid("Asia/Nowhere") == nil)
     #expect(BrowserIdentity.valid("Asia/\"x") == nil)
-    #expect(BrowserIdentity(zone: nil, language: "en-US").acceptLanguage == "en-US,en;q=0.9")
+    #expect(BrowserIdentity(zone: nil, language: "en-US").languageList == "en-US,en")
+    #expect(BrowserIdentity(zone: nil, language: "en").languageList == "en")
     #expect(BrowserIdentity(zone: nil, language: "en-US").script == nil)
 }
 

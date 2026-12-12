@@ -187,8 +187,8 @@ enum ChromeProfile {
         }
         // --accept-lang задает и Accept-Language, и navigator.language(s). --lang на macOS Chrome не берет, а
         // -AppleLanguages он принимает за адрес и открывает вкладку "(en-us)"
-        if let accept = identity.acceptLanguage {
-            args.append("--accept-lang=" + accept)
+        if let languages = identity.languageList {
+            args.append("--accept-lang=" + languages)
         }
         if let link { args.append(link.absoluteString) }
         let config = NSWorkspace.OpenConfiguration()
