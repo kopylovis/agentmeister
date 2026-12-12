@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libexec/agentmeister/lib"))
 import claude_open
@@ -471,6 +471,23 @@ class PinnedServer(CountryGuard):
         self.assertNotIn(("GATE-home", "us-1"), self.api.puts)
         self.assertEqual(self.api.groups["GATE-home"], "VPS-home")
 
+    def test_pin_that_moves_to_another_country_leaves_the_gate(self):
+        """Закрепленный сервер держал ворота и начал выходить в другой стране: ворота уходят с него сразу."""
+        exits = {"se-1": "SE", "se-2": "SE"}
+        g = self.guard({"VPS-home": "se-1", "GATE-home": "VPS-home"}, [("se-1", True), ("se-2", True)], exits)
+        self.pin("home", "se-2")
+        g.step("home")
+        self.assertEqual(self.api.groups["GATE-home"], "se-2")
+        exits["se-2"] = "RU"
+        g.cache.clear()
+        g.step("home")
+        self.assertNotEqual(self.api.groups["GATE-home"], "se-2")
+        self.assertEqual(self.api.groups["GATE-home"], "VPS-home")  # запасной сервер в нужной стране
+        # и после открепления ворота не возвращаются на него
+        proxy.write_pins({})
+        g.step("home")
+        self.assertNotEqual(self.api.groups["GATE-home"], "se-2")
+
     def test_unpin_returns_the_gate_to_fallback(self):
         g = self.guard({"VPS-home": "se-1", "GATE-home": "VPS-home"}, [("se-1", True), ("se-2", True)],
                        {"se-1": "SE", "se-2": "SE"})
@@ -587,6 +604,28 @@ class OrphanMihomo(Folder):
         with patch.object(proxy, "tr", lambda ru, en: en):
             self.assertEqual(proxy.country_problem(None), "the exit is 203.0.113.7 (KZ), but GE is required")
 
+    def test_stop_kills_mihomo_that_ignores_sigterm(self):
+        """mihomo не вышел по SIGTERM: без SIGKILL pid-файл удалился бы, а он остался сиротой на порту."""
+        os.makedirs(proxy.STATE, exist_ok=True)
+        Path(proxy.PIDFILE).write_text("4242")
+        sent = []
+        with patch.object(proxy, "read_pid", return_value=4242), \
+                patch.object(proxy.os, "kill", side_effect=lambda pid, sig: sent.append(sig)), \
+                patch.object(proxy, "alive", side_effect=lambda pid: proxy.signal.SIGKILL not in sent), \
+                patch.object(proxy.time, "sleep"):
+            proxy.stop()
+        self.assertEqual(sent, [proxy.signal.SIGTERM, proxy.signal.SIGKILL])
+        self.assertFalse(Path(proxy.PIDFILE).exists())
+
+    def test_restart_setup_and_remove_see_the_orphan(self):
+        with patch.object(proxy, "read_pid", return_value=None), patch.object(proxy, "listening", return_value=True), \
+                patch.object(proxy, "adopt_orphan", return_value=True) as adopt:
+            self.assertTrue(proxy.claim_orphan())
+        adopt.assert_called_once_with(proxy.port())
+        with patch.object(proxy, "read_pid", return_value=4242), patch.object(proxy, "adopt_orphan") as adopt:
+            self.assertFalse(proxy.claim_orphan())
+        adopt.assert_not_called()
+
     def test_watcher_pid_is_written_right_away(self):
         os.makedirs(proxy.STATE, exist_ok=True)
         with patch.object(proxy, "in_session", return_value=False), \
@@ -601,14 +640,29 @@ class Hold(Folder):
     def test_hold_runs_cat_without_sandbox_through_the_subscription(self):
         with patch.object(proxy, "run", return_value=0) as run:
             self.assertEqual(proxy.main(["hold", "--via", "kz"]), 0)
-        run.assert_called_once_with(["/bin/cat"], claude=False, sandbox=False, sub="kz")
+        run.assert_called_once_with(["/bin/cat"], claude=False, sandbox=False, sub="kz", hold=True)
         with patch.object(proxy, "run", return_value=0) as run:
             proxy.main(["hold"])
-        run.assert_called_once_with(["/bin/cat"], claude=False, sandbox=False, sub=None)
+        run.assert_called_once_with(["/bin/cat"], claude=False, sandbox=False, sub=None, hold=True)
         with patch.object(proxy, "run") as run, redirect_stderr(io.StringIO()):
             self.assertEqual(proxy.main(["hold", "--bogus"]), 2)
         run.assert_not_called()
 
+    def test_browser_holders_are_not_sessions(self):
+        os.makedirs(proxy.HOLDERS, exist_ok=True)
+        Path(proxy.HOLDERS, str(os.getpid())).write_text("kz\n" + proxy.BROWSER_MARK)
+        Path(proxy.HOLDERS, str(os.getppid())).write_text("")
+        self.assertEqual(sorted(proxy.holders()), sorted([os.getpid(), os.getppid()]))
+        self.assertEqual(proxy.session_holders(), [os.getppid()])
+        self.assertEqual(proxy.held_subs(), {"kz", None})
+
+    def test_session_flag_beats_the_strict_setting(self):
+        for flag, setting, want in ((None, True, True), (False, True, False), (True, False, True), (None, False, False)):
+            with patch.object(proxy, "strict_setting", return_value=setting):
+                self.assertEqual(proxy.session_strict(True, True, flag), want, (flag, setting))
+        with patch.object(proxy, "strict_setting", return_value=True):
+            self.assertFalse(proxy.session_strict(False, True, None))  # Codex и proxy run
+            self.assertFalse(proxy.session_strict(True, False, True))  # без песочницы
 
 class StrictPreflight(Folder):
     def test_failed_lines_are_saved_for_the_app(self):
@@ -744,7 +798,9 @@ class PinCommand(Folder):
     def test_pin_and_unpin_from_the_command_line(self):
         self.main()
         Path(proxy.SUB_FILE).write_text("proxies:\n  - name: kz-1\n    type: socks5\n  - name: \"kz 2\"\n    type: socks5\n")
-        with patch.object(proxy, "read_pid", return_value=None):
+        with patch.object(proxy, "in_session", return_value=True), redirect_stdout(io.StringIO()):
+            self.assertEqual(proxy.pin_cmd(["kz-1"]), 1)  # из песочницы сессии настройку mihomo не поменять
+        with patch.object(proxy, "read_pid", return_value=None), patch.object(proxy, "in_session", return_value=False):
             self.assertEqual([n["name"] for n in proxy.server_names("main")], ["kz-1", "kz 2"])
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(proxy.pin_cmd(["kz 2"]), 0)
@@ -1045,7 +1101,7 @@ class RestartJob(unittest.TestCase):
         with tempfile.TemporaryDirectory() as cwd:
             job = restart_job.claude_job(cwd, "restart", self.SID, proxy="home")
             run = restart_job.steps(job)[-1][0]
-            self.assertEqual(run[run.index("run"):run.index("--") + 1], ["run", "--claude", "--via", "home", "--"])
+            self.assertEqual(run[run.index("run"):run.index("--") + 1], ["run", "--claude", "--via", "home", "--no-strict", "--"])
             codex = restart_job.steps(restart_job.codex_job(cwd, self.SID, proxy="home"))[0][0]
             self.assertEqual(codex[-2:], ["--via", "home"])
             plain = restart_job.steps(restart_job.claude_job(cwd, "restart", self.SID, proxy=True))[-1][0]

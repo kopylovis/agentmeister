@@ -349,7 +349,8 @@ def proxy_state():
     except (OSError, ValueError):
         info = {}
     loc = info.get("loc")
-    held = len(proxy.holders()) if configured else 0
+    # окна браузера (proxy hold) держат mihomo, но сессиями не считаются
+    held = len(proxy.session_holders()) if configured else 0
     names = proxy.sub_names() if configured else []
     cascade = proxy.cascade_subs() if configured else []
     remembered = proxy.last() if os.path.exists(proxy.LAST) else ""

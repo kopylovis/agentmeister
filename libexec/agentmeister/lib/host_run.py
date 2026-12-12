@@ -32,7 +32,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import BAD, HOME, OK, WARN, drop_proxy_locale, paint, tilde, tr  # noqa: E402
+from mnrhlib import BAD, HOME, OK, WARN, drop_proxy_locale, drop_proxy_tz, paint, tilde, tr  # noqa: E402
 
 from mnrhlib import CACHE_HOME, CONFIG_HOME, STATE_HOME, app_dir  # noqa: E402
 CONF_DIR = os.path.join(app_dir(CONFIG_HOME), "host-run")
@@ -148,9 +148,7 @@ def command_env(base=None):
     for name in PROXY_VARS:
         env.pop(name, None)
     # исполнитель поднимается из proxy-сессии и наследует ее часовой пояс страны выхода, командам он не нужен
-    if env.get("MNRH_PROXY_TZ") and env.get("TZ") == env["MNRH_PROXY_TZ"]:
-        env.pop("TZ", None)
-    env.pop("MNRH_PROXY_TZ", None)
+    drop_proxy_tz(env)
     # и язык страны выхода: команда получает LANG и LC_ALL, какие были у Mac
     return drop_proxy_locale(env)
 

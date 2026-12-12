@@ -296,7 +296,7 @@ class SessionTimezone(unittest.TestCase):
             with patch.object(proxy, "EXIT", str(exit_file)), patch.object(proxy, "port_key", return_value=None), \
                     patch.object(proxy.mnrhlib, "read_config", return_value=config or {}), \
                     patch.dict(os.environ):
-                for name in ("TZ", "MNRH_PROXY_TZ"):
+                for name in ("TZ", "MNRH_PROXY_TZ", "MNRH_PROXY_TZ_WAS"):
                     os.environ.pop(name, None)
                 os.environ.update(base or {})
                 return proxy.proxy_env(17890, claude=True)
@@ -351,6 +351,20 @@ class SessionTimezone(unittest.TestCase):
         # свой TZ пользователя без отметки proxy остается
         env = self.env_for('{}', base={"TZ": "Europe/Paris"})
         self.assertEqual(env["TZ"], "Europe/Paris")
+
+    def test_own_zone_comes_back_in_a_direct_session(self):
+        """Свой TZ пользователя proxy запоминает: прямая сессия из сессии через proxy возвращает его, а не пояс Mac."""
+        env = self.env_for('{"loc": "KZ"}', base={"TZ": "Europe/Paris"})
+        self.assertEqual(env["TZ"], "Asia/Almaty")
+        self.assertEqual(env["MNRH_PROXY_TZ_WAS"], "Europe/Paris")
+        proxy.mnrhlib.drop_proxy_tz(env)
+        self.assertEqual(env["TZ"], "Europe/Paris")
+        self.assertNotIn("MNRH_PROXY_TZ_WAS", env)
+        # и вложенная сессия через proxy не теряет его
+        env = self.env_for('{"loc": "GE"}', base={"TZ": "Asia/Almaty", "MNRH_PROXY_TZ": "Asia/Almaty",
+                                                  "MNRH_PROXY_TZ_WAS": "Europe/Paris"})
+        self.assertEqual(env["TZ"], "Asia/Tbilisi")
+        self.assertEqual(env["MNRH_PROXY_TZ_WAS"], "Europe/Paris")
 
     def test_valid_zone_rejects_paths_outside_zoneinfo(self):
         self.assertTrue(proxy.valid_zone("Asia/Almaty"))

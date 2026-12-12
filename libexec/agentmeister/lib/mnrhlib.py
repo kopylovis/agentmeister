@@ -169,6 +169,19 @@ def tr(ru, en):
 LOCALE_VARS = ("LANG", "LC_ALL")
 
 
+def drop_proxy_tz(env):
+    """Вернуть TZ, каким он был до сессии через proxy. MNRH_PROXY_TZ отмечает пояс, который поставил proxy,
+    MNRH_PROXY_TZ_WAS хранит свой TZ пользователя (нет переменной значит, что его не было)."""
+    zone = env.pop("MNRH_PROXY_TZ", None)
+    was = env.pop("MNRH_PROXY_TZ_WAS", None)
+    if zone and env.get("TZ") == zone:
+        if was is None:
+            env.pop("TZ", None)
+        else:
+            env["TZ"] = was
+    return env
+
+
 def drop_proxy_locale(env):
     """Вернуть LANG и LC_ALL, какими они были до сессии через proxy. MNRH_PROXY_LOCALE отмечает язык, который
     поставил proxy, а MNRH_PROXY_<имя>_WAS хранит прежнее значение (нет переменной значит, что его не было).

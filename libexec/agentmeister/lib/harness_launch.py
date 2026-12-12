@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from mnrhlib import drop_proxy_locale, find_project, tr
+from mnrhlib import drop_proxy_locale, drop_proxy_tz, find_project, tr
 
 
 def launch_args(argv, *, harness, description, epilog=None):
@@ -81,9 +81,7 @@ def exec_session(cmd, cwd, mode, net, *, sandbox=True):
                      "PROMPTSILL_PROXY_LABEL", "PROMPTSILL_PROXY_DETAIL", "PROMPTSILL_PROXY_URL", "PROMPTSILL_PROXY_FILE",
                      "AGENTMEISTER_METER_PORT"):
             env.pop(name, None)
-        if env.get("MNRH_PROXY_TZ") and env.get("TZ") == env["MNRH_PROXY_TZ"]:
-            env.pop("TZ", None)
-        env.pop("MNRH_PROXY_TZ", None)
+        drop_proxy_tz(env)
         env.pop("MNRH_PROXY_STRICT", None)
         drop_proxy_locale(env)
     if net == "direct" and env.get("AGENTMEISTER_METER_AGENT") == "1":
