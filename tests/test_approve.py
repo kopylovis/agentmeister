@@ -62,10 +62,17 @@ class FakeTelegram:
         return True
 
     def press(self, data=None, message_id=77, update_id=500):
-        rid = json.loads(self.sent["reply_markup"])["inline_keyboard"][0][0]["callback_data"].split(":")[1]
         return [{"update_id": update_id, "callback_query": {
-            "id": "cb1", "data": data or f"cm1:{rid}:{self.answer}", "from": {"id": int(self.user)},
+            "id": "cb1", "data": data or self.button(self.answer), "from": {"id": int(self.user)},
             "message": {"message_id": message_id, "chat": {"id": int(self.chat)}}}}]
+
+    def button(self, answer):
+        """callback_data кнопки из отправленного сообщения: y это «Разрешить», n «Отклонить»."""
+        row = json.loads(self.sent["reply_markup"])["inline_keyboard"][0]
+        return row[0 if answer == "y" else 1]["callback_data"]
+
+    def rid(self):
+        return self.button("y").split(":")[1]
 
     def methods(self):
         return [m for m, _ in self.calls]
@@ -151,9 +158,41 @@ class Hook(Base):
     def test_press_in_another_chat_or_message_is_ignored(self):
         for fake in (FakeTelegram([lambda f: f.press()], chat="-100"),
                      FakeTelegram([lambda f: f.press(message_id=12)]),
-                     FakeTelegram([lambda f: f.press(data="cm1:0123456789abcdef:y")])):
+                     FakeTelegram([lambda f: f.press(data="cm2:0123456789abcdef:" + "0" * 32)]),
+                     FakeTelegram([lambda f: f.press(data=f"cm1:{f.rid()}:y")])):
             with mock.patch.object(ta, "WAIT", 1.5):
                 self.assertEqual(self.run_hook(payload(), fake), "")
+
+    def test_each_button_has_its_own_secret(self):
+        fake = FakeTelegram([lambda f: f.press()])
+        self.run_hook(payload(), fake)
+        allow, deny = fake.button("y"), fake.button("n")
+        self.assertRegex(allow, r"^cm2:[0-9a-f]{16}:[0-9a-f]{32}$")
+        self.assertLessEqual(len(allow.encode()), 64)
+        self.assertEqual(allow.split(":")[1], deny.split(":")[1])
+        self.assertNotEqual(allow.split(":")[2], deny.split(":")[2])
+
+    def test_forged_answer_file_is_ignored(self):
+        """Программа из песочницы пишет «allow» в файл ответа: хук ему не верит и ждет нажатия."""
+        def forge(f):
+            rid = f.rid()
+            for data in ({"answer": "allow"}, {"token": "0" * 32}, {"token": 5}):
+                with open(ta.path(rid, "answer"), "w") as out:
+                    json.dump(data, out)
+                self.assertIsNone(ta.answer_of(rid, {"allow": "a" * 32, "deny": "b" * 32}))
+            return []
+        fake = FakeTelegram([forge, forge])
+        with mock.patch.object(ta, "WAIT", 1.5):
+            self.assertEqual(self.run_hook(payload(), fake), "")
+        self.assertIn("Время вышло", [p for m, p in fake.calls if m == "editMessageText"][0]["text"])
+
+    def test_deny_token_does_not_allow(self):
+        """Жетон «Отклонить» из файла ответа не превращается в «Разрешить»."""
+        fake = FakeTelegram([lambda f: f.press()], answer="n")
+        out = json.loads(self.run_hook(payload(), fake))
+        self.assertEqual(out["hookSpecificOutput"]["decision"]["behavior"], "deny")
+        cb = [p for m, p in fake.calls if m == "answerCallbackQuery"][0]
+        self.assertEqual(cb["text"], "Ответ принят")
 
     def test_user_back_at_mac(self):
         state = iter([True, True, False])
