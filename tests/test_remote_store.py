@@ -1,0 +1,120 @@
+"""Настройки удаленного доступа на Mac (libexec/agentmeister/lib/remote.py)."""
+import io
+import json
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "libexec", "agentmeister", "lib"))
+import mnrhlib  # noqa: E402
+import remote  # noqa: E402
+
+
+class Store(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = os.path.join(self.tmp.name, "remote")
+        patches = [mock.patch.object(remote, "REMOTE_DIR", d), mock.patch.object(remote, "RELAY", os.path.join(d, "relay.json")),
+                   mock.patch.object(remote, "TOKEN", os.path.join(d, "admin-token")),
+                   mock.patch.object(remote, "PHONES", os.path.join(d, "phones.json")),
+                   mock.patch.object(remote, "MAC_KEY", os.path.join(d, "mac-key")),
+                   mock.patch.object(mnrhlib, "lang", lambda: "en")]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.dir = d
+
+    def run_cli(self, *argv, stdin=""):
+        out, err = io.StringIO(), io.StringIO()
+        fake = io.StringIO(stdin)
+        fake.isatty = lambda: False
+        with redirect_stdout(out), redirect_stderr(err), mock.patch.object(sys, "stdin", fake):
+            code = remote.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_relay_and_page_and_mailbox(self):
+        r = remote.set_relay("https://Relay.Example/", "https://phone.example")
+        self.assertEqual((r["url"], r["page"]), ("https://relay.example", "https://phone.example"))
+        self.assertRegex(r["mailbox"], r"^[A-Za-z0-9_-]{32}$")
+        mailbox = r["mailbox"]
+        self.assertEqual(remote.set_relay("https://other.example")["mailbox"], mailbox)  # телефоны помнят id ящика
+        self.assertEqual(stat.S_IMODE(os.stat(self.dir).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(remote.RELAY).st_mode), 0o600)
+
+    def test_bad_addresses(self):
+        for url in ("http://relay.example", "https://relay.example/path", "relay.example", "https://a b", ""):
+            with self.subTest(url=url), self.assertRaises(remote.RemoteError):
+                remote.set_relay(url)
+        with self.assertRaises(remote.RemoteError):  # страница не может жить на ретрансляторе
+            remote.set_relay("https://relay.example", "https://relay.example")
+
+    def test_token_from_stdin_only(self):
+        code, _, err = self.run_cli("token", stdin="short")
+        self.assertEqual(code, 1)
+        self.assertFalse(remote.has_token())
+        code, out, _ = self.run_cli("token", stdin="t" * 43 + "\n")
+        self.assertEqual(code, 0)
+        self.assertTrue(remote.has_token())
+        self.assertEqual(stat.S_IMODE(os.stat(remote.TOKEN).st_mode), 0o600)
+        self.assertNotIn("t" * 43, out)
+        tty = io.StringIO("x" * 40)
+        tty.isatty = lambda: True
+        with mock.patch.object(sys, "stdin", tty), redirect_stderr(io.StringIO()):
+            self.assertEqual(remote.main(["token"]), 1)
+
+    def test_on_needs_everything(self):
+        with self.assertRaises(remote.RemoteError):
+            remote.set_enabled(True)
+        remote.set_relay("https://relay.example", "https://phone.example")
+        with self.assertRaises(remote.RemoteError):
+            remote.set_enabled(True)
+        remote.set_token("t" * 43)
+        remote.set_enabled(True)
+        self.assertTrue(remote.relay()["enabled"])
+        self.assertEqual(self.run_cli("off")[0], 0)
+        self.assertFalse(remote.relay()["enabled"])
+
+    def test_state_has_no_secrets_and_forget(self):
+        remote.set_relay("https://relay.example", "https://phone.example")
+        remote.set_token("secret-token-" + "x" * 30)
+        os.makedirs(self.dir, exist_ok=True)
+        with open(remote.PHONES, "w") as f:
+            json.dump({"phones": [{"id": "p1", "name": "", "device": "iPhone", "pub": "AAAA", "token_sha256": "ab",
+                                   "added": 1765500000}, {"id": "p2", "name": "iPad", "pub": "BBBB"}]}, f)
+        with open(remote.MAC_KEY, "w") as f:
+            json.dump({"kind": "enclave", "data": "blob"}, f)
+        s = remote.state()
+        text = json.dumps(s)
+        for secret in ("secret-token", "AAAA", "token_sha256", "blob", "mailbox\": \""):
+            self.assertNotIn(secret, text)
+        self.assertEqual(s["key"], "enclave")
+        self.assertEqual([p["id"] for p in s["phones"]], ["p1", "p2"])
+        self.assertEqual(self.run_cli("forget", "p1")[0], 0)
+        self.assertEqual([p["id"] for p in remote.phones()], ["p2"])
+        self.assertEqual(self.run_cli("forget", "nope")[0], 1)
+        code, out, _ = self.run_cli("state")
+        self.assertEqual(json.loads(out)["phones"][0]["name"], "iPad")
+
+    def test_status_and_sandbox_message(self):
+        code, out, _ = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertIn("Remote access: off", out)
+        with mock.patch.object(remote, "set_enabled", side_effect=PermissionError):
+            code, _, err = self.run_cli("on")
+        self.assertEqual(code, 1)
+        self.assertIn("closed to proxied sessions", err)
+
+    def test_cli_dispatch(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "libexec", "agentmeister", "cli.sh")) as f:
+            self.assertIn('remote) shift; exec /usr/bin/python3 "$LIB/remote.py" "$@" ;;', f.read())
+
+
+if __name__ == "__main__":
+    unittest.main()
