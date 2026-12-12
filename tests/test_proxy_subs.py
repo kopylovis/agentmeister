@@ -576,6 +576,17 @@ class OrphanMihomo(Folder):
                 self.assertFalse(proxy.adopt_orphan(17890))
         self.assertFalse(Path(proxy.PIDFILE).exists())
 
+    def test_exit_that_did_not_open_reads_well(self):
+        self.main("GE")
+        os.makedirs(proxy.STATE, exist_ok=True)
+        with patch.object(proxy, "tr", lambda ru, en: en):
+            self.assertEqual(proxy.country_problem(None), "the exit didn't open, but GE is required")
+        with patch.object(proxy, "tr", lambda ru, en: ru):
+            self.assertEqual(proxy.country_problem(None), "выход не открылся, а нужен GE")
+        Path(proxy.EXIT).write_text(json.dumps({"ip": "203.0.113.7", "loc": "KZ"}))
+        with patch.object(proxy, "tr", lambda ru, en: en):
+            self.assertEqual(proxy.country_problem(None), "the exit is 203.0.113.7 (KZ), but GE is required")
+
     def test_watcher_pid_is_written_right_away(self):
         os.makedirs(proxy.STATE, exist_ok=True)
         with patch.object(proxy, "in_session", return_value=False), \
@@ -629,6 +640,7 @@ class StrictPreflight(Folder):
                 patch.object(proxy, "stop"), patch.object(proxy.signal, "signal"), \
                 patch.object(proxy, "ensure_watch"), patch.object(proxy.host_run, "ensure"), \
                 patch.object(proxy, "strict_preflight") as preflight, \
+                patch.object(proxy, "strict_setting", return_value=False), \
                 patch.object(proxy.subprocess, "Popen") as popen:
             popen.return_value.wait.return_value = 0
             proxy.run(["claude"], claude=True)
