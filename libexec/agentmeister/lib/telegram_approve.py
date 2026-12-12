@@ -327,11 +327,15 @@ def log_error(text):
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} approve: {text}\n")
 
 
-def answerable(payload):
-    """Запрос, на который можно ответить не из терминала. Дешевые проверки: хук стоит на каждом запросе."""
+def answerable(payload, questions=False):
+    """Запрос, на который можно ответить не из терминала. Дешевые проверки: хук стоит на каждом запросе.
+    questions: вопросы и план тоже (их понимает только телефон)."""
     if os.environ.get("MNRH_CHILD") == "1" or not isinstance(payload, dict):
         return False
-    if payload.get("hook_event_name") != "PermissionRequest" or payload.get("tool_name") in SKIP_TOOLS:
+    if payload.get("hook_event_name") != "PermissionRequest":
+        return False
+    tool = payload.get("tool_name")
+    if tool in SKIP_TOOLS and not (questions and tool in (remote_approve.QUESTION, remote_approve.PLAN)):
         return False
     return bool(UUID_RE.match(str(payload.get("session_id") or "")))
 
@@ -364,7 +368,7 @@ def hook(stdin=sys.stdin, out=sys.stdout):
         payload = json.load(stdin)
     except ValueError:
         return 0
-    phone = answerable(payload) and remote_approve.wanted(payload)
+    phone = answerable(payload, questions=True) and remote_approve.wanted(payload)
     tg = wanted(payload)
     if not tg and not phone:
         return 0
@@ -377,7 +381,7 @@ def hook(stdin=sys.stdin, out=sys.stdout):
     text = message(payload, title) if tg else ""
     msg_id = None
     outcome, where = "error", None
-    want = None
+    want = got = None
     # Claude Code снимает хук, если ответ пришел другим путем (в терминале или из приложения Claude)
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, _gone)
@@ -400,6 +404,8 @@ def hook(stdin=sys.stdin, out=sys.stdout):
                     raise
                 tokens = None
         outcome, where = wait_answer(rid, chat_id, deadline, tokens, want)
+        if where == "phone":
+            got, outcome = outcome, outcome["decision"]
     except Gone:
         outcome = "gone"
     except telegram.TelegramError as e:
@@ -417,8 +423,11 @@ def hook(stdin=sys.stdin, out=sys.stdout):
         if msg_id:
             finish(msg_id, text, outcome)
     if outcome in ("allow", "deny"):
-        json.dump(decision(outcome, where), out)
-        out.write("\n")
+        result = (remote_approve.decision(str(payload.get("tool_name")), payload.get("tool_input") or {}, got)
+                  if where == "phone" else decision(outcome, where))
+        if result:
+            json.dump(result, out)
+            out.write("\n")
     return 0
 
 

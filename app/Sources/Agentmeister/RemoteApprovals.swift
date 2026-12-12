@@ -27,9 +27,13 @@ struct RemoteApproval: Equatable {
         return SHA256.hash(data: Data(joined.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// permission, question (AskUserQuestion: text это JSON вопросов) или plan (ExitPlanMode: text это план).
+    var kind: String { tool == "AskUserQuestion" ? "question" : tool == "ExitPlanMode" ? "plan" : "permission" }
+
     var json: [String: Any] {
-        var out: [String: Any] = ["rid": rid, "tool": tool, "text": text, "note": note, "cut": cut, "warning": warning,
-                                  "project": project, "title": title, "agent": agent, "at": at]
+        var out: [String: Any] = ["rid": rid, "kind": kind, "tool": tool, "text": text, "note": note, "cut": cut,
+                                  "warning": warning, "project": project, "title": title, "agent": agent, "at": at]
+        if kind == "question" { out["questions"] = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) ?? [] }
         if let tab { out["tab"] = tab }
         return out
     }
@@ -45,7 +49,7 @@ struct RemoteApproval: Equatable {
             let v = o[key] as? String ?? ""
             return v.utf8.count <= limit ? v : nil
         }
-        guard tool.utf8.count <= 100, text.utf8.count <= 8000, let note = s("note", 2000), let warning = s("warning", 1000),
+        guard tool.utf8.count <= 100, text.utf8.count <= 16_000, let note = s("note", 2000), let warning = s("warning", 1000),
               let project = s("project", 200), let title = s("title", 300), let agent = s("agent", 100) else { return nil }
         return RemoteApproval(rid: rid, sid: sid, tool: tool, text: text, note: note, cut: o["cut"] as? Bool ?? false,
                               warning: warning, project: project, title: title, agent: agent, at: at)
@@ -57,8 +61,9 @@ struct RemoteApproval: Equatable {
 @MainActor
 protocol RemoteApprovalSource: AnyObject {
     func remoteApprovals() -> [RemoteApproval]
-    /// false: такого запроса уже нет (ответили на Mac, в Telegram или время вышло).
-    func remoteAnswer(_ rid: String, allow: Bool) -> Bool
+    /// false: такого запроса уже нет (ответили на Mac, в Telegram или время вышло). answers: ответы на вопросы
+    /// (вопрос → подпись варианта или свой текст), message: пояснение к отказу от плана.
+    func remoteAnswer(_ rid: String, allow: Bool, answers: [String: String]?, message: String?) -> Bool
 }
 
 @MainActor
@@ -113,9 +118,11 @@ final class RemoteApprovals: RemoteApprovalSource {
         return (added.filter { $0.tab.map { !hidden.contains($0) } ?? true }, gone)
     }
 
-    func remoteAnswer(_ rid: String, allow: Bool) -> Bool {
+    func remoteAnswer(_ rid: String, allow: Bool, answers: [String: String]? = nil, message: String? = nil) -> Bool {
         guard let a = pinned[rid] else { return false }
-        let obj: [String: Any] = ["decision": allow ? "allow" : "deny", "hash": a.hash]
+        var obj: [String: Any] = ["decision": allow ? "allow" : "deny", "hash": a.hash]
+        if let answers, a.kind == "question" { obj["answers"] = answers.mapValues { String($0.prefix(2000)) } }
+        if let message, !message.isEmpty { obj["message"] = String(message.prefix(2000)) }
         guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return false }
         return write(data, name: rid + ".json")
     }

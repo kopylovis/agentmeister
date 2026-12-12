@@ -28,6 +28,10 @@ STATE = os.path.join(ANSWERS_DIR, "state.json")
 STATE_FRESH = 60
 RID_RE = re.compile(r"^[0-9a-f]{16}$")
 DECISIONS = ("allow", "deny")
+# Вопрос и план идут только на телефон: в Telegram их кнопками не ответить
+QUESTION, PLAN = "AskUserQuestion", "ExitPlanMode"
+PLAN_SHOW = 12000
+ANSWER_MAX = 2000
 
 
 def _read(p):
@@ -54,10 +58,34 @@ def digest(rid, sid, tool, text, note, warning, project):
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
 
+def questions_of(inp):
+    """Вопросы AskUserQuestion в том виде, в каком их покажет телефон: только нужные поля, строки."""
+    out = []
+    for q in (inp or {}).get("questions") or []:
+        if not isinstance(q, dict) or not isinstance(q.get("question"), str):
+            continue
+        opts = [{"label": str(o.get("label") or ""), "description": str(o.get("description") or "")}
+                for o in q.get("options") or [] if isinstance(o, dict) and o.get("label")]
+        out.append({"question": q["question"], "header": str(q.get("header") or ""), "options": opts,
+                    "multiSelect": bool(q.get("multiSelect"))})
+    return out
+
+
+def shown(tool, inp, render):
+    """(text, note, cut): что увидит телефон. У вопроса text это JSON вопросов, у плана сам план."""
+    inp = inp if isinstance(inp, dict) else {}
+    if tool == QUESTION:
+        return json.dumps(questions_of(inp), ensure_ascii=False, sort_keys=True, separators=(",", ":")), "", False
+    if tool == PLAN:
+        plan = str(inp.get("plan") or "")
+        return plan[:PLAN_SHOW], "", len(plan) > PLAN_SHOW
+    return render(tool, inp)
+
+
 def request(rid, payload, title, render, warning, project):
     """Положить запрос для приложения. Возвращает хеш, который ждет хук."""
     tool = str(payload.get("tool_name") or "?")
-    text, note, cut = render(tool, payload.get("tool_input"))
+    text, note, cut = shown(tool, payload.get("tool_input"), render)
     sid = str(payload.get("session_id"))
     req = {"rid": rid, "sid": sid, "tool": tool, "text": text, "note": note, "cut": bool(cut), "warning": warning,
            "project": project, "title": title, "agent": str(payload.get("agent_type") or ""), "at": time.time()}
@@ -67,12 +95,37 @@ def request(rid, payload, title, render, warning, project):
 
 
 def answer(rid, want):
-    """'allow' или 'deny', если приложение ответило на этот самый запрос, иначе None."""
+    """Ответ приложения на этот самый запрос: {'decision', 'answers'?, 'message'?} или None."""
     a = _read(os.path.join(ANSWERS_DIR, f"{rid}.json"))
     if a.get("decision") not in DECISIONS or not isinstance(a.get("hash"), str):
         return None
     import secrets
-    return a["decision"] if secrets.compare_digest(a["hash"].encode(), want.encode()) else None
+    if not secrets.compare_digest(a["hash"].encode(), want.encode()):
+        return None
+    out = {"decision": a["decision"]}
+    if isinstance(a.get("answers"), dict):
+        out["answers"] = {str(k): str(v)[:ANSWER_MAX] for k, v in a["answers"].items() if isinstance(v, str)}
+    if isinstance(a.get("message"), str) and a["message"].strip():
+        out["message"] = a["message"].strip()[:ANSWER_MAX]
+    return out
+
+
+def decision(tool, inp, got):
+    """Решение хука PermissionRequest по ответу с телефона. У вопроса ответы идут в updatedInput.answers
+    (вопрос → выбранная подпись или свой текст), у плана отказ несет пояснение."""
+    from mnrhlib import tr
+    d = {"behavior": got["decision"]}
+    if tool == QUESTION and got["decision"] == "allow":
+        asked = {q["question"] for q in questions_of(inp)}
+        answers = {k: v for k, v in (got.get("answers") or {}).items() if k in asked and v.strip()}
+        if not answers:
+            return None
+        d["updatedInput"] = dict(inp, answers=answers)
+    elif got["decision"] == "deny":
+        d["message"] = got.get("message") or (
+            tr("Пользователь отклонил план на телефоне", "The user rejected the plan on the phone") if tool == PLAN else
+            tr("Пользователь отклонил запрос на телефоне", "The user denied the request on the phone"))
+    return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": d}}
 
 
 def done(rid):

@@ -286,7 +286,14 @@ final class RemoteHost {
             guard let approvals else { return refuse("unsupported") }
             let decision = msg["decision"] as? String
             guard let rid = msg["rid"] as? String, decision == "allow" || decision == "deny" else { return refuse("bad-request") }
-            guard approvals.remoteAnswer(rid, allow: decision == "allow") else { return refuse("gone") }
+            var answers: [String: String]?
+            if let raw = msg["answers"] {
+                guard let dict = raw as? [String: Any], dict.count <= 20,
+                      dict.values.allSatisfy({ ($0 as? String).map { $0.utf8.count <= 2000 } ?? false }) else { return refuse("bad-request") }
+                answers = dict.compactMapValues { $0 as? String }
+            }
+            let note = (msg["message"] as? String).map { String($0.prefix(2000)) }
+            guard approvals.remoteAnswer(rid, allow: decision == "allow", answers: answers, message: note) else { return refuse("gone") }
             answer(["t": "ok"])
         case "push":
             // токен FCM для push без содержимого; пустая строка выключает push на этот телефон
