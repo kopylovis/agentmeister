@@ -128,45 +128,65 @@ enum ChromeProfile {
         }
         let path = dir(profile)
         // профиль через proxy держит mihomo, пока запущен: без сессий иначе ходить было бы не через что
-        if let proxyPort, !holding.contains(path) {
+        if proxyPort != nil, !holding.contains(path) {
             holding.insert(path)
-            ProxyHold.shared.acquire(via: via, port: proxyPort) { problem in
+            let ticket = ProxyHold.shared.acquire(via: via, done: { problem in
                 if let problem {
-                    holding.remove(path)
+                    drop(path)
                     let alert = NSAlert()
                     alert.messageText = L(ProxyBrowser.shared.lang).t("Proxy не поднялся", "The proxy didn't start")
                     alert.informativeText = problem
                     alert.runModal()
                     return
                 }
-                watch(path, via: via)
-                launchChecked(app, link: link, path: path, proxyPort: proxyPort, identity: identity)
-            }
+                watch(path)
+                // без сессий страна выхода стала известна только сейчас: пояс и язык берем свежие
+                let fresh = BrowserIdentity.of(BrowserRoute(via: via), ProxyBrowser.shared.proxy)
+                launchChecked(app, link: link, path: path, proxyPort: proxyPort, identity: fresh.isEmpty ? identity : fresh)
+            }, lost: { _ in
+                // держатель умер (mihomo не прошел проверку страны): следующая ссылка возьмет маршрут заново
+                drop(path)
+            })
+            if let ticket, holding.contains(path) { tickets[path] = ticket }
             return
         }
         launchChecked(app, link: link, path: path, proxyPort: proxyPort, identity: identity)
     }
 
-    /// Профили, которые сейчас держат mihomo.
+    /// Профили, которые сейчас держат mihomo, и их билеты.
     private static var holding: Set<String> = []
+    private static var tickets: [String: ProxyHold.Ticket] = [:]
+    /// Часы проверки процесса профиля: у профиля одни, новые заменяют прежние.
+    private static var watchers: [String: Timer] = [:]
+    /// Когда профиль последний раз запускали или перезапускали: в этот промежуток процесса может не быть.
+    private static var touched: [String: Date] = [:]
 
-    /// Отпустить mihomo, когда процесс профиля закрылся. Пока профиль не успел стартовать (до минуты), ждем его.
-    private static func watch(_ path: String, via: String?) {
+    private static func drop(_ path: String) {
+        watchers.removeValue(forKey: path)?.invalidate()
+        holding.remove(path)
+        ProxyHold.shared.release(tickets.removeValue(forKey: path))
+    }
+
+    /// Отпустить mihomo, когда процесс профиля закрылся. Пока профиль не успел стартовать (до минуты) или
+    /// перезапускается, ждем его.
+    private static func watch(_ path: String) {
         let started = Date()
         var seen = false
-        let timer = Timer(timeInterval: 10, repeats: true) { timer in
+        watchers[path]?.invalidate()
+        let timer = Timer(timeInterval: 10, repeats: true) { _ in
             MainActor.assumeIsolated {
                 if runningPid(path) != nil {
                     seen = true
+                } else if Date().timeIntervalSince(touched[path] ?? .distantPast) < 30 {
+                    return  // перезапуск профиля: старый процесс вышел, новый еще не поставил SingletonLock
                 } else if seen || Date().timeIntervalSince(started) > 60 {
-                    timer.invalidate()
-                    holding.remove(path)
-                    ProxyHold.shared.release(via: via)
+                    drop(path)
                 }
             }
         }
         timer.tolerance = 2
         RunLoop.main.add(timer, forMode: .common)
+        watchers[path] = timer
     }
 
     /// Открыть профиль: если он уже запущен с другими proxy, поясом или языком, сначала спросить про перезапуск.
@@ -192,6 +212,7 @@ enum ChromeProfile {
         alert.addButton(withTitle: l.cancel)
         switch alert.runModal() {
         case .alertFirstButtonReturn:
+            touched[path] = Date()
             NSRunningApplication(processIdentifier: pid)?.terminate()
             waitForExit(pid, dir: path, deadline: Date().addingTimeInterval(10)) {
                 launch(app, link: link, dir: path, want: want, identity: identity)
@@ -223,6 +244,7 @@ enum ChromeProfile {
 
     private static func launch(_ app: URL, link: URL?, dir path: String, want: Launch, identity: BrowserIdentity) {
         let fresh = runningPid(path) == nil
+        touched[path] = Date()
         var args = ["--user-data-dir=" + path,
                     "--no-first-run", "--no-default-browser-check"]
         if let proxyPort = want.proxyPort {

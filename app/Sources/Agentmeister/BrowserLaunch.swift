@@ -89,6 +89,9 @@ struct BrowseRequest: Equatable {
         request.tab = value("tab").flatMap { UUID(uuidString: $0) }
         request.chrome = value("place") == "chrome"
         if let via = value("via") {
+            // имя подписки попадает в имя папки профиля Chrome: только как у proxy add, без путей
+            guard via == "cascade" || via.range(of: #"^[a-z][a-z0-9-]{0,19}$"#, options: .regularExpression) != nil
+            else { return nil }
             request.route = via == "cascade" ? .cascade : .subscription(via)
         }
         return request

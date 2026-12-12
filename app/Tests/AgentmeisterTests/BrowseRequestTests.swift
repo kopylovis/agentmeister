@@ -53,3 +53,10 @@ private func parse(_ text: String) -> BrowseRequest? { BrowseRequest.parse(URL(s
     #expect(BrowserLauncher.address("  ") == nil)
     #expect(BrowserLauncher.address("ftp://example.com") == nil)
 }
+
+@Test func browseRejectsSubscriptionNamesThatAreNotNames() {
+    // имя подписки идет в имя папки профиля Chrome
+    #expect(parse("agentmeister://browse?via=..%2F..%2Fx") == nil)
+    #expect(parse("agentmeister://browse?via=NL") == nil)
+    #expect(parse("agentmeister://browse?via=nl-2")?.route == .subscription("nl-2"))
+}
