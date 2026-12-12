@@ -786,19 +786,112 @@ CLIENTS = (("verge", "Clash Verge", "Library/Application Support/io.github.clash
            ("party", "Mihomo Party", "Library/Application Support/mihomo-party", "profile.yaml", "profiles"),
            ("flclash", "FlClash", "Library/Application Support/com.follow.clash", None, "profiles"),
            ("clashx", "ClashX Meta", ".config/clash.meta", None, ""))
-UPSTREAM_TYPES = {"socks5": "socks5", "socks5h": "socks5", "http": "http", "https": "http"}
+UPSTREAM_TYPES = {"socks5": "socks5", "socks5h": "socks5", "http": "http", "https": "http", "ssh": "ssh"}
+# ключи для ssh:// без пароля и без ?key=, по порядку, как у ssh
+SSH_KEYS = ("id_ed25519", "id_ecdsa", "id_rsa")
 
 
 def upstream_url(raw):
-    """Свой прокси для --upstream: socks5://, socks5h://, http:// или https:// с хостом и портом. -> url или None."""
+    """Свой прокси для --upstream: socks5://, socks5h://, http:// или https:// с хостом и портом, или сервер ssh://
+    пользователь@хост[:порт][?key=путь к ключу]. -> url или None."""
     try:
         u = urllib.parse.urlsplit(raw.strip())
         port = u.port
     except ValueError:
         return None
-    if u.scheme.lower() not in UPSTREAM_TYPES or not u.hostname or not port or u.path not in ("", "/") or u.query:
+    scheme = u.scheme.lower()
+    if scheme not in UPSTREAM_TYPES or not u.hostname or u.path not in ("", "/"):
+        return None
+    if scheme == "ssh":
+        query = urllib.parse.parse_qs(u.query, keep_blank_values=True)
+        if not u.username or set(query) - {"key"} or len(query.get("key", [])) > 1:
+            return None
+        return raw.strip()
+    if not port or u.query:
         return None
     return raw.strip()
+
+
+def ssh_key(url):
+    """Ключ для ssh://: ?key=, иначе первый из ~/.ssh/id_*, если пароля в адресе нет. -> путь или None."""
+    u = urllib.parse.urlsplit(url)
+    key = urllib.parse.parse_qs(u.query).get("key", [None])[0]
+    if key:
+        return os.path.expanduser(key)
+    if u.password:
+        return None
+    for name in SSH_KEYS:
+        path = os.path.join(HOME, ".ssh", name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def ssh_safe_paths():
+    """Папки ключей серверов ssh:// из подписок. mihomo читает файлы только из своей папки и из SAFE_PATHS: так
+    чужая подписка не подставит путь к локальному файлу. Поэтому открываются только папки ключей, которые
+    пользователь сам указал в --upstream ssh://, а не весь ~/.ssh."""
+    dirs = []
+    for sub in [None] + list(extra_subs()):
+        try:
+            with open(sub_files(sub)[0]) as f:
+                url = f.read().strip()
+        except OSError:
+            continue
+        if url.startswith(UPSTREAM + "ssh://"):
+            key = ssh_key(url[len(UPSTREAM):])
+            if key:
+                folder = os.path.dirname(os.path.realpath(key))
+                if folder not in dirs:
+                    dirs.append(folder)
+    return dirs
+
+
+def mihomo_env():
+    env = dict(os.environ)
+    dirs = ssh_safe_paths()
+    if dirs:
+        env["SAFE_PATHS"] = ":".join(dirs)
+    else:
+        env.pop("SAFE_PATHS", None)
+    return env
+
+
+def ssh_ready(url):
+    """Для ssh:// есть ключ или пароль, ключ на месте. Без ключа сервера в known_hosts только предупреждение."""
+    if not url.lower().startswith("ssh://"):
+        return True
+    u = urllib.parse.urlsplit(url)
+    key = ssh_key(url)
+    if key and not os.path.isfile(key):
+        print(f"{BAD} " + tr(f"нет ключа {tilde(key)}", f"no key {tilde(key)}"))
+        return False
+    if not key and not u.password:
+        print(f"{BAD} " + tr("для ssh:// нужен ключ (~/.ssh/id_ed25519 или ?key=путь) или пароль в адресе",
+                             "ssh:// needs a key (~/.ssh/id_ed25519 or ?key=path) or a password in the address"))
+        return False
+    if not ssh_host_keys(u.hostname, u.port or 22):
+        print(f"{WARN} " + tr(f"ключа сервера {u.hostname} нет в ~/.ssh/known_hosts, mihomo примет любой. "
+                              "Зайдите на него один раз обычным ssh, потом agentmeister proxy update",
+                              f"{u.hostname}'s host key isn't in ~/.ssh/known_hosts, mihomo will accept any. "
+                              "Log in once with plain ssh, then agentmeister proxy update"))
+    return True
+
+
+def ssh_host_keys(host, port):
+    """Ключи сервера из ~/.ssh/known_hosts ("тип ключ"), чтобы mihomo не пустил подмененный сервер. [] если их нет."""
+    name = host if port == 22 else f"[{host}]:{port}"
+    try:
+        out = subprocess.run(["ssh-keygen", "-F", name], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    keys = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and not line.startswith("#") and re.match(r"^[\w@.-]+$", parts[1]) \
+                and re.match(r"^[A-Za-z0-9+/=]+$", parts[2]):
+            keys.append(f"{parts[1]} {parts[2]}")
+    return keys
 
 
 def route_interface(host):
@@ -820,8 +913,17 @@ def upstream_yaml(url):
     """Подписка из одного сервера, своего прокси, в формате YAML mihomo."""
     u = urllib.parse.urlsplit(url)
     scheme = u.scheme.lower()
+    port = u.port or (22 if scheme == "ssh" else None)
     lines = ["proxies:", "  - name: upstream", f"    type: {UPSTREAM_TYPES[scheme]}",
-             f"    server: {json.dumps(u.hostname)}", f"    port: {u.port}"]
+             f"    server: {json.dumps(u.hostname)}", f"    port: {port}"]
+    if scheme == "ssh":
+        key = ssh_key(url)
+        if key:
+            # путь, а не копия ключа: mihomo читает его из ~/.ssh, папку ключа ему открывает ssh_safe_paths
+            lines.append(f"    private-key: {json.dumps(os.path.realpath(key))}")
+        keys = ssh_host_keys(u.hostname, port)
+        if keys:
+            lines.append("    host-key: [" + ", ".join(json.dumps(k) for k in keys) + "]")
     if scheme == "https":
         lines.append("    tls: true")
     if u.username:
@@ -1102,7 +1204,7 @@ def start(strict=True, sub=None):
     os.makedirs(STATE, exist_ok=True)
     with open(LOG, "a") as log:
         proc = subprocess.Popen([exe, "-d", CONF_DIR, "-f", CONFIG], stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=subprocess.STDOUT, start_new_session=True)
+                                stderr=subprocess.STDOUT, start_new_session=True, env=mihomo_env())
     with open(PIDFILE, "w") as f:
         f.write(str(proc.pid))
     for _ in range(100):
@@ -2252,13 +2354,15 @@ def sub_options(args):
             if not sys.stdin.isatty():
                 print(f"{BAD} " + tr("--upstream без адреса работает только в терминале", "--upstream without an address works only in a terminal"))
                 return None
-            print(tr("Адрес прокси: socks5://, http:// или https:// с портом, логин и пароль можно в адресе. На экране его видно не будет.",
-                     "Proxy address: socks5://, http:// or https:// with a port, a login and password can go in it. It won't show on screen."))
+            print(tr("Адрес прокси: socks5://, http:// или https:// с портом, логин и пароль можно в адресе, или сервер ssh://пользователь@хост. На экране его видно не будет.",
+                     "Proxy address: socks5://, http:// or https:// with a port, a login and password can go in it, or an ssh://user@host server. It won't show on screen."))
             opts["upstream"] = secret(tr("Прокси: ", "Proxy: ")).strip()
         url = upstream_url(opts["upstream"])
         if not url:
-            print(f"{BAD} " + tr("--upstream ждёт адрес прокси с портом: socks5://127.0.0.1:1080 или http://proxy.corp:3128",
-                                 "--upstream expects a proxy address with a port: socks5://127.0.0.1:1080 or http://proxy.corp:3128"))
+            print(f"{BAD} " + tr("--upstream ждёт адрес прокси с портом: socks5://127.0.0.1:1080, http://proxy.corp:3128 или ssh://user@host",
+                                 "--upstream expects a proxy address with a port: socks5://127.0.0.1:1080, http://proxy.corp:3128 or ssh://user@host"))
+            return None
+        if not ssh_ready(url):
             return None
         # свой прокси встает на место ссылки на подписку: для setup после флагов, для add после имени
         rest.append(UPSTREAM + url)
@@ -2722,8 +2826,10 @@ def edit_options(args):
         raw = sys.stdin.readline().strip() if opts["upstream"] == "-" and not sys.stdin.isatty() else opts["upstream"]
         address = upstream_url(raw or "")
         if not address:
-            print(f"{BAD} " + tr("--upstream ждёт адрес прокси с портом: socks5://127.0.0.1:1080 или http://proxy.corp:3128",
-                                 "--upstream expects a proxy address with a port: socks5://127.0.0.1:1080 or http://proxy.corp:3128"))
+            print(f"{BAD} " + tr("--upstream ждёт адрес прокси с портом: socks5://127.0.0.1:1080, http://proxy.corp:3128 или ssh://user@host",
+                                 "--upstream expects a proxy address with a port: socks5://127.0.0.1:1080, http://proxy.corp:3128 or ssh://user@host"))
+            return None
+        if not ssh_ready(address):
             return None
         url = UPSTREAM + address
     return name, country, only, url
@@ -3023,7 +3129,8 @@ agentmeister proxy setup [ссылка] [--country DE] [--only DE]
                                   Ссылка "-" читается из stdin, без ссылки ее спросит скрытый ввод
 agentmeister proxy setup --upstream socks5://127.0.0.1:1080
                                   вместо подписки свой прокси: socks5://, http:// или https:// с портом,
-                                  логин и пароль можно в адресе, "-" читает адрес из stdin.
+                                  логин и пароль можно в адресе, или сервер ssh://user@host[:порт]
+                                  (ключ ~/.ssh/id_* или ?key=путь), "-" читает адрес из stdin.
                                   Так же и proxy add <имя> --upstream …
 agentmeister proxy country [GE|-]
                                   страна выхода основной подписки без новой ссылки: от нее зависит
@@ -3085,8 +3192,9 @@ agentmeister proxy setup [link] [--country DE] [--only DE]
                                   The link "-" is read from stdin, without a link it's asked hidden
 agentmeister proxy setup --upstream socks5://127.0.0.1:1080
                                   your own proxy instead of a subscription: socks5://, http:// or https://
-                                  with a port, a login and password can go in the address, "-" reads the
-                                  address from stdin. Same for proxy add <name> --upstream …
+                                  with a port, a login and password can go in the address, or an
+                                  ssh://user@host[:port] server (key ~/.ssh/id_* or ?key=path), "-" reads
+                                  the address from stdin. Same for proxy add <name> --upstream …
 agentmeister proxy country [GE|-]
                                   the main subscription's exit country without a new link: the
                                   subscription order depends on it. "-" clears it, mihomo restarts

@@ -89,6 +89,58 @@ class Upstream(unittest.TestCase):
         self.assertIn('    username: "me@corp"\n    password: "p:ss"\n    interface-name: utun4\n', text)
         self.assertTrue(p.subscription_ok(text.encode()))
 
+    def test_ssh_server_with_a_key_and_pinned_host_key(self):
+        for good in ("ssh://root@vps.example.com", "ssh://root@vps.example.com:2222?key=~/.ssh/vps",
+                     "ssh://u:pw@10.0.0.5"):
+            self.assertEqual(p.upstream_url(good), good)
+        for bad in ("ssh://vps.example.com", "ssh://root@vps.example.com/x", "ssh://root@h?key=a&key=b",
+                    "ssh://root@h?token=1"):
+            self.assertIsNone(p.upstream_url(bad), bad)
+        with tempfile.TemporaryDirectory() as home:
+            os.makedirs(os.path.join(home, ".ssh"))
+            key = os.path.join(home, ".ssh", "id_ed25519")
+            with open(key, "w") as f:
+                f.write("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n")
+            known = subprocess.CompletedProcess([], 0, stdout="# Host vps.example.com found: line 3\n"
+                                                "vps.example.com ssh-ed25519 AAAAC3Nza+/x=\nvps.example.com bad\n")
+            with patch.object(p, "HOME", home), patch.object(p, "route_interface", return_value=None), \
+                    patch.object(p.subprocess, "run", return_value=known) as run:
+                text = p.upstream_yaml("ssh://root@vps.example.com")
+                self.assertEqual(run.call_args.args[0], ["ssh-keygen", "-F", "vps.example.com"])
+                p.upstream_yaml("ssh://root@vps.example.com:2222")
+                self.assertEqual(run.call_args.args[0], ["ssh-keygen", "-F", "[vps.example.com]:2222"])
+                # пароль в адресе: ключ по умолчанию не нужен
+                self.assertNotIn("private-key", p.upstream_yaml("ssh://root:pw@vps.example.com"))
+            self.assertIn('    type: ssh\n    server: "vps.example.com"\n    port: 22\n', text)
+            # путь, а не копия ключа: папку ключа mihomo открывает SAFE_PATHS
+            self.assertIn(f'    private-key: "{os.path.realpath(key)}"\n', text)
+            self.assertNotIn("BEGIN", text)
+            self.assertIn('    host-key: ["ssh-ed25519 AAAAC3Nza+/x="]\n', text)
+            self.assertIn('    username: "root"\n', text)
+            self.assertTrue(p.subscription_ok(text.encode()))
+            with patch.object(p, "HOME", home), redirect_stderr(io.StringIO()), patch("sys.stdout", io.StringIO()):
+                self.assertFalse(p.ssh_ready("ssh://root@h?key=" + os.path.join(home, "missing")))
+                os.remove(key)
+                self.assertFalse(p.ssh_ready("ssh://root@h"))  # ни ключа, ни пароля
+                with patch.object(p, "ssh_host_keys", return_value=[]):
+                    self.assertTrue(p.ssh_ready("ssh://root:pw@h"))  # без known_hosts только предупреждение
+
+    def test_mihomo_may_read_only_the_folders_of_ssh_keys_from_subscriptions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            keys = os.path.join(tmp, "keys")
+            os.makedirs(os.path.join(tmp, "subs"))
+            with open(os.path.join(tmp, "subscription.url"), "w") as f:
+                f.write(f"upstream:ssh://root@vps.example.com?key={keys}/vps\n")
+            with open(os.path.join(tmp, "subs", "home.url"), "w") as f:
+                f.write("https://sub.example.com/x\n")
+            with patch.object(p, "SUB_URL", os.path.join(tmp, "subscription.url")), patch.object(p, "CONF_DIR", tmp), \
+                    patch.object(p, "extra_subs", return_value={"home": {"port": 17891}}), \
+                    patch.dict(os.environ, SAFE_PATHS="/etc"):
+                self.assertEqual(p.ssh_safe_paths(), [os.path.realpath(keys)])
+                self.assertEqual(p.mihomo_env()["SAFE_PATHS"], os.path.realpath(keys))
+                os.remove(os.path.join(tmp, "subscription.url"))
+                self.assertNotIn("SAFE_PATHS", p.mihomo_env())  # чужое значение из окружения не наследуется
+
     def test_localhost_goes_through_lo0(self):
         self.assertEqual(p.route_interface("127.0.0.1"), "lo0")
 
