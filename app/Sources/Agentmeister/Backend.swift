@@ -708,6 +708,18 @@ final class Backend: ObservableObject {
         }
     }
 
+    /// Состояние proxy прямо сейчас, а не из последнего опроса. Нужно вход в агента из мастера: mihomo поднимает
+    /// сама команда входа за секунду до страницы, и страны выхода (а с ней пояса и языка) в прошлом опросе еще нет.
+    func freshProxy() async -> AppState.Proxy? {
+        let result = await Task.detached(priority: .userInitiated) {
+            Self.run(["app-state"]).flatMap { data in Result { try Self.decodeState(data) } }
+        }.value
+        guard case .success(let state) = result else { return ProxyBrowser.shared.proxy }
+        ProxyBrowser.shared.proxy = state.proxy
+        refresh()
+        return state.proxy
+    }
+
     func refreshProjects() {
         ProjectIcons.shared.invalidate()
         if loading {

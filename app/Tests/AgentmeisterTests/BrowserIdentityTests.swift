@@ -119,3 +119,20 @@ private func js(_ view: WKWebView, _ code: String) async throws -> String {
     #expect(try await js(view, "new Date(Date.UTC(2026, 6, 15)).getTimezoneOffset()") == "240")
     #expect(try await js(view, "new Date(2026, 6, 15, 12, 0).toISOString()") == "2026-07-15T16:00:00.000Z")
 }
+
+@MainActor @Test func windowGetsTheZoneOnceTheExitIsKnown() {
+    _ = NSApplication.shared
+    // окно входа создается до mihomo, пояс выхода приходит позже
+    let model = BrowserModel(store: .nonPersistent(), port: 17890, identity: BrowserIdentity())
+    #expect(model.webView.configuration.userContentController.userScripts.isEmpty)
+    model.setIdentity(BrowserIdentity(zone: "Asia/Tbilisi", language: "en-US"))
+    #expect(model.identity == BrowserIdentity(zone: "Asia/Tbilisi", language: nil))
+    #expect(model.webView.configuration.userContentController.userScripts.count == 1)
+    model.setIdentity(BrowserIdentity(zone: "Asia/Almaty", language: nil))
+    #expect(model.webView.configuration.userContentController.userScripts.count == 1)
+    #expect(model.webView.configuration.userContentController.userScripts[0].source.contains("Asia/Almaty"))
+    // напрямую подмены нет
+    let direct = BrowserModel(store: .nonPersistent(), port: 17890, proxied: false)
+    direct.setIdentity(BrowserIdentity(zone: "Asia/Tbilisi", language: nil))
+    #expect(direct.webView.configuration.userContentController.userScripts.isEmpty)
+}
