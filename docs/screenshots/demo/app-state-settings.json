@@ -1,5 +1,20 @@
 {
  "errors": {},
+ "remote": {
+  "relay": "https://relay.example.com",
+  "page": "https://phone.example.com",
+  "enabled": true,
+  "token": true,
+  "key": "enclave",
+  "phones": [
+   {
+    "id": "a1b2c3d4",
+    "name": "Work phone",
+    "device": "Pixel 10 Pro",
+    "added": 1796313970.652993
+   }
+  ]
+ },
  "notify": {
   "on": true,
   "after": 30,
@@ -51,7 +66,7 @@
    "encrypted": true,
    "public": true,
    "error": {
-    "at": 1796930625,
+    "at": 1797089170,
     "text": "HTTP 400, the server doesn't know this device key. Copy the key again in the Bark app"
    }
   },
@@ -89,10 +104,10 @@
  "guard": {
   "on": true,
   "log": [
-   "09.12 21:03  ask   force-push     git push --force origin main",
-   "10.12 20:03  hold  rm-root        rm -rf ../build-cache"
+   "11.12 18:06  ask   force-push     git push --force origin main",
+   "12.12 17:06  hold  rm-root        rm -rf ../build-cache"
   ],
-  "lastHit": 1796922225,
+  "lastHit": 1797080770,
   "logPath": "/Users/demo/Library/Logs/mnrh-guard.log",
   "secrets": [
    "*.tfvars",
@@ -157,10 +172,10 @@
   "translateProvider": "google",
   "translateFallback": "openrouter",
   "translateLog": [
-   "2026-12-10 22:13:45 3f9c2a1e 240 зн 5910 мс Google AI Studio не ответил вовремя, перевел OpenRouter",
-   "2026-12-10 22:32:45 3f9c2a1e 182 зн 640 мс переведен",
-   "2026-12-10 22:51:45 3f9c2a1e 96 зн пропущен, похоже на секрет (ключ API)",
-   "2026-12-10 22:59:45 3f9c2a1e 131 зн 1380 мс переведен"
+   "2026-12-12 19:16:10 3f9c2a1e 240 зн 5910 мс Google AI Studio не ответил вовремя, перевел OpenRouter",
+   "2026-12-12 19:35:10 3f9c2a1e 182 зн 640 мс переведен",
+   "2026-12-12 19:54:10 3f9c2a1e 96 зн пропущен, похоже на секрет (ключ API)",
+   "2026-12-12 20:02:10 3f9c2a1e 131 зн 1380 мс переведен"
   ],
   "translateMedianMs": 1380,
   "translateLogPath": "/Users/demo/Library/Logs/mnrh-translate.log"
@@ -177,6 +192,8 @@
   "node": "kz-almaty-1",
   "defaultRoute": "proxy",
   "sessions": 3,
+  "timezoneZone": "Asia/Almaty",
+  "localeName": "kk_KZ.UTF-8",
   "defaultSubscription": null,
   "routes": {
    "codex": "vps:backup",
@@ -216,12 +233,10 @@
   ],
   "country": "KZ",
   "strictCheck": {
-   "time": 1797057640,
+   "time": 1797090070,
    "ok": true,
    "failed": []
-  },
-  "timezoneZone": "Asia/Almaty",
-  "localeName": "kk_KZ.UTF-8"
+  }
  },
  "modes": {
   "humanize": true,
