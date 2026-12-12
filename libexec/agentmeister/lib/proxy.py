@@ -41,6 +41,8 @@ import host_run  # noqa: E402
 
 from mnrhlib import CACHE_HOME, CONFIG_HOME, STATE_HOME, app_dir  # noqa: E402
 CONF_DIR = os.path.join(app_dir(CONFIG_HOME), "proxy")
+# ключ Mac, токен ретранслятора и телефоны удаленного доступа (remote.py): сессии не читают и не пишут
+REMOTE_DIR = mnrhlib.REMOTE_DIR
 CONFIG = os.path.join(CONF_DIR, "config.yaml")
 STATE = os.path.join(app_dir(STATE_HOME), "proxy")
 HOLDERS = os.path.join(STATE, "holders")
@@ -1818,8 +1820,8 @@ def guarded_paths():
     secrets = [f for path in (SUB_URL, SUB_FILE, os.path.join(CONF_DIR, "vps.yaml")) for f in both_forms(path)]
     return {"SOCK": both_forms(SOCK), "CONF": both_forms(CONF_DIR), "STATE": both_forms(STATE),
             "TRAFFIC": both_forms(os.path.join(app_dir(STATE_HOME), "traffic")),
-            "LOCK": both_forms(LOCK), "UP": host_run.parents(CONF_DIR, STATE),
-            "SECRET": secrets, "SUBS": both_forms(os.path.join(CONF_DIR, "subs"))}
+            "LOCK": both_forms(LOCK), "UP": host_run.parents(CONF_DIR, STATE, REMOTE_DIR),
+            "SECRET": secrets, "SUBS": both_forms(os.path.join(CONF_DIR, "subs")), "REMOTE": both_forms(REMOTE_DIR)}
 
 
 def sandbox_profile_lines():
@@ -1839,7 +1841,10 @@ def sandbox_profile_lines():
              f"(deny file-write* file-link {refs('SOCK', 'literal')} {refs('CONF', 'subpath')} "
              f"{refs('STATE', 'subpath')})",
              f"(deny file-write* file-link {refs('TRAFFIC', 'subpath')})",
-             f"(deny file-read* {refs('LOCK', 'literal')} {refs('SECRET', 'literal')} {refs('SUBS', 'subpath')})"]
+             f"(deny file-read* {refs('LOCK', 'literal')} {refs('SECRET', 'literal')} {refs('SUBS', 'subpath')})",
+             # удаленный доступ: с токеном ретранслятора или ключом Mac сессия выдала бы себя за Mac, а дописав
+             # телефон в список, подключилась бы к Mac сама
+             f"(deny file-read* file-write* file-link {refs('REMOTE', 'subpath')})"]
     if paths["UP"]:
         lines.append(f"(deny file-write* {refs('UP', 'literal')})")
     return lines

@@ -93,6 +93,7 @@ Modes (on, off)
   agentmeister guard               ask before reading keys and before dangerous commands; test, log
   agentmeister buildlog            digest of long build output for Claude Code and Codex; test <file>
   agentmeister notify              notifications when Claude is waiting; after <sec>, test, telegram
+  agentmeister remote              remote access from the phone: relay, token, on|off, forget <phone>
   agentmeister lid                 stay awake with the lid closed; setup, release, remove
 
 Session proxy
@@ -170,6 +171,7 @@ EOF
   agentmeister guard               вопрос перед чтением ключей и опасными командами; test, log
   agentmeister buildlog            выжимка длинного вывода сборок для Claude Code и Codex; test <файл>
   agentmeister notify              уведомления, когда Claude ждет; after <сек>, test, telegram
+  agentmeister remote              удаленный доступ с телефона: relay, token, on|off, forget <телефон>
   agentmeister lid                 не засыпать с закрытой крышкой; setup, release, remove
 
 Прокси для сессий
@@ -240,6 +242,7 @@ case "${1:-}" in
   guard|guard-hook) exec /usr/bin/python3 "$(dirname "$MENU")/claude_guard.py" "$@" ;;
   approve-hook) grep -qsx "telegram_approve=on" "$CONF" || exit 0; exec /usr/bin/python3 "$(dirname "$MENU")/telegram_approve.py" "$@" ;;
   notify|notify-hook|focus) exec /usr/bin/python3 "$(dirname "$MENU")/notify.py" "$@" ;;
+  remote) shift; exec /usr/bin/python3 "$LIB/remote.py" "$@" ;;
   agy-hook) shift; exec /usr/bin/python3 "$LIB/agy_hook.py" "$@" ;;
   restart|forget|fresh|slim|mcp|setup|notice|session-end) exec /usr/bin/python3 "$(dirname "$MENU")/claude_restart.py" "$@" ;;
 esac

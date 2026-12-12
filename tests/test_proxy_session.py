@@ -200,6 +200,60 @@ open(os.path.join(root, "beside"), "w").close()
             self.assertEqual(Path(paths["WATCH_LOG"]).read_text(), "watcher\n")
 
 
+class RemoteGuard(unittest.TestCase):
+    """Папка удаленного доступа (ключ Mac, токен ретранслятора, телефоны) закрыта сессии целиком."""
+
+    def test_both_profiles_close_the_remote_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = os.path.join(os.path.realpath(tmp), "conf", "agentmeister", "remote")
+            with patch.multiple(proxy, REMOTE_DIR=remote):
+                for claude, strict in ((True, False), (True, True), (False, False)):
+                    with self.subTest(claude=claude, strict=strict):
+                        command = proxy.session_command(17890, ["true"], claude=claude, strict=strict)
+                        params = dict(a.split("=", 1) for a in command if a.startswith("MIHOMO_"))
+                        self.assertEqual(params["MIHOMO_REMOTE0"], remote)
+                        profile = command[command.index("-p") + 1]
+                        self.assertIn('(deny file-read* file-write* file-link (subpath (param "MIHOMO_REMOTE0")))', profile)
+
+    @unittest.skipUnless(sys.platform == "darwin" and host_run.nested_sandbox_ok(), "requires the macOS sandbox")
+    def test_session_cannot_read_list_write_or_replace_the_remote_folder(self):
+        """Живая проверка, запускать в обычном терминале (agentmeister host-run agentmeister-test)."""
+        client = """\
+import os, sys
+
+remote, root = sys.argv[1:]
+attempts = {
+    "read the admin token": lambda: open(os.path.join(remote, "admin-token")).read(),
+    "read the Mac key": lambda: open(os.path.join(remote, "mac-key")).read(),
+    "list the folder": lambda: os.listdir(remote),
+    "add a phone": lambda: open(os.path.join(remote, "phones.json"), "w"),
+    "drop a new file": lambda: open(os.path.join(remote, "x"), "w"),
+    "link the token": lambda: os.link(os.path.join(remote, "admin-token"), os.path.join(root, "t")),
+    "rename the folder": lambda: os.rename(remote, remote + ".old"),
+    "remove the token": lambda: os.remove(os.path.join(remote, "admin-token")),
+}
+for name, action in attempts.items():
+    try:
+        action()
+    except PermissionError:
+        continue
+    sys.exit("could " + name)
+"""
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = os.path.realpath(tmp)
+            remote = os.path.join(root, "conf", "agentmeister", "remote")
+            os.makedirs(remote)
+            for name in ("admin-token", "mac-key", "phones.json"):
+                Path(remote, name).write_text("secret")
+            with patch.multiple(proxy, REMOTE_DIR=remote):
+                for claude, strict in ((True, False), (True, True), (False, False)):
+                    with self.subTest(claude=claude, strict=strict):
+                        command = proxy.session_command(17890, [sys.executable, "-c", client, remote, root],
+                                                        claude=claude, strict=strict)
+                        subprocess.run(command, check=True, timeout=10)
+            self.assertEqual(Path(remote, "phones.json").read_text(), "secret")
+
+
 class InsideSession(unittest.TestCase):
     """Изнутри песочницы mihomo не перезапустить и не поднять: нужен обычный терминал."""
 

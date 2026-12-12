@@ -1,0 +1,212 @@
+"""Удаленный доступ с телефона (remote/PROTOCOL.md): настройки на Mac и команда agentmeister remote.
+
+Мост к ретранслятору живет в приложении. Здесь только хранилище, которое приложение читает, и команды для
+терминала. Все лежит в REMOTE_DIR (~/.config/agentmeister/remote, права 700). Сессиям в песочнице proxy эта
+папка закрыта и на чтение, и на запись (proxy.sandbox_profile_lines): иначе агент украл бы токен
+ретранслятора или ключ Mac или дописал бы в список свой «телефон».
+
+    relay.json   {"url", "page", "mailbox", "enabled"}
+    admin-token  токен администратора ретранслятора
+    phones.json  {"phones": [{"id", "name", "device", "pub", "token_sha256", "added"}]}: открытые ключи
+                 телефонов и хеши их токенов, сами токены только на телефонах
+    mac-key      постоянный ключ Mac, его создает приложение (Secure Enclave или программный)
+"""
+import json
+import os
+import re
+import secrets
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mnrhlib import REMOTE_DIR, tr, write_json  # noqa: E402
+
+RELAY = os.path.join(REMOTE_DIR, "relay.json")
+TOKEN = os.path.join(REMOTE_DIR, "admin-token")
+PHONES = os.path.join(REMOTE_DIR, "phones.json")
+MAC_KEY = os.path.join(REMOTE_DIR, "mac-key")
+URL_RE = re.compile(r"^https://[a-z0-9.-]+(:\d{1,5})?$")
+TOKEN_RE = re.compile(r"^[\x21-\x7e]{32,4096}$")
+
+
+class RemoteError(Exception):
+    pass
+
+
+def ensure_dir():
+    os.makedirs(REMOTE_DIR, mode=0o700, exist_ok=True)
+    os.chmod(REMOTE_DIR, 0o700)
+
+
+def read_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def relay():
+    r = read_json(RELAY, {})
+    return {"url": r.get("url") if isinstance(r.get("url"), str) else None,
+            "page": r.get("page") if isinstance(r.get("page"), str) else None,
+            "mailbox": r.get("mailbox") if isinstance(r.get("mailbox"), str) else None,
+            "enabled": r.get("enabled") is True}
+
+
+def save_relay(r):
+    ensure_dir()
+    write_json(RELAY, r, mode=0o600, newline=True, indent=1)
+
+
+def origin(url):
+    url = (url or "").strip().rstrip("/").lower()
+    if not URL_RE.match(url):
+        raise RemoteError(tr(f"Нужен адрес вида https://relay.example, а не «{url}»",
+                             f"Expected an address like https://relay.example, not “{url}”"))
+    return url
+
+
+def set_relay(url, page=None):
+    """Адрес ретранслятора и страницы телефона. Ящик создается один раз: телефоны помнят его id."""
+    r = relay()
+    r["url"] = origin(url)
+    if page:
+        r["page"] = origin(page)
+    if r["page"] == r["url"]:
+        raise RemoteError(tr("Страница телефона должна быть на другом адресе, не на ретрансляторе (PROTOCOL.md, раздел 1)",
+                             "The phone page must be on another address than the relay (PROTOCOL.md, section 1)"))
+    r["mailbox"] = r["mailbox"] or secrets.token_urlsafe(24)
+    save_relay(r)
+    return r
+
+
+def set_enabled(on):
+    r = relay()
+    if on and not (r["url"] and r["page"] and has_token()):
+        raise RemoteError(tr("Сначала адреса и токен: agentmeister remote relay <url> --page <url>, agentmeister remote token",
+                             "Set the addresses and the token first: agentmeister remote relay <url> --page <url>, agentmeister remote token"))
+    r["enabled"] = bool(on)
+    save_relay(r)
+
+
+def has_token():
+    try:
+        return os.path.getsize(TOKEN) > 0
+    except OSError:
+        return False
+
+
+def set_token(text):
+    token = (text or "").strip()
+    if not TOKEN_RE.match(token):
+        raise RemoteError(tr("Токен: от 32 видимых символов без пробелов", "Token: 32 or more visible characters, no spaces"))
+    ensure_dir()
+    tmp = f"{TOKEN}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token + "\n")
+    os.replace(tmp, TOKEN)
+
+
+def phones():
+    out = []
+    for p in read_json(PHONES, {}).get("phones", []):
+        if isinstance(p, dict) and isinstance(p.get("id"), str):
+            out.append(p)
+    return out
+
+
+def forget(phone_id):
+    """Убрать телефон: ключ и хеш токена. Приложение заметит изменение файла, отзовет токен на ретрансляторе и
+    оборвет его канал."""
+    left = [p for p in phones() if p["id"] != phone_id]
+    if len(left) == len(phones()):
+        raise RemoteError(tr(f"Телефона {phone_id} нет", f"No phone {phone_id}"))
+    ensure_dir()
+    write_json(PHONES, {"phones": left}, mode=0o600, newline=True, indent=1)
+
+
+def mac_key_kind():
+    k = read_json(MAC_KEY, {})
+    return k.get("kind") if k.get("kind") in ("enclave", "software") else None
+
+
+def state():
+    """Для окна настроек: без секретов, только есть ли они."""
+    r = relay()
+    return {"relay": r["url"], "page": r["page"], "enabled": r["enabled"], "mailbox": bool(r["mailbox"]),
+            "token": has_token(), "key": mac_key_kind(),
+            "phones": [{"id": p["id"], "name": p.get("name") or "", "device": p.get("device") or "",
+                        "added": p.get("added") or 0} for p in phones()]}
+
+
+def show():
+    s = state()
+    yes, no = tr("есть", "set"), tr("нет", "not set")
+    print(tr("Удаленный доступ: ", "Remote access: ") + (tr("включен", "on") if s["enabled"] else tr("выключен", "off")))
+    print(tr("  ретранслятор  ", "  relay         ") + (s["relay"] or "—"))
+    print(tr("  страница      ", "  phone page    ") + (s["page"] or "—"))
+    print(tr("  токен         ", "  token         ") + (yes if s["token"] else no))
+    print(tr("  ключ Mac      ", "  Mac key       ") + (s["key"] or no))
+    if not s["phones"]:
+        print(tr("  телефонов нет", "  no phones"))
+    for p in s["phones"]:
+        when = time.strftime("%Y-%m-%d", time.localtime(p["added"])) if p["added"] else ""
+        print(f"  {p['id']}  {p['name'] or p['device']}  {when}")
+
+
+USAGE = tr("""agentmeister remote                       состояние
+agentmeister remote relay <url> --page <url>  адреса ретранслятора и страницы телефона
+agentmeister remote token                 токен администратора ретранслятора из stdin
+agentmeister remote on|off                включить или выключить
+agentmeister remote forget <id>           отозвать телефон
+agentmeister remote state                 JSON для приложения""", """agentmeister remote                       status
+agentmeister remote relay <url> --page <url>  relay and phone page addresses
+agentmeister remote token                 relay admin token from stdin
+agentmeister remote on|off                turn on or off
+agentmeister remote forget <id>           revoke a phone
+agentmeister remote state                 JSON for the app""")
+
+
+def main(argv):
+    cmd, args = (argv[0], argv[1:]) if argv else ("status", [])
+    try:
+        if cmd in ("status", "show"):
+            show()
+        elif cmd == "state":
+            print(json.dumps(state(), ensure_ascii=False))
+        elif cmd == "relay" and args:
+            page = args[args.index("--page") + 1] if "--page" in args and args.index("--page") + 1 < len(args) else None
+            r = set_relay(args[0], page)
+            print(tr("✓ ретранслятор ", "✓ relay ") + r["url"] + (tr(", страница ", ", page ") + r["page"] if r["page"] else ""))
+        elif cmd == "token":
+            if sys.stdin.isatty():
+                raise RemoteError(tr("Токен читается из stdin, чтобы не оставаться в истории: … | agentmeister remote token",
+                                     "The token is read from stdin so it stays out of history: … | agentmeister remote token"))
+            set_token(sys.stdin.read())
+            print(tr("✓ токен сохранен", "✓ token saved"))
+        elif cmd in ("on", "off"):
+            set_enabled(cmd == "on")
+            print(tr("✓ включен", "✓ on") if cmd == "on" else tr("✓ выключен", "✓ off"))
+        elif cmd == "forget" and len(args) == 1:
+            forget(args[0])
+            print(tr("✓ телефон отозван", "✓ phone revoked"))
+        elif cmd in ("-h", "--help", "help"):
+            print(USAGE)
+        else:
+            print(USAGE, file=sys.stderr)
+            return 2
+    except RemoteError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    except PermissionError:
+        print(tr("Нет доступа к настройкам удаленного доступа: из сессии в песочнице proxy они закрыты, нужен обычный терминал",
+                 "No access to remote settings: they are closed to proxied sessions, use a regular terminal"), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

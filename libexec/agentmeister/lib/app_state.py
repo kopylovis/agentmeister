@@ -873,6 +873,7 @@ def settings():
         return base
 
     part("notify", notify)
+    part("remote", lambda: __import__("remote").state())
     part("guard", guard)
     part("hostRun", host_run)
     part("modesInfo", modes_info)

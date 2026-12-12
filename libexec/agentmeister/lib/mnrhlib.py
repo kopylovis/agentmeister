@@ -207,6 +207,8 @@ def settings_path(*keys):
 
 
 CONFIG = os.path.join(app_dir(CONFIG_HOME), "config")
+# удаленный доступ с телефона (remote.py): ключ Mac, токен ретранслятора, телефоны. Песочнице закрыта целиком
+REMOTE_DIR = os.path.join(app_dir(CONFIG_HOME), "remote")
 DEFAULT_DEV = os.path.join(HOME, "Developer")
 TOSSLING_PATHS = tuple(os.path.join(d, name) for name in ("tossling", "tossy")
                     for d in ("/opt/homebrew/bin", "/usr/local/bin", os.path.join(HOME, ".local", "bin")))
