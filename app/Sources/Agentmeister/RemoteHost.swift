@@ -7,6 +7,8 @@ import Foundation
 enum RelayFrame {
     static let ready: UInt8 = 0x00, data: UInt8 = 0x01, open: UInt8 = 0x02, close: UInt8 = 0x03
     static let tokenAdd: UInt8 = 0x10, tokenDel: UInt8 = 0x11, tokensClear: UInt8 = 0x12
+    /// Push без содержимого через ретранслятор: вид (1 approval, 2 waiting, 3 done) и токен FCM телефона.
+    static let push: UInt8 = 0x13
 
     static func sid(_ kind: UInt8, _ sid: UInt32, _ payload: Data = Data()) -> Data {
         Data([kind]) + withUnsafeBytes(of: sid.bigEndian) { Data($0) } + payload
@@ -72,6 +74,8 @@ final class RemoteHost {
     private var seenEphemeral: [Data: Date] = [:]
     private var offer: Offer?
     private(set) var connected = false
+    /// Ретранслятор сказал в READY, что умеет push (у него ключ Firebase).
+    private(set) var relayCanPush = false
     /// Вкладки для телефона. Без источника Mac отвечает на запросы о вкладках отказом.
     weak var source: RemoteTabSource?
     /// Запросы разрешения Claude Code (этап 1e).
@@ -108,8 +112,9 @@ final class RemoteHost {
     // MARK: ретранслятор
 
     /// READY: ретранслятор все держит в памяти, поэтому после каждого подключения токены заново.
-    func ready() {
+    func ready(flags: UInt8 = 0) {
         connected = true
+        relayCanPush = flags & 0x01 != 0
         sendFrame(Data([RelayFrame.tokensClear]))
         for p in phones {
             if let h = Data(hexString: p.token_sha256), h.count == 32 { sendFrame(RelayFrame.tokenAdd(h, once: false, expires: 0)) }
@@ -122,6 +127,7 @@ final class RemoteHost {
     /// Ящик закрыт: каналы пропали вместе с ним.
     func disconnected() {
         connected = false
+        relayCanPush = false
         channels.removeAll()
         onLiveChanged(0)
         if offer?.sid != nil { failPairing(.relayDropped) }
@@ -130,7 +136,7 @@ final class RemoteHost {
     func receive(_ frame: Data) {
         let f = Data(frame)
         guard let kind = f.first else { return }
-        guard kind != RelayFrame.ready else { return ready() }
+        guard kind != RelayFrame.ready else { return ready(flags: f.count > 1 ? f[f.startIndex + 1] : 0) }
         guard f.count >= 5 else { return }
         let sid = f[1..<5].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         switch kind {
@@ -325,6 +331,15 @@ final class RemoteHost {
             answer(["t": "ok"])
         default:
             refuse("unsupported")
+        }
+    }
+
+    /// Push без содержимого через ретранслятор телефонам с токеном FCM.
+    func pushViaRelay(_ kind: String, to phones: [RemoteStore.Phone]) {
+        guard connected, relayCanPush, let code = ["approval": 1, "waiting": 2, "done": 3][kind] else { return }
+        for p in phones {
+            guard let tok = p.fcm, !tok.isEmpty else { continue }
+            sendFrame(Data([RelayFrame.push, UInt8(code)]) + Data(tok.utf8))
         }
     }
 

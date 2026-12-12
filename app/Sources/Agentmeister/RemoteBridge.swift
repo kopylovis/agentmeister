@@ -24,6 +24,8 @@ final class RemoteBridge: ObservableObject {
     @Published private(set) var live = 0
     @Published private(set) var phones: [RemoteStore.Phone] = []
     @Published private(set) var keyKind: String?
+    /// Push идет через ретранслятор (у него ключ Firebase), свой ключ на Mac не нужен.
+    @Published private(set) var relayPush = false
     /// Вкладки, скрытые с телефона (окно у кнопки телефона). id вкладок переживают перезапуск приложения.
     @Published private(set) var hiddenTabs: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "remoteHiddenTabs") ?? [])
 
@@ -77,7 +79,8 @@ final class RemoteBridge: ObservableObject {
         host?.refreshTabs()
         if !Demo.active {
             let on = config?.enabled == true && host != nil
-            let pushed = on && push.configured ? phones.filter { !($0.fcm ?? "").isEmpty }.count : 0
+            relayPush = host?.relayCanPush ?? false
+            let pushed = on && (push.configured || relayPush) ? phones.filter { !($0.fcm ?? "").isEmpty }.count : 0
             approvals.writeState(on: on, phones: on ? phones.count : 0, push: pushed)
             let changes = approvals.scan()
             host?.approvalsChanged(added: changes.added, gone: changes.gone)
@@ -205,9 +208,14 @@ final class RemoteBridge: ObservableObject {
             if status == "idle" { kinds.append("done") }
         }
         lastStatus = now
-        guard !kinds.isEmpty, push.configured, let host else { return }
+        guard !kinds.isEmpty, let host, push.configured || host.relayCanPush else { return }
         let away = phones.filter { !host.watchingPhones.contains($0.id) }
         guard !away.isEmpty else { return }
+        if !push.configured {
+            // ключа на Mac нет: отправляет ретранслятор, он же держит паузу и предел в час
+            for kind in Set(kinds).sorted() { host.pushViaRelay(kind, to: away) }
+            return
+        }
         let push = self.push
         Task { @MainActor in
             for kind in Set(kinds).sorted() { await push.notify(kind, phones: away) }

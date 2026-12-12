@@ -481,3 +481,21 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(!tabs.tabs.contains { $0.id == "new" })
     #expect(try ask(["t": "key", "id": 8, "tab": "a", "key": "y"])["t"] as? String == "ok")
 }
+
+@MainActor
+@Test func remotePushGoesThroughTheRelayWhenItHasTheKey() throws {
+    let rig = Rig()
+    #expect(!rig.host.relayCanPush)
+    rig.host.receive(Data([RelayFrame.ready, 0x01]))
+    #expect(rig.host.relayCanPush)
+    rig.frames.removeAll()
+    let phones = [RemoteStore.Phone(id: "p1", pub: "", token_sha256: "", fcm: "tok-abc"),
+                  RemoteStore.Phone(id: "p2", pub: "", token_sha256: "")]
+    rig.host.pushViaRelay("waiting", to: phones)
+    rig.host.pushViaRelay("secret", to: phones)
+    #expect(rig.frames == [Data([RelayFrame.push, 2]) + Data("tok-abc".utf8)])
+    rig.host.disconnected()
+    #expect(!rig.host.relayCanPush)
+    rig.host.receive(Data([RelayFrame.ready]))  // старый ретранслятор без флагов
+    #expect(!rig.host.relayCanPush)
+}

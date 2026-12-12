@@ -145,7 +145,7 @@ class RelayTest(unittest.TestCase):
         h = self.ws(f"/v1/mailbox/{mbx}/host")
         self.assertEqual(h.status, 101)
         h.json({"admin": ADMIN})
-        self.assertEqual(h.recv(), (2, bytes([rl.READY])))
+        self.assertEqual(h.recv(), (2, bytes([rl.READY, 0])))
         return h
 
     def add_token(self, h, tok, once=False, exp=0):
@@ -329,12 +329,12 @@ class OpenRelayTest(RelayTest):
     def test_first_claim_owns_the_mailbox(self):
         a, b = "A" * 43, "B" * 43
         h = self.claim(MBX, a)
-        self.assertEqual(h.recv(), (2, bytes([rl.READY])))
+        self.assertEqual(h.recv(), (2, bytes([rl.READY, 0])))
         h.close()
         time.sleep(0.2)
         self.assertEqual(self.claim(MBX, b).recv(), (8, rl.BAD_AUTH))  # чужой секрет
         h2 = self.claim(MBX, a)
-        self.assertEqual(h2.recv(), (2, bytes([rl.READY])))  # хозяин вернулся
+        self.assertEqual(h2.recv(), (2, bytes([rl.READY, 0])))  # хозяин вернулся
         # админ входит в любой ящик, как раньше
         h2.close()
         time.sleep(0.2)
@@ -355,3 +355,79 @@ class OpenRelayTest(RelayTest):
         self.relay.owners["x" * 22] = [rl.digest("A" * 43), time.time() - rl.OWNER_TTL - 1]
         self.assertIsNone(self.relay.claim("y" * 22, "B" * 43, "1.2.3.4"))
         self.assertNotIn("x" * 22, self.relay.owners)
+
+
+class PushTest(RelayTest):
+    """Push без содержимого через ретранслятор: ключ Firebase только у него, Mac шлет вид и токен телефона."""
+
+    class FakeFcm:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, token, kind):
+            self.sent.append((token, kind))
+
+    def setUp(self):
+        super().setUp()
+        self.fcm = self.relay.fcm = self.FakeFcm()
+
+    def push(self, h, kind, token):
+        h.send(2, bytes([rl.PUSH, kind]) + token.encode())
+
+    def test_ready_says_push_and_kinds_go_out_once_a_minute(self):
+        h = self.ws(f"/v1/mailbox/{MBX}/host")
+        h.json({"admin": ADMIN})
+        self.assertEqual(h.recv(), (2, bytes([rl.READY, rl.READY_PUSH])))
+        tok = "fcm-token-" + "x" * 30
+        self.push(h, 1, tok)
+        self.push(h, 1, tok)            # тот же вид в ту же минуту
+        self.push(h, 3, tok)
+        self.push(h, 9, tok)            # неизвестный вид
+        self.push(h, 2, "bad token!")   # не токен FCM
+        time.sleep(0.3)
+        self.assertEqual(self.fcm.sent, [(tok, "approval"), (tok, "done")])
+        # ящик не закрыт: кривой push не обрывает связь
+        self.add_token(h, "t" * 43)
+        self.assertEqual(self.relay.mailboxes[MBX].host, self.relay.mailboxes[MBX].host)
+
+    def test_hourly_cap_per_mailbox(self):
+        h = self.host()
+        for i in range(rl.PUSH_PER_HOUR + 5):
+            self.push(h, 2, f"token-{i:04d}-" + "y" * 20)
+        time.sleep(0.5)
+        self.assertEqual(len(self.fcm.sent), rl.PUSH_PER_HOUR)
+
+    def host(self, mbx=MBX):
+        h = self.ws(f"/v1/mailbox/{mbx}/host")
+        self.assertEqual(h.status, 101)
+        h.json({"admin": ADMIN})
+        self.assertEqual(h.recv(), (2, bytes([rl.READY, rl.READY_PUSH])))
+        return h
+
+
+@unittest.skipUnless(__import__("importlib").util.find_spec("cryptography"), "нет пакета cryptography")
+class FcmJwtTest(unittest.TestCase):
+    def test_jwt_is_signed_with_the_service_account_key(self):
+        import json as _json
+        import tempfile
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding, rsa
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                serialization.NoEncryption()).decode()
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            _json.dump({"project_id": "agentmeister", "client_email": "push@x.iam.gserviceaccount.com",
+                        "private_key": pem, "token_uri": "https://oauth2.googleapis.com/token"}, f)
+        fcm = rl.Fcm(f.name)
+        os.unlink(f.name)
+        head, claims, sig = fcm.jwt(1_765_500_000).split(".")
+        pad = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+        self.assertEqual(_json.loads(pad(claims))["exp"], 1_765_503_600)
+        key.public_key().verify(pad(sig), f"{head}.{claims}".encode(), padding.PKCS1v15(), hashes.SHA256())
+        sent = []
+        fcm.post = lambda url, data, headers: sent.append((url, data, headers)) or {"access_token": "ya29", "expires_in": 3600}
+        fcm.send("tok-" + "z" * 30, "waiting")
+        self.assertEqual(sent[1][0], "https://fcm.googleapis.com/v1/projects/agentmeister/messages:send")
+        body = _json.loads(sent[1][1])
+        self.assertEqual(body["message"]["data"], {"kind": "waiting"})
+        self.assertNotIn("notification", body["message"])
