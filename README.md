@@ -1218,6 +1218,10 @@ sets in hook commands while Remote Control is connected. "Done" and "waiting for
 Claude sends its own push for those only when it decides to. If `/config` shows "No mobile registered",
 open the Claude app on the phone, or turn the toggle off to get these through agentmeister again.
 
+Remote Control and the region: the phone opens claude.ai from its own address under the same account. If the tab goes
+through the proxy, Anthropic sees both the proxy exit and your real region. The QR popover of a proxied tab and the
+Remote Control chip's tooltip say so. Open the session on the phone while it's on a VPN with the same exit.
+
 <img src="docs/icon.png" width="48" alt="agentmeister Notify">
 
 The build converts the opaque 1024×1024 PNG at `share/agentmeister/icon.png` to `AppIcon.icns`.
