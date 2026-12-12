@@ -31,7 +31,8 @@ class Folder(unittest.TestCase):
                                     STATE=f"{tmp}/state", LOCK=f"{tmp}/lock", HOLDERS=f"{tmp}/state/holders", LAST=f"{tmp}/state/last",
                                     ROUTES=f"{tmp}/state/routes.json",
                                     EXIT=f"{tmp}/state/exit.json", PAGE=f"{tmp}/state/exit.html",
-                                    STRICT_CHECK=f"{tmp}/state/strict-check.json")
+                                    STRICT_CHECK=f"{tmp}/state/strict-check.json", PIDFILE=f"{tmp}/state/mihomo.pid",
+                                    WATCH_PID=f"{tmp}/state/watch.pid", WATCH_LOG=f"{tmp}/state/watch.log")
         self.patch.start()
         self.listen = patch.object(proxy, "listening", return_value=False)
         self.listen.start()
@@ -551,6 +552,39 @@ class StrictTest(Folder):
         self.assertEqual(Path(cmd[1]).name, "strict_probe.py")
         self.assertTrue(Path(cmd[1]).exists())
         self.assertEqual(run.call_args.kwargs, {"claude": True, "strict": True})
+
+class OrphanMihomo(Folder):
+    def runs(self, lsof, args):
+        def fake(cmd, **kw):
+            out = lsof if cmd[0].endswith("lsof") else args
+            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+        return fake
+
+    def test_our_mihomo_without_a_pid_file_is_taken_back(self):
+        os.makedirs(proxy.STATE, exist_ok=True)
+        mine = f"/opt/homebrew/opt/mihomo/bin/mihomo -d {proxy.CONF_DIR} -f {proxy.CONFIG}\n"
+        with patch.object(proxy, "in_session", return_value=False), \
+                patch.object(proxy.subprocess, "run", side_effect=self.runs("4242\n", mine)):
+            self.assertTrue(proxy.adopt_orphan(17890))
+        self.assertEqual(Path(proxy.PIDFILE).read_text(), "4242")
+
+    def test_someone_else_on_the_port_is_not_taken(self):
+        os.makedirs(proxy.STATE, exist_ok=True)
+        for args in ("/usr/bin/python3 -m http.server 17890\n", "/opt/homebrew/bin/mihomo -d /tmp/other -f x.yaml\n"):
+            with patch.object(proxy, "in_session", return_value=False), \
+                    patch.object(proxy.subprocess, "run", side_effect=self.runs("4242\n", args)):
+                self.assertFalse(proxy.adopt_orphan(17890))
+        self.assertFalse(Path(proxy.PIDFILE).exists())
+
+    def test_watcher_pid_is_written_right_away(self):
+        os.makedirs(proxy.STATE, exist_ok=True)
+        with patch.object(proxy, "in_session", return_value=False), \
+                patch.object(proxy, "watcher_alive", return_value=False), \
+                patch.object(proxy.subprocess, "Popen") as popen:
+            popen.return_value.pid = 777
+            proxy.ensure_watch()
+            self.assertEqual(Path(proxy.WATCH_PID).read_text(), "777")
+
 
 class StrictPreflight(Folder):
     def test_failed_lines_are_saved_for_the_app(self):

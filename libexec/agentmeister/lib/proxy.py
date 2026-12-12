@@ -1152,7 +1152,42 @@ def exit_info(sub, p, since, count):
     return dict(info, **promptsill_view(sub, info))
 
 
-def start(strict=True, sub=None):
+def orphan_mihomo(p):
+    """Наш mihomo без pid-файла: слушает порт p и запущен с нашей папкой настроек. -> pid или None."""
+    try:
+        out = subprocess.run(["/usr/sbin/lsof", "-nP", f"-iTCP:{p}", "-sTCP:LISTEN", "-t"],
+                             capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in out.split():
+        if not line.isdigit():
+            continue
+        try:
+            args = subprocess.run(["ps", "-o", "args=", "-p", line], capture_output=True, text=True, timeout=5).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if os.path.basename(args.split(" ")[0]) == "mihomo" and f" -d {CONF_DIR} " in f" {args} ":
+            return int(line)
+    return None
+
+
+def adopt_orphan(p):
+    """Порт p занят, а pid-файла нет: так бывало, когда сессии запускались и закрывались в одну секунду. Без
+    файла сторож и proxy restart не видят работающий mihomo, а запустить второй не дает занятый порт, и все сессии
+    оставались с баннером "mihomo не отвечает". Если порт держит наш mihomo, принимаем его обратно. -> взят ли он."""
+    if in_session():
+        return False
+    pid = orphan_mihomo(p)
+    if not pid:
+        return False
+    os.makedirs(STATE, exist_ok=True)
+    with open(PIDFILE, "w") as f:
+        f.write(str(pid))
+    watch_log(f"mihomo {pid} работал без pid-файла, принят обратно")
+    return True
+
+
+def start(strict=True, sub=None, adopted=False):
     """mihomo на нашем порту: уже запущенный или новый. Вызывать под locked(). sub: подписка сессии (None — каскад
     по всем). strict: если выход не в стране из настройки подписки, выдать ProxyError (новую сессию не
     запускаем), а mihomo, который только что подняли для нее, остановить. Без strict mihomo остается работать,
@@ -1190,6 +1225,9 @@ def start(strict=True, sub=None):
         if listening(q):
             where = tr(f"mixed-port в {tilde(CONFIG)}", f"mixed-port in {tilde(CONFIG)}") if name is None else \
                 tr(f"port у {name} в {tilde(subs_meta())}", f"port of {name} in {tilde(subs_meta())}")
+            # порт держит наш же mihomo, потерявший pid-файл: работаем с ним, а не запускаем второй
+            if name is None and not adopted and adopt_orphan(q):
+                return start(strict=strict, sub=sub, adopted=True)
             # без порта каскада и порта этой сессии запускать нечего, чужой порт mihomo просто пропустит
             if name is None or name == port_key(sub):
                 raise ProxyError(tr(f"порт {q} занят другой программой. Поменяй {where}",
@@ -1614,6 +1652,14 @@ class Guard:
 def watch():
     """Сторож, пока идут сессии через proxy. mihomo сам не узнает, что сеть вернулась через другой интерфейс,
     а мертвый сервер перепроверяет раз в пять минут, и все это время группа VPS отклоняет запросы."""
+    # второй сторож при живом первом не нужен: они поднимали бы mihomo наперегонки
+    try:
+        with open(WATCH_PID) as f:
+            other = int(f.read().strip())
+    except (OSError, ValueError):
+        other = 0
+    if other and other != os.getpid() and alive(other) and is_watcher(other):
+        return
     with open(WATCH_PID, "w") as f:
         f.write(str(os.getpid()))
     state = {}
@@ -1704,8 +1750,12 @@ def ensure_watch():
     достучится, его запускает только лаунчер сессии."""
     if in_session() or watcher_alive():
         return
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), "watch"], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd="/")
+    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "watch"], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd="/")
+    # pid сторожа сразу, а не когда он сам запишет его после старта Python: сессии, которые запускаются в ту же
+    # секунду, иначе заводили по своему сторожу, и они мешали друг другу поднимать mihomo
+    with open(WATCH_PID, "w") as f:
+        f.write(str(proc.pid))
 
 
 def both_forms(path):
