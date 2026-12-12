@@ -116,13 +116,25 @@ final class AuthFlow: ObservableObject {
     private func take(_ link: URL) -> Bool {
         guard login?.running == true, phase == .web || phase == .wait, Self.isSignIn(link) else { return false }
         url = link
-        open(link)
+        // пояс и язык страны выхода берем из свежего состояния: при первом входе прошлый опрос был до mihomo
+        Task { @MainActor in
+            if route == .proxy {
+                identity = BrowserIdentity.of(.cascade, await backend?.freshProxy() ?? ProxyBrowser.shared.proxy)
+            }
+            guard self.url == link else { return }
+            open(link)
+        }
         return true
     }
 
+    /// Пояс и язык страницы входа через proxy. Пустые напрямую и пока страна выхода неизвестна.
+    private var identity = BrowserIdentity()
+
     private func open(_ link: URL) {
         switch place {
-        case .embedded: browser?.load(link)
+        case .embedded:
+            browser?.setIdentity(identity)
+            browser?.load(link)
         case .chrome: openChrome(link)
         case .system: NSWorkspace.shared.open(link)
         }
@@ -139,7 +151,7 @@ final class AuthFlow: ObservableObject {
         let proxied = route == .proxy
         ChromeProfile.open(link, profile: "chrome-signin-" + (proxied ? "proxy" : "direct"),
                            proxyPort: proxied ? ProxyBrowser.shared.port : nil,
-                           identity: proxied ? BrowserIdentity.of(.cascade, ProxyBrowser.shared.proxy) : BrowserIdentity())
+                           identity: proxied ? identity : BrowserIdentity())
     }
 
     /// Из встроенного окна в Chrome через proxy: вход продолжается, страница открывается заново.

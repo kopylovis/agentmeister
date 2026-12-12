@@ -154,7 +154,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     var route: BrowserRoute { BrowserRoute(via: via) }
     /// Пояс страны выхода, который видят страницы окна. Задается при создании окна. Язык WebKit остается
     /// системным, см. BrowserIdentity.install.
-    let identity: BrowserIdentity
+    private(set) var identity: BrowserIdentity
 
     init(store: WKWebsiteDataStore, port: Int, proxied: Bool = true, via: String? = nil,
          identity: BrowserIdentity = BrowserIdentity()) {
@@ -176,6 +176,17 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+    }
+
+    /// Поменять пояс страниц, например когда страна выхода стала известна уже после создания окна (вход из
+    /// мастера). Действует со следующей загрузки страницы.
+    func setIdentity(_ identity: BrowserIdentity) {
+        let next = proxied ? BrowserIdentity(zone: identity.zone, language: nil) : BrowserIdentity()
+        guard next != self.identity else { return }
+        self.identity = next
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        next.install(in: controller)
     }
 
     /// Весь трафик страницы идет через mihomo CONNECT, кроме localhost: туда агент принимает ответ входа.

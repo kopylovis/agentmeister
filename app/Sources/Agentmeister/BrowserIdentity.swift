@@ -56,8 +56,12 @@ struct BrowserIdentity: Equatable {
     /// всегда ставит из языков системы, даже поверх своих заголовков (_WKCustomHeaderFields, проверено). Язык
     /// в JS без заголовка дал бы сайту несостыковку, заметнее честного языка Mac.
     func install(in config: WKWebViewConfiguration) {
+        install(in: config.userContentController)
+    }
+
+    func install(in controller: WKUserContentController) {
         guard let script else { return }
-        config.userContentController.addUserScript(
+        controller.addUserScript(
             WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
     }
 
