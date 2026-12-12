@@ -94,8 +94,11 @@ struct RemotePane: View {
                         if r.push != nil {
                             Button(l.t("Выключить", "Turn off")) { run(["remote", "push", "off"]) }.buttonStyle(PillStyle())
                         }
-                        Button(r.push == nil ? l.t("Выбрать ключ…", "Choose key…") : l.t("Заменить…", "Replace…")) { pickingPushKey = true }
-                            .buttonStyle(PillStyle())
+                        // ключ на Mac нужен только своему ретранслятору без push: общий отправляет push сам
+                        if r.push != nil || !bridge.relayPush {
+                            Button(r.push == nil ? l.t("Выбрать ключ…", "Choose key…") : l.t("Заменить…", "Replace…")) { pickingPushKey = true }
+                                .buttonStyle(PillStyle())
+                        }
                     }
                     .fileImporter(isPresented: $pickingPushKey, allowedContentTypes: [.json]) { result in
                         if case .success(let url) = result {
