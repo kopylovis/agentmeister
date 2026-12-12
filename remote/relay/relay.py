@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""Ретранслятор удаленного доступа agentmeister (remote/PROTOCOL.md, раздел 7).
+
+Сводит WebSocket Mac и телефонов одного почтового ящика и пересылает байты. Содержимое зашифровано Noise между
+Mac и телефоном, поэтому ретранслятор ничего не расшифровывает и ключей не знает. Все в памяти: после
+перезапуска Mac подключается снова и заново передает токены телефонов. Без зависимостей, Python 3.9+.
+
+Стоит за обратным proxy с TLS (Nginx Proxy Manager и т.п.) и слушает локальный порт. Страницу телефона не
+раздает: код шифрования телефона не должен приходить от того, кому мы не доверяем (PROTOCOL.md, раздел 1).
+
+    relay.py --listen 127.0.0.1:8790 --admin-token-file /etc/agentmeister-relay/admin-token \\
+             --origin https://relay.example
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import re
+import struct
+import sys
+import time
+
+GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_NOISE = 65535
+MAX_FRAME = MAX_NOISE + 64
+AUTH_LIMIT = 512
+ID_RE = re.compile(r"^[A-Za-z0-9_-]{22,64}$")
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+
+# кадры почтового ящика между ретранслятором и Mac: тип (1 байт), номер потока (4 байта), данные
+READY, DATA, OPEN, CLOSE = 0x00, 0x01, 0x02, 0x03
+TOKEN_ADD, TOKEN_DEL, TOKENS_CLEAR = 0x10, 0x11, 0x12
+
+# коды закрытия WebSocket
+BAD_AUTH, OFFLINE, BUSY, LIMIT, AUTH_TIMEOUT = 4401, 4404, 4409, 4429, 4408
+
+
+class Closed(Exception):
+    def __init__(self, code=1000):
+        super().__init__(code)
+        self.code = code
+
+
+class WebSocket:
+    """Серверная сторона RFC 6455 без расширений. Сообщение одним кадром: дробленых кадров ни браузеры,
+    ни URLSession для таких размеров не шлют, и ретранслятору их собирать незачем."""
+
+    def __init__(self, reader, writer, max_message=MAX_FRAME):
+        self.reader, self.writer, self.max = reader, writer, max_message
+        self.lock = asyncio.Lock()
+        self.closed = False
+        self.last_seen = time.monotonic()
+
+    async def recv(self):
+        """(opcode, данные) следующего текстового или двоичного сообщения. ping, pong и close разбирает сам."""
+        while True:
+            head = await self.reader.readexactly(2)
+            fin, rsv, op = head[0] & 0x80, head[0] & 0x70, head[0] & 0x0F
+            masked, n = head[1] & 0x80, head[1] & 0x7F
+            if rsv or not masked:
+                raise Closed(1002)
+            if n == 126:
+                n = struct.unpack("!H", await self.reader.readexactly(2))[0]
+            elif n == 127:
+                n = struct.unpack("!Q", await self.reader.readexactly(8))[0]
+            if op >= 8 and (not fin or n > 125):
+                raise Closed(1002)
+            if n > self.max:
+                raise Closed(1009)
+            mask = await self.reader.readexactly(4)
+            data = await self.reader.readexactly(n)
+            if n:
+                key = (mask * (n // 4 + 1))[:n]
+                data = (int.from_bytes(data, "big") ^ int.from_bytes(key, "big")).to_bytes(n, "big")
+            self.last_seen = time.monotonic()
+            if op in (1, 2):
+                if not fin:
+                    raise Closed(1009)
+                return op, data
+            if op == 9:
+                await self.send(10, data)
+            elif op == 10:
+                continue
+            elif op == 8:
+                raise Closed(1000)
+            else:
+                raise Closed(1002)
+
+    async def send(self, op, data=b""):
+        n = len(data)
+        if n < 126:
+            head = struct.pack("!BB", 0x80 | op, n)
+        elif n < 65536:
+            head = struct.pack("!BBH", 0x80 | op, 126, n)
+        else:
+            head = struct.pack("!BBQ", 0x80 | op, 127, n)
+        async with self.lock:
+            if self.closed:
+                raise Closed(1000)
+            self.writer.write(head + data)
+            await self.writer.drain()
+
+    async def close(self, code=1000):
+        if self.closed:
+            return
+        try:
+            await asyncio.wait_for(self.send(8, struct.pack("!H", code)), 2)
+        except (Exception, asyncio.CancelledError):
+            pass
+        self.closed = True
+        self.writer.close()
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).digest()
+
+
+class Mailbox:
+    def __init__(self, mid, host):
+        self.id, self.host = mid, host
+        self.tokens = {}  # sha256 токена -> (истекает в, одноразовый)
+        self.clients = {}  # номер потока -> Client
+        self.next_sid = 1
+
+    def take_token(self, token):
+        h = digest(token)
+        for known in list(self.tokens):
+            exp, once = self.tokens[known]
+            if exp and exp < time.time():
+                del self.tokens[known]
+            elif hmac.compare_digest(known, h):
+                if once:
+                    del self.tokens[known]
+                return True
+        return False
+
+
+class Client:
+    def __init__(self, ws, sid):
+        self.ws, self.sid = ws, sid
+        self.queue = asyncio.Queue(maxsize=64)
+
+
+class Relay:
+    def __init__(self, admin_hash, origins=(), max_mailboxes=8, max_clients=4, per_ip=32,
+                 trusted_proxies=(), auth_timeout=10.0, idle_timeout=90.0, ping_every=30.0):
+        self.admin_hash, self.origins = admin_hash, set(origins)
+        self.max_mailboxes, self.max_clients, self.per_ip = max_mailboxes, max_clients, per_ip
+        self.trusted = [ipaddress.ip_network(p) for p in trusted_proxies]
+        self.auth_timeout, self.idle_timeout, self.ping_every = auth_timeout, idle_timeout, ping_every
+        self.mailboxes = {}
+        self.conns = {}  # адрес -> число открытых соединений
+
+    # --- HTTP ---
+
+    async def handle(self, reader, writer):
+        ip = None
+        try:
+            try:
+                raw = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), self.auth_timeout)
+            except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
+                return
+            try:
+                method, target, headers = self.parse(raw)
+            except ValueError:
+                return await self.respond(writer, 400, b"bad request\n")
+            ip = self.client_ip(writer, headers)
+            if self.conns.get(ip, 0) >= self.per_ip:
+                return await self.respond(writer, 429, b"too many connections\n")
+            self.conns[ip] = self.conns.get(ip, 0) + 1
+            await self.route(reader, writer, method, target, headers)
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            if ip is not None:
+                self.conns[ip] -= 1
+                if not self.conns[ip]:
+                    del self.conns[ip]
+            if not writer.is_closing():
+                writer.close()
+
+    @staticmethod
+    def parse(raw):
+        lines = raw.decode("latin-1").split("\r\n")
+        parts = lines[0].split(" ")
+        if len(parts) != 3 or not parts[2].startswith("HTTP/1."):
+            raise ValueError
+        headers = {}
+        for line in lines[1:]:
+            if not line:
+                continue
+            k, sep, v = line.partition(":")
+            if not sep or not k or k != k.strip():
+                raise ValueError
+            headers[k.lower()] = v.strip()
+        return parts[0], parts[1], headers
+
+    def client_ip(self, writer, headers):
+        peer = (writer.get_extra_info("peername") or ("?",))[0]
+        try:
+            trusted = any(ipaddress.ip_address(peer) in n for n in self.trusted)
+        except ValueError:
+            trusted = False
+        if trusted and headers.get("x-forwarded-for"):
+            return headers["x-forwarded-for"].split(",")[-1].strip()
+        return peer
+
+    async def respond(self, writer, status, body=b""):
+        reason = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+                  426: "Upgrade Required", 429: "Too Many Requests"}.get(status, "Error")
+        head = [f"HTTP/1.1 {status} {reason}", "Content-Type: text/plain; charset=utf-8",
+                f"Content-Length: {len(body)}", "Cache-Control: no-store", "X-Content-Type-Options: nosniff",
+                "Connection: close"]
+        writer.write(("\r\n".join(head) + "\r\n\r\n").encode() + body)
+        try:
+            await writer.drain()
+        except ConnectionError:
+            pass
+
+    async def route(self, reader, writer, method, target, headers):
+        if "?" in target or "#" in target:
+            # токены и id в строке запроса оседали бы в журналах обратного proxy
+            return await self.respond(writer, 400, b"no query strings\n")
+        if target == "/healthz":
+            return await self.respond(writer, 200, b"ok\n")
+        m = re.match(r"^/v1/mailbox/([^/]+)/(host|client)$", target)
+        if m:
+            if method != "GET":
+                return await self.respond(writer, 405)
+            return await self.upgrade(reader, writer, headers, m.group(1), m.group(2))
+        return await self.respond(writer, 404, b"not found\n")
+
+    async def upgrade(self, reader, writer, headers, mid, role):
+        key = headers.get("sec-websocket-key", "")
+        try:
+            key_ok = len(base64.b64decode(key, validate=True)) == 16
+        except ValueError:
+            key_ok = False
+        if (headers.get("upgrade", "").lower() != "websocket" or "upgrade" not in headers.get("connection", "").lower()
+                or headers.get("sec-websocket-version") != "13" or not key_ok):
+            return await self.respond(writer, 426, b"websocket required\n")
+        if not ID_RE.match(mid):
+            return await self.respond(writer, 404, b"not found\n")
+        origin = headers.get("origin")
+        # Mac подключается не из браузера: Origin у него нет. Телефону можно только со своей страницы
+        if (role == "host" and origin is not None) or (role == "client" and origin is not None
+                                                        and origin not in self.origins):
+            return await self.respond(writer, 403, b"origin not allowed\n")
+        accept = base64.b64encode(hashlib.sha1(key.encode() + GUID).digest()).decode()
+        writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                      f"Sec-WebSocket-Accept: {accept}\r\n\r\n").encode())
+        await writer.drain()
+        ws = WebSocket(reader, writer)
+        keepalive = asyncio.ensure_future(self.keepalive(ws))
+        try:
+            auth = await self.auth(ws)
+            if auth is not None:
+                await (self.serve_host if role == "host" else self.serve_client)(ws, mid, auth)
+        except Closed as e:
+            await ws.close(e.code)
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            keepalive.cancel()
+            await ws.close()
+
+    async def keepalive(self, ws):
+        try:
+            while not ws.closed:
+                await asyncio.sleep(self.ping_every)
+                if time.monotonic() - ws.last_seen > self.idle_timeout:
+                    await ws.close(1001)
+                    return
+                await ws.send(9, b"")
+        except (Closed, ConnectionError):
+            pass
+
+    async def auth(self, ws):
+        """Первое сообщение: {"admin": ...} от Mac или {"token": ...} от телефона. Заголовок Authorization браузер
+        в WebSocket не передает, а в строке запроса токен оседал бы в журналах."""
+        try:
+            op, data = await asyncio.wait_for(ws.recv(), self.auth_timeout)
+        except asyncio.TimeoutError:
+            await ws.close(AUTH_TIMEOUT)
+            return None
+        try:
+            msg = json.loads(data) if len(data) <= AUTH_LIMIT else None
+        except ValueError:
+            msg = None
+        if not isinstance(msg, dict):
+            await ws.close(BAD_AUTH)
+            return None
+        return msg
+
+    async def reject(self, ws, code):
+        await asyncio.sleep(0.5)  # перебор токенов медленнее
+        await ws.close(code)
+
+    # --- Mac ---
+
+    async def serve_host(self, ws, mid, auth):
+        admin = auth.get("admin")
+        if not isinstance(admin, str) or not hmac.compare_digest(digest(admin), self.admin_hash):
+            return await self.reject(ws, BAD_AUTH)
+        box = self.mailboxes.get(mid)
+        if box is not None:
+            return await ws.close(BUSY)
+        if len(self.mailboxes) >= self.max_mailboxes:
+            return await ws.close(LIMIT)
+        box = self.mailboxes[mid] = Mailbox(mid, ws)
+        try:
+            await ws.send(2, bytes([READY]))
+            while True:
+                op, data = await ws.recv()
+                if op != 2 or not data:
+                    raise Closed(1003)
+                await self.host_frame(box, data)
+        finally:
+            del self.mailboxes[mid]
+            for c in list(box.clients.values()):
+                await c.ws.close(OFFLINE)
+
+    async def host_frame(self, box, data):
+        kind, body = data[0], data[1:]
+        if kind in (DATA, CLOSE):
+            if len(body) < 4:
+                raise Closed(1002)
+            sid = struct.unpack("!I", body[:4])[0]
+            client = box.clients.get(sid)
+            if client is None:
+                return
+            if kind == CLOSE:
+                await client.ws.close(1000)
+            elif len(body) - 4 > MAX_NOISE:
+                raise Closed(1009)
+            else:
+                try:
+                    client.queue.put_nowait(body[4:])
+                except asyncio.QueueFull:
+                    await client.ws.close(1008)  # телефон не успевает читать
+        elif kind == TOKEN_ADD:
+            if len(body) != 41:
+                raise Closed(1002)
+            exp = struct.unpack("!Q", body[33:41])[0]
+            if len(box.tokens) >= 64 and body[:32] not in box.tokens:
+                raise Closed(1008)
+            box.tokens[body[:32]] = (exp, bool(body[32] & 1))
+        elif kind == TOKEN_DEL:
+            if len(body) != 32:
+                raise Closed(1002)
+            box.tokens.pop(body, None)
+        elif kind == TOKENS_CLEAR:
+            box.tokens.clear()
+        else:
+            raise Closed(1002)
+
+    # --- телефон ---
+
+    async def serve_client(self, ws, mid, auth):
+        token = auth.get("token")
+        box = self.mailboxes.get(mid)
+        # ящика нет, Mac не в сети или токен чужой: телефону одно и то же, без подсказки, что именно
+        if not isinstance(token, str) or not TOKEN_RE.match(token) or box is None or not box.take_token(token):
+            return await self.reject(ws, OFFLINE)
+        if len(box.clients) >= self.max_clients:
+            return await ws.close(LIMIT)
+        sid = box.next_sid
+        box.next_sid += 1
+        client = box.clients[sid] = Client(ws, sid)
+        writer = asyncio.ensure_future(self.client_writer(client))
+        try:
+            await box.host.send(2, struct.pack("!BI", OPEN, sid))
+            await ws.send(1, b"ready")
+            while True:
+                op, data = await ws.recv()
+                if op != 2 or len(data) > MAX_NOISE:
+                    raise Closed(1003)
+                if box.host.closed:
+                    raise Closed(OFFLINE)
+                await box.host.send(2, struct.pack("!BI", DATA, sid) + data)
+        finally:
+            writer.cancel()
+            box.clients.pop(sid, None)
+            if not box.host.closed:
+                try:
+                    await box.host.send(2, struct.pack("!BI", CLOSE, sid))
+                except (Closed, ConnectionError):
+                    pass
+
+    async def client_writer(self, client):
+        try:
+            while True:
+                await client.ws.send(2, await client.queue.get())
+        except (Closed, ConnectionError):
+            await client.ws.close(1001)
+
+
+def read_token(path):
+    st = os.stat(path)
+    if st.st_mode & 0o077:
+        raise SystemExit(f"{path}: доступен не только владельцу, нужно chmod 600")
+    with open(path) as f:
+        token = f.read().strip()
+    if len(token) < 32 or re.search(r"\s", token):
+        raise SystemExit(f"{path}: токен короче 32 символов или с пробелами")
+    return token
+
+
+async def serve(relay, host, port):
+    server = await asyncio.start_server(relay.handle, host, port, limit=16 * 1024)
+    print(f"agentmeister relay listening on {host}:{port}", file=sys.stderr, flush=True)
+    async with server:
+        await server.serve_forever()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="agentmeister remote relay")
+    ap.add_argument("--listen", default="127.0.0.1:8790")
+    ap.add_argument("--admin-token-file", required=True)
+    ap.add_argument("--origin", action="append", default=[], help="origin страницы телефона, https://...")
+    ap.add_argument("--trusted-proxy", action="append", default=[], help="сеть обратного proxy для X-Forwarded-For")
+    ap.add_argument("--max-mailboxes", type=int, default=8)
+    ap.add_argument("--max-clients", type=int, default=4)
+    a = ap.parse_args(argv)
+    host, _, port = a.listen.rpartition(":")
+    relay = Relay(digest(read_token(a.admin_token_file)), a.origin, a.max_mailboxes, a.max_clients,
+                  trusted_proxies=a.trusted_proxy)
+    try:
+        asyncio.run(serve(relay, host.strip("[]"), int(port)))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

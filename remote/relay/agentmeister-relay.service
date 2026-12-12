@@ -1,0 +1,34 @@
+[Unit]
+Description=agentmeister remote relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=amrelay
+ExecStart=/usr/bin/python3 -I /opt/agentmeister-relay/relay.py \
+    --listen 127.0.0.1:8790 \
+    --admin-token-file /etc/agentmeister-relay/admin-token \
+    --origin https://phone.example \
+    --trusted-proxy 127.0.0.1/32
+Restart=on-failure
+RestartSec=2
+
+# ретранслятору нужны только сеть и чтение своего файла
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

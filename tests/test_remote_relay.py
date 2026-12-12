@@ -1,0 +1,313 @@
+"""Ретранслятор удаленного доступа (remote/relay/relay.py): настоящий сервер на localhost и клиент WebSocket на
+сокетах. Mac и телефон здесь подменены, шифрование Noise ретранслятору не видно и не нужно."""
+import asyncio
+import base64
+import hashlib
+import os
+import socket
+import struct
+import sys
+import threading
+import time
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "remote", "relay"))
+sys.dont_write_bytecode = True
+import relay as rl  # noqa: E402
+
+ADMIN = "a" * 40
+ORIGIN = "https://phone.example"
+MBX = "mailbox-0123456789abcdefghij"
+
+
+def token():
+    return base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
+
+
+class WS:
+    """Клиент WebSocket: маскирует свои кадры, как требует RFC 6455."""
+
+    def __init__(self, port, path, origin=None, headers=None):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        key = base64.b64encode(os.urandom(16)).decode()
+        lines = [f"GET {path} HTTP/1.1", "Host: relay", "Upgrade: websocket", "Connection: Upgrade",
+                 f"Sec-WebSocket-Key: {key}", "Sec-WebSocket-Version: 13"]
+        if origin:
+            lines.append(f"Origin: {origin}")
+        lines += headers or []
+        self.sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+        raw = b""
+        while b"\r\n\r\n" not in raw:
+            chunk = self.sock.recv(1)
+            if not chunk:
+                break
+            raw += chunk
+        self.status = int(raw.split(b" ")[1]) if raw else 0
+        if self.status == 101:
+            want = base64.b64encode(hashlib.sha1(key.encode() + rl.GUID).digest()).decode()
+            assert f"Sec-WebSocket-Accept: {want}".encode() in raw
+
+    def send(self, op, data=b"", mask=True):
+        n = len(data)
+        head = bytes([0x80 | op])
+        mbit = 0x80 if mask else 0
+        if n < 126:
+            head += bytes([mbit | n])
+        elif n < 65536:
+            head += bytes([mbit | 126]) + struct.pack("!H", n)
+        else:
+            head += bytes([mbit | 127]) + struct.pack("!Q", n)
+        if mask:
+            m = os.urandom(4)
+            data = bytes(b ^ m[i % 4] for i, b in enumerate(data))
+            head += m
+        self.sock.sendall(head + data)
+
+    def json(self, obj):
+        import json
+        self.send(1, json.dumps(obj).encode())
+
+    def read(self, n):
+        out = b""
+        while len(out) < n:
+            chunk = self.sock.recv(n - len(out))
+            if not chunk:
+                raise ConnectionError("closed")
+            out += chunk
+        return out
+
+    def recv(self):
+        """(opcode, данные); для close (8, код). ping сервера пропускает."""
+        while True:
+            b0, b1 = self.read(2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack("!H", self.read(2))[0]
+            elif n == 127:
+                n = struct.unpack("!Q", self.read(8))[0]
+            data = self.read(n)
+            op = b0 & 0x0F
+            if op == 9:
+                continue
+            if op == 8:
+                return 8, struct.unpack("!H", data[:2])[0] if len(data) >= 2 else 1005
+            return op, data
+
+    def close(self):
+        self.sock.close()
+
+
+def http(port, request):
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+        s.sendall(request.encode())
+        out = b""
+        while True:
+            chunk = s.recv(4096)
+            if not chunk:
+                return out
+            out += chunk
+
+
+class RelayTest(unittest.TestCase):
+    def setUp(self):
+        self.relay = rl.Relay(rl.digest(ADMIN), [ORIGIN], max_mailboxes=2, max_clients=2, auth_timeout=1.0)
+        self.loop = asyncio.new_event_loop()
+        self.server = self.loop.run_until_complete(
+            asyncio.start_server(self.relay.handle, "127.0.0.1", 0, limit=16 * 1024))
+        self.port = self.server.sockets[0].getsockname()[1]
+        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
+        self.thread.start()
+        self.socks = []
+
+    def tearDown(self):
+        for s in self.socks:
+            s.close()
+
+        async def stop():
+            self.server.close()
+            tasks = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await self.server.wait_closed()
+        asyncio.run_coroutine_threadsafe(stop(), self.loop).result(5)
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(5)
+        self.loop.close()
+
+    def ws(self, path, **kw):
+        w = WS(self.port, path, **kw)
+        self.socks.append(w)
+        return w
+
+    def host(self, mbx=MBX):
+        h = self.ws(f"/v1/mailbox/{mbx}/host")
+        self.assertEqual(h.status, 101)
+        h.json({"admin": ADMIN})
+        self.assertEqual(h.recv(), (2, bytes([rl.READY])))
+        return h
+
+    def add_token(self, h, tok, once=False, exp=0):
+        h.send(2, bytes([rl.TOKEN_ADD]) + rl.digest(tok) + bytes([1 if once else 0]) + struct.pack("!Q", exp))
+
+    def client(self, tok, mbx=MBX, origin=ORIGIN):
+        c = self.ws(f"/v1/mailbox/{mbx}/client", origin=origin)
+        self.assertEqual(c.status, 101)
+        c.json({"token": tok})
+        return c
+
+    def connected(self, h, tok):
+        c = self.client(tok)
+        self.assertEqual(c.recv(), (1, b"ready"))
+        while True:  # CLOSE прежних телефонов пропускаем
+            op, data = h.recv()
+            if data[0] != rl.CLOSE:
+                break
+        self.assertEqual((op, data[0]), (2, rl.OPEN))
+        return c, struct.unpack("!I", data[1:5])[0]
+
+    # --- HTTP ---
+
+    def test_health_404_and_no_query_strings(self):
+        self.assertIn(b"200 OK", http(self.port, "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n"))
+        self.assertIn(b"404", http(self.port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))
+        self.assertIn(b"404", http(self.port, "GET /../etc/passwd HTTP/1.1\r\nHost: x\r\n\r\n"))
+        self.assertIn(b"400", http(self.port, f"GET /v1/mailbox/{MBX}/client?token=x HTTP/1.1\r\nHost: x\r\n\r\n"))
+        self.assertIn(b"426", http(self.port, f"GET /v1/mailbox/{MBX}/client HTTP/1.1\r\nHost: x\r\n\r\n"))
+        self.assertIn(b"400", http(self.port, "garbage\r\n\r\n"))
+
+    def test_oversized_headers_are_dropped(self):
+        self.assertNotIn(b"200", http(self.port, "GET /healthz HTTP/1.1\r\nX: " + "a" * 20000 + "\r\n\r\n"))
+
+    # --- Mac ---
+
+    def test_host_bad_admin_and_origin(self):
+        h = self.ws(f"/v1/mailbox/{MBX}/host")
+        h.json({"admin": "b" * 40})
+        self.assertEqual(h.recv(), (8, rl.BAD_AUTH))
+        self.assertEqual(self.ws(f"/v1/mailbox/{MBX}/host", origin=ORIGIN).status, 403)
+        self.assertEqual(self.ws("/v1/mailbox/short/host").status, 404)
+
+    def test_second_host_is_refused_until_first_leaves(self):
+        h = self.host()
+        h2 = self.ws(f"/v1/mailbox/{MBX}/host")
+        h2.json({"admin": ADMIN})
+        self.assertEqual(h2.recv(), (8, rl.BUSY))
+        h.close()
+        time.sleep(0.2)
+        self.host()
+
+    def test_mailbox_limit(self):
+        self.host("mailbox-aaaaaaaaaaaaaaaaaaaaaa")
+        self.host("mailbox-bbbbbbbbbbbbbbbbbbbbbb")
+        h = self.ws("/v1/mailbox/mailbox-cccccccccccccccccccccc/host")
+        h.json({"admin": ADMIN})
+        self.assertEqual(h.recv(), (8, rl.LIMIT))
+
+    def test_auth_timeout_and_junk(self):
+        h = self.ws(f"/v1/mailbox/{MBX}/host")
+        self.assertEqual(h.recv(), (8, rl.AUTH_TIMEOUT))
+        h = self.ws(f"/v1/mailbox/{MBX}/host")
+        h.send(1, b"not json")
+        self.assertEqual(h.recv(), (8, rl.BAD_AUTH))
+
+    # --- телефон ---
+
+    def test_forwarding_both_ways(self):
+        h, tok = self.host(), token()
+        self.add_token(h, tok)
+        c, sid = self.connected(h, tok)
+        c.send(2, b"noise-msg-1")
+        self.assertEqual(h.recv(), (2, struct.pack("!BI", rl.DATA, sid) + b"noise-msg-1"))
+        big = os.urandom(rl.MAX_NOISE)
+        h.send(2, struct.pack("!BI", rl.DATA, sid) + big)
+        self.assertEqual(c.recv(), (2, big))
+        c.close()
+        self.assertEqual(h.recv(), (2, struct.pack("!BI", rl.CLOSE, sid)))
+
+    def test_host_closes_one_client(self):
+        h, tok = self.host(), token()
+        self.add_token(h, tok)
+        c, sid = self.connected(h, tok)
+        h.send(2, struct.pack("!BI", rl.CLOSE, sid))
+        self.assertEqual(c.recv(), (8, 1000))
+
+    def test_one_time_expired_revoked_and_unknown_tokens(self):
+        h = self.host()
+        once, old, revoked, good = token(), token(), token(), token()
+        self.add_token(h, once, once=True)
+        self.add_token(h, old, exp=int(time.time()) - 1)
+        self.add_token(h, revoked)
+        self.add_token(h, good)
+        h.send(2, bytes([rl.TOKEN_DEL]) + rl.digest(revoked))
+        time.sleep(0.1)
+        c, _ = self.connected(h, once)
+        for tok in (once, old, revoked, token(), "short"):
+            with self.subTest(tok=tok[:6]):
+                self.assertEqual(self.client(tok).recv(), (8, rl.OFFLINE))
+        self.connected(h, good)
+        h.send(2, bytes([rl.TOKENS_CLEAR]))
+        time.sleep(0.1)
+        self.assertEqual(self.client(good).recv(), (8, rl.OFFLINE))
+
+    def test_mac_offline_looks_like_bad_token(self):
+        self.assertEqual(self.client(token()).recv(), (8, rl.OFFLINE))
+
+    def test_host_leaving_drops_clients(self):
+        h, tok = self.host(), token()
+        self.add_token(h, tok)
+        c, _ = self.connected(h, tok)
+        h.close()
+        self.assertEqual(c.recv(), (8, rl.OFFLINE))
+        # после перезапуска Mac токены надо прислать заново
+        self.host()
+        self.assertEqual(self.client(tok).recv(), (8, rl.OFFLINE))
+
+    def test_client_origin(self):
+        h, tok = self.host(), token()
+        self.add_token(h, tok)
+        self.assertEqual(self.ws(f"/v1/mailbox/{MBX}/client", origin="https://evil.example").status, 403)
+        c = self.client(tok, origin=None)  # нативный клиент без Origin
+        self.assertEqual(c.recv(), (1, b"ready"))
+
+    def test_client_limit(self):
+        h, tok = self.host(), token()
+        self.add_token(h, tok)
+        self.connected(h, tok)
+        self.connected(h, tok)
+        self.assertEqual(self.client(tok).recv(), (8, rl.LIMIT))
+
+    def test_protocol_violations(self):
+        h, tok = self.host(), token()
+        self.add_token(h, tok)
+        c, _ = self.connected(h, tok)
+        c.send(2, b"x" * (rl.MAX_FRAME + 1))
+        self.assertEqual(c.recv(), (8, 1009))
+        c, _ = self.connected(h, tok)
+        c.send(1, b"text after auth")
+        self.assertEqual(c.recv(), (8, 1003))
+        c = self.client(tok)
+        self.assertEqual(c.recv(), (1, b"ready"))
+        c.send(2, b"unmasked", mask=False)
+        self.assertEqual(c.recv(), (8, 1002))
+        h.send(2, bytes([0x7f]))
+        while (frame := h.recv())[0] != 8:  # OPEN и CLOSE телефонов, что успели прийти раньше
+            self.assertIn(frame[1][0], (rl.OPEN, rl.CLOSE))
+        self.assertEqual(frame, (8, 1002))
+
+    def test_token_file_permissions(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "t")
+            with open(p, "w") as f:
+                f.write(ADMIN + "\n")
+            os.chmod(p, 0o644)
+            with self.assertRaises(SystemExit):
+                rl.read_token(p)
+            os.chmod(p, 0o600)
+            self.assertEqual(rl.read_token(p), ADMIN)
+
+
+if __name__ == "__main__":
+    unittest.main()
