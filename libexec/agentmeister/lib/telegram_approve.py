@@ -8,6 +8,12 @@
 Кнопки читает getUpdates. Если запросов несколько (параллельные сессии или субагенты), опрашивает
 Telegram только тот хук, что держит блокировку, и раскладывает ответы по файлам <id>.answer,
 чтобы один хук не подтверждал и не терял нажатия, которые ждет другой.
+
+Папка ответов открыта на запись из песочницы proxy (опрашивающий хук сам работает в ней), поэтому файлу
+ответа хук не верит. У каждой кнопки свой случайный жетон, он есть только в памяти ждущего хука и в
+кнопке сообщения в Telegram. В файл ответа попадает жетон нажатой кнопки, и хук сверяет его со своими.
+Другая программа из песочницы не может вписать «Разрешить», не зная жетона этой кнопки, а по жетону
+«Отклонить» из файла жетон «Разрешить» не получить.
 """
 import contextlib
 import fcntl
@@ -32,7 +38,8 @@ POLL = 5
 # Эти инструменты идут через запрос разрешения, но на деле это вопрос или план: разрешить их вслепую нельзя.
 SKIP_TOOLS = {"AskUserQuestion", "ExitPlanMode", "EnterPlanMode"}
 SHOW = 600
-DATA_RE = re.compile(r"^cm1:([0-9a-f]{16}):([yn])$")
+DATA_RE = re.compile(r"^cm2:([0-9a-f]{16}):([0-9a-f]{32})$")
+ANSWERS = ("allow", "deny")
 SECRET_RE = re.compile(r"(?i)((?:token|secret|password|passwd|api[_-]?key|authorization|credentials?)"
                        r"[\w-]*[\"']?\s*[:=]\s*[\"']?)([^\s\"'&;|]{4,})")
 URL_CRED_RE = re.compile(r"(://[^/\s:@]+:)[^@\s/]+@")
@@ -119,9 +126,16 @@ def message(payload, title=""):
     return "\n".join(parts)
 
 
-def keyboard(rid):
-    return json.dumps({"inline_keyboard": [[{"text": tr("Разрешить", "Allow"), "callback_data": f"cm1:{rid}:y"},
-                                            {"text": tr("Отклонить", "Deny"), "callback_data": f"cm1:{rid}:n"}]]})
+def new_tokens():
+    """Жетоны кнопок запроса: {'allow': hex, 'deny': hex}. Живут только в памяти хука и в кнопках Telegram."""
+    return {a: secrets.token_hex(16) for a in ANSWERS}
+
+
+def keyboard(rid, tokens):
+    # callback_data не длиннее 64 байт: cm2:<16>:<32> это 53
+    return json.dumps({"inline_keyboard": [[
+        {"text": tr("Разрешить", "Allow"), "callback_data": f"cm2:{rid}:{tokens['allow']}"},
+        {"text": tr("Отклонить", "Deny"), "callback_data": f"cm2:{rid}:{tokens['deny']}"}]]})
 
 
 def path(rid, ext):
@@ -153,7 +167,7 @@ def pending_for(sid):
 
 
 def accept(cb, chat_id):
-    """Ответ из нажатия, если оно годится: (rid, 'allow'|'deny') или None."""
+    """Нажатие, если оно годится: (rid, жетон кнопки) или None. Какая это кнопка, знает только ждущий хук."""
     m = DATA_RE.match(str(cb.get("data") or ""))
     msg = cb.get("message") or {}
     if not m or str((cb.get("from") or {}).get("id")) != chat_id or str((msg.get("chat") or {}).get("id")) != chat_id:
@@ -162,7 +176,7 @@ def accept(cb, chat_id):
     want = read_json(path(rid, "pending"))
     if not want or want.get("message_id") != msg.get("message_id"):
         return None
-    return rid, "allow" if m.group(2) == "y" else "deny"
+    return rid, m.group(2)
 
 
 def poll_once(chat_id, timeout):
@@ -181,9 +195,9 @@ def poll_once(chat_id, timeout):
             continue
         got = accept(cb, chat_id)
         if got:
-            rid, answer = got
-            write_json(path(rid, "answer"), {"answer": answer})
-            text = tr("Разрешено", "Allowed") if answer == "allow" else tr("Отклонено", "Denied")
+            rid, tok = got
+            write_json(path(rid, "answer"), {"token": tok})
+            text = tr("Ответ принят", "Answer received")
         else:
             text = tr("Этот запрос уже не ждёт ответа", "This request no longer needs an answer")
         with contextlib.suppress(telegram.TelegramError):
@@ -216,11 +230,22 @@ def poll_lock():
         f.close()
 
 
-def wait_answer(rid, chat_id, deadline):
+def answer_of(rid, tokens):
+    """'allow' или 'deny', если в файле ответа жетон одной из кнопок этого запроса, иначе None."""
+    tok = read_json(path(rid, "answer")).get("token")
+    if not isinstance(tok, str):
+        return None
+    for answer in ANSWERS:
+        if secrets.compare_digest(tok.encode(), tokens[answer].encode()):
+            return answer
+    return None
+
+
+def wait_answer(rid, chat_id, deadline, tokens):
     """'allow', 'deny', 'back' (ты вернулся к Mac) или 'timeout'."""
     while True:
-        answer = read_json(path(rid, "answer")).get("answer")
-        if answer in ("allow", "deny"):
+        answer = answer_of(rid, tokens)
+        if answer:
             return answer
         if not telegram.away():
             return "back"
@@ -319,6 +344,7 @@ def hook(stdin=sys.stdin, out=sys.stdout):
     deadline = time.time() + WAIT
     os.makedirs(DIR, exist_ok=True)
     rid = secrets.token_hex(8)
+    tokens = new_tokens()
     chat_id = str(telegram.chat())
     text = message(payload, session_title(payload))
     msg_id = None
@@ -328,10 +354,10 @@ def hook(stdin=sys.stdin, out=sys.stdout):
         signal.signal(sig, _gone)
     try:
         sent = telegram.call("sendMessage", chat_id=chat_id, text=text, parse_mode="HTML",
-                             disable_web_page_preview="true", reply_markup=keyboard(rid))
+                             disable_web_page_preview="true", reply_markup=keyboard(rid, tokens))
         msg_id = sent.get("message_id")
         write_json(path(rid, "pending"), {"sid": payload["session_id"], "message_id": msg_id, "at": time.time()})
-        outcome = wait_answer(rid, chat_id, deadline)
+        outcome = wait_answer(rid, chat_id, deadline, tokens)
     except Gone:
         outcome = "gone"
     except telegram.TelegramError as e:
