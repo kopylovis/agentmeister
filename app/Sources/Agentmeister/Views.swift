@@ -1917,10 +1917,19 @@ struct SubscriptionSwitchMenu: View {
 }
 
 /// QR-код и ссылка на сессию Remote Control: открыть ее на телефоне, не ища в списке сессий.
+/// proxied: вкладка идет через proxy. Тогда окно предупреждает, что телефон откроет claude.ai со своего адреса.
 struct RemoteControlQR: View {
     let url: URL
     let l: L
+    var proxied = false
     @State private var copied = false
+
+    /// Сессия на Mac идет к Anthropic через выход proxy, а телефон откроет claude.ai напрямую, со своего адреса
+    /// и под тем же аккаунтом. Тогда Anthropic видит у аккаунта и выход proxy, и настоящий регион.
+    static func regionWarning(_ l: L) -> String {
+        l.t("Телефон откроет claude.ai со своего адреса, а эта сессия идет через proxy. Anthropic увидит у аккаунта и выход proxy, и твой настоящий регион. Открывай, когда на телефоне VPN с тем же выходом.",
+            "The phone opens claude.ai from its own address, while this session goes through the proxy. Anthropic will see both the proxy exit and your real region on the account. Open it while the phone is on a VPN with the same exit.")
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -1934,6 +1943,13 @@ struct RemoteControlQR: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: 240)
+            if proxied {
+                Label(Self.regionWarning(l), systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Ink.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 240, alignment: .leading)
+            }
             HStack(spacing: 8) {
                 Button(copied ? l.t("Скопировано", "Copied") : l.t("Скопировать ссылку", "Copy link")) {
                     NSPasteboard.general.clearContents()
@@ -2151,7 +2167,8 @@ extension InfoBar {
                 }
                 .buttonStyle(ChipStyle(on: tab.remoteControlOn, iconOnly: true))
                 .accessibilityLabel("Remote Control")
-                .help("Remote Control. " + remoteControlHelp)
+                .help("Remote Control. " + remoteControlHelp
+                      + (tab.spec.proxied ? "\n\n" + RemoteControlQR.regionWarning(l) : ""))
                 .accessibilityAddTraits(tab.remoteControlOn ? .isSelected : [])
                 if let url = tab.remoteURL {
                     Button { qrOpen.toggle() } label: {
@@ -2162,7 +2179,7 @@ extension InfoBar {
                     .help(l.t("QR-код этой сессии в Remote Control: наведите камеру телефона, и сессия откроется в Claude",
                               "QR code of this session in Remote Control: point the phone camera at it to open the session in Claude"))
                     .popover(isPresented: $qrOpen, arrowEdge: .bottom) {
-                        RemoteControlQR(url: url, l: l)
+                        RemoteControlQR(url: url, l: l, proxied: tab.spec.proxied)
                     }
                 }
             }
