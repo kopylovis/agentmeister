@@ -470,7 +470,9 @@ Browser windows through the proxy follow the same settings. The proxied Chrome p
 its process) and the language (`--lang`, `--accept-lang`). The built-in window gets only the zone: a script at the
 start of every page and frame makes `Date` and `Intl` use it (not in Web Workers). Its language stays the Mac's,
 since WebKit always sets `Accept-Language` from the system and a different `navigator.language` would stand out.
-Like `--proxy-server`, Chrome flags apply to a new profile process, so close an open profile window first.
+Like `--proxy-server`, Chrome flags apply to a new profile process. If the profile is already running with another
+proxy, zone or language (or was started by an older version), the app asks whether to restart it before opening the
+link.
 
 `agentmeister <project> -x --strict` (or `-x <sub> --strict`) gives Claude Code no direct network at all. Plain `-x`
 only closes outside ports 80 and 443. In strict mode the sandbox allows only localhost and the session's own mihomo

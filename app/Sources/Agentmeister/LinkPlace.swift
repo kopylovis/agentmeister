@@ -86,21 +86,103 @@ enum ChromeProfile {
         }
     }
 
+    /// С чем профиль запущен: Chrome берет proxy, пояс и язык только при старте процесса профиля.
+    struct Launch: Codable, Equatable {
+        var proxyPort: Int?
+        var zone: String?
+        var language: String?
+
+        var isPlain: Bool { proxyPort == nil && zone == nil && language == nil }
+    }
+
+    /// Файл в папке профиля, куда пишется Launch при каждом запуске процесса профиля.
+    static func stampPath(_ dir: String) -> String { (dir as NSString).appendingPathComponent("agentmeister-launch.json") }
+
+    /// pid работающего процесса профиля: SingletonLock в папке ссылается на "<хост>-<pid>". Nil, если профиль
+    /// не запущен.
+    static func runningPid(_ dir: String) -> pid_t? {
+        guard let target = try? FileManager.default.destinationOfSymbolicLink(
+                atPath: (dir as NSString).appendingPathComponent("SingletonLock")),
+              let last = target.split(separator: "-").last, let pid = pid_t(last), pid > 0, kill(pid, 0) == 0
+        else { return nil }
+        return pid
+    }
+
+    /// Запущенный профиль надо перезапустить: он стартовал с другим proxy, поясом или языком. Профиль, запущенный
+    /// до этой версии (записи нет), подозрителен, только если теперь ему нужен proxy, пояс или язык.
+    static func stale(had: Launch?, want: Launch) -> Bool {
+        guard let had else { return !want.isPlain }
+        return had != want
+    }
+
     /// Без Chrome ссылка уходит браузеру системы. Без ссылки профиль открывается с новой вкладкой.
     /// identity: пояс и язык страны выхода. Chrome берет пояс из TZ своего процесса, язык из --lang, --accept-lang и
-    /// AppleLanguages, поэтому подмена полная, и в Web Workers тоже. Как и --proxy-server, действует на новый процесс
-    /// профиля: открытое до этого окно профиля надо закрыть.
+    /// AppleLanguages, поэтому подмена полная, и в Web Workers тоже. Как и --proxy-server, это действует только на
+    /// новый процесс профиля: если профиль уже запущен с другими настройками, приложение спрашивает, перезапустить ли
+    /// его, иначе ссылка ушла бы в Chrome со старым proxy, поясом и языком.
     static func open(_ link: URL?, profile: String, proxyPort: Int?, identity: BrowserIdentity = BrowserIdentity()) {
         guard let app else {
             if let link { NSWorkspace.shared.open(link) }
             return
         }
-        var args = ["--user-data-dir=" + dir(profile),
+        let path = dir(profile)
+        let want = Launch(proxyPort: proxyPort, zone: identity.zone, language: identity.language)
+        guard let pid = runningPid(path) else {
+            launch(app, link: link, dir: path, want: want, identity: identity)
+            return
+        }
+        let had = (try? Data(contentsOf: URL(fileURLWithPath: stampPath(path)))).flatMap { try? JSONDecoder().decode(Launch.self, from: $0) }
+        guard stale(had: had, want: want) else {
+            launch(app, link: link, dir: path, want: want, identity: identity)
+            return
+        }
+        let l = L(ProxyBrowser.shared.lang)
+        let alert = NSAlert()
+        alert.messageText = l.t("Профиль \(name) запущен с прежними настройками", "The \(name) profile is running with old settings")
+        alert.informativeText = l.t(
+            "Chrome берет proxy, часовой пояс и язык только при запуске профиля. Пока он не перезапущен, сайты видят то, с чем он стартовал\(had == nil ? ", например пояс Mac" : ""). Нужно: \(describe(want, l)).",
+            "Chrome takes the proxy, time zone and language only when the profile starts. Until it restarts, sites see what it started with\(had == nil ? ", such as the Mac's time zone" : ""). Needed: \(describe(want, l)).")
+        alert.addButton(withTitle: l.t("Перезапустить профиль", "Restart the profile"))
+        alert.addButton(withTitle: l.t("Открыть как есть", "Open as is"))
+        alert.addButton(withTitle: l.cancel)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            NSRunningApplication(processIdentifier: pid)?.terminate()
+            waitForExit(pid, dir: path, deadline: Date().addingTimeInterval(10)) {
+                launch(app, link: link, dir: path, want: want, identity: identity)
+            }
+        case .alertSecondButtonReturn:
+            launch(app, link: link, dir: path, want: want, identity: identity)
+        default:
+            return
+        }
+    }
+
+    private static func describe(_ want: Launch, _ l: L) -> String {
+        var parts = [want.proxyPort.map { "proxy 127.0.0.1:\($0)" } ?? l.t("напрямую", "direct")]
+        if let zone = want.zone { parts.append(zone) }
+        if let language = want.language { parts.append(language) }
+        return parts.joined(separator: ", ")
+    }
+
+    /// Дождаться выхода процесса профиля (Chrome закрывает окна и снимает SingletonLock), потом then.
+    private static func waitForExit(_ pid: pid_t, dir: String, deadline: Date, then: @escaping @MainActor () -> Void) {
+        if kill(pid, 0) != 0 || runningPid(dir) == nil || Date() > deadline {
+            then()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            MainActor.assumeIsolated { waitForExit(pid, dir: dir, deadline: deadline, then: then) }
+        }
+    }
+
+    private static func launch(_ app: URL, link: URL?, dir path: String, want: Launch, identity: BrowserIdentity) {
+        let fresh = runningPid(path) == nil
+        var args = ["--user-data-dir=" + path,
                     "--no-first-run", "--no-default-browser-check"]
-        if let proxyPort {
+        if let proxyPort = want.proxyPort {
             args.append("--proxy-server=http://127.0.0.1:\(proxyPort)")
-            // WebRTC иначе шлет UDP напрямую, мимо proxy, и сайт видит настоящий IP. Флаг действует на новый процесс
-            // Chrome: окно профиля, открытое до него, надо закрыть
+            // WebRTC иначе шлет UDP напрямую, мимо proxy, и сайт видит настоящий IP
             args.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
         }
         if let language = identity.language, let accept = identity.acceptLanguage {
@@ -112,6 +194,11 @@ enum ChromeProfile {
         if let zone = identity.zone { config.environment = ["TZ": zone] }
         config.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: app, configuration: config) { _, _ in }
+        // запись только о новом процессе: ссылка в уже запущенный профиль его настроек не меняет
+        if fresh, let data = try? JSONEncoder().encode(want) {
+            try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+            try? data.write(to: URL(fileURLWithPath: stampPath(path)))
+        }
     }
 }
 
