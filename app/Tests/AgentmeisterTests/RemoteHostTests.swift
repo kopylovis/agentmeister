@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SwiftTerm
 import Testing
 @testable import Agentmeister
 
@@ -498,4 +499,16 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(!rig.host.relayCanPush)
     rig.host.receive(Data([RelayFrame.ready]))  // старый ретранслятор без флагов
     #expect(!rig.host.relayCanPush)
+}
+
+@Test func remoteScreenKeepsSpacesAndJoinsSoftWraps() {
+    func row(_ n: Int, _ cells: [(String, Int)], wrapped: Bool = false) -> TerminalContentRowSnapshot {
+        TerminalContentRowSnapshot(absoluteRow: n, cells: cells.map { TerminalCellSnapshot(text: $0.0, width: $0.1, attribute: Attribute.empty) },
+                                   isWrapped: wrapped)
+    }
+    // пустые ячейки между словами (так терминал хранит пробелы после курсора) и широкий символ с продолжением
+    let rows = [row(0, [("a", 1), ("", 1), ("b", 1), ("", 1), ("", 1)]),
+                row(1, [("界", 2), ("", 0), ("x", 1)]),
+                row(2, [("c", 1), ("d", 1)], wrapped: true)]
+    #expect(RemoteInput.screenLines(rows) == ["a b", "界xcd"])
 }
