@@ -42,6 +42,13 @@ OWNER_TTL = 30 * 86400
 # кадры почтового ящика между ретранслятором и Mac: тип (1 байт), номер потока (4 байта), данные
 READY, DATA, OPEN, CLOSE = 0x00, 0x01, 0x02, 0x03
 TOKEN_ADD, TOKEN_DEL, TOKENS_CLEAR = 0x10, 0x11, 0x12
+# push без содержимого (--fcm-key-file): вид события (1 байт) и токен FCM телефона. READY несет флаги, бит 0: push есть
+PUSH = 0x13
+READY_PUSH = 0x01
+PUSH_KINDS = {1: "approval", 2: "waiting", 3: "done"}
+PUSH_TOKEN_RE = re.compile(r"^[A-Za-z0-9:_-]{20,4096}$")
+PUSH_QUIET = 60.0       # один вид на токен не чаще раза в минуту
+PUSH_PER_HOUR = 60      # на ящик
 
 # коды закрытия WebSocket
 BAD_AUTH, OFFLINE, BUSY, LIMIT, AUTH_TIMEOUT = 4401, 4404, 4409, 4429, 4408
@@ -161,6 +168,9 @@ class Relay:
         self.open_hosts, self.max_mailboxes_per_ip = open_hosts, max_mailboxes_per_ip
         self.max_owners = max_owners or max_mailboxes * 4
         self.owners = {}  # ящик открытого режима -> [sha256 секрета, когда подключался последний раз]
+        self.fcm = None  # Fcm, если задан --fcm-key-file
+        self.pushed = {}  # (токен, вид) -> когда отправлен
+        self.push_hour = {}  # ящик -> [начало часа, отправлено]
         self.max_mailboxes, self.max_clients, self.per_ip = max_mailboxes, max_clients, per_ip
         self.trusted = [ipaddress.ip_network(p) for p in trusted_proxies]
         self.auth_timeout, self.idle_timeout, self.ping_every = auth_timeout, idle_timeout, ping_every
@@ -365,7 +375,7 @@ class Relay:
         box = self.mailboxes[mid] = Mailbox(mid, ws)
         box.ip = ip
         try:
-            await ws.send(2, bytes([READY]))
+            await ws.send(2, bytes([READY, READY_PUSH if self.fcm else 0]))
             while True:
                 op, data = await ws.recv()
                 if op != 2 or not data:
@@ -407,8 +417,33 @@ class Relay:
             box.tokens.pop(body, None)
         elif kind == TOKENS_CLEAR:
             box.tokens.clear()
+        elif kind == PUSH:
+            self.push(box, body)
         else:
             raise Closed(1002)
+
+    def push(self, box, body):
+        """Push без содержимого телефону этого ящика. Ошибки и лишние push молча отбрасываются: Mac не ждет ответа,
+        а телефон узнает подробности по каналу."""
+        if not self.fcm or len(body) < 2 or body[0] not in PUSH_KINDS:
+            return
+        token = body[1:].decode("ascii", "replace")
+        if not PUSH_TOKEN_RE.match(token):
+            return
+        now = time.time()
+        kind = PUSH_KINDS[body[0]]
+        if now - self.pushed.get((token, kind), 0) < PUSH_QUIET:
+            return
+        hour = self.push_hour.get(box.id)
+        if not hour or now - hour[0] > 3600:
+            hour = self.push_hour[box.id] = [now, 0]
+        if hour[1] >= PUSH_PER_HOUR:
+            return
+        hour[1] += 1
+        self.pushed[(token, kind)] = now
+        if len(self.pushed) > 10000:
+            self.pushed = {k: t for k, t in self.pushed.items() if now - t < PUSH_QUIET}
+        asyncio.get_running_loop().run_in_executor(None, self.fcm.send, token, kind)
 
     # --- телефон ---
 
@@ -462,6 +497,54 @@ def read_token(path):
     return token
 
 
+class Fcm:
+    """Firebase Cloud Messaging HTTP v1 ключом сервисного аккаунта. Нужен пакет cryptography (подпись RS256),
+    остальной ретранслятор без зависимостей."""
+
+    def __init__(self, path):
+        with open(path) as f:
+            key = json.load(f)
+        from cryptography.hazmat.primitives import serialization
+        self.project, self.email, self.token_uri = key["project_id"], key["client_email"], key["token_uri"]
+        self.key = serialization.load_pem_private_key(key["private_key"].encode(), password=None)
+        self.access, self.until = None, 0.0
+
+    def jwt(self, now):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding
+
+        def b64(data):
+            return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+        head = b64(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+        claims = b64(json.dumps({"iss": self.email, "scope": "https://www.googleapis.com/auth/firebase.messaging",
+                                 "aud": self.token_uri, "iat": int(now), "exp": int(now) + 3600}).encode())
+        sig = self.key.sign(f"{head}.{claims}".encode(), padding.PKCS1v15(), hashes.SHA256())
+        return f"{head}.{claims}.{b64(sig)}"
+
+    def post(self, url, data, headers):
+        import urllib.request
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read() or b"{}")
+
+    def send(self, token, kind):
+        try:
+            now = time.time()
+            if not self.access or self.until - now < 60:
+                import urllib.parse
+                body = urllib.parse.urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                                               "assertion": self.jwt(now)}).encode()
+                got = self.post(self.token_uri, body, {"Content-Type": "application/x-www-form-urlencoded"})
+                self.access, self.until = got["access_token"], now + float(got.get("expires_in", 3600))
+            msg = {"message": {"token": token, "data": {"kind": kind},
+                               "android": {"priority": "high", "ttl": "600s", "collapse_key": kind}}}
+            self.post(f"https://fcm.googleapis.com/v1/projects/{self.project}/messages:send",
+                      json.dumps(msg).encode(),
+                      {"Authorization": "Bearer " + self.access, "Content-Type": "application/json"})
+        except Exception as e:  # сеть, отозванный токен: push не обязателен
+            print(f"push failed: {type(e).__name__}", file=sys.stderr, flush=True)
+
+
 async def serve(relay, host, port):
     server = await asyncio.start_server(relay.handle, host, port, limit=16 * 1024)
     print(f"agentmeister relay listening on {host}:{port}", file=sys.stderr, flush=True)
@@ -475,6 +558,7 @@ def main(argv=None):
     ap.add_argument("--admin-token-file", required=True)
     ap.add_argument("--open", action="store_true", help="Mac без токена администратора занимает ящик своим секретом")
     ap.add_argument("--max-mailboxes-per-ip", type=int, default=4)
+    ap.add_argument("--fcm-key-file", help="ключ сервисного аккаунта Firebase: push без содержимого для телефонов")
     ap.add_argument("--origin", action="append", default=[], help="origin страницы телефона, https://...")
     ap.add_argument("--trusted-proxy", action="append", default=[], help="сеть обратного proxy для X-Forwarded-For")
     ap.add_argument("--max-mailboxes", type=int, default=8)
@@ -483,6 +567,8 @@ def main(argv=None):
     host, _, port = a.listen.rpartition(":")
     relay = Relay(digest(read_token(a.admin_token_file)), a.origin, a.max_mailboxes, a.max_clients,
                   trusted_proxies=a.trusted_proxy, open_hosts=a.open, max_mailboxes_per_ip=a.max_mailboxes_per_ip)
+    if a.fcm_key_file:
+        relay.fcm = Fcm(a.fcm_key_file)
     try:
         asyncio.run(serve(relay, host.strip("[]"), int(port)))
     except KeyboardInterrupt:
