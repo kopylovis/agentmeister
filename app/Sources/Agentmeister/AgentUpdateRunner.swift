@@ -39,6 +39,9 @@ final class AgentUpdateRunner: ObservableObject {
 
     @Published private(set) var states: [LaunchSpec.Agent: State] = [:]
     @Published private(set) var progress: [LaunchSpec.Agent: Progress] = [:]
+    /// Агенты текущей пачки по порядку очереди: индикатор в шапке пишет "1 из 2". Новая пачка начинается, когда
+    /// ставят в очередь при пустой очереди.
+    @Published private(set) var batch: [LaunchSpec.Agent] = []
     private var queue: [(agent: LaunchSpec.Agent, proxied: Bool)] = []
     private var current: (agent: LaunchSpec.Agent, process: Process, launched: Date)?
     private var stopped: Set<LaunchSpec.Agent> = []
@@ -49,11 +52,16 @@ final class AgentUpdateRunner: ObservableObject {
 
     func state(_ agent: LaunchSpec.Agent) -> State? { states[agent] }
 
+    /// Идет ли обновление сейчас: кто-то качается или ждет в очереди.
+    var busy: Bool { states.values.contains(where: \.active) }
+
     /// Агент, который обновляется сейчас: его имя видно в строке "ждет, пока обновится".
     var running: LaunchSpec.Agent? { states.first { $0.value == .running }?.key }
 
     func enqueue(_ agent: LaunchSpec.Agent, proxied: Bool) {
         guard states[agent]?.active != true else { return }
+        if !states.values.contains(where: \.active) { batch = [] }
+        batch.append(agent)
         states[agent] = .queued
         progress[agent] = nil
         queue.append((agent, proxied))
@@ -304,6 +312,7 @@ final class AgentUpdateRunner: ObservableObject {
     /// Демо: Claude Code скачивается, Antigravity ждет очереди.
     func demo() {
         states = [.claude: .running, .agy: .queued]
+        batch = [.claude, .agy]
         progress = [.claude: Progress(phase: .downloading, started: Date().addingTimeInterval(-492), bytes: 359_661_568,
                                       total: 381_681_664, speed: 734_003, command: "brew upgrade --cask claude-code")]
     }

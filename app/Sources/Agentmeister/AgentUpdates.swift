@@ -1,13 +1,18 @@
 import SwiftUI
 
-/// Новые версии агентов при запуске. Когда состояние загружено, приложение спрашивает agentmeister agent-update --check
+/// Новые версии агентов при запуске и потом раз в несколько часов (по умолчанию 6): приложение часто не
+/// перезапускают неделями. Когда состояние загружено, приложение спрашивает agentmeister agent-update --check
 /// у каждого агента, через proxy, если он настроен, и показывает лист в главном окне, если у кого-то вышла версия,
-/// которую не пропускали. Один раз за запуск. Ответы ложатся в UpdateCheck.cache, и карточки в Настройки › Агенты
+/// которую не пропускали. Ответы ложатся в UpdateCheck.cache, и карточки в Настройки › Агенты
 /// второй раз не спрашивают. Ошибка проверки или нет сети: молчим, карточка сама покажет "Не удалось проверить".
 @MainActor
 final class AgentUpdates: ObservableObject {
     static let shared = AgentUpdates()
     static let atLaunchKey = "agentUpdates.atLaunch"
+    /// Как часто проверять, в часах. 0: только при запуске.
+    static let intervalKey = "agentUpdates.intervalHours"
+    static let intervals = [0, 3, 6, 12, 24]
+    static var intervalHours: Int { UserDefaults.standard.object(forKey: intervalKey) as? Int ?? 6 }
     static func skippedKey(_ agent: LaunchSpec.Agent) -> String { "agentUpdates.skipped." + agent.rawValue }
 
     struct Item: Identifiable, Equatable {
@@ -26,7 +31,11 @@ final class AgentUpdates: ObservableObject {
     /// Обновление запущено из листа: галочки сменились состояниями, внизу одна кнопка "Готово".
     @Published private(set) var begun = false
     @Published var showing = false
+    /// Когда проверяли в последний раз: для строки в листе и следующей проверки по расписанию.
+    @Published private(set) var lastCheck: Date?
     private var started = false
+    private var checking = false
+    private var timer: Timer?
 
     /// Проверять при запуске. Переключатель в Настройки › Основные и флажок в самом листе.
     static var atLaunch: Bool { UserDefaults.standard.object(forKey: atLaunchKey) as? Bool ?? true }
@@ -35,12 +44,39 @@ final class AgentUpdates: ObservableObject {
 
     var updating: Bool { offer.contains { AgentUpdateRunner.shared.state($0.agent)?.active == true } }
 
+    /// Проверка при запуске и часы для проверок по расписанию. Часы тикают раз в 10 минут и сами смотрят, пора ли:
+    /// так проверка переживает сон Mac и сразу следует за сменой интервала в настройках.
     func start(proxied: Bool) {
-        guard !started, !Demo.active, Self.atLaunch else { return }
+        guard !started, !Demo.active else { return }
         started = true
+        if Self.atLaunch { check(proxied: proxied, delay: 4) }
+        let t = Timer(timeInterval: 600, repeats: true) { _ in
+            MainActor.assumeIsolated { AgentUpdates.shared.tick() }
+        }
+        t.tolerance = 60
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    /// Следующая проверка по расписанию или nil, если ее не будет.
+    var nextCheck: Date? {
+        guard Self.atLaunch, Self.intervalHours > 0, let lastCheck else { return nil }
+        return lastCheck.addingTimeInterval(TimeInterval(Self.intervalHours) * 3600)
+    }
+
+    private func tick() {
+        guard let next = nextCheck, Date() >= next else { return }
+        // лист уже открыт или агенты обновляются: спрашивать снова незачем
+        guard !showing, !AgentUpdateRunner.shared.busy else { return }
+        check(proxied: Backend.main?.state.proxy?.configured == true, delay: 0)
+    }
+
+    private func check(proxied: Bool, delay: Double) {
+        guard !checking else { return }
+        checking = true
         Task.detached(priority: .utility) {
             // окно и вкладки сначала, проверка потом: она запускает до трех процессов через proxy
-            try? await Task.sleep(for: .seconds(4))
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             var found: [Item] = [], fine: [Item] = []
             for agent in LaunchSpec.Agent.allCases {
                 let out = TerminalTab.shell(TerminalTab.checkCommand(direct: !proxied, agent: agent)).1
@@ -55,12 +91,16 @@ final class AgentUpdates: ObservableObject {
                     fine.append(item)
                 }
             }
-            await MainActor.run { [found, fine] in self.present(found, fine) }
+            await MainActor.run { [found, fine] in
+                self.checking = false
+                self.lastCheck = Date()
+                self.present(found, fine)
+            }
         }
     }
 
     private func present(_ found: [Item], _ fine: [Item]) {
-        guard !found.isEmpty else { return }
+        guard !found.isEmpty, !showing, !AgentUpdateRunner.shared.busy else { return }
         offer = found
         current = fine
         chosen = Set(found.map(\.id))
@@ -116,13 +156,19 @@ struct AgentUpdatesSheet: View {
                 Text(model.begun ? l.t("Агенты обновляются", "Updating agents") : l.t("Вышли обновления агентов", "Agent updates are available"))
                     .font(.system(size: 17, weight: .semibold))
                 Text(model.begun
-                     ? l.t("Лист можно закрыть, обновление не прервется. Итог будет и в Настройки › Агенты.",
-                           "You can close this sheet, the update keeps going. The result shows up in Settings › Agents too.")
+                     ? l.t("Лист можно закрыть, обновление не прервется: ход виден в верхней панели, итог и в Настройки › Агенты.",
+                           "You can close this sheet, the update keeps going: progress shows in the top bar, the result in Settings › Agents too.")
                      : l.t("Ставятся так же, как в Настройки › Агенты" + (proxied ? ", через proxy" : "") + ". Открытые вкладки остаются на старой версии до /restart.",
                            "They install the same way as in Settings › Agents" + (proxied ? ", through the proxy" : "") + ". Open tabs keep their version until /restart."))
                     .font(.system(size: 13))
                     .foregroundStyle(Ink.text2)
                     .fixedSize(horizontal: false, vertical: true)
+                if !model.begun, let checked = model.lastCheck {
+                    Text(l.t("Проверено в ", "Checked at ") + checked.formatted(date: .omitted, time: .shortened)
+                         + (model.nextCheck.map { l.t(" · следующая проверка в ", " · next check at ") + $0.formatted(date: .omitted, time: .shortened) } ?? ""))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Ink.faint)
+                }
             }
             VStack(spacing: 8) {
                 ForEach(model.offer) { row($0) }
@@ -239,7 +285,7 @@ struct AgentUpdatesSheet: View {
                 Spacer()
                 PillButton(title: l.t("Готово", "Done"), prominent: !model.updating) { model.showing = false }
             } else {
-                Toggle(l.t("Не проверять при запуске", "Don't check at launch"), isOn: Binding(get: { !atLaunch }, set: { atLaunch = !$0 }))
+                Toggle(l.t("Не проверять обновления", "Don't check for updates"), isOn: Binding(get: { !atLaunch }, set: { atLaunch = !$0 }))
                     .toggleStyle(.checkbox)
                     .font(.system(size: 12))
                     .fixedSize()
@@ -272,5 +318,112 @@ struct AgentUpdateBar: View {
         .progressViewStyle(.linear)
         .controlSize(.small)
         .tint(Color.accentColor)
+    }
+}
+
+/// Индикатор в верхней панели, пока обновляются агенты: кто качается, процент, "1 из 2" и полоска снизу.
+/// Лист обновлений можно закрыть "Готово", а ход остается виден. Клик показывает каждого агента пачки.
+struct AgentUpdateBadge: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject private var runner = AgentUpdateRunner.shared
+    @State private var open = false
+
+    private var l: L { L(backend.state.lang) }
+
+    var body: some View {
+        if runner.busy, let agent = runner.running ?? runner.batch.first(where: { runner.state($0) == .queued }) {
+            let p = runner.progress[agent]
+            let index = (runner.batch.firstIndex(of: agent) ?? 0) + 1
+            Button { open.toggle() } label: {
+                HStack(spacing: 7) {
+                    ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
+                    Text(agent.name + " · " + Self.short(p, l)).fontWeight(.medium).monospacedDigit()
+                    if runner.batch.count > 1 {
+                        Text(l.t("\(index) из \(runner.batch.count)", "\(index) of \(runner.batch.count)"))
+                            .foregroundStyle(Ink.muted)
+                    }
+                }
+                .foregroundStyle(Ink.link)
+                .padding(.horizontal, 14)
+                .frame(height: 34)
+                .overlay(alignment: .bottomLeading) {
+                    if let fraction = p?.fraction {
+                        GeometryReader { geo in
+                            Capsule().fill(Ink.link.opacity(0.8))
+                                .frame(width: max(6, geo.size.width * fraction), height: 2.5)
+                                .frame(maxHeight: .infinity, alignment: .bottom)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 3)
+                    }
+                }
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.hoverCapsule())
+            .glassEffect(.regular.tint(Ink.link.opacity(0.18)).interactive(), in: .capsule)
+            .help(l.t("Агенты обновляются, нажмите, чтобы увидеть ход", "Agents are updating, click to see progress"))
+            .accessibilityLabel(l.t("Обновление агентов: ", "Updating agents: ") + agent.name + " " + Self.short(p, l))
+            .popover(isPresented: $open, arrowEdge: .bottom) { AgentUpdatePopover() }
+        }
+    }
+
+    /// Коротко для чипа: процент скачивания или фаза.
+    static func short(_ p: AgentUpdateRunner.Progress?, _ l: L) -> String {
+        guard let p else { return l.t("в очереди", "queued") }
+        switch p.phase {
+        case .downloading: return p.fraction.map { "\(Int($0 * 100))%" } ?? l.t("скачивается", "downloading")
+        case .installing: return l.t("ставится", "installing")
+        case .preparing: return l.t("готовится", "getting ready")
+        case .working: return l.t("обновляется", "updating")
+        }
+    }
+}
+
+/// Ход обновления по агентам пачки: версия качается, ждет очереди или уже готова.
+struct AgentUpdatePopover: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject private var runner = AgentUpdateRunner.shared
+    @ObservedObject private var model = AgentUpdates.shared
+
+    private var l: L { L(backend.state.lang) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(l.t("Обновление агентов", "Updating agents")).font(.system(size: 14, weight: .semibold))
+            ForEach(runner.batch, id: \.self) { agent in
+                let state = runner.state(agent)
+                let p = runner.progress[agent]
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        AgentBadge(agent: agent, size: 18)
+                        Text(agent.name).font(.system(size: 13, weight: .medium))
+                        Spacer(minLength: 8)
+                        if let item = model.offer.first(where: { $0.agent == agent }) {
+                            Text("\(item.current) → \(item.latest)").font(.system(size: 12)).foregroundStyle(Ink.muted).monospacedDigit()
+                        }
+                    }
+                    if state == .running {
+                        ProgressView(value: p?.fraction ?? 0).progressViewStyle(.linear).opacity(p?.fraction == nil ? 0.35 : 1)
+                    }
+                    Text(line(state, p)).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                }
+            }
+            HStack {
+                Spacer()
+                SettingsLink { Text(l.t("Настройки агентов", "Agent settings")) }
+                    .simultaneousGesture(TapGesture().onEnded { UserDefaults.standard.set("agents", forKey: "settingsSection") })
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+    }
+
+    private func line(_ state: AgentUpdateRunner.State?, _ p: AgentUpdateRunner.Progress?) -> String {
+        switch state {
+        case .running: return p.map { AgentUpdateRunner.describe($0, l: l) } ?? l.t("Обновляется…", "Updating…")
+        case .queued: return l.t("В очереди", "Queued")
+        case .none: return ""
+        case .some(let s): return AgentUpdateRunner.outcome(s, l: l) ?? ""
+        }
     }
 }

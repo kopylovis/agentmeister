@@ -772,6 +772,7 @@ struct GeneralPane: View {
     @AppStorage(MenuBarPrefs.keepRunningKey) private var keepRunning = true
     @AppStorage(BrewSync.enabledKey) private var brewSync = true
     @AppStorage(AgentUpdates.atLaunchKey) private var agentUpdatesAtLaunch = true
+    @AppStorage(AgentUpdates.intervalKey) private var agentUpdatesInterval = 6
     @State private var skippedForgotten = false
     @AppStorage(SubAgentPrefs.keepKey) private var subagentMinutes = 15
     @ObservedObject private var updates = Updates.shared
@@ -855,10 +856,23 @@ struct GeneralPane: View {
         }
         GlassSection {
             let skipped = LaunchSpec.Agent.allCases.compactMap { agent in AgentUpdates.skipped(agent).map { "\(agent.name) \($0)" } }
-            SettingsRow(l.t("Спрашивать об обновлениях агентов при запуске", "Ask about agent updates at launch"),
+            SettingsRow(l.t("Спрашивать об обновлениях агентов", "Ask about agent updates"),
                         l.t("Claude Code, Codex и Antigravity, через proxy, если он настроен.", "Claude Code, Codex and Antigravity, through the proxy when it's set up.")
                         + (skipped.isEmpty || skippedForgotten ? "" : l.t(" Пропущены ", " Skipped: ") + skipped.joined(separator: ", ") + ".")) {
                 HeaderSwitch(label: l.t("Спрашивать об обновлениях агентов", "Ask about agent updates"), on: agentUpdatesAtLaunch) { agentUpdatesAtLaunch = $0 }
+            }
+            if agentUpdatesAtLaunch {
+                SettingsRow(l.t("Как часто проверять", "How often to check"),
+                            l.t("При запуске и потом по расписанию, пока приложение открыто. Новая версия откроет тот же лист.",
+                                "At launch and then on a schedule while the app is open. A new version opens the same sheet.")) {
+                    Picker(l.t("Как часто проверять", "How often to check"), selection: $agentUpdatesInterval) {
+                        ForEach(AgentUpdates.intervals, id: \.self) { hours in
+                            Text(hours == 0 ? l.t("Только при запуске", "Only at launch") : l.t("Каждые \(hours) ч", "Every \(hours) h")).tag(hours)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
             }
             if !skipped.isEmpty && !skippedForgotten {
                 Button(l.t("Забыть пропущенные версии", "Forget skipped versions")) {

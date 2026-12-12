@@ -151,6 +151,7 @@ struct MainHeader: View {
             .padding(.horizontal, 6)
             Spacer(minLength: 12)
             SearchCapsule()
+            AgentUpdateBadge().fixedSize()
             ProxyBadge().fixedSize()
             HStack(spacing: 0) {
                 Button {
