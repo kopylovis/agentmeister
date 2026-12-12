@@ -394,3 +394,24 @@ private final class FakeApprovals: RemoteApprovalSource {
     let ev = try phone.open(try #require(rig.lastData(1)))
     #expect(ev["t"] as? String == "approval-gone" && ev["rid"] as? String == "0123456789abcdef")
 }
+
+@MainActor
+@Test func remotePhoneRegistersItsPushToken() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(1, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+    #expect(try ask(["t": "push", "id": 1, "token": "abc:DEF_123-x"])["t"] as? String == "ok")
+    #expect(rig.saved.last?.first?.fcm == "abc:DEF_123-x")
+    #expect(try ask(["t": "push", "id": 2, "token": "a b"])["error"] as? String == "bad-request")
+    #expect(try ask(["t": "push", "id": 3, "token": ""])["t"] as? String == "ok")
+    #expect(rig.saved.last?.first?.fcm == nil)
+    #expect(rig.host.watchingPhones.isEmpty)
+    _ = try ask(["t": "approvals", "id": 4])
+    #expect(rig.host.watchingPhones.isEmpty)  // без источника запросов канал не считается смотрящим
+}

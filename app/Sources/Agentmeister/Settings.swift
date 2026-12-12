@@ -225,6 +225,8 @@ struct SettingsData: Decodable {
         let enabled: Bool
         let token: Bool
         var key: String? = nil
+        /// Проект Firebase, если ключ для push задан.
+        var push: String? = nil
         var phones: [Phone] = []
     }
     var remote: Remote? = nil

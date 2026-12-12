@@ -98,6 +98,10 @@ final class RemoteHost {
     }
 
     var liveCount: Int { channels.values.filter { $0.phase == .live }.count }
+    /// Телефоны, которые сейчас смотрят вкладки или запросы: им push не нужен.
+    var watchingPhones: Set<String> {
+        Set(channels.values.filter { $0.watching && $0.phase == .live }.compactMap(\.phoneId))
+    }
 
     private static func hash(_ token: String) -> Data { Data(SHA256.hash(data: Data(token.utf8))) }
 
@@ -283,6 +287,16 @@ final class RemoteHost {
             let decision = msg["decision"] as? String
             guard let rid = msg["rid"] as? String, decision == "allow" || decision == "deny" else { return refuse("bad-request") }
             guard approvals.remoteAnswer(rid, allow: decision == "allow") else { return refuse("gone") }
+            answer(["t": "ok"])
+        case "push":
+            // токен FCM для push без содержимого; пустая строка выключает push на этот телефон
+            guard let phoneId = ch.phoneId, let i = phones.firstIndex(where: { $0.id == phoneId }),
+                  let token = msg["token"] as? String, token.count <= 4096,
+                  token.range(of: "^[A-Za-z0-9:_-]*$", options: .regularExpression) != nil else { return refuse("bad-request") }
+            if phones[i].fcm != (token.isEmpty ? nil : token) {
+                phones[i].fcm = token.isEmpty ? nil : token
+                onPhonesChanged(phones)
+            }
             answer(["t": "ok"])
         case "key":
             guard let source else { return refuse("unsupported") }

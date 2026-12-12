@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Настройки удаленного доступа с телефона (remote/PROTOCOL.md): ретранслятор, адрес ссылки в QR, токен,
 /// сопряжение по QR с вводом кода и список телефонов. Изменения идут командами agentmeister remote, мост
@@ -14,6 +15,7 @@ struct RemotePane: View {
     @State private var edited = false
     @State private var error: String?
     @State private var secret: SecretRequest?
+    @State private var pickingPushKey = false
     @State private var pairingOpen = Demo.active && Demo.scene.hasPrefix("remote-pair")
     @State private var revoking: SettingsData.Remote.Phone?
 
@@ -73,6 +75,24 @@ struct RemotePane: View {
                     .buttonStyle(PillStyle(small: true))
                 }
                 row(l.t("Ключ Mac", "Mac key"), keyText(r.key)) { EmptyView() }
+                row(l.t("Push на телефон", "Push to the phone"),
+                    r.push.map { l.t("Без текста, через Firebase \($0): телефон узнает подробности у Mac", "No content, through Firebase \($0): the phone gets details from the Mac") }
+                        ?? l.t("Выключен. Нужен ключ сервисного аккаунта Firebase", "Off. Needs a Firebase service account key")) {
+                    HStack(spacing: 8) {
+                        if r.push != nil {
+                            Button(l.t("Выключить", "Turn off")) { run(["remote", "push", "off"]) }.buttonStyle(PillStyle())
+                        }
+                        Button(r.push == nil ? l.t("Выбрать ключ…", "Choose key…") : l.t("Заменить…", "Replace…")) { pickingPushKey = true }
+                            .buttonStyle(PillStyle())
+                    }
+                    .fileImporter(isPresented: $pickingPushKey, allowedContentTypes: [.json]) { result in
+                        if case .success(let url) = result {
+                            let ok = url.startAccessingSecurityScopedResource()
+                            defer { if ok { url.stopAccessingSecurityScopedResource() } }
+                            run(["remote", "push", url.path])
+                        }
+                    }
+                }
                 if let error {
                     Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled)
                 }

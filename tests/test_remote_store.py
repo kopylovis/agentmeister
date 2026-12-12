@@ -24,6 +24,7 @@ class Store(unittest.TestCase):
                    mock.patch.object(remote, "TOKEN", os.path.join(d, "admin-token")),
                    mock.patch.object(remote, "PHONES", os.path.join(d, "phones.json")),
                    mock.patch.object(remote, "MAC_KEY", os.path.join(d, "mac-key")),
+                   mock.patch.object(remote, "FCM", os.path.join(d, "fcm.json")),
                    mock.patch.object(mnrhlib, "lang", lambda: "en")]
         for p in patches:
             p.start()
@@ -38,6 +39,34 @@ class Store(unittest.TestCase):
                 mock.patch.object(remote, "ensure_approve_hook", lambda: None):
             code = remote.main(list(argv))
         return code, out.getvalue(), err.getvalue()
+
+    def test_push_key_is_copied_without_extras_and_closed(self):
+        src = os.path.join(self.tmp.name, "sa.json")
+        key = {"type": "service_account", "project_id": "agentmeister", "private_key_id": "abc",
+               "private_key": "-----BEGIN PRIVATE KEY-----\nMII\n-----END PRIVATE KEY-----\n",
+               "client_email": "push@agentmeister.iam.gserviceaccount.com", "token_uri": "https://oauth2.googleapis.com/token"}
+        with open(src, "w") as f:
+            json.dump(key, f)
+        code, out, _ = self.run_cli("push", src)
+        self.assertEqual(code, 0)
+        self.assertIn("agentmeister", out)
+        saved = os.path.join(self.dir, "fcm.json")
+        self.assertEqual(os.stat(saved).st_mode & 0o777, 0o600)
+        with open(saved) as f:
+            self.assertEqual(set(json.load(f)), {"project_id", "client_email", "private_key", "token_uri"})
+        self.assertEqual(remote.state()["push"], "agentmeister")
+        self.assertNotIn("PRIVATE", json.dumps(remote.state()))
+        self.assertEqual(self.run_cli("push", "off")[0], 0)
+        self.assertIsNone(remote.state()["push"])
+
+    def test_push_rejects_other_files(self):
+        src = os.path.join(self.tmp.name, "google-services.json")
+        with open(src, "w") as f:
+            json.dump({"project_info": {"project_id": "agentmeister"}}, f)
+        code, _, err = self.run_cli("push", src)
+        self.assertEqual(code, 1)
+        self.assertIn("service account", err)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "fcm.json")))
 
     def test_relay_and_page_and_mailbox(self):
         r = remote.set_relay("https://Relay.Example/", "https://phone.example")

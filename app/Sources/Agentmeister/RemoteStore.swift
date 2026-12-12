@@ -52,6 +52,8 @@ enum RemoteStore {
         /// SHA-256 его токена ретранслятора, hex. Сам токен только на телефоне.
         var token_sha256: String
         var added: Double?
+        /// Токен FCM телефона для push без содержимого (RemotePush). Присылает сам телефон по каналу.
+        var fcm: String?
     }
 
     private struct PhonesFile: Codable { var phones: [Phone] }
