@@ -3,7 +3,7 @@ import Foundation
 
 // Шифрование удаленного доступа с телефона (remote/PROTOCOL.md): Noise IK и IKpsk1 на P-256, AES-GCM и SHA-256.
 // Телефон начинает рукопожатие и заранее знает ключ Mac, Mac отвечает. Обязано совпадать с
-// remote/vectors/noise.json байт в байт, как эталон на Python и страница телефона на JS.
+// remote/vectors/noise.json байт в байт, как эталон на Python, реализация на JS и приложение на телефоне.
 
 enum NoiseError: Error, Equatable {
     case badPublicKey, decryptFailed, shortMessage, messageTooLong, notOurTurn, finished, notFinished

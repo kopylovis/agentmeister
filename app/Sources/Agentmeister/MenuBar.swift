@@ -246,6 +246,7 @@ struct MenuBarPanel: View {
             VStack(spacing: 2) {
                 proxyRow
                 hostRunRow
+                RemoteMenuRow(l: l) { openSettingsPane("remote") }
             }
 
             actions
@@ -668,5 +669,25 @@ private struct MenuBarFooterLabel: View {
         .foregroundStyle(hover ? Ink.text : Ink.muted)
         .frame(maxWidth: .infinity)
         .frame(height: 44)
+    }
+}
+
+/// Строка удаленного доступа в панели: видна, когда он включен. Нажатие открывает его раздел настроек, там же
+/// выключатель.
+private struct RemoteMenuRow: View {
+    @ObservedObject private var bridge = RemoteBridge.shared
+    let l: L
+    let open: () -> Void
+
+    var body: some View {
+        if bridge.status != .off {
+            let online = bridge.status == .online
+            MenuBarLine(dot: online ? Ink.tealDot : Ink.amberDot, glow: true, icon: "iphone",
+                        title: l.t("Телефон", "Phone"),
+                        trailing: online ? (bridge.live > 0 ? l.t("на связи: \(bridge.live)", "connected: \(bridge.live)") : l.t("ждет", "ready"))
+                            : l.t("нет связи", "offline"),
+                        tint: online ? Ink.teal : Ink.muted, help: l.t("Удаленный доступ с телефона", "Remote access from the phone"),
+                        action: open)
+        }
     }
 }

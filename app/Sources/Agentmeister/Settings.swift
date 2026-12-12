@@ -212,6 +212,22 @@ struct SettingsData: Decodable {
     }
 
     let notify: Notify?
+    /// Удаленный доступ с телефона (agentmeister remote state): без секретов, только есть ли они.
+    struct Remote: Decodable {
+        struct Phone: Decodable, Identifiable {
+            let id: String
+            var name: String? = nil
+            var device: String? = nil
+            var added: Double? = nil
+        }
+        var relay: String? = nil
+        var page: String? = nil
+        let enabled: Bool
+        let token: Bool
+        var key: String? = nil
+        var phones: [Phone] = []
+    }
+    var remote: Remote? = nil
     let `guard`: Guard?
     let hostRun: HostRun?
     let proxy: Proxy?
@@ -240,7 +256,7 @@ extension Backend {
 
 /// Разделы окна настроек в порядке макета. General добавлен сверху: язык и вид.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, proxy, modes, notify, terminal, agents, shortcuts, usage, doctor
+    case general, proxy, modes, notify, remote, terminal, agents, shortcuts, usage, doctor
     var id: String { rawValue }
 
     func title(_ l: L) -> String {
@@ -249,6 +265,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .proxy: return l.t("Proxy и host-run", "Proxy and host-run")
         case .modes: return l.t("Режимы", "Modes")
         case .notify: return l.t("Уведомления", "Notifications")
+        case .remote: return l.t("Удаленный доступ", "Remote access")
         case .terminal: return l.t("Терминал", "Terminal")
         case .agents: return l.t("Агенты", "Agents")
         case .shortcuts: return l.t("Горячие клавиши", "Shortcuts")
@@ -303,6 +320,7 @@ struct SettingsView: View {
                     case .proxy: ProxyHostRunPane(data: data, reload: reload)
                     case .modes: ModesPane(data: data, reload: reload)
                     case .notify: NotifyPane(data: data, reload: reload)
+                    case .remote: RemotePane(data: data, reload: reload)
                     case .terminal: TerminalPane()
                     case .agents: AgentsPane(data: data, reload: reload)
                     case .shortcuts: ShortcutsPane()

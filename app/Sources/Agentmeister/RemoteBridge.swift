@@ -163,7 +163,19 @@ final class RemoteBridge: ObservableObject {
 
     // MARK: для окна настроек
 
-    func startPairing() { _ = host?.startPairing() }
+    /// Демо для скриншотов: мост не подключается, состояние подставляется сценой.
+    func demo(status: Status, pairing: RemotePairing, live: Int, keyKind: String) {
+        guard Demo.active else { return }
+        self.status = status
+        self.pairing = pairing
+        self.live = live
+        self.keyKind = keyKind
+    }
+
+    func startPairing() {
+        if Demo.active { return }
+        _ = host?.startPairing()
+    }
     func cancelPairing() { host?.cancelPairing() }
     func confirm(code: String, name: String = "") { host?.confirm(code: code, name: name) }
 }
