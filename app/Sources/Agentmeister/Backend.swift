@@ -458,8 +458,21 @@ struct AppState: Decodable, Equatable {
 
     struct HostRun: Decodable, Hashable {
         let running: Bool
+        /// Сессия только что запустила исполнитель, а он еще не слушает. Nil в старом ответе.
+        var starting: Bool? = nil
         let commands: Int
         let log: String?
+
+        var isStarting: Bool { !running && starting == true }
+
+        /// Состояние одной строкой: работает, запускается или не запущен.
+        func status(_ l: L) -> String {
+            running ? l.t("host-run работает", "host-run running")
+                : isStarting ? l.t("host-run запускается…", "host-run starting…")
+                : l.t("host-run не запущен", "host-run isn't running")
+        }
+
+        var dot: Color { running ? Ink.tealDot : isStarting ? Ink.faint : Ink.amberDot }
     }
 
     /// Выполнен ли вход в агентов, по их собственным файлам.
@@ -763,6 +776,8 @@ final class Backend: ObservableObject {
                         self.exitChange = (from, to)
                     }
                     if self.lastError != nil { self.lastError = nil }
+                    // исполнитель поднимается: через пару секунд он уже слушает, баннер "запускается" уйдет
+                    if state.hostRun?.isStarting == true { self.refreshLater(2) }
                     ProxyBrowser.shared.port = self.state.proxy?.port ?? 17890
                     ProxyBrowser.shared.lang = self.state.lang
                     ProxyBrowser.shared.proxy = self.state.proxy

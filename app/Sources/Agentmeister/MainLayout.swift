@@ -435,7 +435,7 @@ struct RailStatusButton: View {
         }
         .buttonStyle(.hover(10, .overlay))
         .help(l.t("Режимы: включено \(count) из \(keys.count)", "Modes: \(count) of \(keys.count) on")
-              + (host.map { $0.running ? l.t(" · host-run работает", " · host-run running") : l.t(" · host-run не запущен", " · host-run isn't running") } ?? ""))
+              + (host.map { " · " + $0.status(l) } ?? ""))
         .accessibilityLabel(l.t("Режимы, включено \(count) из \(keys.count)", "Modes, \(count) of \(keys.count) on"))
         .popover(isPresented: $open, arrowEdge: .trailing) { popover }
         .task {
@@ -496,9 +496,8 @@ struct RailStatusButton: View {
                         // вся строка ведет в настройки host-run со списком команд
                         SettingsLink {
                             row {
-                                GlowDot(color: h.running ? Ink.tealDot : Ink.amberDot)
-                                Text(h.running ? l.t("host-run работает · ", "host-run running · ") + l.commands(h.commands)
-                                               : l.t("host-run не запущен", "host-run isn't running"))
+                                GlowDot(color: h.dot)
+                                Text(h.running ? h.status(l) + " · " + l.commands(h.commands) : h.status(l))
                             }
                         }
                         .buttonStyle(.hover(8, .overlay))

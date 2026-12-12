@@ -746,10 +746,8 @@ struct SidebarFooter: View {
                     // вся строка ведет в настройки host-run со списком команд
                     SettingsLink {
                         footerRow {
-                            GlowDot(color: h.running ? Ink.tealDot : Ink.amberDot)
-                            Text(h.running
-                                 ? l.t("host-run работает · ", "host-run running · ") + l.commands(h.commands)
-                                 : l.t("host-run не запущен", "host-run isn't running"))
+                            GlowDot(color: h.dot)
+                            Text(h.running ? h.status(l) + " · " + l.commands(h.commands) : h.status(l))
                         }
                     }
                     .buttonStyle(.hover(8, .overlay))

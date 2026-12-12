@@ -654,3 +654,32 @@ class FreshHome(unittest.TestCase):
         self.assertIn("hi from host-run", r.stdout)
         self.assertFalse(Path(self.home, ".config", "mnrh").exists())
         self.assertFalse(Path(self.home, ".local", "state", "mnrh").exists())
+
+
+class Starting(unittest.TestCase):
+    """ensure() оставляет отметку "запускается", пока исполнитель не начал слушать сокет."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = patch.multiple(host_run, STATE=self.tmp.name, STARTING=os.path.join(self.tmp.name, "host-run.starting"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_ensure_marks_the_runner_as_starting(self):
+        with patch.object(host_run, "ping", return_value=None), patch.object(host_run.subprocess, "Popen") as popen:
+            popen.return_value.pid = os.getpid()  # живой процесс
+            host_run.ensure()
+        self.assertTrue(host_run.starting())
+
+    def test_old_or_dead_start_is_not_starting(self):
+        Path(host_run.STARTING).write_text(json.dumps({"pid": os.getpid(), "at": time.time() - host_run.STARTING_FOR - 1}))
+        self.assertFalse(host_run.starting())
+        dead = subprocess.Popen(["/usr/bin/true"])
+        dead.wait()
+        Path(host_run.STARTING).write_text(json.dumps({"pid": dead.pid, "at": time.time()}))
+        self.assertFalse(host_run.starting())
+        Path(host_run.STARTING).write_text("{")
+        self.assertFalse(host_run.starting())
+        os.remove(host_run.STARTING)
+        self.assertFalse(host_run.starting())

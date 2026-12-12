@@ -40,6 +40,10 @@ COMMANDS = os.path.join(CONF_DIR, "commands.json")
 STATE = os.path.join(app_dir(STATE_HOME), "host-run")
 SOCK = os.path.join(STATE, "host-run.sock")
 PIDFILE = os.path.join(STATE, "host-run.pid")
+# ensure() только что запустил исполнитель, а сокет еще не слушает: {"pid", "at"}. Приложение показывает
+# "host-run запускается", а не "не запущен". Исполнитель убирает файл, как только начал слушать
+STARTING = os.path.join(STATE, "host-run.starting")
+STARTING_FOR = 30  # дольше этого запуск уже не считается идущим
 LOG = os.path.join(STATE, "host-run.log")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 VERSION_FILE = os.path.join(ROOT, "VERSION")
@@ -864,6 +868,10 @@ def serve():
     listener = listen(SOCK)
     mine = os.stat(SOCK).st_ino
     try:
+        os.remove(STARTING)
+    except OSError:
+        pass
+    try:
         Server().serve_forever(listener)
     finally:
         remove_own_socket(SOCK, mine)
@@ -892,9 +900,34 @@ def ensure():
         return  # старая версия занята командой, обновится в следующий раз
     if info and isinstance(info.get("pid"), int) and info["pid"] > 1:
         stop_old(info["pid"])
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), "serve"], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd="/",
-                     env=command_env())
+    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "serve"], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd="/",
+                            env=command_env())
+    try:
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        with open(STARTING, "w") as f:
+            json.dump({"pid": proc.pid, "at": time.time()}, f)
+    except OSError:
+        pass
+
+
+def starting():
+    """Исполнитель запускается: ensure() его поднял недавно, процесс жив, а сокет еще не слушает."""
+    try:
+        with open(STARTING) as f:
+            data = json.load(f)
+        pid, at = int(data["pid"]), float(data["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if time.time() - at > STARTING_FOR:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
 
 
 def not_running():
