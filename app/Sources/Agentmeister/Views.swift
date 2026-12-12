@@ -1150,7 +1150,7 @@ private struct ProjectLaunchActions: View {
         // у каждого агента и терминала свой маршрут по умолчанию: он написан после названия
         let routes = AskRoute.options(state, l)
         Section(l.t("Новая вкладка", "New tab")) {
-            ForEach([LaunchSpec.Agent?.some(.claude), .some(.codex), .some(.agy), nil], id: \.self) { agent in
+            ForEach(state.availableAgents.map { Optional($0) } + [nil], id: \.self) { agent in
                 let target = agent.map(RouteTarget.init) ?? .terminal
                 let title = agent?.name ?? l.t("Терминал", "Terminal")
                 let direct = state.routeDirect(target)
@@ -3266,7 +3266,7 @@ struct NewSessionSheet: View {
                     SegmentedCapsule(selection: Binding(get: { terminal ? "terminal" : agent.rawValue }, set: { value in
                         terminal = value == "terminal"
                         if let picked = LaunchSpec.Agent(rawValue: value) { agent = picked }
-                    }), options: [("claude", "Claude Code", nil), ("codex", "Codex", nil), ("agy", "Antigravity", nil), ("terminal", l.t("Терминал", "Terminal"), nil)])
+                    }), options: backend.state.availableAgents.map { ($0.rawValue, $0.name, nil) } + [("terminal", l.t("Терминал", "Terminal"), nil)])
                 }
                 if backend.state.askRoute(routeTarget) {
                     // "спрашивать каждый раз": маршрут не выбран, пока не нажмешь
@@ -3386,7 +3386,10 @@ struct NewSessionSheet: View {
             let projects = backend.state.projects
             projectPath = initialProject.flatMap { p in backend.state.project(containing: p)?.path }
                 ?? (projects.first { !$0.isHome } ?? projects.first)?.path ?? ""
-            agent = AgentPrefs.preferredAgent
+            // агент по умолчанию удалили: первый из установленных, а без агентов терминал
+            agent = backend.state.hasAgent(AgentPrefs.preferredAgent) ? AgentPrefs.preferredAgent
+                : backend.state.availableAgents.first ?? AgentPrefs.preferredAgent
+            if !backend.state.hasAgent(agent) { terminal = true }
             defaultRoute()
             remoteControl = backend.state.remoteControlDefault
         }

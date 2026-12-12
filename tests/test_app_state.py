@@ -57,6 +57,11 @@ class AppState(unittest.TestCase):
         self.assertEqual(state["modes"], {"humanize": True})
         self.assertNotIn("projects", state["errors"])
 
+    def test_installed_agents_come_from_path_only(self):
+        import agent_update
+        with patch.object(agent_update, "binary_path", side_effect=lambda b: "/bin/x" if b != "agy" else None):
+            self.assertEqual(app_state.installed_agents(), {"claude": True, "codex": True, "agy": False})
+
     def test_sessions_skip_unanswered_and_links(self):
         import session_store
 
