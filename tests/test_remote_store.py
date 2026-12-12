@@ -25,6 +25,7 @@ class Store(unittest.TestCase):
                    mock.patch.object(remote, "PHONES", os.path.join(d, "phones.json")),
                    mock.patch.object(remote, "MAC_KEY", os.path.join(d, "mac-key")),
                    mock.patch.object(remote, "FCM", os.path.join(d, "fcm.json")),
+                   mock.patch.object(remote, "CLAIM", os.path.join(d, "mailbox-secret")),
                    mock.patch.object(mnrhlib, "lang", lambda: "en")]
         for p in patches:
             p.start()
@@ -68,6 +69,21 @@ class Store(unittest.TestCase):
         self.assertIn("service account", err)
         self.assertFalse(os.path.exists(os.path.join(self.dir, "fcm.json")))
 
+    def test_shared_relay_needs_no_admin_token(self):
+        code, out, _ = self.run_cli("relay", "default")
+        self.assertEqual(code, 0)
+        st = remote.state()
+        self.assertEqual((st["relay"], st["page"], st["shared"]), (remote.DEFAULT_RELAY, remote.DEFAULT_PAGE, True))
+        secret = os.path.join(self.dir, "mailbox-secret")
+        self.assertEqual(os.stat(secret).st_mode & 0o777, 0o600)
+        with open(secret) as f:
+            first = f.read().strip()
+        self.assertEqual(len(first), 43)
+        self.assertEqual(self.run_cli("on")[0], 0)  # без токена: Mac войдет секретом ящика
+        self.run_cli("relay", "default")
+        with open(secret) as f:
+            self.assertEqual(f.read().strip(), first)  # секрет не меняется: иначе ящик станет чужим
+
     def test_relay_and_page_and_mailbox(self):
         r = remote.set_relay("https://Relay.Example/", "https://phone.example")
         self.assertEqual((r["url"], r["page"]), ("https://relay.example", "https://phone.example"))
@@ -98,13 +114,11 @@ class Store(unittest.TestCase):
         with mock.patch.object(sys, "stdin", tty), redirect_stderr(io.StringIO()):
             self.assertEqual(remote.main(["token"]), 1)
 
-    def test_on_needs_everything(self):
+    def test_on_needs_addresses(self):
         with self.assertRaises(remote.RemoteError):
             remote.set_enabled(True)
         remote.set_relay("https://relay.example", "https://phone.example")
-        with self.assertRaises(remote.RemoteError):
-            remote.set_enabled(True)
-        remote.set_token("t" * 43)
+        # токен администратора не обязателен: на открытом ретрансляторе Mac входит секретом ящика
         remote.set_enabled(True)
         self.assertTrue(remote.relay()["enabled"])
         self.assertEqual(self.run_cli("off")[0], 0)

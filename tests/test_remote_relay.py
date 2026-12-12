@@ -311,3 +311,47 @@ class RelayTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenRelayTest(RelayTest):
+    """Открытый режим: Mac без токена администратора занимает ящик своим секретом."""
+
+    def setUp(self):
+        super().setUp()
+        self.relay.open_hosts = True
+        self.relay.max_mailboxes_per_ip = 1
+
+    def claim(self, mbx, secret):
+        h = self.ws(f"/v1/mailbox/{mbx}/host")
+        h.json({"claim": secret})
+        return h
+
+    def test_first_claim_owns_the_mailbox(self):
+        a, b = "A" * 43, "B" * 43
+        h = self.claim(MBX, a)
+        self.assertEqual(h.recv(), (2, bytes([rl.READY])))
+        h.close()
+        time.sleep(0.2)
+        self.assertEqual(self.claim(MBX, b).recv(), (8, rl.BAD_AUTH))  # чужой секрет
+        h2 = self.claim(MBX, a)
+        self.assertEqual(h2.recv(), (2, bytes([rl.READY])))  # хозяин вернулся
+        # админ входит в любой ящик, как раньше
+        h2.close()
+        time.sleep(0.2)
+        self.host()
+
+    def test_bad_secret_and_closed_mode(self):
+        self.assertEqual(self.claim(MBX, "short").recv(), (8, rl.BAD_AUTH))
+        self.relay.open_hosts = False
+        self.assertEqual(self.claim(MBX, "A" * 43).recv(), (8, rl.BAD_AUTH))
+
+    def test_mailboxes_per_address(self):
+        h1 = self.claim("m" * 23, "A" * 43)
+        self.assertEqual(h1.recv()[0], 2)
+        self.assertEqual(self.claim("n" * 23, "B" * 43).recv(), (8, rl.LIMIT))
+        self.assertNotIn("n" * 23, self.relay.owners)
+
+    def test_forgotten_owner_frees_after_ttl(self):
+        self.relay.owners["x" * 22] = [rl.digest("A" * 43), time.time() - rl.OWNER_TTL - 1]
+        self.assertIsNone(self.relay.claim("y" * 22, "B" * 43, "1.2.3.4"))
+        self.assertNotIn("x" * 22, self.relay.owners)

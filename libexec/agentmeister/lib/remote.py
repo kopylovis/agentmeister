@@ -26,6 +26,10 @@ RELAY = os.path.join(REMOTE_DIR, "relay.json")
 TOKEN = os.path.join(REMOTE_DIR, "admin-token")
 PHONES = os.path.join(REMOTE_DIR, "phones.json")
 MAC_KEY = os.path.join(REMOTE_DIR, "mac-key")
+# секрет, которым Mac занимает свой ящик на открытом ретрансляторе (relay.py --open) без токена администратора
+CLAIM = os.path.join(REMOTE_DIR, "mailbox-secret")
+# общий ретранслятор Agentmeister и его страница установки
+DEFAULT_RELAY, DEFAULT_PAGE = "https://relay.monoroh.com", "https://remote.monoroh.com"
 URL_RE = re.compile(r"^https://[a-z0-9.-]+(:\d{1,5})?$")
 TOKEN_RE = re.compile(r"^[\x21-\x7e]{32,4096}$")
 
@@ -80,14 +84,27 @@ def set_relay(url, page=None):
                              "The phone page must be on another address than the relay (PROTOCOL.md, section 1)"))
     r["mailbox"] = r["mailbox"] or secrets.token_urlsafe(24)
     save_relay(r)
+    ensure_claim()
     return r
+
+
+def ensure_claim():
+    """Секрет ящика: создается один раз, рядом с ключом Mac, сессиям в песочнице закрыт."""
+    if os.path.exists(CLAIM):
+        return
+    ensure_dir()
+    fd = os.open(CLAIM, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(secrets.token_urlsafe(32) + "\n")
 
 
 def set_enabled(on):
     r = relay()
-    if on and not (r["url"] and r["page"] and has_token()):
-        raise RemoteError(tr("Сначала адреса и токен: agentmeister remote relay <url> --page <url>, agentmeister remote token",
-                             "Set the addresses and the token first: agentmeister remote relay <url> --page <url>, agentmeister remote token"))
+    if on and not (r["url"] and r["page"]):
+        raise RemoteError(tr("Сначала адреса: agentmeister remote relay default (общий ретранслятор) или <url> --page <url>",
+                             "Set the addresses first: agentmeister remote relay default (the shared relay) or <url> --page <url>"))
+    if on:
+        ensure_claim()
     r["enabled"] = bool(on)
     save_relay(r)
 
@@ -170,7 +187,7 @@ def state():
     """Для окна настроек: без секретов, только есть ли они."""
     r = relay()
     return {"relay": r["url"], "page": r["page"], "enabled": r["enabled"], "mailbox": bool(r["mailbox"]),
-            "token": has_token(), "key": mac_key_kind(), "push": push_project(),
+            "token": has_token(), "key": mac_key_kind(), "shared": r["url"] == DEFAULT_RELAY, "push": push_project(),
             "phones": [{"id": p["id"], "name": p.get("name") or "", "device": p.get("device") or "",
                         "added": p.get("added") or 0} for p in phones()]}
 
@@ -192,14 +209,16 @@ def show():
 
 
 USAGE = tr("""agentmeister remote                       состояние
-agentmeister remote relay <url> --page <url>  адреса ретранслятора и страницы телефона
-agentmeister remote token                 токен администратора ретранслятора из stdin
+agentmeister remote relay default         общий ретранслятор Agentmeister (relay.monoroh.com)
+agentmeister remote relay <url> --page <url>  свой ретранслятор и адрес ссылки в QR
+agentmeister remote token                 токен администратора своего ретранслятора из stdin (для общего не нужен)
 agentmeister remote on|off                включить или выключить
 agentmeister remote forget <id>           отозвать телефон
 agentmeister remote push <файл>|off       ключ сервисного аккаунта Firebase для push без содержимого
 agentmeister remote state                 JSON для приложения""", """agentmeister remote                       status
-agentmeister remote relay <url> --page <url>  relay and phone page addresses
-agentmeister remote token                 relay admin token from stdin
+agentmeister remote relay default         the shared Agentmeister relay (relay.monoroh.com)
+agentmeister remote relay <url> --page <url>  your own relay and the QR link address
+agentmeister remote token                 admin token of your own relay from stdin (the shared one needs none)
 agentmeister remote on|off                turn on or off
 agentmeister remote forget <id>           revoke a phone
 agentmeister remote push <file>|off       Firebase service account key for content-free push
@@ -221,7 +240,7 @@ def main(argv):
             print(json.dumps(state(), ensure_ascii=False))
         elif cmd == "relay" and args:
             page = args[args.index("--page") + 1] if "--page" in args and args.index("--page") + 1 < len(args) else None
-            r = set_relay(args[0], page)
+            r = set_relay(DEFAULT_RELAY, DEFAULT_PAGE) if args[0] == "default" else set_relay(args[0], page)
             print(tr("✓ ретранслятор ", "✓ relay ") + r["url"] + (tr(", страница ", ", page ") + r["page"] if r["page"] else ""))
         elif cmd == "token":
             if sys.stdin.isatty():

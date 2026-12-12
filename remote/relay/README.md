@@ -29,6 +29,27 @@ curl -fsS http://127.0.0.1:8790/healthz
 Если ретранслятор слушает не только `127.0.0.1`, а адрес в локальной сети (обратный proxy на другой машине),
 закрой порт файрволом для всех, кроме обратного proxy.
 
+## В Docker
+
+```sh
+install -d -m 700 /etc/agentmeister-relay
+( umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > /etc/agentmeister-relay/admin-token )
+chown 1000 /etc/agentmeister-relay/admin-token   # пользователь amrelay в образе
+docker build -t agentmeister-relay remote/relay
+docker run -d --restart unless-stopped --name agentmeister-relay -p 127.0.0.1:8790:8790 \
+  -v /etc/agentmeister-relay:/etc/agentmeister-relay:ro agentmeister-relay --origin https://relay.example
+```
+
+## Свой или общий
+
+- **Свой ретранслятор для себя.** Без `--open`: Mac входит токеном администратора (Настройки › Удаленный
+  доступ › Токен ретранслятора или `… | agentmeister remote token`).
+- **Общий для многих.** С `--open`: Mac без токена администратора занимает свой ящик секретом, который
+  Agentmeister создает сам (`~/.config/agentmeister/remote/mailbox-secret`). Первый пришедший с ящиком
+  становится его хозяином. Подними `--max-mailboxes` (по умолчанию 8) и при необходимости
+  `--max-mailboxes-per-ip` (4). Общий ретранслятор Agentmeister, `https://relay.monoroh.com`, работает так.
+  На Mac он выбирается кнопкой «Общий» или `agentmeister remote relay default`.
+
 ## Обратный proxy
 
 - Домен, например `relay.example`, с сертификатом Let's Encrypt.
@@ -43,4 +64,4 @@ curl -fsS http://127.0.0.1:8790/healthz
 curl -fsS https://relay.example/healthz   # ok
 ```
 
-Работает ли пересылка, видно в Agentmeister на Mac: после ввода адреса и токена он подключает почтовый ящик.
+Работает ли пересылка, видно в Agentmeister на Mac: после ввода адреса (и токена для своего ретранслятора без `--open`) он подключает почтовый ящик.

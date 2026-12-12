@@ -45,9 +45,18 @@ struct RemotePane: View {
                 row(l.t("Состояние", "Status"), statusDetail) {
                     StatusChip(text: statusText, ok: bridge.status == .online)
                 }
-                row(l.t("Ретранслятор", "Relay"), l.t("Сводит Mac и телефон, содержимого не видит", "Connects the Mac and the phone, can't see the content")) {
-                    TextField("https://relay.example", text: $relay).textFieldStyle(.roundedBorder).frame(width: 260)
-                        .onChange(of: relay) { edited = true }
+                row(l.t("Ретранслятор", "Relay"),
+                    r.shared == true ? l.t("Общий ретранслятор Agentmeister. Сводит Mac и телефон, содержимого не видит", "The shared Agentmeister relay. Connects the Mac and the phone, can't see the content")
+                        : l.t("Сводит Mac и телефон, содержимого не видит. Можно поставить свой: remote/relay/README.md", "Connects the Mac and the phone, can't see the content. You can run your own: remote/relay/README.md")) {
+                    HStack(spacing: 8) {
+                        if r.shared != true {
+                            Button(l.t("Общий", "Shared")) { run(["remote", "relay", "default"]) }
+                                .buttonStyle(PillStyle(small: true))
+                                .help(l.t("Общий ретранслятор Agentmeister: relay.monoroh.com", "The shared Agentmeister relay: relay.monoroh.com"))
+                        }
+                        TextField("https://relay.example", text: $relay).textFieldStyle(.roundedBorder).frame(width: 260)
+                            .onChange(of: relay) { edited = true }
+                    }
                 }
                 row(l.t("Ссылка в QR", "QR link"),
                     l.t("Открывает приложение Agentmeister на телефоне, а без него страницу установки", "Opens the Agentmeister app on the phone, or the install page without it")) {
@@ -65,7 +74,9 @@ struct RemotePane: View {
                     }
                 }
                 row(l.t("Токен ретранслятора", "Relay token"),
-                    r.token ? l.t("Сохранен, сессиям в песочнице proxy не виден", "Saved, invisible to proxied sessions") : l.t("Не задан", "Not set")) {
+                    r.token ? l.t("Сохранен, сессиям в песочнице proxy не виден", "Saved, invisible to proxied sessions")
+                        : l.t("Не нужен для общего ретранслятора: Mac входит в свой ящик своим секретом. Для своего ретранслятора без --open задай токен.",
+                              "Not needed for the shared relay: the Mac enters its mailbox with its own secret. Set it for your own relay without --open.")) {
                     Button(r.token ? l.t("Заменить…", "Replace…") : l.t("Задать…", "Set…")) {
                         secret = SecretRequest(title: l.t("Токен ретранслятора", "Relay token"),
                                                prompt: l.t("Токен администратора из файла admin-token на ретрансляторе. Он уходит в agentmeister remote token через stdin.",

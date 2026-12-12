@@ -10,6 +10,11 @@ Mac и телефоном, поэтому ретранслятор ничего 
 
     relay.py --listen 127.0.0.1:8790 --admin-token-file /etc/agentmeister-relay/admin-token \\
              --origin https://relay.example
+
+Открытый режим (--open): Mac без токена администратора занимает ящик своим секретом ({"claim": ...}): первый,
+кто пришел с ящиком, становится его хозяином, дальше в ящик пускают только с тем же секретом. Так одним
+ретранслятором пользуются разные люди. Ящиков на адрес не больше --max-mailboxes-per-ip, хозяева забываются
+через 30 дней без подключений.
 """
 from __future__ import annotations
 
@@ -32,6 +37,7 @@ MAX_FRAME = MAX_NOISE + 64
 AUTH_LIMIT = 512
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{22,64}$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+OWNER_TTL = 30 * 86400
 
 # кадры почтового ящика между ретранслятором и Mac: тип (1 байт), номер потока (4 байта), данные
 READY, DATA, OPEN, CLOSE = 0x00, 0x01, 0x02, 0x03
@@ -149,8 +155,12 @@ class Client:
 
 class Relay:
     def __init__(self, admin_hash, origins=(), max_mailboxes=8, max_clients=4, per_ip=32,
-                 trusted_proxies=(), auth_timeout=10.0, idle_timeout=90.0, ping_every=30.0):
+                 trusted_proxies=(), auth_timeout=10.0, idle_timeout=90.0, ping_every=30.0,
+                 open_hosts=False, max_mailboxes_per_ip=4, max_owners=None):
         self.admin_hash, self.origins = admin_hash, set(origins)
+        self.open_hosts, self.max_mailboxes_per_ip = open_hosts, max_mailboxes_per_ip
+        self.max_owners = max_owners or max_mailboxes * 4
+        self.owners = {}  # ящик открытого режима -> [sha256 секрета, когда подключался последний раз]
         self.max_mailboxes, self.max_clients, self.per_ip = max_mailboxes, max_clients, per_ip
         self.trusted = [ipaddress.ip_network(p) for p in trusted_proxies]
         self.auth_timeout, self.idle_timeout, self.ping_every = auth_timeout, idle_timeout, ping_every
@@ -174,7 +184,7 @@ class Relay:
             if self.conns.get(ip, 0) >= self.per_ip:
                 return await self.respond(writer, 429, b"too many connections\n")
             self.conns[ip] = self.conns.get(ip, 0) + 1
-            await self.route(reader, writer, method, target, headers)
+            await self.route(reader, writer, method, target, headers, ip)
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:
@@ -223,7 +233,7 @@ class Relay:
         except ConnectionError:
             pass
 
-    async def route(self, reader, writer, method, target, headers):
+    async def route(self, reader, writer, method, target, headers, ip=None):
         if "?" in target or "#" in target:
             # токены и id в строке запроса оседали бы в журналах обратного proxy
             return await self.respond(writer, 400, b"no query strings\n")
@@ -233,10 +243,10 @@ class Relay:
         if m:
             if method != "GET":
                 return await self.respond(writer, 405)
-            return await self.upgrade(reader, writer, headers, m.group(1), m.group(2))
+            return await self.upgrade(reader, writer, headers, m.group(1), m.group(2), ip)
         return await self.respond(writer, 404, b"not found\n")
 
-    async def upgrade(self, reader, writer, headers, mid, role):
+    async def upgrade(self, reader, writer, headers, mid, role, ip=None):
         key = headers.get("sec-websocket-key", "")
         try:
             key_ok = len(base64.b64decode(key, validate=True)) == 16
@@ -261,7 +271,10 @@ class Relay:
         try:
             auth = await self.auth(ws)
             if auth is not None:
-                await (self.serve_host if role == "host" else self.serve_client)(ws, mid, auth)
+                if role == "host":
+                    await self.serve_host(ws, mid, auth, ip)
+                else:
+                    await self.serve_client(ws, mid, auth)
         except Closed as e:
             await ws.close(e.code)
         except (ConnectionError, asyncio.IncompleteReadError):
@@ -304,9 +317,45 @@ class Relay:
 
     # --- Mac ---
 
-    async def serve_host(self, ws, mid, auth):
+    def claim(self, mid, secret, ip):
+        """Открытый режим: ящик занимает первый пришедший с секретом, дальше только он. None или код закрытия."""
+        if not isinstance(secret, str) or not TOKEN_RE.match(secret):
+            return BAD_AUTH
+        now = time.time()
+        for m in [m for m, (_, seen) in self.owners.items() if now - seen > OWNER_TTL and m not in self.mailboxes]:
+            del self.owners[m]
+        known = self.owners.get(mid)
+        if known is not None:
+            if not hmac.compare_digest(known[0], digest(secret)):
+                return BAD_AUTH
+            known[1] = now
+            return None
+        mine = sum(1 for b in self.mailboxes.values() if getattr(b, "ip", None) == ip)
+        if mine >= self.max_mailboxes_per_ip:
+            return LIMIT
+        if len(self.owners) >= self.max_owners:
+            # место под нового хозяина: забыть того, кто дольше всех не подключался и сейчас не в сети
+            idle = [m for m in self.owners if m not in self.mailboxes]
+            if not idle:
+                return LIMIT
+            del self.owners[min(idle, key=lambda m: self.owners[m][1])]
+        self.owners[mid] = [digest(secret), now]
+        return None
+
+    async def serve_host(self, ws, mid, auth, ip=None):
         admin = auth.get("admin")
-        if not isinstance(admin, str) or not hmac.compare_digest(digest(admin), self.admin_hash):
+        if isinstance(admin, str):
+            if not hmac.compare_digest(digest(admin), self.admin_hash):
+                return await self.reject(ws, BAD_AUTH)
+        elif self.open_hosts and "claim" in auth:
+            if mid in self.mailboxes:
+                return await ws.close(BUSY)
+            code = self.claim(mid, auth.get("claim"), ip)
+            if code == BAD_AUTH:
+                return await self.reject(ws, BAD_AUTH)
+            if code:
+                return await ws.close(code)
+        else:
             return await self.reject(ws, BAD_AUTH)
         box = self.mailboxes.get(mid)
         if box is not None:
@@ -314,6 +363,7 @@ class Relay:
         if len(self.mailboxes) >= self.max_mailboxes:
             return await ws.close(LIMIT)
         box = self.mailboxes[mid] = Mailbox(mid, ws)
+        box.ip = ip
         try:
             await ws.send(2, bytes([READY]))
             while True:
@@ -423,6 +473,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="agentmeister remote relay")
     ap.add_argument("--listen", default="127.0.0.1:8790")
     ap.add_argument("--admin-token-file", required=True)
+    ap.add_argument("--open", action="store_true", help="Mac без токена администратора занимает ящик своим секретом")
+    ap.add_argument("--max-mailboxes-per-ip", type=int, default=4)
     ap.add_argument("--origin", action="append", default=[], help="origin страницы телефона, https://...")
     ap.add_argument("--trusted-proxy", action="append", default=[], help="сеть обратного proxy для X-Forwarded-For")
     ap.add_argument("--max-mailboxes", type=int, default=8)
@@ -430,7 +482,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     host, _, port = a.listen.rpartition(":")
     relay = Relay(digest(read_token(a.admin_token_file)), a.origin, a.max_mailboxes, a.max_clients,
-                  trusted_proxies=a.trusted_proxy)
+                  trusted_proxies=a.trusted_proxy, open_hosts=a.open, max_mailboxes_per_ip=a.max_mailboxes_per_ip)
     try:
         asyncio.run(serve(relay, host.strip("[]"), int(port)))
     except KeyboardInterrupt:
