@@ -229,7 +229,9 @@ private final class FakeTabs: RemoteTabSource {
     var typed: [(String, String)] = []
 
     func remoteTabs() -> [RemoteTab] { tabs }
-    func remoteScreen(_ id: String) -> [String]? { tabs.contains { $0.id == id } ? (0..<4000).map { "строка \($0)" } : nil }
+    func remoteScreen(_ id: String) -> RemoteScreen? {
+        tabs.contains { $0.id == id } ? RemoteScreen(lines: (0..<4000).map { "строка \($0)" }) : nil
+    }
     func remoteSend(_ id: String, text: String) -> RemoteRefusal? {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .noTab }
         if tab.readOnly { return .readOnly }
@@ -511,4 +513,28 @@ private final class FakeApprovals: RemoteApprovalSource {
                 row(1, [("界", 2), ("", 0), ("x", 1)]),
                 row(2, [("c", 1), ("d", 1)], wrapped: true)]
     #expect(RemoteInput.screenLines(rows) == ["a b", "界xcd"])
+}
+
+
+@Test func remoteScreenCarriesColorsInUTF16() {
+    typealias C = RemoteInput.Cell
+    let row: [C] = [C(text: "⏺", color: "#3fb6a8"), C(text: " "), C(text: "B", flags: 1), C(text: "a", flags: 1), C(text: ""),
+                    C(text: "😀", width: 2, color: "a2"), C(text: "", width: 0, color: "a2"), C(text: "x", color: "a2"),
+                    C(text: " ", color: "a1"), C(text: "", color: "a1")]
+    let s = RemoteInput.screen([row, [C(text: "y", color: "a2")]], wrapped: [false, true])
+    #expect(s.lines == ["⏺ Ba 😀x  y"])
+    // 😀 это две единицы UTF-16; перенесенная строка склеена, ее отрезок сдвинут
+    #expect(s.runs[0] == [.init(start: 0, length: 1, color: "#3fb6a8", flags: 0), .init(start: 2, length: 2, color: nil, flags: 1),
+                          .init(start: 5, length: 3, color: "a2", flags: 0), .init(start: 10, length: 1, color: "a2", flags: 0)])
+}
+
+@Test func remoteScreenDropsTheAgentComposer() {
+    let rule = String(repeating: "─", count: 40)
+    let claude = ["⏺ Готово", "", "✻ Brewed for 6m", "", rule, "❯ ", rule, "  Opus 5.5 · context 63%", "  ⏵⏵ auto mode on"]
+    #expect(RemoteInput.composerStart(claude, agent: "claude") == 4)
+    // диалог разрешения вместо поля ввода: экран не обрезается
+    let dialog = ["⏺ Bash(rm -rf build)", rule, "Do you want to proceed?", "❯ 1. Yes", "  2. No"]
+    #expect(RemoteInput.composerStart(dialog, agent: "claude") == dialog.count)
+    #expect(RemoteInput.composerStart(["• Ran tests", "", "› Ask Codex", "", "  ⏎ send"], agent: "codex") == 2)
+    #expect(RemoteInput.composerStart(claude, agent: "terminal") == claude.count)
 }

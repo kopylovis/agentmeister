@@ -272,8 +272,8 @@ final class RemoteHost {
             answer(["t": "tabs", "tabs": tabs.map(\.json)])
         case "screen":
             guard let source else { return refuse("unsupported") }
-            guard let lines = source.remoteScreen(tab) else { return refuse(RemoteRefusal.noTab.rawValue) }
-            answer(["t": "screen", "tab": tab, "lines": RemoteInput.fit(lines, limit: Self.screenLimit)])
+            guard let screen = source.remoteScreen(tab)?.fit(limit: Self.screenLimit) else { return refuse(RemoteRefusal.noTab.rawValue) }
+            answer(["t": "screen", "tab": tab, "lines": screen.lines, "runs": screen.runs.map { $0.map(\.json) }])
         case "send":
             guard let source else { return refuse("unsupported") }
             guard let text = msg["text"] as? String, let req = msg["req"] as? String, !req.isEmpty, req.count <= 64 else {
