@@ -64,6 +64,14 @@ enum RemoteStore {
         return try? JSONDecoder().decode(Relay.self, from: data)
     }
 
+    /// Секрет ящика для открытого ретранслятора (relay.py --open): им Mac входит без токена администратора.
+    static func claimSecret() -> String? {
+        guard let data = FileManager.default.contents(atPath: path("mailbox-secret")),
+              let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              s.count == 43 else { return nil }
+        return s
+    }
+
     static func adminToken() -> String? {
         guard let data = FileManager.default.contents(atPath: path("admin-token")),
               let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
