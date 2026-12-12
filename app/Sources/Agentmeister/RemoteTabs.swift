@@ -59,7 +59,7 @@ struct RemoteProject: Equatable {
 protocol RemoteTabSource: AnyObject {
     func remoteTabs() -> [RemoteTab]
     /// Видимый экран вкладки текстом, строки без хвостовых пробелов. nil: такой вкладки нет.
-    func remoteScreen(_ id: String) -> [String]?
+    func remoteScreen(_ id: String) -> RemoteScreen?
     func remoteSend(_ id: String, text: String) -> RemoteRefusal?
     func remoteKey(_ id: String, key: String) -> RemoteRefusal?
     func remoteProjects() -> [RemoteProject]
@@ -67,6 +67,38 @@ protocol RemoteTabSource: AnyObject {
     func remoteOpen(project: String, agent: String, prompt: String?) -> Result<String, RemoteRefusal>
     /// Закрыть вкладку агента: процесс завершается, как кнопкой закрытия.
     func remoteClose(_ id: String) -> RemoteRefusal?
+}
+
+/// Экран вкладки для телефона: строки и отрезки с цветом и начертанием (раздел 8 PROTOCOL.md).
+struct RemoteScreen: Equatable {
+    /// Отрезок строки: начало и длина в UTF-16 (как строки в Kotlin), цвет ("a<0-255>" из палитры терминала или
+    /// "#rrggbb"), флаги: 1 жирный, 2 тусклый, 4 курсив.
+    struct Run: Equatable {
+        var start: Int
+        var length: Int
+        var color: String?
+        var flags: Int
+        var json: [Any] { [start, length, color ?? "", flags] }
+    }
+    var lines: [String]
+    var runs: [[Run]]
+
+    init(lines: [String], runs: [[Run]]? = nil) {
+        self.lines = lines
+        self.runs = runs ?? lines.map { _ in [] }
+    }
+
+    /// Экран не больше limit байт UTF-8: лишнее срезается сверху, низ экрана важнее.
+    func fit(limit: Int) -> RemoteScreen {
+        var out = self
+        var size = zip(lines, runs).reduce(0) { $0 + $1.0.utf8.count + 8 + $1.1.count * 24 }
+        while size > limit, !out.lines.isEmpty {
+            size -= out.lines.removeFirst().utf8.count + 8 + out.runs.removeFirst().count * 24
+        }
+        return out
+    }
+
+    func prefix(_ n: Int) -> RemoteScreen { RemoteScreen(lines: Array(lines.prefix(n)), runs: Array(runs.prefix(n))) }
 }
 
 enum RemoteInput {
@@ -96,22 +128,96 @@ enum RemoteInput {
 
     /// Строки экрана для телефона. row.text: пустые ячейки пробелами, вторые половины широких символов пропущены.
     /// Строки, которые терминал перенес сам (isWrapped), склеиваются: телефон уже и переносит их по своей ширине.
-    static func screenLines(_ rows: [TerminalContentRowSnapshot]) -> [String] {
-        var lines: [String] = []
-        for row in rows {
-            let text = row.text
-            if row.isWrapped, !lines.isEmpty { lines[lines.count - 1] += text } else { lines.append(text) }
-        }
-        return lines.map { String($0.reversed().drop(while: \.isWhitespace).reversed()) }
+    static func screenLines(_ rows: [TerminalContentRowSnapshot]) -> [String] { screen(rows).lines }
+
+    /// Строки с отрезками цвета. Пустые ячейки идут пробелами, продолжения широких символов (ширина 0) пропущены,
+    /// перенесенные терминалом строки склеены, пробелы в конце строки срезаны вместе с отрезками за ними.
+    /// Ячейка экрана без SwiftTerm: текст, ширина (0 у продолжения широкого символа), цвет и флаги.
+    struct Cell {
+        var text: String
+        var width: Int = 1
+        var color: String? = nil
+        var flags: Int = 0
     }
 
-    /// Экран не больше limit байт UTF-8: лишнее срезается сверху, низ экрана важнее.
-    static func fit(_ lines: [String], limit: Int) -> [String] {
-        var out = lines
-        var size = out.reduce(0) { $0 + $1.utf8.count + 8 }
-        while size > limit, !out.isEmpty { size -= out.removeFirst().utf8.count + 8 }
-        return out
+    static func screen(_ rows: [TerminalContentRowSnapshot]) -> RemoteScreen {
+        screen(rows.map { row in
+            row.cells.map { c -> Cell in
+                let a = c.attribute
+                let color: String? = {
+                    switch a.fg {
+                    case .ansi256(let code): return "a\(code)"
+                    case .trueColor(let r, let g, let b): return String(format: "#%02x%02x%02x", r, g, b)
+                    default: return nil
+                    }
+                }()
+                let flags = (a.style.contains(.bold) ? 1 : 0) | (a.style.contains(.dim) ? 2 : 0) | (a.style.contains(.italic) ? 4 : 0)
+                return Cell(text: c.isBlank ? "" : c.text, width: c.width, color: color, flags: flags)
+            }
+        }, wrapped: rows.map(\.isWrapped))
     }
+
+    static func screen(_ rows: [[Cell]], wrapped: [Bool]) -> RemoteScreen {
+        var lines: [String] = []
+        var runs: [[RemoteScreen.Run]] = []
+        for (row, isWrapped) in zip(rows, wrapped) {
+            var text = (isWrapped && !lines.isEmpty) ? lines.removeLast() : ""
+            var lineRuns = (isWrapped && !runs.isEmpty) ? runs.removeLast() : []
+            for cell in row where cell.width != 0 {
+                let blank = cell.text.isEmpty || cell.text == "\u{0}"
+                let ch = blank ? " " : cell.text
+                let start = text.utf16.count
+                text += ch
+                guard !blank, ch != " ", cell.color != nil || cell.flags != 0 else { continue }
+                let n = ch.utf16.count
+                if var last = lineRuns.last, last.color == cell.color, last.flags == cell.flags, last.start + last.length == start {
+                    last.length += n
+                    lineRuns[lineRuns.count - 1] = last
+                } else {
+                    lineRuns.append(.init(start: start, length: n, color: cell.color, flags: cell.flags))
+                }
+            }
+            lines.append(text)
+            runs.append(lineRuns)
+        }
+        for i in lines.indices {
+            lines[i] = String(lines[i].reversed().drop(while: \.isWhitespace).reversed())
+            let end = lines[i].utf16.count
+            runs[i] = runs[i].compactMap { r in
+                guard r.start < end else { return nil }
+                var r = r
+                r.length = min(r.length, end - r.start)
+                return r
+            }
+        }
+        return RemoteScreen(lines: lines, runs: runs)
+    }
+
+    /// Поле ввода агента и строка состояния под ним: на телефоне вместо них своя строка ввода. Сколько строк сверху
+    /// оставить. У Claude Code это черта, строка с "❯", черта и строка состояния; у Codex строка с "›" и подсказки
+    /// под ней. Диалог разрешения стоит на месте поля ввода, поэтому его экран не обрезается.
+    static func composerStart(_ lines: [String], agent: String) -> Int {
+        func rule(_ s: String) -> Bool {
+            let t = s.trimmingCharacters(in: .whitespaces)
+            return t.count >= 8 && t.allSatisfy { "─━═".contains($0) }
+        }
+        let from = max(0, lines.count - 16)
+        switch agent {
+        case "claude":
+            guard let i = (from..<lines.count).reversed().first(where: {
+                lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("❯") && $0 > 0 && rule(lines[$0 - 1])
+            }) else { return lines.count }
+            return i - 1
+        case "codex":
+            guard let i = (max(0, lines.count - 8)..<lines.count).reversed().first(where: {
+                lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("›")
+            }) else { return lines.count }
+            return i
+        default:
+            return lines.count
+        }
+    }
+
 }
 
 @MainActor
@@ -146,14 +252,16 @@ extension Workspace: RemoteTabSource {
         }
     }
 
-    func remoteScreen(_ id: String) -> [String]? {
+    func remoteScreen(_ id: String) -> RemoteScreen? {
         guard let t = tab(id) else { return nil }
-        guard let viewport = t.view.terminalContentSnapshot(region: .viewport) else { return [] }
+        guard let viewport = t.view.terminalContentSnapshot(region: .viewport) else { return RemoteScreen(lines: []) }
         let top = viewport.liveTopRow
         let rows = t.view.terminalContentSnapshot(region: .rows(top..<(top + viewport.dimensions.rows)))?.rows ?? viewport.rows
-        var lines = RemoteInput.screenLines(rows)
-        while lines.last?.isEmpty == true { lines.removeLast() }
-        return lines
+        var screen = RemoteInput.screen(rows)
+        let agent = t.spec.terminal ? "terminal" : RouteTarget(t.spec.agent).rawValue
+        screen = screen.prefix(RemoteInput.composerStart(screen.lines, agent: agent))
+        while screen.lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { screen = screen.prefix(screen.lines.count - 1) }
+        return screen
     }
 
     private func agentTab(_ id: String) -> Result<TerminalTab, RemoteRefusal> {
