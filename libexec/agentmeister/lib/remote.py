@@ -11,6 +11,7 @@
                  телефонов и хеши их токенов, сами токены только на телефонах
     mac-key      постоянный ключ Mac, его создает приложение (Secure Enclave или программный)
 """
+import contextlib
 import json
 import os
 import re
@@ -128,6 +129,38 @@ def forget(phone_id):
     write_json(PHONES, {"phones": left}, mode=0o600, newline=True, indent=1)
 
 
+FCM = os.path.join(REMOTE_DIR, "fcm.json")
+FCM_FIELDS = ("project_id", "client_email", "private_key", "token_uri")
+
+
+def set_push(path):
+    """Ключ сервисного аккаунта Firebase для push без содержимого. Копия в папке remote с правами 600:
+    сессиям в песочнице proxy она закрыта. Без ключа push выключен."""
+    try:
+        with open(os.path.expanduser(path)) as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise RemoteError(tr(f"Не читается {path}: {e}", f"Can't read {path}: {e}"))
+    if not isinstance(data, dict) or data.get("type") != "service_account" or \
+            not all(isinstance(data.get(k), str) and data[k] for k in FCM_FIELDS) or \
+            "PRIVATE KEY" not in data["private_key"] or not data["token_uri"].startswith("https://"):
+        raise RemoteError(tr("Это не ключ сервисного аккаунта Firebase (Настройки проекта › Сервисные аккаунты › Создать ключ)",
+                             "Not a Firebase service account key (Project settings › Service accounts › Generate key)"))
+    ensure_dir()
+    write_json(FCM, {k: data[k] for k in FCM_FIELDS}, mode=0o600, newline=True, indent=1)
+    return data["project_id"]
+
+
+def push_project():
+    k = read_json(FCM, {})
+    return k.get("project_id") if isinstance(k.get("project_id"), str) else None
+
+
+def push_off():
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(FCM)
+
+
 def mac_key_kind():
     k = read_json(MAC_KEY, {})
     return k.get("kind") if k.get("kind") in ("enclave", "software") else None
@@ -137,7 +170,7 @@ def state():
     """Для окна настроек: без секретов, только есть ли они."""
     r = relay()
     return {"relay": r["url"], "page": r["page"], "enabled": r["enabled"], "mailbox": bool(r["mailbox"]),
-            "token": has_token(), "key": mac_key_kind(),
+            "token": has_token(), "key": mac_key_kind(), "push": push_project(),
             "phones": [{"id": p["id"], "name": p.get("name") or "", "device": p.get("device") or "",
                         "added": p.get("added") or 0} for p in phones()]}
 
@@ -150,6 +183,7 @@ def show():
     print(tr("  страница      ", "  phone page    ") + (s["page"] or "—"))
     print(tr("  токен         ", "  token         ") + (yes if s["token"] else no))
     print(tr("  ключ Mac      ", "  Mac key       ") + (s["key"] or no))
+    print(tr("  push          ", "  push          ") + (s["push"] or no))
     if not s["phones"]:
         print(tr("  телефонов нет", "  no phones"))
     for p in s["phones"]:
@@ -162,11 +196,13 @@ agentmeister remote relay <url> --page <url>  адреса ретранслят�
 agentmeister remote token                 токен администратора ретранслятора из stdin
 agentmeister remote on|off                включить или выключить
 agentmeister remote forget <id>           отозвать телефон
+agentmeister remote push <файл>|off       ключ сервисного аккаунта Firebase для push без содержимого
 agentmeister remote state                 JSON для приложения""", """agentmeister remote                       status
 agentmeister remote relay <url> --page <url>  relay and phone page addresses
 agentmeister remote token                 relay admin token from stdin
 agentmeister remote on|off                turn on or off
 agentmeister remote forget <id>           revoke a phone
+agentmeister remote push <file>|off       Firebase service account key for content-free push
 agentmeister remote state                 JSON for the app""")
 
 
@@ -201,6 +237,12 @@ def main(argv):
         elif cmd == "forget" and len(args) == 1:
             forget(args[0])
             print(tr("✓ телефон отозван", "✓ phone revoked"))
+        elif cmd == "push" and len(args) == 1:
+            if args[0] == "off":
+                push_off()
+                print(tr("✓ push выключен", "✓ push off"))
+            else:
+                print(tr("✓ push через проект ", "✓ push via project ") + set_push(args[0]))
         elif cmd in ("-h", "--help", "help"):
             print(USAGE)
         else:

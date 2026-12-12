@@ -39,6 +39,9 @@ final class RemoteBridge: ObservableObject {
 
     private var config: RemoteStore.Relay?
     let approvals = RemoteApprovals()
+    let push = RemotePush()
+    /// Статусы вкладок с прошлого опроса: переходы будят телефон push без содержимого.
+    private var lastStatus: [String: String] = [:]
     private var host: RemoteHost?
     private var task: URLSessionWebSocketTask?
     private let session = URLSession(configuration: .ephemeral)
@@ -77,6 +80,7 @@ final class RemoteBridge: ObservableObject {
             approvals.writeState(on: on, phones: on ? phones.count : 0)
             let changes = approvals.scan()
             host?.approvalsChanged(added: changes.added, gone: changes.gone)
+            if on { wake(newApprovals: !changes.added.isEmpty) }
         }
         if task == nil, host != nil, let at = retryAt, Date() >= at { connect() }
     }
@@ -181,6 +185,26 @@ final class RemoteBridge: ObservableObject {
         host?.disconnected()
         retryAt = nil
         retry = 2
+    }
+
+    /// Push без содержимого телефонам, которые сейчас не на связи: новый запрос разрешения, агент ждет ответа
+    /// или закончил ход.
+    private func wake(newApprovals: Bool) {
+        var kinds: [String] = newApprovals ? ["approval"] : []
+        let tabs = Workspace.main?.remoteTabs() ?? []
+        let now = Dictionary(tabs.map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a })
+        for (id, status) in now where lastStatus[id] == "busy" {
+            if status == "waiting" { kinds.append("waiting") }
+            if status == "idle" { kinds.append("done") }
+        }
+        lastStatus = now
+        guard !kinds.isEmpty, push.configured, let host else { return }
+        let away = phones.filter { !host.watchingPhones.contains($0.id) }
+        guard !away.isEmpty else { return }
+        let push = self.push
+        Task { @MainActor in
+            for kind in Set(kinds).sorted() { await push.notify(kind, phones: away) }
+        }
     }
 
     // MARK: для окна настроек
