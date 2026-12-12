@@ -1781,7 +1781,7 @@ struct TabMenu: View {
         }
         if tab.spec.utility == nil {
             Button {
-                // напрямую только после того же вопроса, что у кнопки под вкладкой
+                // напрямую только после вопроса: proxy снимается с той же сессии
                 if tab.spec.proxied { ui.confirmingDirect = tab } else { tab.switchRoute() }
             } label: {
                 Text(tab.spec.proxied ? l.t("Перейти напрямую", "Switch to direct") : l.t("Перейти на proxy", "Switch to proxy"))
@@ -2180,17 +2180,25 @@ extension InfoBar {
             if tab.spec.utility == nil, let usage = context {
                 contextChip(usage)
             }
-            if tab.spec.utility == nil {
-                let title = tab.spec.proxied ? l.t("Перезапустить напрямую", "Restart without proxy")
-                                             : l.t("Перезапустить через proxy", "Restart via proxy")
-                Button { if tab.spec.proxied { ui.confirmingDirect = tab } else { tab.switchRoute() } } label: {
-                    Label(title, systemImage: tab.spec.proxied ? "arrow.triangle.2.circlepath" : "shield")
-                }
+            // перезапуск той же сессии тем же маршрутом. Напрямую уходят только из меню вкладки, с вопросом:
+            // кнопка рядом с перезапуском снимала бы proxy одним случайным нажатием
+            Button { tab.restartPreferred(note: l.updating) } label: { Label(l.restart, systemImage: "arrow.clockwise") }
                 .buttonStyle(ChipStyle(iconOnly: true))
-                .accessibilityLabel(title)
-                .help(tab.spec.agent == .agy ? l.t("Открыть новую сессию Antigravity", "Open a new Antigravity session")
-                      : title + ". " + (tab.spec.proxied ? l.t("Та же сессия, но без песочницы и proxy", "The same session without the sandbox and proxy")
-                                                       : l.t("Та же сессия в песочнице, сеть через mihomo", "The same session in the sandbox, network through mihomo")))
+                .accessibilityLabel(l.restart)
+                .help(tab.spec.utility == nil
+                      ? l.restart + ". " + (tab.spec.proxied ? l.t("Та же сессия, снова через proxy", "The same session, again through the proxy")
+                                                             : l.t("Та же сессия, снова напрямую", "The same session, again without the proxy"))
+                      : l.restart)
+            if tab.spec.utility == nil {
+                // обратно на proxy можно одной кнопкой: это безопасная сторона
+                if !tab.spec.proxied {
+                    let title = l.t("Перезапустить через proxy", "Restart via proxy")
+                    Button { tab.switchRoute() } label: { Label(title, systemImage: "shield") }
+                        .buttonStyle(ChipStyle(iconOnly: true))
+                        .accessibilityLabel(title)
+                        .help(tab.spec.agent == .agy ? l.t("Открыть новую сессию Antigravity", "Open a new Antigravity session")
+                              : title + ". " + l.t("Та же сессия в песочнице, сеть через mihomo", "The same session in the sandbox, network through mihomo"))
+                }
                 if !SubscriptionSwitchMenu.options(tab: tab, proxy: backend.state.proxy).isEmpty {
                     let route = tab.spec.proxied ? tab.spec.routeLabel(l, proxy: backend.state.proxy) : l.t("Подписка", "Subscription")
                     Menu {
@@ -2205,11 +2213,6 @@ extension InfoBar {
                     .accessibilityLabel(route)
                     .help(route + ". " + l.t("Перезапустить вкладку через другую подписку proxy", "Restart the tab through another proxy subscription"))
                 }
-            } else {
-                Button { tab.restart() } label: { Label(l.restart, systemImage: "arrow.clockwise") }
-                    .buttonStyle(ChipStyle(iconOnly: true))
-                    .accessibilityLabel(l.restart)
-                    .help(l.restart)
             }
         }
     }
