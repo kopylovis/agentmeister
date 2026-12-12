@@ -216,3 +216,84 @@ private func sha(_ token: String) -> String { Data(SHA256.hash(data: Data(token.
     #expect(RemoteHost.device(Data(#"{"name":"","device":"iPad"}"#.utf8)) == "iPad")
     #expect(RemoteHost.device(Data("junk".utf8)) == "")
 }
+
+@MainActor
+private final class FakeTabs: RemoteTabSource {
+    var tabs = [
+        RemoteTab(id: "a", title: "Вебхуки", project: "ledger", agent: "claude", status: "waiting", direct: false,
+                  subscription: "main", exit: "KZ", strict: true, readOnly: false),
+        RemoteTab(id: "t", title: "zsh", project: "infra", agent: "terminal", status: "idle", direct: true,
+                  subscription: nil, exit: nil, strict: false, readOnly: true),
+    ]
+    var typed: [(String, String)] = []
+
+    func remoteTabs() -> [RemoteTab] { tabs }
+    func remoteScreen(_ id: String) -> [String]? { tabs.contains { $0.id == id } ? (0..<4000).map { "строка \($0)" } : nil }
+    func remoteSend(_ id: String, text: String) -> RemoteRefusal? {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return .noTab }
+        if tab.readOnly { return .readOnly }
+        guard let clean = RemoteInput.clean(text) else { return .badText }
+        typed.append((id, RemoteInput.typed(clean)))
+        return nil
+    }
+    func remoteKey(_ id: String, key: String) -> RemoteRefusal? {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return .noTab }
+        if tab.readOnly { return .readOnly }
+        guard let seq = RemoteInput.keys[key] else { return .badKey }
+        typed.append((id, seq))
+        return nil
+    }
+}
+
+@MainActor
+@Test func remotePhoneSeesTabsScreenAndPromptsOnlyAgentTabs() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let tabs = FakeTabs()
+    rig.host.source = tabs
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(1, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+
+    let list = try ask(["t": "tabs", "id": 1])
+    let first = try #require((list["tabs"] as? [[String: Any]])?.first)
+    #expect(list["id"] as? Int == 1 && first["status"] as? String == "waiting" && first["exit"] as? String == "KZ")
+    #expect(first["strict"] as? Bool == true && first["projectPath"] == nil)
+
+    let screen = try ask(["t": "screen", "id": 2, "tab": "a"])
+    let lines = try #require(screen["lines"] as? [String])
+    #expect(lines.last == "строка 3999" && lines.count < 4000)  // верх срезан под предел сообщения
+    #expect(try ask(["t": "screen", "id": 3, "tab": "zz"])["error"] as? String == "no-tab")
+
+    #expect(try ask(["t": "send", "id": 4, "tab": "a", "text": "проверь\u{1b}[31m\nи закоммить", "req": "r1"])["t"] as? String == "sent")
+    #expect(tabs.typed.last?.1 == "\u{1b}[200~проверь[31m\nи закоммить\u{1b}[201~\r")
+    // тот же req после обрыва: агенту второй раз не уходит
+    #expect(try ask(["t": "send", "id": 5, "tab": "a", "text": "проверь", "req": "r1"])["repeat"] as? Bool == true)
+    #expect(tabs.typed.count == 1)
+    #expect(try ask(["t": "send", "id": 6, "tab": "t", "text": "rm -rf /", "req": "r2"])["error"] as? String == "read-only")
+    #expect(try ask(["t": "send", "id": 7, "tab": "a", "text": " \u{7} ", "req": "r3"])["error"] as? String == "bad-text")
+    #expect(try ask(["t": "key", "id": 8, "tab": "a", "key": "ctrl-c"])["t"] as? String == "ok")
+    #expect(tabs.typed.last?.1 == "\u{03}")
+    #expect(try ask(["t": "key", "id": 9, "tab": "a", "key": "\u{1b}[2J"])["error"] as? String == "bad-key")
+    #expect(try ask(["t": "key", "id": 10, "tab": "t", "key": "esc"])["error"] as? String == "read-only")
+
+    // список меняется: Mac сам присылает его тому, кто его смотрел, и молчит, если ничего не поменялось
+    let before = rig.frames.count
+    rig.host.refreshTabs()
+    #expect(rig.frames.count == before)
+    tabs.tabs[0].status = "busy"
+    rig.host.refreshTabs()
+    let event = try phone.open(try #require(rig.lastData(1)))
+    #expect(event["id"] == nil && (event["tabs"] as? [[String: Any]])?.first?["status"] as? String == "busy")
+}
+
+@Test func remoteInputCleansControlCharacters() {
+    #expect(RemoteInput.clean("  ls\r\n-la\u{9b}\u{7f} ") == "ls\n-la")
+    #expect(RemoteInput.clean("\u{1b}\u{3}") == nil)
+    #expect(RemoteInput.clean(String(repeating: "я", count: 9000)) == nil)
+    #expect(RemoteInput.typed("one") == "one\r")
+}

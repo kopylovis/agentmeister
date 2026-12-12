@@ -58,6 +58,7 @@ final class RemoteBridge: ObservableObject {
             host?.update(phones: phones)
         }
         host?.tick()
+        host?.refreshTabs()
         if task == nil, host != nil, let at = retryAt, Date() >= at { connect() }
     }
 
@@ -93,6 +94,7 @@ final class RemoteBridge: ObservableObject {
             self?.stamps["phones.json"] = RemoteStore.modified("phones.json")
         }
         host.onLiveChanged = { [weak self] in self?.live = $0 }
+        host.source = Workspace.main
         self.host = host
         connect()
     }

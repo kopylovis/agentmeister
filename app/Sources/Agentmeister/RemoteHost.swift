@@ -48,6 +48,8 @@ final class RemoteHost {
         var phonePub: Data?
         var device = ""
         var sas = ""
+        /// Телефон спросил список вкладок: дальше Mac сам присылает его, когда он меняется.
+        var watching = false
         init(sid: UInt32) { self.sid = sid }
     }
 
@@ -70,6 +72,12 @@ final class RemoteHost {
     private var seenEphemeral: [Data: Date] = [:]
     private var offer: Offer?
     private(set) var connected = false
+    /// Вкладки для телефона. Без источника Mac отвечает на запросы о вкладках отказом.
+    weak var source: RemoteTabSource?
+    private var lastTabs: [RemoteTab]?
+    /// Номера недавних запросов send: повтор после обрыва связи не отправит запрос агенту второй раз.
+    private var seenRequests: [String] = []
+    static let screenLimit = 48_000
 
     var onPairing: (RemotePairing) -> Void = { _ in }
     /// Список телефонов изменился здесь (сопряжение): сохранить в phones.json.
@@ -231,17 +239,59 @@ final class RemoteHost {
         sendFrame(RelayFrame.sid(RelayFrame.data, ch.sid, sealed))
     }
 
-    /// Прикладные сообщения (раздел 8). Здесь только hello, остальное приходит с этапом 1d.
+    /// Прикладные сообщения (раздел 8): вкладки, экран, запрос и клавиши. Разрешения приходят с этапом 1e.
     private func handle(_ ch: Channel, _ msg: [String: Any]) {
         let id = msg["id"]
-        switch msg["t"] as? String {
-        case "hello":
-            reply(ch, ["t": "hello", "v": 1])
-        default:
-            var out: [String: Any] = ["t": "error", "error": "unsupported"]
+        func answer(_ obj: [String: Any]) {
+            var out = obj
             if let id { out["id"] = id }
             reply(ch, out)
         }
+        func refuse(_ error: String) { answer(["t": "error", "error": error]) }
+        let tab = msg["tab"] as? String ?? ""
+        switch msg["t"] as? String {
+        case "hello":
+            answer(["t": "hello", "v": 1])
+        case "tabs":
+            guard let source else { return refuse("unsupported") }
+            ch.watching = true
+            let tabs = source.remoteTabs()
+            lastTabs = tabs
+            answer(["t": "tabs", "tabs": tabs.map(\.json)])
+        case "screen":
+            guard let source else { return refuse("unsupported") }
+            guard let lines = source.remoteScreen(tab) else { return refuse(RemoteRefusal.noTab.rawValue) }
+            answer(["t": "screen", "tab": tab, "lines": RemoteInput.fit(lines, limit: Self.screenLimit)])
+        case "send":
+            guard let source else { return refuse("unsupported") }
+            guard let text = msg["text"] as? String, let req = msg["req"] as? String, !req.isEmpty, req.count <= 64 else {
+                return refuse(RemoteRefusal.badText.rawValue)
+            }
+            if seenRequests.contains(req) { return answer(["t": "sent", "req": req, "repeat": true]) }
+            if let r = source.remoteSend(tab, text: text) { return refuse(r.rawValue) }
+            seenRequests.append(req)
+            if seenRequests.count > 256 { seenRequests.removeFirst(seenRequests.count - 256) }
+            answer(["t": "sent", "req": req])
+        case "key":
+            guard let source else { return refuse("unsupported") }
+            if let r = source.remoteKey(tab, key: msg["key"] as? String ?? "") { return refuse(r.rawValue) }
+            answer(["t": "ok"])
+        default:
+            refuse("unsupported")
+        }
+    }
+
+    /// Мост зовет по таймеру: если вкладки изменились, Mac сам присылает их телефонам, которые их смотрят.
+    func refreshTabs() {
+        guard let source, channels.values.contains(where: { $0.watching && $0.phase == .live && $0.phoneId != nil }) else {
+            lastTabs = nil
+            return
+        }
+        let tabs = source.remoteTabs()
+        guard tabs != lastTabs else { return }
+        lastTabs = tabs
+        let event: [String: Any] = ["t": "tabs", "tabs": tabs.map(\.json)]
+        for ch in channels.values where ch.watching && ch.phase == .live && ch.phoneId != nil { reply(ch, event) }
     }
 
     // MARK: сопряжение
