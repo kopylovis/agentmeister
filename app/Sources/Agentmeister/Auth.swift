@@ -75,7 +75,8 @@ final class AuthFlow: ObservableObject {
         startedAt = Date()
         let proxied = route == .proxy
         if place == .embedded {
-            browser = BrowserModel(store: .nonPersistent(), port: ProxyBrowser.shared.port, proxied: proxied)
+            browser = BrowserModel(store: .nonPersistent(), port: ProxyBrowser.shared.port, proxied: proxied,
+                                   identity: BrowserIdentity.of(.cascade, ProxyBrowser.shared.proxy))
         }
         // перехват ставится до запуска: страница может прийти сразу
         ProxyBrowser.shared.setIntercept(owner: hookId) { [weak self] url in self?.take(url) ?? false }
@@ -137,7 +138,8 @@ final class AuthFlow: ObservableObject {
     private func openChrome(_ link: URL) {
         let proxied = route == .proxy
         ChromeProfile.open(link, profile: "chrome-signin-" + (proxied ? "proxy" : "direct"),
-                           proxyPort: proxied ? ProxyBrowser.shared.port : nil)
+                           proxyPort: proxied ? ProxyBrowser.shared.port : nil,
+                           identity: proxied ? BrowserIdentity.of(.cascade, ProxyBrowser.shared.proxy) : BrowserIdentity())
     }
 
     /// Из встроенного окна в Chrome через proxy: вход продолжается, страница открывается заново.

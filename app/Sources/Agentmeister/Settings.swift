@@ -1581,8 +1581,8 @@ struct ProxyProtection: View {
             return l.t("Сессии через proxy видят язык Mac.", "Proxied sessions see the Mac's language.")
         case "auto":
             let name = proxy.localeName.map { " (\($0))" } ?? ""
-            return l.t("LANG и LC_ALL страны выхода\(name). Если у macOS нет ее языка, английский. Некоторые программы начнут отвечать на этом языке.",
-                       "LANG and LC_ALL of the exit country\(name). English if macOS lacks its language. Some programs will answer in that language.")
+            return l.t("LANG и LC_ALL страны выхода\(name), и тот же язык у профиля Chrome через proxy. Если у macOS нет ее языка, английский. Некоторые программы начнут отвечать на этом языке.",
+                       "LANG and LC_ALL of the exit country\(name), and the same language in the proxied Chrome profile. English if macOS lacks its language. Some programs will answer in that language.")
         case let name:
             return l.t("Все сессии через proxy получают LANG \(name).", "Every proxied session gets LANG \(name).")
         }
@@ -1605,8 +1605,8 @@ struct ProxyProtection: View {
             return l.t("Сессии через proxy видят время Mac.", "Proxied sessions see the Mac's time.")
         case "auto":
             let zone = proxy.timezoneZone.map { " (\($0))" } ?? ""
-            return l.t("Агент видит время страны выхода\(zone), а не Mac. Коммиты получают ее смещение.",
-                       "The agent sees the exit country's time\(zone), not the Mac's. Commits carry its offset.")
+            return l.t("Агент и сайты в браузере через proxy видят время страны выхода\(zone), а не Mac. Коммиты получают ее смещение.",
+                       "The agent and sites in the proxy browser see the exit country's time\(zone), not the Mac's. Commits carry its offset.")
         case let name:
             return l.t("Все сессии через proxy видят время \(name).", "Every proxied session sees \(name) time.")
         }

@@ -365,7 +365,11 @@ def proxy_state():
         except (OSError, ValueError):
             one = {}
         where = one.get("loc")
+        # страна, по которой сессии и окна браузера через эту подписку получают пояс и язык
+        land = where if isinstance(where, str) and len(where) == 2 else proxy.sub_country(n) or None
         subs.append({"name": n, "port": proxy.sub_port(n), "country": proxy.sub_country(n) or None,
+                     "zone": proxy.session_timezone(land.upper() if land else None),
+                     "locale": proxy.session_locale(land.upper() if land else None),
                      "exit": where.upper() if isinstance(where, str) and len(where) == 2 else None,
                      # IP и протокол сервера этой подписки, для конца маршрута у вкладки через нее
                      "ip": one.get("ip") if isinstance(one.get("ip"), str) else None,
