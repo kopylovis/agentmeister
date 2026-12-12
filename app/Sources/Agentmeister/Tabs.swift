@@ -845,6 +845,16 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
         }
     }
 
+    /// Та же сессия через proxy, со строгим режимом или без. Строгость вкладки запоминается при открытии,
+    /// и переключатель в настройках ее не меняет: снять или включить ее у открытой вкладки можно только здесь.
+    func switchStrict() {
+        afterStop {
+            self.spec.strict.toggle()
+            Workspace.main?.save()
+            self.relaunch()
+        }
+    }
+
     /// Та же сессия, другой маршрут: через proxy или напрямую.
     func switchRoute() {
         afterStop {
