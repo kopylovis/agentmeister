@@ -30,7 +30,8 @@ class Folder(unittest.TestCase):
                                     SUB_URL=f"{tmp}/subscription.url", SUB_FILE=f"{tmp}/subscription.txt",
                                     STATE=f"{tmp}/state", LOCK=f"{tmp}/lock", HOLDERS=f"{tmp}/state/holders", LAST=f"{tmp}/state/last",
                                     ROUTES=f"{tmp}/state/routes.json",
-                                    EXIT=f"{tmp}/state/exit.json", PAGE=f"{tmp}/state/exit.html")
+                                    EXIT=f"{tmp}/state/exit.json", PAGE=f"{tmp}/state/exit.html",
+                                    STRICT_CHECK=f"{tmp}/state/strict-check.json")
         self.patch.start()
         self.listen = patch.object(proxy, "listening", return_value=False)
         self.listen.start()
@@ -550,6 +551,60 @@ class StrictTest(Folder):
         self.assertEqual(Path(cmd[1]).name, "strict_probe.py")
         self.assertTrue(Path(cmd[1]).exists())
         self.assertEqual(run.call_args.kwargs, {"claude": True, "strict": True})
+
+class StrictPreflight(Folder):
+    def test_failed_lines_are_saved_for_the_app(self):
+        os.makedirs(proxy.STATE, exist_ok=True)
+        bad = subprocess.CompletedProcess([], 1, stdout="✗ прямой TCP на :443 не закрыт песочницей (код 0)\n", stderr="")
+        with patch.object(proxy.subprocess, "run", return_value=bad):
+            self.assertIn(":443", proxy.strict_preflight(17890, {}))
+        check = proxy.read_strict_check()
+        self.assertFalse(check["ok"])
+        self.assertEqual(check["failed"], ["прямой TCP на :443 не закрыт песочницей (код 0)"])
+        good = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with patch.object(proxy.subprocess, "run", return_value=good) as run:
+            self.assertIsNone(proxy.strict_preflight(17890, {}))
+        self.assertTrue(proxy.read_strict_check()["ok"])
+        cmd = run.call_args.args[0]
+        self.assertEqual(cmd[0], "/usr/bin/sandbox-exec")
+        self.assertEqual(cmd[-2:], [proxy.STRICT_PROBE, "--quick"])
+        # проверка идет в той же строгой песочнице, что и сессия
+        self.assertEqual(cmd, proxy.session_command(17890, [sys.executable, proxy.STRICT_PROBE, "--quick"],
+                                                    claude=True, strict=True))
+
+    def test_crash_without_output_still_counts_as_a_failure(self):
+        os.makedirs(proxy.STATE, exist_ok=True)
+        crash = subprocess.CompletedProcess([], 65, stdout="", stderr="sandbox-exec: sandbox_apply: Operation not permitted\n")
+        with patch.object(proxy.subprocess, "run", return_value=crash):
+            self.assertIn("sandbox_apply", proxy.strict_preflight(17890, {}))
+
+    def test_strict_session_does_not_start_when_the_check_fails(self):
+        self.main()
+        with patch.object(proxy, "in_session", return_value=False), patch.object(proxy, "start"), \
+                patch.object(proxy, "stop"), patch.object(proxy.signal, "signal"), \
+                patch.object(proxy, "ensure_watch"), patch.object(proxy.host_run, "ensure"), \
+                patch.object(proxy, "strict_preflight", return_value="DNS открыт") as preflight, \
+                patch.object(proxy.subprocess, "Popen") as popen, redirect_stderr(io.StringIO()) as err:
+            code = proxy.run(["claude"], claude=True, strict=True)
+        self.assertNotEqual(code, 0)
+        popen.assert_not_called()
+        preflight.assert_called_once()
+        self.assertIn("DNS открыт", err.getvalue())
+        # без строгости проверки нет
+        with patch.object(proxy, "in_session", return_value=False), patch.object(proxy, "start"), \
+                patch.object(proxy, "stop"), patch.object(proxy.signal, "signal"), \
+                patch.object(proxy, "ensure_watch"), patch.object(proxy.host_run, "ensure"), \
+                patch.object(proxy, "strict_preflight") as preflight, \
+                patch.object(proxy.subprocess, "Popen") as popen:
+            popen.return_value.wait.return_value = 0
+            proxy.run(["claude"], claude=True)
+        preflight.assert_not_called()
+
+    def test_broken_check_file_is_ignored(self):
+        os.makedirs(proxy.STATE, exist_ok=True)
+        Path(proxy.STRICT_CHECK).write_text('{"time": "x", "ok": 1}')
+        self.assertIsNone(proxy.read_strict_check())
+
 
 class Sources(Folder):
     LINK = "vless://11111111-1111-1111-1111-111111111111@a.example.com:443?security=tls&type=tcp#one"

@@ -164,6 +164,13 @@ struct SettingsData: Decodable {
         var strict: Bool? = nil
         var timezone: String? = nil
         var timezoneZone: String? = nil
+        /// Проверка песочницы перед последним запуском строгой сессии.
+        struct StrictCheck: Decodable {
+            let time: Int
+            let ok: Bool
+            let failed: [String]?
+        }
+        var strictCheck: StrictCheck? = nil
         /// proxy locale, nil в старом ответе.
         var locale: String? = nil
         var localeName: String? = nil
@@ -1462,6 +1469,7 @@ struct ProxyProtection: View {
                         .labelsHidden()
                 }
             }
+            strictCheckNote
             SettingsRow(l.t("Часовой пояс сессий", "Session time zone"), zoneNote, titleFont: .system(size: 13)) {
                 Picker(l.t("Часовой пояс сессий", "Session time zone"), selection: Binding(
                     get: { mode },
@@ -1500,6 +1508,34 @@ struct ProxyProtection: View {
         .onAppear {
             zone = proxy.timezone.flatMap { ["auto", "off"].contains($0) ? nil : $0 } ?? ""
             localeText = proxy.locale.flatMap { ["auto", "off"].contains($0) ? nil : $0 } ?? ""
+        }
+    }
+
+    /// Что показала проверка песочницы перед последним запуском строгой сессии.
+    @ViewBuilder private var strictCheckNote: some View {
+        if let check = proxy.strictCheck {
+            let when = Date(timeIntervalSince1970: TimeInterval(check.time))
+                .formatted(Calendar.current.isDateInToday(Date(timeIntervalSince1970: TimeInterval(check.time)))
+                           ? .dateTime.hour().minute() : .dateTime.day().month().hour().minute())
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: check.ok ? "checkmark.shield" : "exclamationmark.shield")
+                    .foregroundStyle(check.ok ? Ink.teal : Ink.red)
+                Text(check.ok
+                     ? l.t("Перед запуском строгой сессии песочница проверяется изнутри. Последний раз \(when): прямой выход и DNS закрыты.",
+                           "Every strict session checks its sandbox from inside before it starts. Last time \(when): direct exit and DNS are closed.")
+                     : l.t("Проверка перед запуском \(when) нашла выход мимо proxy, сессия не запустилась: ",
+                           "The check before the start at \(when) found a way around the proxy, the session didn't start: ")
+                        + (check.failed ?? []).joined(separator: "; "))
+                    .font(.system(size: 12))
+                    .foregroundStyle(check.ok ? Ink.muted : Ink.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            Text(l.t("Перед запуском строгой сессии песочница проверяется изнутри: если прямой выход или DNS открыты, сессия не запустится.",
+                     "Every strict session checks its sandbox from inside before it starts: if the direct exit or DNS is open, it doesn't start."))
+                .font(.system(size: 12))
+                .foregroundStyle(Ink.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

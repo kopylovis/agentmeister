@@ -1894,6 +1894,44 @@ def start_traffic_poller(route):
         return None
 
 
+STRICT_CHECK = os.path.join(STATE, "strict-check.json")
+STRICT_PROBE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "strict_probe.py")
+
+
+def strict_preflight(p, env):
+    """Перед строгой сессией проверить ее песочницу изнутри: прямой TCP и UDP наружу и DNS системы закрыты, localhost
+    открыт. Без сети, доли секунды. Результат остается в STRICT_CHECK для приложения. -> None или что не так."""
+    started = time.time()
+    try:
+        r = subprocess.run(session_command(p, [sys.executable, STRICT_PROBE, "--quick"], claude=True, strict=True),
+                           env=env, capture_output=True, text=True, timeout=20)
+        failed = [line[2:].strip() for line in r.stdout.splitlines() if line.startswith(BAD)]
+        ok = r.returncode == 0
+        if not ok and not failed:
+            failed = [(r.stderr.strip() or f"exit {r.returncode}")[:200]]
+    except (OSError, subprocess.TimeoutExpired) as e:
+        ok, failed = False, [str(e)[:200]]
+    try:
+        write_private(STRICT_CHECK, (json.dumps({"time": int(started), "ok": ok, "failed": failed,
+                                                 "ms": int((time.time() - started) * 1000)},
+                                                ensure_ascii=False) + "\n").encode())
+    except OSError:
+        pass
+    return None if ok else "; ".join(failed)
+
+
+def read_strict_check():
+    try:
+        with open(STRICT_CHECK) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("time"), int) or not isinstance(data.get("ok"), bool):
+        return None
+    return {"time": data["time"], "ok": data["ok"],
+            "failed": [x for x in data.get("failed") or [] if isinstance(x, str)][:8]}
+
+
 def run(cmd, *, claude=False, sandbox=True, sub=None, strict=False):
     """sandbox=False (proxy run --no-sandbox): mihomo и переменные proxy без sandbox-exec. Для обновления
     агентов: brew upgrade распаковывает в своей песочнице macOS, а вложенную песочницу macOS не дает.
@@ -1941,6 +1979,14 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=False):
             from claude_proxy_restart import supervised_command
             cmd = supervised_command(cmd)
         env = proxy_env(p, claude=claude, sub=sub, strict=strict)
+        if strict:
+            # строгая сессия без строгой песочницы хуже обычной: человек думает, что сеть закрыта
+            problem = strict_preflight(p, env)
+            if problem:
+                raise ProxyError(tr(f"строгая песочница не закрывает сеть ({problem}). Сессию не запускаю, "
+                                    "подробности: agentmeister proxy test --strict",
+                                    f"the strict sandbox doesn't close the network ({problem}). Not starting the session, "
+                                    "details: agentmeister proxy test --strict"))
         metered = env.pop("AGENTMEISTER_METER_AGENT", None) == "1"
         child = subprocess.Popen(session_command(p, cmd, claude=claude, strict=strict) if sandbox else cmd, env=env)
         if metered:
@@ -3268,8 +3314,7 @@ def strict_test():
         print(f"{WARN} " + tr("proxy не настроен: agentmeister proxy setup", "the proxy isn't set up: agentmeister proxy setup"))
         return 1
     os.environ["AGENTMEISTER_CHECK_URL"] = check_url()
-    probe = os.path.join(os.path.dirname(os.path.realpath(__file__)), "strict_probe.py")
-    return run([sys.executable, probe], claude=True, strict=True)
+    return run([sys.executable, STRICT_PROBE], claude=True, strict=True)
 
 
 def strict_cmd(value):
