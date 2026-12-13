@@ -635,3 +635,35 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(RemoteInput.suggestion(dim, composer: 1, agent: "codex") == nil)
     #expect(RemoteInput.gray("a244") && RemoteInput.gray("#8a8a8a") && !RemoteInput.gray("#3fb6a8") && !RemoteInput.gray("a2"))
 }
+
+@Test func remoteMeterTakesTheFresherClaudeLimits() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("meter-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir.appendingPathComponent("promptsill"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let now = Date(timeIntervalSince1970: 1_797_150_000)
+    let config = dir.appendingPathComponent("claude.json")
+    // /usage из ~/.claude.json: пять часов уже сбросились, неделя еще идет
+    try Data(#"{"cachedUsageUtilization":{"fetchedAtMs":1797100000000,"utilization":{"five_hour":{"utilization":24,"resets_at":"2026-12-10T12:59:59.909211+00:00"},"seven_day":{"utilization":35,"resets_at":"2026-12-17T15:59:59.909232+00:00"}}}}"#.utf8).write(to: config)
+    var limits = RemoteMeter.claudeLimits(cache: dir.path, claudeConfig: config.path, now: now)
+    #expect(limits.map(\.kind) == ["seven_day"])
+    #expect(limits.first?.used == 35)
+    // строка состояния новее: берем ее
+    try Data(#"{"five_hour":{"used_percentage":16,"resets_at":1797160800},"seven_day":{"used_percentage":40,"resets_at":1797440400},"updated_at":1797149000}"#.utf8)
+        .write(to: dir.appendingPathComponent("promptsill/limits.json"))
+    limits = RemoteMeter.claudeLimits(cache: dir.path, claudeConfig: config.path, now: now)
+    #expect(limits == [.init(kind: "five_hour", used: 16, resets: 1_797_160_800), .init(kind: "seven_day", used: 40, resets: 1_797_440_400)])
+    let meter = RemoteMeter(context: .init(used: 497_000, size: 1_000_000), limits: limits)
+    let json = meter.json
+    #expect((json["context"] as? [String: Any])?["size"] as? Int == 1_000_000)
+    #expect((json["limits"] as? [[String: Any]])?.first?["resets"] as? Int == 1_797_160_800)
+}
+
+@Test func remoteMeterReadsCodexWindowsByLength() {
+    let now = Date(timeIntervalSince1970: 1_797_150_000)
+    let rate: [String: Any] = ["limit_id": "codex",
+                               "primary": ["used_percent": 1.0, "window_minutes": 10080, "resets_at": 1_797_494_936],
+                               "secondary": ["used_percent": 12.5, "window_minutes": 300, "resets_at": 1_797_151_000]]
+    #expect(RemoteMeter.codexWindows(rate, now: now) == [.init(kind: "five_hour", used: 12.5, resets: 1_797_151_000),
+                                                         .init(kind: "seven_day", used: 1, resets: 1_797_494_936)])
+    #expect(RemoteMeter.isoDate("2026-12-10T12:59:59.909211+00:00")?.timeIntervalSince1970 == 1_796_907_599)
+}

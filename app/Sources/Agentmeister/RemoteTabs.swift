@@ -87,11 +87,14 @@ struct RemoteScreen: Equatable {
     /// Подсказка агента в поле ввода (тусклый текст, который Claude Code предлагает отправить следующим).
     /// Само поле ввода на телефон не идет, телефон показывает подсказку в своей строке ввода.
     var suggestion: String?
+    /// Контекст сессии и лимиты подписки агента, если они известны.
+    var meter: RemoteMeter?
 
-    init(lines: [String], runs: [[Run]]? = nil, suggestion: String? = nil) {
+    init(lines: [String], runs: [[Run]]? = nil, suggestion: String? = nil, meter: RemoteMeter? = nil) {
         self.lines = lines
         self.runs = runs ?? lines.map { _ in [] }
         self.suggestion = suggestion
+        self.meter = meter
     }
 
     /// Экран не больше limit байт UTF-8: лишнее срезается сверху, низ экрана важнее.
@@ -105,7 +108,7 @@ struct RemoteScreen: Equatable {
     }
 
     func prefix(_ n: Int) -> RemoteScreen {
-        RemoteScreen(lines: Array(lines.prefix(n)), runs: Array(runs.prefix(n)), suggestion: suggestion)
+        RemoteScreen(lines: Array(lines.prefix(n)), runs: Array(runs.prefix(n)), suggestion: suggestion, meter: meter)
     }
 }
 
@@ -320,6 +323,14 @@ extension Workspace: RemoteTabSource {
         screen.suggestion = RemoteInput.suggestion(screen, composer: composer, agent: agent)
         screen = screen.prefix(composer)
         while screen.lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { screen = screen.prefix(screen.lines.count - 1) }
+        if let sid = t.sessionId, t.spec.utility == nil, agent == "claude" || agent == "codex" {
+            let meter = RemoteMeter.memoized(id + "/" + sid) {
+                agent == "codex"
+                    ? RemoteMeter(context: SessionContext.codex(sid), limits: RemoteMeter.codexLimits(sid))
+                    : RemoteMeter(context: SessionContext.claude(sid), limits: RemoteMeter.claudeLimits())
+            }
+            if !meter.isEmpty { screen.meter = meter }
+        }
         return screen
     }
 
