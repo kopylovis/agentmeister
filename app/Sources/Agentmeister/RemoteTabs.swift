@@ -68,7 +68,8 @@ protocol RemoteTabSource: AnyObject {
     /// Видимый экран вкладки текстом, строки без хвостовых пробелов. nil: такой вкладки нет.
     /// Видимый экран вкладки. С [to]: только строки истории [from, to) без обрезки поля ввода (кусок над экраном).
     func remoteScreen(_ id: String, from: Int?, to: Int?) -> RemoteScreen?
-    func remoteSend(_ id: String, text: String) -> RemoteRefusal?
+    /// now: отправить сразу, как Ctrl+Enter в Claude Code (пока агент занят, Enter ставит запрос в очередь).
+    func remoteSend(_ id: String, text: String, now: Bool) -> RemoteRefusal?
     func remoteKey(_ id: String, key: String) -> RemoteRefusal?
     func remoteProjects() -> [RemoteProject]
     /// Новая вкладка агента в проекте маршрутом по умолчанию (не напрямую). Возвращает id вкладки.
@@ -184,6 +185,8 @@ enum RemoteInput {
                                          "enter": "\r", "tab": "\t", "y": "y", "n": "n", "1": "1", "2": "2", "3": "3",
                                          "4": "4", "5": "5", "0": "0"]
     static let maxText = 16_000
+    /// Ctrl+X, Ctrl+S: «отправить сразу» в Claude Code.
+    static let sendNowChord = ["\u{18}", "\u{13}"]
     /// Сколько строк истории над экраном телефон может попросить.
     static let scrollbackLimit = 3000
 
@@ -576,7 +579,7 @@ extension Workspace: RemoteTabSource {
         return .success(t)
     }
 
-    func remoteSend(_ id: String, text: String) -> RemoteRefusal? {
+    func remoteSend(_ id: String, text: String, now: Bool) -> RemoteRefusal? {
         switch agentTab(id) {
         case .failure(let r): return r
         case .success(let t):
@@ -584,9 +587,17 @@ extension Workspace: RemoteTabSource {
             // в поле ввода на Mac уже есть текст (заметка после Chat in main session): запрос идет после него абзацем
             let typed = remoteScreen(id, from: nil, to: nil)?.draft == nil ? clean : "\n\n" + clean
             t.view.send(txt: RemoteInput.typed(typed))
+            let sendNow = now && RouteTarget(t.spec.agent).rawValue == "claude"
             DispatchQueue.main.asyncAfter(deadline: .now() + RemoteInput.enterDelay(typed)) { [weak t] in
                 guard let t, t.running else { return }
-                t.view.send(txt: "\r")
+                guard sendNow else { return t.view.send(txt: "\r") }
+                // chat:sendNow у Claude Code: Ctrl+Enter или аккорд Ctrl+X Ctrl+S. Аккорд из простых управляющих
+                // байтов доходит из любого терминала, Ctrl+Enter без расширенного протокола клавиатуры нет
+                t.view.send(txt: RemoteInput.sendNowChord[0])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak t] in
+                    guard let t, t.running else { return }
+                    t.view.send(txt: RemoteInput.sendNowChord[1])
+                }
             }
             return nil
         }

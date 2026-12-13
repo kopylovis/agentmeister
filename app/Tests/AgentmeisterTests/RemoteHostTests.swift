@@ -237,11 +237,13 @@ private final class FakeTabs: RemoteTabSource {
         s.oldest = 10
         return s
     }
-    func remoteSend(_ id: String, text: String) -> RemoteRefusal? {
+    var sentNow: [Bool] = []
+    func remoteSend(_ id: String, text: String, now: Bool) -> RemoteRefusal? {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .noTab }
         if tab.readOnly { return .readOnly }
         guard let clean = RemoteInput.clean(text) else { return .badText }
         typed.append((id, RemoteInput.typed(clean)))
+        sentNow.append(now)
         return nil
     }
     func remoteKey(_ id: String, key: String) -> RemoteRefusal? {
@@ -314,6 +316,10 @@ private final class FakeTabs: RemoteTabSource {
     // тот же req после обрыва: агенту второй раз не уходит
     #expect(try ask(["t": "send", "id": 5, "tab": "a", "text": "проверь", "req": "r1"])["repeat"] as? Bool == true)
     #expect(tabs.typed.count == 1)
+    // «отправить сразу» доходит до вкладки флагом, без него обычная отправка
+    #expect(try ask(["t": "send", "id": 51, "tab": "a", "text": "стоп, сначала тесты", "req": "r1n", "now": true])["t"] as? String == "sent")
+    #expect(tabs.sentNow == [false, true])
+    #expect(RemoteInput.sendNowChord == ["\u{18}", "\u{13}"])
     #expect(try ask(["t": "send", "id": 6, "tab": "t", "text": "rm -rf /", "req": "r2"])["error"] as? String == "read-only")
     #expect(try ask(["t": "send", "id": 7, "tab": "a", "text": " \u{7} ", "req": "r3"])["error"] as? String == "bad-text")
     #expect(try ask(["t": "key", "id": 8, "tab": "a", "key": "ctrl-c"])["t"] as? String == "ok")
