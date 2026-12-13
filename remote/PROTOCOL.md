@@ -212,7 +212,7 @@
 | `hello` | `hello {v}` | проверка канала |
 | `tabs` | `tabs {tabs}` | список вкладок; после него Mac сам присылает `tabs` без `id`, когда список меняется |
 | `screen {tab}` | `screen {tab, lines, runs}` | видимый экран вкладки строками, верх срезан, если не влезает в 48 000 байт |
-| `send {tab, text, req}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter |
+| `send {tab, text, req}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке |
 | `key {tab, key}` | `ok` | клавиша: `esc`, `ctrl-c`, `up`, `down`, `enter`, `tab`, `y`, `n`, `1`–`5` |
 | `projects` | `projects {projects}` | проекты для новой сессии: `id` (хеш пути) и `name`, без пути |
 | `new {project, agent, text?}` | `opened {tab}` | новая вкладка `claude`, `codex` или `agy` маршрутом по умолчанию |

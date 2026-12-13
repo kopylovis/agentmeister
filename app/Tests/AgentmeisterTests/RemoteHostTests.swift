@@ -289,7 +289,7 @@ private final class FakeTabs: RemoteTabSource {
     #expect(try ask(["t": "screen", "id": 3, "tab": "zz"])["error"] as? String == "no-tab")
 
     #expect(try ask(["t": "send", "id": 4, "tab": "a", "text": "проверь\u{1b}[31m\nи закоммить", "req": "r1"])["t"] as? String == "sent")
-    #expect(tabs.typed.last?.1 == "\u{1b}[200~проверь[31m\nи закоммить\u{1b}[201~\r")
+    #expect(tabs.typed.last?.1 == "\u{1b}[200~проверь[31m\nи закоммить\u{1b}[201~")
     // тот же req после обрыва: агенту второй раз не уходит
     #expect(try ask(["t": "send", "id": 5, "tab": "a", "text": "проверь", "req": "r1"])["repeat"] as? Bool == true)
     #expect(tabs.typed.count == 1)
@@ -314,7 +314,10 @@ private final class FakeTabs: RemoteTabSource {
     #expect(RemoteInput.clean("  ls\r\n-la\u{9b}\u{7f} ") == "ls\n-la")
     #expect(RemoteInput.clean("\u{1b}\u{3}") == nil)
     #expect(RemoteInput.clean(String(repeating: "я", count: 9000)) == nil)
-    #expect(RemoteInput.typed("one") == "one\r")
+    // Enter уходит отдельно и позже, иначе Claude Code примет его за перевод строки внутри вставки
+    #expect(RemoteInput.typed("one") == "one")
+    #expect(RemoteInput.typed("a\nb") == "\u{1b}[200~a\nb\u{1b}[201~")
+    #expect(RemoteInput.enterDelay("one") >= 0.25 && RemoteInput.enterDelay(String(repeating: "x", count: 16_000)) <= 1)
 }
 
 @MainActor
