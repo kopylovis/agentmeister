@@ -32,6 +32,14 @@ description: Переснять скриншоты Agentmeister для README в
    читателя. `<picture>` не брать, GitHub не делает его ссылкой, и снимок нельзя открыть в полном размере. Ряд со
    светлым и темным главным окном рядом показывает обе темы сразу. Новый снимок добавлять так же и в оба README.
 
+## Телефон
+
+Снимки приложения на телефоне (`phone-*.png`) снимает демо-режим Android-приложения: выдуманный Mac в процессе
+(DemoMac в agentmeister-mobile). Нужен запущенный эмулятор (`emulator -avd Pixel_9_Pro`) и отладочная сборка
+(`./gradlew :app:assembleDebug` в agentmeister-mobile), потом
+`python3 ~/Developer/agentmeister-mobile/scripts/readme_shots.py <этот репозиторий>/docs/screenshots`: 5 сцен в двух
+темах и на двух языках с чистой строкой состояния. В README идут tabs, approval, choice и browser.
+
 ## На что смотреть
 
 - Демо должно выглядеть как настоящее окно. Если в приложении появилась новая панель, строка или поле, а в демо

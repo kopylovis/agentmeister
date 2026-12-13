@@ -98,6 +98,21 @@ The Agentmeister app for Android and iPhone sees the Mac's tabs and screens, sen
 permission requests and notes, starts sessions and opens sites through the Mac's proxy. Only the Mac talks to the AI
 services. See [Phone app](#phone-app-agentmeister-for-android-and-iphone).
 
+<table>
+  <tr>
+    <td width="25%"><img src="docs/screenshots/phone-tabs-dark.png#gh-dark-mode-only" alt="Tabs on the phone"><img src="docs/screenshots/phone-tabs-light.png#gh-light-mode-only" alt="Tabs on the phone"></td>
+    <td width="25%"><img src="docs/screenshots/phone-approval-dark.png#gh-dark-mode-only" alt="A tab with a permission request"><img src="docs/screenshots/phone-approval-light.png#gh-light-mode-only" alt="A tab with a permission request"></td>
+    <td width="25%"><img src="docs/screenshots/phone-choice-dark.png#gh-dark-mode-only" alt="Claude's question with options"><img src="docs/screenshots/phone-choice-light.png#gh-light-mode-only" alt="Claude's question with options"></td>
+    <td width="25%"><img src="docs/screenshots/phone-browser-dark.png#gh-dark-mode-only" alt="Browser through the Mac's proxy"><img src="docs/screenshots/phone-browser-light.png#gh-light-mode-only" alt="Browser through the Mac's proxy"></td>
+  </tr>
+  <tr>
+    <td>The Mac's tabs, with a permission request on top.</td>
+    <td>A tab: context and limits, a note, the prompt header and the request.</td>
+    <td>Claude's questions with options, here the session rating.</td>
+    <td>The browser through the Mac's proxy, without WebRTC.</td>
+  </tr>
+</table>
+
 ### Modes
 
 Switches in the sidebar that work in every session: **humanize** (writing without AI tells), **translate** (your
