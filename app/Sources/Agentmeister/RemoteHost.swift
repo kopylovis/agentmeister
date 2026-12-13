@@ -341,6 +341,11 @@ final class RemoteHost {
             case .failure(let r): refuse(r.rawValue)
             case .success(let items): answer(["t": "history", "tab": tab, "items": RemoteHistory.fit(items)])
             }
+        case "icon":
+            // иконка проекта по id из списка вкладок; телефон хранит ее у себя и просит один раз
+            guard let source else { return refuse("unsupported") }
+            guard let icon = msg["icon"] as? String, icon.count <= 64, let png = source.remoteIcon(icon) else { return refuse("no-icon") }
+            answer(["t": "icon", "icon": icon, "png": png.base64EncodedString()])
         case "close":
             guard let source else { return refuse("unsupported") }
             if let r = source.remoteClose(tab) { return refuse(r.rawValue) }

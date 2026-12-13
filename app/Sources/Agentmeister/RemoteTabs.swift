@@ -18,12 +18,15 @@ struct RemoteTab: Equatable {
     var strict: Bool
     /// Терминал и служебные вкладки: телефон их только смотрит.
     var readOnly: Bool
+    /// id иконки проекта для запроса `icon`, если она есть.
+    var icon: String? = nil
 
     var json: [String: Any] {
         var out: [String: Any] = ["id": id, "title": title, "project": project, "agent": agent, "status": status,
                                   "direct": direct, "strict": strict, "readOnly": readOnly]
         if let subscription { out["sub"] = subscription }
         if let exit { out["exit"] = exit }
+        if let icon { out["icon"] = icon }
         return out
     }
 }
@@ -69,6 +72,8 @@ protocol RemoteTabSource: AnyObject {
     func remoteClose(_ id: String) -> RemoteRefusal?
     /// Прошлые запросы вкладки для ↑ и ↓ на телефоне, новые первыми.
     func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal>
+    /// PNG иконки проекта по id из списка вкладок. nil: такой иконки нет.
+    func remoteIcon(_ id: String) -> Data?
 }
 
 /// Экран вкладки для телефона: строки и отрезки с цветом и начертанием (раздел 8 PROTOCOL.md).
@@ -322,9 +327,12 @@ extension Workspace: RemoteTabSource {
             let exit = s.proxied ? (sub.flatMap { n in subs.first { $0.name == n }?.exit } ?? (s.subscription == nil ? proxy?.exit : nil)) : nil
             return RemoteTab(id: t.id.uuidString, title: t.title, project: s.projectName,
                              agent: s.terminal ? "terminal" : RouteTarget(s.agent).rawValue, status: status,
-                             direct: !s.proxied, subscription: sub, exit: exit, strict: s.strictSandbox, readOnly: readOnly)
+                             direct: !s.proxied, subscription: sub, exit: exit, strict: s.strictSandbox, readOnly: readOnly,
+                             icon: RemoteIcons.id(forProject: s.projectPath))
         }
     }
+
+    func remoteIcon(_ id: String) -> Data? { RemoteIcons.png(id: id) }
 
     func remoteScreen(_ id: String) -> RemoteScreen? {
         guard let t = tab(id) else { return nil }
