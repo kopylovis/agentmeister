@@ -93,8 +93,8 @@ struct RemotePane: View {
                 }
                 row(l.t("Ключ Mac", "Mac key"), keyText(r.key)) { EmptyView() }
                 row(l.t("Push на телефон", "Push to the phone"),
-                    r.push.map { l.t("Без текста, через Firebase \($0): телефон узнает подробности у Mac", "No content, through Firebase \($0): the phone gets details from the Mac") }
-                        ?? (bridge.relayPush ? l.t("Без текста, через ретранслятор: телефон узнает подробности у Mac", "No content, through the relay: the phone gets details from the Mac")
+                    r.push.map { l.t("Через Firebase \($0), зашифрован ключом телефона: прочитать его может только телефон", "Through Firebase \($0), sealed with the phone's key: only the phone can read it") }
+                        ?? (bridge.relayPush || Demo.active ? l.t("Через ретранслятор, зашифрован ключом телефона: ретранслятор его не прочитает", "Through the relay, sealed with the phone's key: the relay can't read it")
                             : l.t("Выключен: ретранслятор push не отправляет. Для своего ретранслятора можно дать Mac ключ сервисного аккаунта Firebase", "Off: the relay doesn't send push. With your own relay you can give the Mac a Firebase service account key"))) {
                     HStack(spacing: 8) {
                         if r.push != nil {
