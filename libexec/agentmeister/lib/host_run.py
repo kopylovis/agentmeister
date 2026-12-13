@@ -50,6 +50,10 @@ VERSION_FILE = os.path.join(ROOT, "VERSION")
 CONFIRM_SRC = os.path.join(ROOT, "share", "agentmeister", "confirm", "main.swift")
 CONFIRM_DIR = os.path.join(STATE, "confirm")  # сборка окна там, куда сессия писать не может
 CONFIRM_TIMEOUT = 120
+# Тот же запрос для телефона (приложение Agentmeister показывает его как запрос разрешения). Папка в STATE: сессия
+# сюда писать не может, как и в папку ответов приложения (remote_approve.ANSWERS_DIR), поэтому ни запрос, ни ответ
+# из песочницы не подделать.
+PHONE_DIR = os.path.join(STATE, "phone")
 RESERVED = ("list", "status", "serve", "stop", "help", "-h", "--help", "add", "remove", "open")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 EDITS = ("add", "remove")
@@ -554,11 +558,54 @@ def answer_text(answer):
     minutes = CONFIRM_TIMEOUT // 60
     return {"deny": tr("отказ в окне", "denied in the window"), "closed": tr("окно закрыли", "the window was closed"),
             "timeout": tr(f"нет ответа за {minutes} мин", f"no answer in {minutes} min"),
-            "gone": tr("сессия перестала ждать", "the session stopped waiting")}.get(answer, answer)
+            "gone": tr("сессия перестала ждать", "the session stopped waiting"),
+            "phone-deny": tr("отказ на телефоне", "denied on the phone")}.get(answer, answer)
+
+
+def phone_request(change):
+    """Положить запрос для телефона, если мост в приложении включен и телефон сопряжен: (rid, hash) или None.
+    Хеш считается по тому же тексту, что увидит телефон; ответ без этого хеша не принимается."""
+    try:
+        import remote_approve as ra
+        if not ra.phone_ready():
+            return None
+        import secrets
+        d = dialog(change)
+        rid = secrets.token_hex(8)
+        tool, text, note, warning, project = "host-run", d["code"], d["text"], "", "host-run"
+        req = {"rid": rid, "sid": "", "tool": tool, "text": text, "note": note, "cut": False, "warning": warning,
+               "project": project, "title": d["heading"], "agent": "host-run", "at": time.time()}
+        os.makedirs(PHONE_DIR, mode=0o755, exist_ok=True)
+        tmp = os.path.join(PHONE_DIR, f".{rid}.tmp")
+        with open(tmp, "w") as f:
+            json.dump(req, f, ensure_ascii=False)
+        os.replace(tmp, os.path.join(PHONE_DIR, f"{rid}.json"))
+        return rid, ra.digest(rid, "", tool, text, note, warning, project)
+    except (OSError, ValueError, ImportError) as e:
+        log(f"phone request {change.name}: {e}")
+        return None
+
+
+def phone_answer(asked):
+    """Ответ телефона на этот запрос: allow, deny или None, пока его нет."""
+    import remote_approve as ra
+    got = ra.answer(asked[0], asked[1])
+    return got["decision"] if got else None
+
+
+def phone_done(asked):
+    """Запрос больше не ждет: приложение уберет его с телефона. Ответ тоже стираем, он одноразовый."""
+    import remote_approve as ra
+    for path in (os.path.join(PHONE_DIR, f"{asked[0]}.json"), os.path.join(ra.ANSWERS_DIR, f"{asked[0]}.json")):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 def ask_human(conn, change):
-    """Показать окно и дождаться ответа: allow, deny, closed, timeout или gone, если клиент отключился."""
+    """Показать окно (и запрос на телефоне) и дождаться ответа: allow, deny, closed, timeout или gone, если клиент
+    отключился. Первый ответ решает: ответили с телефона, окно закрывается."""
     try:
         child = subprocess.Popen([confirm_helper(), *dialog_args(change)],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -578,13 +625,35 @@ def ask_human(conn, change):
             child.terminate()
 
     threading.Thread(target=watch_client, daemon=True).start()
+    asked = phone_request(change)
+    phone = None
+    deadline = time.monotonic() + CONFIRM_TIMEOUT + 30
     try:
-        out, err = child.communicate(timeout=CONFIRM_TIMEOUT + 30)
-    except subprocess.TimeoutExpired:
-        child.kill()
-        out, err = child.communicate()
+        while True:
+            try:
+                out, err = child.communicate(timeout=0.5 if asked else max(1, deadline - time.monotonic()))
+                break
+            except subprocess.TimeoutExpired:
+                if asked and (phone := phone_answer(asked)):
+                    # окно в своей группе процессов (start_new_session): закрываем ее целиком
+                    try:
+                        os.killpg(child.pid, signal.SIGTERM)
+                    except OSError:
+                        child.terminate()
+                    out, err = child.communicate()
+                    break
+                if time.monotonic() > deadline:
+                    child.kill()
+                    out, err = child.communicate()
+                    break
+    finally:
+        if asked:
+            phone_done(asked)
     for line in err.decode(errors="replace").splitlines():
         log(f"confirm {change.name}: {line}")
+    if phone:
+        log(f"confirm {change.name}: {phone} on the phone")
+        return phone if phone == "allow" else "phone-deny"
     if gone.is_set():
         return "gone"
     answer = out.decode(errors="replace").strip()

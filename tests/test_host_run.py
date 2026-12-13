@@ -683,3 +683,72 @@ class Starting(unittest.TestCase):
         self.assertFalse(host_run.starting())
         os.remove(host_run.STARTING)
         self.assertFalse(host_run.starting())
+
+
+class PhoneConfirm(unittest.TestCase):
+    """Тот же запрос уходит на телефон: первый ответ решает, ответ с телефона закрывает окно."""
+
+    def setUp(self):
+        import remote_approve
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.phone, self.answers = root / "phone", root / "answers"
+        self.answers.mkdir()
+        window = root / "window"
+        # окно, на которое никто не отвечает
+        window.write_text("#!/bin/sh\nsleep 20\necho deny\n")
+        window.chmod(0o755)
+        for p in (patch.object(host_run, "PHONE_DIR", str(self.phone)), patch.object(host_run, "confirm_helper", return_value=str(window)),
+                  patch.object(remote_approve, "ANSWERS_DIR", str(self.answers)), patch.object(remote_approve, "phone_ready", return_value=True)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(self.tmp.cleanup)
+        self.change = host_run.Change("add", "ios", None, {"cwd": "/tmp", "run": ["xcodebuild"], "args": False}, None, None)
+
+    def ask_in_background(self):
+        a, b = socket.socketpair()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        out = {}
+        t = threading.Thread(target=lambda: out.update(answer=host_run.ask_human(a, self.change)))
+        t.start()
+        for _ in range(100):
+            found = list(self.phone.glob("*.json")) if self.phone.exists() else []
+            if found:
+                return t, out, json.loads(found[0].read_text())
+            time.sleep(0.05)
+        self.fail("no phone request")
+
+    def answer(self, req, decision, digest=None):
+        import remote_approve
+        want = digest or remote_approve.digest(req["rid"], req["sid"], req["tool"], req["text"], req["note"], req["warning"], req["project"])
+        (self.answers / f"{req['rid']}.json").write_text(json.dumps({"decision": decision, "hash": want}))
+
+    def test_phone_allow_closes_the_window(self):
+        t, out, req = self.ask_in_background()
+        self.assertEqual(req["tool"], "host-run")
+        self.assertIn("xcodebuild", req["text"])
+        started = time.monotonic()
+        self.answer(req, "allow")
+        t.join(10)
+        self.assertEqual(out["answer"], "allow")
+        self.assertLess(time.monotonic() - started, 5)
+        # запрос и ответ убраны: ответ одноразовый
+        self.assertEqual(list(self.phone.glob("*.json")), [])
+        self.assertEqual(list(self.answers.glob("*.json")), [])
+
+    def test_phone_deny(self):
+        t, out, req = self.ask_in_background()
+        self.answer(req, "deny")
+        t.join(10)
+        self.assertEqual(out["answer"], "phone-deny")
+        self.assertEqual(host_run.answer_text("phone-deny"), "отказ на телефоне")
+
+    def test_answer_for_another_text_is_ignored(self):
+        t, out, req = self.ask_in_background()
+        self.answer(req, "allow", digest="0" * 64)
+        t.join(1.5)
+        self.assertTrue(t.is_alive())
+        self.answer(req, "deny")
+        t.join(10)
+        self.assertEqual(out["answer"], "phone-deny")

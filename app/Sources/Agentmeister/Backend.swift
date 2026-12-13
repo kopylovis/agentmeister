@@ -24,6 +24,13 @@ enum AppDirs {
 
     static var config: String { (configHome as NSString).appendingPathComponent(name) }
     static var cache: String { (NSHomeDirectory() as NSString).appendingPathComponent(".cache/" + name) }
+
+    /// ~/.local/state/agentmeister или XDG_STATE_HOME из окружения входа, как у mnrhlib.STATE_HOME.
+    static var state: String {
+        let home = LoginEnvironment.shared["XDG_STATE_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? (NSHomeDirectory() as NSString).appendingPathComponent(".local/state")
+        return (home as NSString).appendingPathComponent(name)
+    }
 }
 
 enum LoginEnvironment {
