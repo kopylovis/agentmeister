@@ -286,6 +286,7 @@ final class RemoteHost {
             var out: [String: Any] = ["t": "screen", "tab": tab, "lines": screen.lines, "runs": screen.runs.map { $0.map(\.json) }]
             if let first = screen.rows.first { out["first"] = first }
             if let oldest = screen.oldest { out["oldest"] = oldest }
+            if let cols = screen.cols { out["cols"] = cols }
             if let card = screen.card { out["card"] = card.json }
             if let s = screen.suggestion { out["suggestion"] = s }
             if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }

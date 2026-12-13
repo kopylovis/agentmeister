@@ -129,6 +129,8 @@ struct RemoteScreen: Equatable {
     var oldest: Int?
     /// Карточка Heads up или You should know, которую Claude Code сейчас показывает (из текста она вырезана).
     var card: RemoteCard?
+    /// Ширина терминала в колонках: по ней телефон склеивает строки, которые агент сам перенес по ширине.
+    var cols: Int?
 
     init(lines: [String], runs: [[Run]]? = nil, suggestion: String? = nil, meter: RemoteMeter? = nil) {
         self.lines = lines
@@ -153,6 +155,7 @@ struct RemoteScreen: Equatable {
         out.rows = Array(rows.prefix(n))
         out.oldest = oldest
         out.card = card
+        out.cols = cols
         return out
     }
 
@@ -472,12 +475,14 @@ extension Workspace: RemoteTabSource {
             var chunk = RemoteInput.screen(rows)
             chunk.rows = chunk.rows.map { start + $0 }
             chunk.oldest = oldest
+            chunk.cols = viewport.dimensions.cols
             return chunk
         }
         let rows = t.view.terminalContentSnapshot(region: .rows(start..<(top + viewport.dimensions.rows)))?.rows ?? viewport.rows
         var screen = RemoteInput.screen(rows)
         screen.rows = screen.rows.map { start + $0 }
         screen.oldest = oldest
+        screen.cols = viewport.dimensions.cols
         let agent = t.spec.terminal ? "terminal" : RouteTarget(t.spec.agent).rawValue
         var composer = RemoteInput.composerStart(screen.lines, agent: agent)
         screen.suggestion = RemoteInput.suggestion(screen, composer: composer, agent: agent)

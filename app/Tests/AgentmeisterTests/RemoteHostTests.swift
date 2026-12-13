@@ -776,3 +776,10 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(custom.first?.description == "Project version" && custom.first?.source == "project")
     #expect(list.first?.name == "compact")
 }
+
+@Test func remoteScreenKeepsTheTerminalWidthWhenCut() {
+    var screen = RemoteScreen(lines: ["a", "b", "c"])
+    screen.cols = 120
+    #expect(screen.prefix(2).cols == 120)
+    #expect(screen.removing(0..<1).cols == 120)
+}
