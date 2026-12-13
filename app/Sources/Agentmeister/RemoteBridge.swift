@@ -223,8 +223,10 @@ final class RemoteBridge: ObservableObject {
         for (id, status) in now where lastStatus[id] == "busy" {
             guard let tab = byId[id] else { continue }
             // ждет из-за запроса разрешения: о нем уже есть свой push
-            if status == "waiting", !added.contains(where: { $0.tab == id }) { events.append(.status("waiting", tab: tab)) }
-            if status == "idle" { events.append(.status("done", tab: tab)) }
+            if status == "waiting", !added.contains(where: { $0.tab == id }) {
+                events.append(.status("waiting", tab: tab, reply: Workspace.main?.remoteLastReply(id)))
+            }
+            if status == "idle" { events.append(.status("done", tab: tab, reply: Workspace.main?.remoteLastReply(id))) }
         }
         lastStatus = now
         guard !events.isEmpty, let host, push.configured || host.relayCanPush else { return }

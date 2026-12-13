@@ -850,3 +850,17 @@ private final class FakeApprovals: RemoteApprovalSource {
     rig.data(4, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
     #expect(rig.closed(4))
 }
+
+@Test func pushTextIsTheAgentsLastReply() {
+    let claude = Data(###"{"type":"assistant","message":{"content":[{"type":"text","text":"## Готово\n**8 тестов** проходят."}]}}"###.utf8)
+    #expect(SessionContext.claudeReply(claude) == "## Готово\n**8 тестов** проходят.")
+    // сообщение только с вызовом инструмента не ответ
+    #expect(SessionContext.claudeReply(Data(#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}"#.utf8)) == nil)
+    let codex = Data(#"{"type":"event_msg","payload":{"type":"agent_message","message":"Done, tests pass"}}"#.utf8)
+    #expect(SessionContext.codexReply(codex) == "Done, tests pass")
+    #expect(RemotePushEvent.clipMarkdown("## Готово\n**8 тестов** проходят.") == "Готово 8 тестов проходят.")
+    let tab = RemoteTab(id: "t1", title: "Тесты", project: "app", agent: "claude", status: "idle", direct: false, subscription: nil,
+                        exit: nil, strict: false, readOnly: false)
+    let long = String(repeating: "а", count: 900)
+    #expect(RemotePushEvent.status("done", tab: tab, reply: long).json["text"] as? String == String(repeating: "а", count: 499) + "…")
+}

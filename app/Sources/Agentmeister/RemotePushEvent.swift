@@ -22,7 +22,7 @@ struct RemotePushEvent: Equatable {
 
     var json: [String: Any] {
         var out: [String: Any] = ["title": Self.clip(title, 120), "project": Self.clip(project, 60), "agent": agent,
-                                  "text": Self.clip(text, 200), "at": Int(at)]
+                                  "text": Self.clip(text, Self.textLimit), "at": Int(at)]
         if let tab { out["tab"] = tab }
         if let ask { out["ask"] = ask }
         return out
@@ -47,6 +47,10 @@ struct RemotePushEvent: Equatable {
         return try? JSONSerialization.jsonObject(with: body) as? [String: Any]
     }
 
+    /// Текст в push: телефон показывает его развернутым. 500 знаков с остальными полями и шифром укладываются
+    /// в 4 КБ данных FCM даже кириллицей.
+    static let textLimit = 500
+
     static func clip(_ s: String, _ n: Int) -> String {
         let one = s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
         return one.count <= n ? one : String(one.prefix(n - 1)) + "…"
@@ -69,8 +73,17 @@ struct RemotePushEvent: Equatable {
                                project: tab?.project ?? a.project, agent: "claude", ask: a.kind, text: text, rid: a.rid)
     }
 
-    /// Агент ждет ответа или закончил ход.
-    static func status(_ kind: String, tab: RemoteTab) -> RemotePushEvent {
-        RemotePushEvent(kind: kind, tab: tab.id, title: tab.title, project: tab.project, agent: tab.agent)
+    /// Агент ждет ответа или закончил ход. reply: начало его последнего ответа, чтобы было видно, чем кончился ход.
+    static func status(_ kind: String, tab: RemoteTab, reply: String? = nil) -> RemotePushEvent {
+        RemotePushEvent(kind: kind, tab: tab.id, title: tab.title, project: tab.project, agent: tab.agent,
+                        text: reply.map { clipMarkdown($0) } ?? "")
+    }
+
+    /// Ответ агента для уведомления: без жирного и заголовков markdown, строки через пробел.
+    static func clipMarkdown(_ s: String) -> String {
+        let plain = s.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+            .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: #"^#+\s*"#, with: "", options: .regularExpression) }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        return clip(plain, textLimit)
     }
 }
