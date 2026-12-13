@@ -139,6 +139,8 @@ struct RemoteScreen: Equatable {
     var card: RemoteCard?
     /// Ширина терминала в колонках: по ней телефон склеивает строки, которые агент сам перенес по ширине.
     var cols: Int?
+    /// Фон каждой строки во всю ширину (подложка diff и запросов), nil: без фона. Пусто, если неизвестно.
+    var fills: [String?] = []
 
     init(lines: [String], runs: [[Run]]? = nil, suggestion: String? = nil, meter: RemoteMeter? = nil) {
         self.lines = lines
@@ -154,6 +156,7 @@ struct RemoteScreen: Equatable {
         while size > limit, !out.lines.isEmpty {
             size -= out.lines.removeFirst().utf8.count + 8 + out.runs.removeFirst().count * 24
             if !out.rows.isEmpty { out.rows.removeFirst() }
+            if !out.fills.isEmpty { out.fills.removeFirst() }
         }
         return out
     }
@@ -161,6 +164,7 @@ struct RemoteScreen: Equatable {
     func prefix(_ n: Int) -> RemoteScreen {
         var out = RemoteScreen(lines: Array(lines.prefix(n)), runs: Array(runs.prefix(n)), suggestion: suggestion, meter: meter)
         out.rows = Array(rows.prefix(n))
+        out.fills = Array(fills.prefix(n))
         out.oldest = oldest
         out.card = card
         out.cols = cols
@@ -174,6 +178,7 @@ struct RemoteScreen: Equatable {
         out.lines.removeSubrange(range)
         out.runs.removeSubrange(range)
         if out.rows.count >= range.upperBound { out.rows.removeSubrange(range) }
+        if out.fills.count >= range.upperBound { out.fills.removeSubrange(range) }
         return out
     }
 }
@@ -225,21 +230,23 @@ enum RemoteInput {
         var width: Int = 1
         var color: String? = nil
         var flags: Int = 0
+        /// Фон ячейки в том же виде, что color: по фону последней ячейки строки телефон закрашивает ее во всю ширину.
+        var bg: String? = nil
     }
 
     static func screen(_ rows: [TerminalContentRowSnapshot]) -> RemoteScreen {
         screen(rows.map { row in
             row.cells.map { c -> Cell in
                 let a = c.attribute
-                let color: String? = {
-                    switch a.fg {
+                func spec(_ color: SwiftTerm.Attribute.Color) -> String? {
+                    switch color {
                     case .ansi256(let code): return "a\(code)"
                     case .trueColor(let r, let g, let b): return String(format: "#%02x%02x%02x", r, g, b)
                     default: return nil
                     }
-                }()
+                }
                 let flags = (a.style.contains(.bold) ? 1 : 0) | (a.style.contains(.dim) ? 2 : 0) | (a.style.contains(.italic) ? 4 : 0)
-                return Cell(text: c.isBlank ? "" : c.text, width: c.width, color: color, flags: flags)
+                return Cell(text: c.isBlank ? "" : c.text, width: c.width, color: spec(a.fg), flags: flags, bg: spec(a.bg))
             }
         }, wrapped: rows.map(\.isWrapped))
     }
@@ -248,8 +255,11 @@ enum RemoteInput {
         var lines: [String] = []
         var runs: [[RemoteScreen.Run]] = []
         var starts: [Int] = []
+        var fills: [String?] = []
         for (index, (row, isWrapped)) in zip(rows, wrapped).enumerated() {
-            if !(isWrapped && !lines.isEmpty) { starts.append(index) }
+            if !(isWrapped && !lines.isEmpty) { starts.append(index) } else if !fills.isEmpty { fills.removeLast() }
+            // фон строки во всю ширину (diff, запрос пользователя): фон последней ячейки ее последнего ряда
+            fills.append(row.last(where: { $0.width != 0 })?.bg)
             var text = (isWrapped && !lines.isEmpty) ? lines.removeLast() : ""
             var lineRuns = (isWrapped && !runs.isEmpty) ? runs.removeLast() : []
             for cell in row where cell.width != 0 {
@@ -281,6 +291,7 @@ enum RemoteInput {
         }
         var out = RemoteScreen(lines: lines, runs: runs)
         out.rows = starts
+        out.fills = fills
         return out
     }
 
