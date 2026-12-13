@@ -219,6 +219,8 @@ struct SettingsData: Decodable {
             var name: String? = nil
             var device: String? = nil
             var added: Double? = nil
+            /// none, plain (push без текста) или text (с названием сессии и запросом).
+            var push: String? = nil
         }
         var relay: String? = nil
         var page: String? = nil

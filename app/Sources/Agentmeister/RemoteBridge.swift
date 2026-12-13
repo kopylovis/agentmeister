@@ -199,6 +199,20 @@ final class RemoteBridge: ObservableObject {
         retry = 2
     }
 
+    /// Последние 100 отправок push в ~/.cache/agentmeister/remote/push-trace.log: вид, путь и у каких телефонов есть
+    /// ключ push (тогда в push текст). Без текста и токенов: по журналу видно, почему push пришел без подробностей.
+    static func tracePush(_ e: RemotePushEvent, phones: [RemoteStore.Phone], via: String) {
+        let path = (AppDirs.cache as NSString).appendingPathComponent("remote/push-trace.log")
+        let obj: [String: Any] = ["at": ISO8601DateFormatter().string(from: Date()), "kind": e.kind, "ask": e.ask ?? "",
+                                  "tab": e.tab != nil, "via": via,
+                                  "phones": phones.map { ["id": String($0.id.prefix(6)), "key": $0.pushKey != nil] }]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+              let line = String(data: data, encoding: .utf8) else { return }
+        let old = (try? String(contentsOfFile: path, encoding: .utf8))?.split(separator: "\n").suffix(99).map(String.init) ?? []
+        try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try? (old + [line]).joined(separator: "\n").appending("\n").write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
     /// Push телефонам, которые сейчас не на связи: новый запрос разрешения, агент ждет ответа или закончил ход.
     /// В push вкладка и что там хотят, зашифрованные ключом телефона.
     private func wake(added: [RemoteApproval]) {
@@ -223,13 +237,17 @@ final class RemoteBridge: ObservableObject {
                 let fresh = away.filter { p in relayPushed["\(p.id)/\(e.quietKey)"].map { t.timeIntervalSince($0) >= RemotePush.quiet } ?? true }
                 for p in fresh { relayPushed["\(p.id)/\(e.quietKey)"] = t }
                 host.pushViaRelay(e, to: fresh)
+                if !fresh.isEmpty { Self.tracePush(e, phones: fresh, via: host.relayCanPushBox ? "relay+box" : "relay") }
             }
             if relayPushed.count > 500 { relayPushed = relayPushed.filter { t.timeIntervalSince($0.value) < RemotePush.quiet } }
             return
         }
         let push = self.push
         Task { @MainActor in
-            for e in events { await push.notify(e, phones: away) }
+            for e in events {
+                let sent = await push.notify(e, phones: away)
+                Self.tracePush(e, phones: away.filter { sent.contains($0.id) }, via: "direct")
+            }
         }
     }
 
