@@ -62,7 +62,8 @@ struct RemoteProject: Equatable {
 protocol RemoteTabSource: AnyObject {
     func remoteTabs() -> [RemoteTab]
     /// Видимый экран вкладки текстом, строки без хвостовых пробелов. nil: такой вкладки нет.
-    func remoteScreen(_ id: String) -> RemoteScreen?
+    /// Видимый экран вкладки; [from]: абсолютный номер строки терминала, с которой начать (история над экраном).
+    func remoteScreen(_ id: String, from: Int?) -> RemoteScreen?
     func remoteSend(_ id: String, text: String) -> RemoteRefusal?
     func remoteKey(_ id: String, key: String) -> RemoteRefusal?
     func remoteProjects() -> [RemoteProject]
@@ -96,6 +97,10 @@ struct RemoteScreen: Equatable {
     var suggestion: String?
     /// Контекст сессии и лимиты подписки агента, если они известны.
     var meter: RemoteMeter?
+    /// Абсолютный номер строки терминала, с которой начинается каждая строка (пусто, если неизвестно).
+    var rows: [Int] = []
+    /// Самая старая строка, которую терминал еще хранит: выше нее истории нет.
+    var oldest: Int?
 
     init(lines: [String], runs: [[Run]]? = nil, suggestion: String? = nil, meter: RemoteMeter? = nil) {
         self.lines = lines
@@ -110,12 +115,16 @@ struct RemoteScreen: Equatable {
         var size = zip(lines, runs).reduce(suggestion?.utf8.count ?? 0) { $0 + $1.0.utf8.count + 8 + $1.1.count * 24 }
         while size > limit, !out.lines.isEmpty {
             size -= out.lines.removeFirst().utf8.count + 8 + out.runs.removeFirst().count * 24
+            if !out.rows.isEmpty { out.rows.removeFirst() }
         }
         return out
     }
 
     func prefix(_ n: Int) -> RemoteScreen {
-        RemoteScreen(lines: Array(lines.prefix(n)), runs: Array(runs.prefix(n)), suggestion: suggestion, meter: meter)
+        var out = RemoteScreen(lines: Array(lines.prefix(n)), runs: Array(runs.prefix(n)), suggestion: suggestion, meter: meter)
+        out.rows = Array(rows.prefix(n))
+        out.oldest = oldest
+        return out
     }
 }
 
@@ -126,6 +135,8 @@ enum RemoteInput {
                                          "enter": "\r", "tab": "\t", "y": "y", "n": "n", "1": "1", "2": "2", "3": "3",
                                          "4": "4", "5": "5"]
     static let maxText = 16_000
+    /// Сколько строк истории над экраном телефон может попросить.
+    static let scrollbackLimit = 3000
 
     /// Текст запроса без управляющих символов, кроме перевода строки. Иначе телефон мог бы вписать ESC и
     /// управлять терминалом в обход списка клавиш. nil: пусто или слишком длинно.
@@ -184,7 +195,9 @@ enum RemoteInput {
     static func screen(_ rows: [[Cell]], wrapped: [Bool]) -> RemoteScreen {
         var lines: [String] = []
         var runs: [[RemoteScreen.Run]] = []
-        for (row, isWrapped) in zip(rows, wrapped) {
+        var starts: [Int] = []
+        for (index, (row, isWrapped)) in zip(rows, wrapped).enumerated() {
+            if !(isWrapped && !lines.isEmpty) { starts.append(index) }
             var text = (isWrapped && !lines.isEmpty) ? lines.removeLast() : ""
             var lineRuns = (isWrapped && !runs.isEmpty) ? runs.removeLast() : []
             for cell in row where cell.width != 0 {
@@ -214,7 +227,9 @@ enum RemoteInput {
                 return r
             }
         }
-        return RemoteScreen(lines: lines, runs: runs)
+        var out = RemoteScreen(lines: lines, runs: runs)
+        out.rows = starts
+        return out
     }
 
     /// Поле ввода агента и строка состояния под ним: на телефоне вместо них своя строка ввода. Сколько строк сверху
@@ -347,12 +362,18 @@ extension Workspace: RemoteTabSource {
         return RemoteNote.fit(store.entries.map { e in RemoteNote.from(e, tab: e.session.flatMap { bySession[$0] }) })
     }
 
-    func remoteScreen(_ id: String) -> RemoteScreen? {
+    func remoteScreen(_ id: String, from: Int?) -> RemoteScreen? {
         guard let t = tab(id) else { return nil }
         guard let viewport = t.view.terminalContentSnapshot(region: .viewport) else { return RemoteScreen(lines: []) }
         let top = viewport.liveTopRow
-        let rows = t.view.terminalContentSnapshot(region: .rows(top..<(top + viewport.dimensions.rows)))?.rows ?? viewport.rows
+        // история над экраном есть только в обычном буфере; не дальше 3000 строк выше экрана
+        let normal = viewport.bufferKind == .normal
+        let oldest = normal ? (t.view.terminalContentSnapshot(region: .rows(0..<0))?.capturedRange.lowerBound ?? top) : top
+        let start = from.map { min(top, max(oldest, top - RemoteInput.scrollbackLimit, $0)) } ?? top
+        let rows = t.view.terminalContentSnapshot(region: .rows(start..<(top + viewport.dimensions.rows)))?.rows ?? viewport.rows
         var screen = RemoteInput.screen(rows)
+        screen.rows = screen.rows.map { start + $0 }
+        screen.oldest = max(oldest, top - RemoteInput.scrollbackLimit)
         let agent = t.spec.terminal ? "terminal" : RouteTarget(t.spec.agent).rawValue
         var composer = RemoteInput.composerStart(screen.lines, agent: agent)
         screen.suggestion = RemoteInput.suggestion(screen, composer: composer, agent: agent)

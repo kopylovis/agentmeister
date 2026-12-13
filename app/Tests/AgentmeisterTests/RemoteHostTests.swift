@@ -230,8 +230,12 @@ private final class FakeTabs: RemoteTabSource {
     var typed: [(String, String)] = []
 
     func remoteTabs() -> [RemoteTab] { tabs }
-    func remoteScreen(_ id: String) -> RemoteScreen? {
-        tabs.contains { $0.id == id } ? RemoteScreen(lines: (0..<4000).map { "строка \($0)" }) : nil
+    func remoteScreen(_ id: String, from: Int?) -> RemoteScreen? {
+        guard tabs.contains(where: { $0.id == id }) else { return nil }
+        var s = RemoteScreen(lines: (0..<4000).map { "строка \($0)" })
+        s.rows = Array((from ?? 1000)..<((from ?? 1000) + 4000))
+        s.oldest = 10
+        return s
     }
     func remoteSend(_ id: String, text: String) -> RemoteRefusal? {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .noTab }
@@ -295,6 +299,10 @@ private final class FakeTabs: RemoteTabSource {
     let screen = try ask(["t": "screen", "id": 2, "tab": "a"])
     let lines = try #require(screen["lines"] as? [String])
     #expect(lines.last == "строка 3999" && lines.count < 4000)  // верх срезан под предел сообщения
+    // номер первой строки сдвигается вместе со срезанным верхом
+    #expect(screen["first"] as? Int == 1000 + 4000 - lines.count && screen["oldest"] as? Int == 10)
+    let back = try ask(["t": "screen", "id": 22, "tab": "a", "from": 500])
+    #expect((back["first"] as? Int ?? 0) >= 500)
     #expect(try ask(["t": "screen", "id": 3, "tab": "zz"])["error"] as? String == "no-tab")
 
     #expect(try ask(["t": "send", "id": 4, "tab": "a", "text": "проверь\u{1b}[31m\nи закоммить", "req": "r1"])["t"] as? String == "sent")
@@ -709,4 +717,11 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(fit.last?.detail == nil)
     #expect(RemoteNote.fit(notes, limit: 2_000).count < 30)
     #expect(RemoteNote.id(1.5, "a") == RemoteNote.id(1.5, "a") && RemoteNote.id(1.5, "a") != RemoteNote.id(1.5, "b"))
+}
+
+@Test func remoteScreenKnowsTheRowOfEachLine() {
+    let a = RemoteInput.Cell(text: "a")
+    let s = RemoteInput.screen([[a], [a], [a], [a]], wrapped: [false, true, false, true])
+    #expect(s.lines == ["aa", "aa"] && s.rows == [0, 2])
+    #expect(s.prefix(1).rows == [0])
 }
