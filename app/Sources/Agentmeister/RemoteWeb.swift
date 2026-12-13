@@ -44,8 +44,10 @@ final class RemoteWeb: RemoteWebSource {
         guard UserDefaults.standard.bool(forKey: Self.enabledKey) else { return .failure(.webOff) }
         let proxy = Backend.main?.state.proxy
         guard proxy?.configured == true else { return .failure(.noProxy) }
-        // подписку телефон берет из вкладки; нет такой, каскад, как у proxy browser
-        let route: BrowserRoute = via.flatMap { name in proxy?.subscriptions?.contains { $0.name == name } == true ? .subscription(name) : nil } ?? .cascade
+        // Подписку телефон берет из вкладки или из выбора в листе «Новая»; "" каскад. Без via маршрут браузера по
+        // умолчанию, а неизвестная подписка идет каскадом, как у proxy browser
+        let name = via ?? Backend.main?.state.defaultSubscription(.browser)
+        let route: BrowserRoute = name.flatMap { n in proxy?.subscriptions?.contains { $0.name == n } == true ? .subscription(n) : nil } ?? .cascade
         guard let port = route.port(proxy) else { return .failure(.noProxy) }
         let identity = BrowserIdentity.of(route, proxy)
         return .success(RemoteWebRoute(port: port, zone: identity.zone, language: identity.language, exit: route.exit(proxy)))

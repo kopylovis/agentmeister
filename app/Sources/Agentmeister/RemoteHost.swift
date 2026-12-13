@@ -356,11 +356,13 @@ final class RemoteHost {
             answer(["t": "ok"])
         case "projects":
             guard let source else { return refuse("unsupported") }
-            answer(["t": "projects", "projects": source.remoteProjects().map(\.json)])
+            var out: [String: Any] = ["t": "projects", "projects": source.remoteProjects().map(\.json)]
+            if let routes = source.remoteRoutes() { out["routes"] = routes.json }
+            answer(out)
         case "new":
             guard let source else { return refuse("unsupported") }
             switch source.remoteOpen(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
-                                     prompt: msg["text"] as? String) {
+                                     prompt: msg["text"] as? String, via: msg["via"] as? String) {
             case .success(let id): answer(["t": "opened", "tab": id])
             case .failure(let r): refuse(r.rawValue)
             }
