@@ -77,6 +77,8 @@ protocol RemoteTabSource: AnyObject {
     func remoteIcon(_ id: String) -> Data?
     /// Заметки Heads up и You should know от Claude Code, новые первыми.
     func remoteNotes() -> [RemoteNote]
+    /// Команды через "/" для агента вкладки.
+    func remoteCommands(_ id: String) -> Result<[RemoteCommand], RemoteRefusal>
 }
 
 /// Экран вкладки для телефона: строки и отрезки с цветом и начертанием (раздел 8 PROTOCOL.md).
@@ -494,6 +496,18 @@ extension Workspace: RemoteTabSource {
         open(spec, select: false)
         guard let tab = tabs.last(where: { $0.spec.projectPath == p.path && $0.spec.agent == a }) else { return .failure(.noProject) }
         return .success(tab.id.uuidString)
+    }
+
+    func remoteCommands(_ id: String) -> Result<[RemoteCommand], RemoteRefusal> {
+        switch agentTab(id) {
+        case .failure(let r): return .failure(r)
+        case .success(let t):
+            switch t.spec.agent {
+            case .claude: return .success(RemoteCommands.claude(project: t.spec.projectPath))
+            case .codex: return .success(RemoteCommands.codex())
+            default: return .success([])
+            }
+        }
     }
 
     func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal> {
