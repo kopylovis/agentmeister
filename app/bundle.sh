@@ -109,11 +109,16 @@ PLIST
 
 identity=${AGENTMEISTER_SIGN:-}
 if [[ -z $identity ]]; then
-  identity=$(security find-identity -v -p codesigning 2>/dev/null \
-    | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p; s/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1 || true)
+  # Developer ID раньше Apple Development, в каком бы порядке они ни лежали в связке: с той же подписью, что у
+  # релиза, сборка для себя сохраняет разрешения macOS (доступ к файлам, Apple Events, уведомления) при переходе
+  # между ней и DMG и получает Check for Updates
+  identities=$(security find-identity -v -p codesigning 2>/dev/null || true)
+  identity=$(sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' <<<"$identities" | head -1)
+  [[ -n $identity ]] || identity=$(sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' <<<"$identities" | head -1)
 fi
-# обновления только у релизной сборки: подпись Developer ID и публичный ключ Sparkle в app/sparkle-public-key.
-# Сборка для себя без них не обновляется, иначе релизный DMG заменил бы ее.
+# обновления у сборки с подписью Developer ID и публичным ключом Sparkle в app/sparkle-public-key: у релиза и у
+# сборки для себя на том же Mac. Sparkle сравнивает CFBundleVersion, а это время сборки: сборку из main заменит
+# только релиз, собранный позже нее, в нем уже есть все из main. Без Developer ID (чужой Mac) обновлений нет.
 pubkey=$(tr -d ' \n' < "$here/sparkle-public-key" 2>/dev/null || true)
 if [[ $identity == "Developer ID Application:"* && -n $pubkey ]]; then
   plist=$stage/Contents/Info.plist

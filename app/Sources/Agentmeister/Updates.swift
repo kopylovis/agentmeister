@@ -3,9 +3,10 @@ import Combine
 import Sparkle
 import SwiftUI
 
-/// Обновления через Sparkle, как в tossling desktop. Работают только в релизной сборке: в ее Info.plist есть
-/// SUFeedURL, SUPublicEDKey и AgentmeisterDistribution. Сборка для себя (make app, host-run install) не
-/// обновляется, иначе релизный DMG заменил бы ее.
+/// Обновления через Sparkle, как в tossling desktop. Работают в сборке с подписью Developer ID: в ее Info.plist
+/// есть SUFeedURL, SUPublicEDKey и AgentmeisterDistribution (bundle.sh). Это релиз и сборка для себя (host-run
+/// install) на Mac с сертификатом Developer ID. Sparkle предлагает только сборку новее (CFBundleVersion это время
+/// сборки), поэтому сборку из main заменит лишь следующий релиз.
 ///
 /// Sparkle сам раз в день проверяет appcast и скачивает новую версию. Ставит ее при выходе из приложения,
 /// а не сразу: перезапуск остановил бы агентов во вкладках. Скачанную версию видно в меню приложения и в меню
