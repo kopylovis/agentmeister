@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import time
 
-from mnrhlib import CACHE_HOME, UUID_RE, app_dir, write_json
+from mnrhlib import UUID_RE, write_json
 from claude_usage import GAP, epoch, merge_spans
 
 
@@ -101,7 +101,9 @@ def read_rollout(path, sid, cache):
 
 def summaries():
     home = Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser()
-    cache = Path(app_dir(CACHE_HOME)) / "usage" / "codex"
+    import claude_usage
+    claude_usage.migrate()
+    cache = Path(claude_usage.STORE) / "codex"
     seen = set()
     for folder in ("sessions", "archived_sessions"):
         for path in (home / folder).rglob("rollout-*.jsonl"):
@@ -114,3 +116,13 @@ def summaries():
                 continue
             seen.add(sid)
             yield sid, data
+    # Codex удалил rollout: итоги остаются, как у Claude Code
+    for f in cache.glob("*.json") if cache.is_dir() else ():
+        if f.stem in seen or not UUID_RE.fullmatch(f.stem):
+            continue
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("days"), dict) and isinstance(data.get("spans"), list):
+            yield f.stem, data

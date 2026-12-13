@@ -108,6 +108,8 @@ struct UsagePane: View {
     @AppStorage("usageDays") private var days = 7
     @State private var data: UsageData?
     @State private var loading = false
+    /// Растет после сброса: статистика загружается заново.
+    @State private var generation = 0
 
     var l: L { L(settings.state.lang) }
 
@@ -126,13 +128,40 @@ struct UsagePane: View {
             }
             TrafficUsage(days: days, l: l)
             if let data, !data.models.isEmpty { UsageTokens(models: data.models, l: l) }
+            HStack {
+                Spacer()
+                Button(l.t("Сбросить статистику…", "Reset Usage…")) { askReset() }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Ink.muted)
+                    .font(.system(size: 12))
+            }
         }
-        .task(id: days) {
+        .task(id: "\(days)/\(generation)") {
             loading = true
             let fresh = await Backend.main?.usage(days: days)
             guard !Task.isCancelled else { return }
             data = fresh
             loading = false
+        }
+    }
+
+    /// Итоги копятся, пока их не сбросят: они переживают удаление переписок и очистку кэша.
+    private func askReset() {
+        let alert = NSAlert()
+        alert.messageText = l.t("Сбросить статистику?", "Reset usage?")
+        alert.informativeText = l.t("Итоги Claude Code и Codex за все время сотрутся. Переписки, которые Claude Code уже удалил, посчитать заново будет нельзя.",
+                                    "All-time Claude Code and Codex totals are erased. Sessions whose transcripts Claude Code has already deleted can't be counted again.")
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: l.t("Сбросить", "Reset"))
+        alert.addButton(withTitle: l.t("Отмена", "Cancel"))
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task.detached {
+            _ = Backend.runForText(["usage", "reset", "-y"])
+            await MainActor.run {
+                data = nil
+                generation += 1
+            }
         }
     }
 

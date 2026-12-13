@@ -6,7 +6,7 @@ import SwiftUI
 /// уведомлений сюда не входят: это не кэш, хоть и лежит в ~/.cache.
 enum AppCache {
     /// Папки внутри ~/.cache/agentmeister: индекс поиска сессий и разбор переписок для списка сессий. Итоги usage
-    /// (usage/) не кэш: Claude Code удаляет старые переписки, и пересчитать по ним прошлые итоги уже нельзя.
+    /// живут в ~/.local/state и сюда не входят: их стирает только «Сбросить статистику».
     static let rebuilt = ["sessions-index", "app-state"]
 
     static func paths(home: String = NSHomeDirectory(), cache: String = AppDirs.cache) -> [String] {

@@ -102,9 +102,36 @@ class Usage(unittest.TestCase):
             import session_store
             s = session_store.by_id(B)[0]
             session_store.delete(s)
+            # удаленная сессия остается в статистике до сброса
             print(os.path.exists(cu.cache_path(B)), os.path.exists(cu.cache_path(A)))
         """).splitlines()
-        self.assertEqual(out, ["[40, 301, 4000, 200, 4]", "[10, 2, 1000, 50, 1]", "False True"])
+        self.assertEqual(out, ["[40, 301, 4000, 200, 4]", "[10, 2, 1000, 50, 1]", "True True"])
+
+    def test_totals_outlive_transcripts_until_reset(self):
+        out = run("""
+            before = {r["sid"]: r["total"] for r in cu.collect(days=0)}
+            # Claude Code удалил старую переписку сам: итоги остаются
+            os.remove(PB)
+            after = {r["sid"]: r["total"] for r in cu.collect(days=0)}
+            print(after == before, B in after, cu.STORE.startswith(os.path.join(os.environ["HOME"], ".local", "state")))
+            print(cu.main(["reset"]), os.path.isdir(cu.STORE))
+            print(cu.main(["reset", "-y"]), os.path.isdir(cu.STORE), sorted(r["sid"][:8] for r in cu.collect(days=0)))
+        """).splitlines()
+        self.assertEqual(out[0], "True True True")
+        self.assertEqual(out[1], "2 True")
+        self.assertIn(out[2], ("Статистика сброшена", "Usage reset"))
+        self.assertEqual(out[3], "0 False ['aaaaaaaa']")
+
+    def test_legacy_cache_moves_to_state(self):
+        out = run("""
+            cu.collect(days=0)
+            import shutil
+            shutil.move(cu.STORE, cu.LEGACY)
+            os.remove(PB)
+            sids = sorted(r["sid"][:8] for r in cu.collect(days=0))
+            print(sids, os.path.isdir(cu.LEGACY), os.path.exists(cu.cache_path(B)))
+        """).splitlines()
+        self.assertEqual(out, ["['aaaaaaaa', 'bbbbbbbb'] False True"])
 
     def test_cli_and_mcp(self):
         out = run("""

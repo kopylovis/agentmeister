@@ -495,6 +495,9 @@ def forget_session(sid):
         session_store.delete(s)
     except session_store.SessionInUse:
         return False
+    # /forget забывает без следа, в том числе в статистике
+    import claude_usage
+    claude_usage.drop(sid)
     log(f"forget: удалил {sid}")
     return True
 
