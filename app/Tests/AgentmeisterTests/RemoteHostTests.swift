@@ -1,4 +1,5 @@
 import CryptoKit
+import AppKit
 import Foundation
 import SwiftTerm
 import Testing
@@ -260,6 +261,7 @@ private final class FakeTabs: RemoteTabSource {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .failure(.noTab) }
         return tab.readOnly ? .failure(.readOnly) : .success(["второй", "первый"])
     }
+    func remoteIcon(_ id: String) -> Data? { id == "abc" ? Data([0x89, 0x50, 0x4e, 0x47]) : nil }
     func remoteClose(_ id: String) -> RemoteRefusal? {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return .noTab }
         if tabs[i].readOnly { return .readOnly }
@@ -497,6 +499,8 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "key", "id": 8, "tab": "a", "key": "y"])["t"] as? String == "ok")
     #expect(try ask(["t": "history", "id": 9, "tab": "a"])["items"] as? [String] == ["второй", "первый"])
     #expect(try ask(["t": "history", "id": 10, "tab": "t"])["error"] as? String == "read-only")
+    #expect(try ask(["t": "icon", "id": 11, "icon": "abc"])["png"] as? String == "iVBORw==")
+    #expect(try ask(["t": "icon", "id": 12, "icon": "zzz"])["error"] as? String == "no-icon")
 }
 
 @Test func remoteHistoryIsThisProjectNewestFirst() {
@@ -677,4 +681,14 @@ private final class FakeApprovals: RemoteApprovalSource {
     let plan = ["⏺ План готов", "", rule, " Ready to code?", "", " Here is Claude's plan:", rule, " 1. Шаг", rule, " ❯ 1. Yes", "   2. No"]
     #expect(RemoteInput.dialogStart(plan) == 2)
     #expect(RemoteInput.dialogStart(["⏺ Готово", "", "просто текст"]) == nil)
+}
+
+@Test func remoteIconIsASmallSquarePng() throws {
+    let image = NSImage(size: NSSize(width: 300, height: 200), flipped: false) { r in
+        NSColor.systemTeal.setFill(); r.fill(); return true
+    }
+    let png = try #require(RemoteIcons.png(image))
+    let rep = try #require(NSBitmapImageRep(data: png))
+    #expect(rep.pixelsWide == 96 && rep.pixelsHigh == 96)
+    #expect(png.count <= 40_000)
 }

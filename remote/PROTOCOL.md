@@ -206,7 +206,7 @@
 
 `{"t": тип, "id": номер запроса, ...}`. Телефон шлет запросы, Mac отвечает с тем же `id`. События Mac шлет
 без `id`. Отказ: `{"t": "error", "id": ..., "error": код}`. Коды: `no-tab`, `read-only`, `exited`, `bad-text`,
-`bad-key`, `no-project`, `bad-agent`, `route`, `bad-request`, `bad-file`, `gone`, `unsupported`.
+`bad-key`, `no-project`, `bad-agent`, `route`, `bad-request`, `bad-file`, `no-icon`, `gone`, `unsupported`.
 
 | Запрос | Ответ | Что делает |
 |---|---|---|
@@ -219,11 +219,12 @@
 | `new {project, agent, text?}` | `opened {tab}` | новая вкладка `claude`, `codex` или `agy` маршрутом по умолчанию |
 | `close {tab}` | `ok` | закрыть вкладку агента, процесс завершается |
 | `history {tab}` | `history {tab, items}` | прошлые запросы для ↑ и ↓ в строке ввода телефона, новые первыми: у Claude Code запросы проекта, у Codex этой сессии, до 50 по 2000 символов |
+| `icon {icon}` | `icon {icon, png}` | иконка проекта по id из списка вкладок: квадратный PNG 96 px (шумная 64 px) в base64, до 40 КБ; нет такой, `no-icon` |
 | `file {tab, req, name, size, part, parts, data}` | `file-part {req, part}`, на последней части `file {req, path}` | файл для агента частями, путь телефон вставляет в запрос |
 
 Вкладка в `tabs`: `id`, `title`, `project` (имя, без пути), `agent` (`claude`, `codex`, `agy`, `terminal`),
 `status` (`waiting`, `busy`, `idle`, `exited`, `unknown`: у Codex и Antigravity статуса нет), `direct`, `sub`
-и `exit` (подписка и страна выхода), `strict`, `readOnly`.
+и `exit` (подписка и страна выхода), `strict`, `readOnly`, `icon` (id иконки проекта, если она есть: хеш PNG, тот же, пока иконка не сменилась; картинку телефон просит `icon` и хранит у себя).
 
 - `runs`: для каждой строки отрезки `[начало, длина, цвет, флаги]`. Начало и длина в единицах UTF-16, цвет
   `a<0-255>` (палитра терминала, телефон подбирает ее под свою тему), `#rrggbb` или пустая строка, флаги: 1
