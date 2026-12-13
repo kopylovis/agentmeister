@@ -1026,3 +1026,10 @@ private final class FakeWeb: RemoteWebSource {
     #expect((json["shells"] as? [[String: Any]])?.first?["code"] == nil)
     #expect(RemoteSubtasks().isEmpty && !subs.isEmpty)
 }
+
+@Test func macKeyFingerprintMatchesThePhone() {
+    // телефон: SHA-256 ключа, первые 6 байт, по 4 знака через " · " (SettingsComponent.fingerprint)
+    let key = Data(repeating: 4, count: 65)
+    let hex = SHA256.hash(data: key).prefix(6).map { String(format: "%02X", $0) }.joined()
+    #expect(RemoteHost.fingerprint(key) == [hex.prefix(4), hex.dropFirst(4).prefix(4), hex.dropFirst(8)].map(String.init).joined(separator: " · "))
+}
