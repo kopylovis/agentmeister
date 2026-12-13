@@ -96,7 +96,7 @@ The Agents pane installs, updates and signs in Claude Code, Codex and Antigravit
 
 The Agentmeister app for Android and iPhone sees the Mac's tabs and screens, sends prompts and files, answers
 permission requests and notes, starts sessions and opens sites through the Mac's proxy. Only the Mac talks to the AI
-services. See [Phone app](#phone-app-agentmeister-for-android-and-iphone).
+services. See [Phone app](#phone-app-agentmeister-for-android-and-iphone). Top row Android, bottom row iPhone.
 
 <table>
   <tr>
@@ -104,6 +104,12 @@ services. See [Phone app](#phone-app-agentmeister-for-android-and-iphone).
     <td width="25%"><img src="docs/screenshots/phone-approval-dark.png#gh-dark-mode-only" alt="A tab with a permission request"><img src="docs/screenshots/phone-approval-light.png#gh-light-mode-only" alt="A tab with a permission request"></td>
     <td width="25%"><img src="docs/screenshots/phone-choice-dark.png#gh-dark-mode-only" alt="Claude's question with options"><img src="docs/screenshots/phone-choice-light.png#gh-light-mode-only" alt="Claude's question with options"></td>
     <td width="25%"><img src="docs/screenshots/phone-browser-dark.png#gh-dark-mode-only" alt="Browser through the Mac's proxy"><img src="docs/screenshots/phone-browser-light.png#gh-light-mode-only" alt="Browser through the Mac's proxy"></td>
+  </tr>
+  <tr>
+    <td width="25%"><img src="docs/screenshots/iphone-tabs-dark.png#gh-dark-mode-only" alt="Tabs on the iPhone"><img src="docs/screenshots/iphone-tabs-light.png#gh-light-mode-only" alt="Tabs on the iPhone"></td>
+    <td width="25%"><img src="docs/screenshots/iphone-approval-dark.png#gh-dark-mode-only" alt="A tab with a permission request on the iPhone"><img src="docs/screenshots/iphone-approval-light.png#gh-light-mode-only" alt="A tab with a permission request on the iPhone"></td>
+    <td width="25%"><img src="docs/screenshots/iphone-choice-dark.png#gh-dark-mode-only" alt="Claude's question with options on the iPhone"><img src="docs/screenshots/iphone-choice-light.png#gh-light-mode-only" alt="Claude's question with options on the iPhone"></td>
+    <td width="25%"><img src="docs/screenshots/iphone-browser-dark.png#gh-dark-mode-only" alt="Browser through the Mac's proxy on the iPhone"><img src="docs/screenshots/iphone-browser-light.png#gh-light-mode-only" alt="Browser through the Mac's proxy on the iPhone"></td>
   </tr>
   <tr>
     <td>The Mac's tabs, with a permission request on top.</td>

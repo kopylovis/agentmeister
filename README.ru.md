@@ -97,7 +97,7 @@ Claude. Раздел «Агенты» ставит, обновляет и под
 
 Приложение Agentmeister для Android и iPhone видит вкладки и экраны Mac, отправляет запросы и файлы, отвечает на
 запросы разрешения и заметки, запускает сессии и открывает сайты через proxy Mac. К сервисам ИИ ходит только Mac.
-Подробнее: [Приложение на телефоне](#приложение-на-телефоне-agentmeister-для-android-и-iphone).
+Подробнее: [Приложение на телефоне](#приложение-на-телефоне-agentmeister-для-android-и-iphone). Сверху Android, снизу iPhone.
 
 <table>
   <tr>
@@ -105,6 +105,12 @@ Claude. Раздел «Агенты» ставит, обновляет и под
     <td width="25%"><img src="docs/screenshots/ru/phone-approval-dark.png#gh-dark-mode-only" alt="Вкладка с запросом разрешения"><img src="docs/screenshots/ru/phone-approval-light.png#gh-light-mode-only" alt="Вкладка с запросом разрешения"></td>
     <td width="25%"><img src="docs/screenshots/ru/phone-choice-dark.png#gh-dark-mode-only" alt="Вопрос Claude с вариантами"><img src="docs/screenshots/ru/phone-choice-light.png#gh-light-mode-only" alt="Вопрос Claude с вариантами"></td>
     <td width="25%"><img src="docs/screenshots/ru/phone-browser-dark.png#gh-dark-mode-only" alt="Браузер через proxy Mac"><img src="docs/screenshots/ru/phone-browser-light.png#gh-light-mode-only" alt="Браузер через proxy Mac"></td>
+  </tr>
+  <tr>
+    <td width="25%"><img src="docs/screenshots/ru/iphone-tabs-dark.png#gh-dark-mode-only" alt="Вкладки на iPhone"><img src="docs/screenshots/ru/iphone-tabs-light.png#gh-light-mode-only" alt="Вкладки на iPhone"></td>
+    <td width="25%"><img src="docs/screenshots/ru/iphone-approval-dark.png#gh-dark-mode-only" alt="Вкладка с запросом разрешения на iPhone"><img src="docs/screenshots/ru/iphone-approval-light.png#gh-light-mode-only" alt="Вкладка с запросом разрешения на iPhone"></td>
+    <td width="25%"><img src="docs/screenshots/ru/iphone-choice-dark.png#gh-dark-mode-only" alt="Вопрос Claude с вариантами на iPhone"><img src="docs/screenshots/ru/iphone-choice-light.png#gh-light-mode-only" alt="Вопрос Claude с вариантами на iPhone"></td>
+    <td width="25%"><img src="docs/screenshots/ru/iphone-browser-dark.png#gh-dark-mode-only" alt="Браузер через proxy Mac на iPhone"><img src="docs/screenshots/ru/iphone-browser-light.png#gh-light-mode-only" alt="Браузер через proxy Mac на iPhone"></td>
   </tr>
   <tr>
     <td>Вкладки Mac и запрос разрешения сверху.</td>
