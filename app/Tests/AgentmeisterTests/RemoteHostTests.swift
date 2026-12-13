@@ -230,7 +230,7 @@ private final class FakeTabs: RemoteTabSource {
     var typed: [(String, String)] = []
 
     func remoteTabs() -> [RemoteTab] { tabs }
-    func remoteScreen(_ id: String, from: Int?) -> RemoteScreen? {
+    func remoteScreen(_ id: String, from: Int?, to: Int?) -> RemoteScreen? {
         guard tabs.contains(where: { $0.id == id }) else { return nil }
         var s = RemoteScreen(lines: (0..<4000).map { "строка \($0)" })
         s.rows = Array((from ?? 1000)..<((from ?? 1000) + 4000))
@@ -724,4 +724,18 @@ private final class FakeApprovals: RemoteApprovalSource {
     let s = RemoteInput.screen([[a], [a], [a], [a]], wrapped: [false, true, false, true])
     #expect(s.lines == ["aa", "aa"] && s.rows == [0, 2])
     #expect(s.prefix(1).rows == [0])
+}
+
+@Test func remoteScreenCutsTheHeadsUpCard() {
+    let rule = String(repeating: "─", count: 40)
+    let lines = ["⏺ Готово", "", "✻ Ideating… (7m 16s)", "  ⎿  Tip: Use /btw", "", "[-]",
+                 "✦ Heads up · Пока ты читаешь историю сессии на телефоне, он каждые полторы секунды",
+                 "  мобильный трафик.", "  1: Learn more   2: Knew this already   0: Dismiss", "", rule, "❯", rule]
+    let card = try! #require(RemoteInput.noteCard(Array(lines.prefix(10))))
+    #expect(card.range == 5..<9 && card.tag == "Heads up")
+    #expect(card.headline == "Пока ты читаешь историю сессии на телефоне, он каждые полторы секунды мобильный трафик.")
+    let left = RemoteScreen(lines: Array(lines.prefix(10))).removing(card.range).lines
+    #expect(left == ["⏺ Готово", "", "✻ Ideating… (7m 16s)", "  ⎿  Tip: Use /btw", "", ""])
+    #expect(RemoteInput.noteCard(["✦ Готово, но не заметка"]) == nil)
+    #expect(RemoteInput.keys["0"] == "0")
 }
