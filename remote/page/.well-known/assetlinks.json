@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.kopylovis.agentmeister",
+      "sha256_cert_fingerprints": ["7A:93:97:5F:DC:CC:97:2A:6A:F7:3D:85:20:BC:D5:DD:0B:CD:CC:E3:E9:87:2C:18:45:A5:63:90:18:29:EB:C6"]
+    }
+  }
+]
