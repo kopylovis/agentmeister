@@ -355,6 +355,7 @@ private final class FakeTabs: RemoteTabSource {
     defer { try? FileManager.default.removeItem(atPath: root) }
     let ap = RemoteApprovals()
     ap.requestsDir = root + "/req"
+    ap.hostRunDir = root + "/host-run"
     ap.answersDir = root + "/ans"
     let t = Date(timeIntervalSince1970: 1_765_500_000)
     ap.now = { t }
@@ -405,6 +406,36 @@ private final class FakeTabs: RemoteTabSource {
     ap.writeState(on: true, phones: 2)
     let state = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: ap.answersDir + "/state.json"))) as! [String: Any]
     #expect(state["on"] as? Bool == true && state["phones"] as? Int == 2)
+}
+
+@MainActor
+@Test func remoteApprovalsCarryHostRunRequestsFromTheRunnerOnly() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("am-hostrun-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let ap = RemoteApprovals()
+    ap.requestsDir = root + "/req"
+    ap.hostRunDir = root + "/host-run"
+    ap.answersDir = root + "/ans"
+    let t = Date(timeIntervalSince1970: 1_765_500_000)
+    ap.now = { t }
+    ap.tabFor = { _ in "TAB" }
+    ap.hiddenTabs = { [] }
+    for dir in [ap.requestsDir, ap.hostRunDir] { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
+    let req: [String: Any] = ["rid": "0123456789abcdef", "sid": "", "tool": "host-run", "text": "\"ios\": {\"cwd\": \"~/x\"}",
+                              "note": "The command runs outside the sandbox", "warning": "", "project": "host-run",
+                              "title": "A session wants a new host-run command", "agent": "host-run", "cut": false, "at": t.timeIntervalSince1970]
+    try JSONSerialization.data(withJSONObject: req).write(to: URL(fileURLWithPath: ap.hostRunDir + "/0123456789abcdef.json"))
+    // такой же запрос из папки хуков, куда пишет песочница, не принимается
+    var fake = req; fake["rid"] = "fedcba9876543210"
+    try JSONSerialization.data(withJSONObject: fake).write(to: URL(fileURLWithPath: ap.requestsDir + "/fedcba9876543210.json"))
+
+    let scan = ap.scan()
+    let a = try #require(scan.added.first)
+    #expect(scan.added.count == 1 && a.rid == "0123456789abcdef" && a.tab == nil && a.kind == "permission")
+    #expect(ap.remoteAnswer("0123456789abcdef", allow: true))
+    let answer = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: ap.answersDir + "/0123456789abcdef.json"))) as! [String: Any]
+    #expect(answer["hash"] as? String == RemoteApproval.digest(rid: "0123456789abcdef", sid: "", tool: "host-run", text: req["text"] as! String,
+                                                               note: req["note"] as! String, warning: "", project: "host-run"))
 }
 
 @MainActor

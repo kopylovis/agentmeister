@@ -27,6 +27,8 @@ struct RemoteApproval: Equatable {
         return SHA256.hash(data: Data(joined.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    static let hostRunTool = "host-run"
+
     /// permission, question (AskUserQuestion: text это JSON вопросов) или plan (ExitPlanMode: text это план).
     var kind: String { tool == "AskUserQuestion" ? "question" : tool == "ExitPlanMode" ? "plan" : "permission" }
 
@@ -39,12 +41,19 @@ struct RemoteApproval: Equatable {
     }
 
     /// Файл запроса, если он похож на настоящий: имя совпадает с rid, поля строками и не длиннее разумного.
-    static func parse(_ data: Data, name rid: String) -> RemoteApproval? {
+    /// hostRun: запрос исполнителя host-run на новую команду (libexec/agentmeister/lib/host_run.py, phone_request):
+    /// без сессии и только с tool host-run. Из папки хуков такой tool не принимается.
+    static func parse(_ data: Data, name rid: String, hostRun: Bool = false) -> RemoteApproval? {
         guard rid.range(of: "^[0-9a-f]{16}$", options: .regularExpression) != nil,
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], o["rid"] as? String == rid,
-              let sid = o["sid"] as? String, sid.range(of: "^[0-9a-fA-F-]{36}$", options: .regularExpression) != nil,
+              let sid = o["sid"] as? String,
               let tool = o["tool"] as? String, let text = o["text"] as? String, let at = (o["at"] as? NSNumber)?.doubleValue
         else { return nil }
+        if hostRun {
+            guard sid.isEmpty, tool == hostRunTool else { return nil }
+        } else {
+            guard sid.range(of: "^[0-9a-fA-F-]{36}$", options: .regularExpression) != nil, tool != hostRunTool else { return nil }
+        }
         func s(_ key: String, _ limit: Int) -> String? {
             let v = o[key] as? String ?? ""
             return v.utf8.count <= limit ? v : nil
@@ -71,6 +80,8 @@ final class RemoteApprovals: RemoteApprovalSource {
     /// Хук ждет ответа 9,5 минуты (telegram_approve.WAIT), старше этого запрос никто не ждет.
     static let lifetime: TimeInterval = 600
     var requestsDir = (AppDirs.cache as NSString).appendingPathComponent("remote/requests")
+    /// Запросы host-run на новую команду: их кладет исполнитель вне песочницы, сессии эта папка закрыта на запись.
+    var hostRunDir = (AppDirs.state as NSString).appendingPathComponent("host-run/phone")
     var answersDir = (AppDirs.config as NSString).appendingPathComponent("remote-answers")
     var now: () -> Date = Date.init
     /// id сессии → id вкладки.
@@ -93,15 +104,21 @@ final class RemoteApprovals: RemoteApprovalSource {
     func scan() -> (added: [RemoteApproval], gone: [String]) {
         let fm = FileManager.default
         let t = now().timeIntervalSince1970
-        let names = Set(((try? fm.contentsOfDirectory(atPath: requestsDir)) ?? []).filter { $0.hasSuffix(".json") }
-            .map { String($0.dropLast(5)) })
+        var found: [String: (dir: String, hostRun: Bool)] = [:]
+        for (dir, hostRun) in [(requestsDir, false), (hostRunDir, true)] {
+            for file in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where file.hasSuffix(".json") {
+                found[String(file.dropLast(5))] = (dir, hostRun)
+            }
+        }
+        let names = Set(found.keys)
         var added: [RemoteApproval] = []
         for rid in names.sorted() where pinned[rid] == nil {
-            let path = (requestsDir as NSString).appendingPathComponent(rid + ".json")
+            guard let source = found[rid] else { continue }
+            let path = (source.dir as NSString).appendingPathComponent(rid + ".json")
             guard let attrs = try? fm.attributesOfItem(atPath: path), (attrs[.size] as? Int ?? 0) <= 64_000,
-                  let data = fm.contents(atPath: path), var a = RemoteApproval.parse(data, name: rid),
+                  let data = fm.contents(atPath: path), var a = RemoteApproval.parse(data, name: rid, hostRun: source.hostRun),
                   abs(t - a.at) < Self.lifetime else { continue }
-            a.tab = tabFor(a.sid)
+            a.tab = a.sid.isEmpty ? nil : tabFor(a.sid)
             pinned[rid] = a
             order.append(rid)
             added.append(a)
