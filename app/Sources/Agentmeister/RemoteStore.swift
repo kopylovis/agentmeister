@@ -56,6 +56,9 @@ enum RemoteStore {
         var fcm: String?
         /// Ключ push телефона, base64url 32 байт: им шифруется текст push (RemotePushEvent). Без него push без текста.
         var pushKey: String?
+        /// Новый ключ, который телефон прислал по каналу (`rekey`). Mac принимает оба, пока телефон не войдет новым:
+        /// тогда он становится [pub]. Сбой посередине смены не оставит телефон без связи.
+        var next: String?
     }
 
     private struct PhonesFile: Codable { var phones: [Phone] }

@@ -783,3 +783,39 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(screen.prefix(2).cols == 120)
     #expect(screen.removing(0..<1).cols == 120)
 }
+
+@MainActor
+@Test func remotePhoneChangesItsKeyWithoutPairingAgain() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(1, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+    var renewed = Phone()
+    #expect(try ask(["t": "rekey", "id": 1, "pub": "AAAA"])["error"] as? String == "bad-request")
+    #expect(try ask(["t": "rekey", "id": 2, "pub": Data(repeating: 4, count: 65).b64u])["error"] as? String == "bad-request")
+    #expect(try ask(["t": "rekey", "id": 3, "pub": renewed.key.publicKey.b64u])["t"] as? String == "ok")
+    #expect(rig.saved.last?.first?.next == renewed.key.publicKey.b64u)
+    #expect(rig.saved.last?.first?.pub == phone.key.publicKey.b64u)
+
+    // до входа новым ключом старый еще работает
+    rig.t = rig.t.addingTimeInterval(1)
+    rig.open(2)
+    rig.data(2, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    #expect(!rig.closed(2))
+
+    // вошел новым: он основной, старый больше не принимается
+    rig.t = rig.t.addingTimeInterval(1)
+    rig.open(3)
+    rig.data(3, try renewed.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try renewed.finish(try #require(rig.lastData(3)))
+    #expect(rig.saved.last?.first?.pub == renewed.key.publicKey.b64u && rig.saved.last?.first?.next == nil)
+    rig.t = rig.t.addingTimeInterval(1)
+    rig.open(4)
+    rig.data(4, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    #expect(rig.closed(4))
+}
