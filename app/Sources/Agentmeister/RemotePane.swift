@@ -18,6 +18,7 @@ struct RemotePane: View {
     @State private var pickingPushKey = false
     @State private var pairingOpen = Demo.active && Demo.scene.hasPrefix("remote-pair")
     @State private var revoking: SettingsData.Remote.Phone?
+    @AppStorage(RemoteWeb.enabledKey) private var webOn = false
 
     var l: L { L(settings.state.lang) }
 
@@ -41,6 +42,11 @@ struct RemotePane: View {
                     l.t("Телефон видит вкладки и отвечает агентам через твой ретранслятор. Сам телефон к Anthropic, OpenAI и Google не ходит: к ним ходит только Mac, своим маршрутом.",
                         "The phone sees the tabs and answers agents through your relay. The phone itself never talks to Anthropic, OpenAI or Google: only the Mac does, on its own route.")) {
                     HeaderSwitch(label: "remote", on: r.enabled) { run(["remote", $0 ? "on" : "off"]) }
+                }
+                row(l.t("Браузер с телефона", "Browser from the phone"),
+                    l.t("Браузер в приложении на телефоне ходит в сеть через proxy этого Mac, как proxy browser: сайты видят выход подписки и его часовой пояс. Нужен Mac на связи.",
+                        "The browser in the phone app goes online through this Mac's proxy, like the proxy browser: sites see the subscription's exit and its time zone. Needs the Mac online.")) {
+                    Toggle("", isOn: $webOn).toggleStyle(.switch).labelsHidden()
                 }
                 row(l.t("Состояние", "Status"), statusDetail) {
                     StatusChip(text: statusText, ok: bridge.status == .online)

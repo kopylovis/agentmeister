@@ -864,3 +864,66 @@ private final class FakeApprovals: RemoteApprovalSource {
     let long = String(repeating: "а", count: 900)
     #expect(RemotePushEvent.status("done", tab: tab, reply: long).json["text"] as? String == String(repeating: "а", count: 499) + "…")
 }
+
+@MainActor
+private final class FakeWebStream: RemoteWebStream {
+    var sent: [Data] = []
+    var closed = false
+    var onData: (Data) -> Void = { _ in }
+    var onClose: () -> Void = {}
+    func send(_ data: Data) { sent.append(data) }
+    func close() { closed = true }
+}
+
+@MainActor
+private final class FakeWeb: RemoteWebSource {
+    var on = true
+    var streams: [FakeWebStream] = []
+    var vias: [String?] = []
+    func webRoute(via: String?) -> Result<RemoteWebRoute, RemoteRefusal> {
+        vias.append(via)
+        return on ? .success(RemoteWebRoute(port: 7890, zone: "Asia/Almaty", language: "en-US", exit: "KZ")) : .failure(.webOff)
+    }
+    func connect(port: Int, onData: @escaping (Data) -> Void, onClose: @escaping () -> Void) -> RemoteWebStream {
+        let s = FakeWebStream()
+        s.onData = onData
+        s.onClose = onClose
+        streams.append(s)
+        return s
+    }
+}
+
+@MainActor
+@Test func remoteBrowserStreamsBytesToTheProxyPort() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let web = FakeWeb()
+    rig.host.web = web
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(1, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+    let opened = try ask(["t": "web-open", "id": 1, "via": "main"])
+    #expect(opened["t"] as? String == "web" && opened["sid"] as? Int == 1 && opened["zone"] as? String == "Asia/Almaty" && opened["exit"] as? String == "KZ")
+    #expect(web.vias == ["main"])
+    // байты телефона идут в поток без ответа, ответ mihomo приходит событием
+    let before = rig.frames.count
+    rig.data(1, try phone.seal(["t": "web-data", "sid": 1, "data": Data("CONNECT claude.ai:443 HTTP/1.1\r\n\r\n".utf8).base64EncodedString()]))
+    #expect(rig.frames.count == before)
+    #expect(web.streams[0].sent == [Data("CONNECT claude.ai:443 HTTP/1.1\r\n\r\n".utf8)])
+    web.streams[0].onData(Data("HTTP/1.1 200 OK\r\n\r\n".utf8))
+    let event = try phone.open(try #require(rig.lastData(1)))
+    #expect(event["t"] as? String == "web-data" && event["sid"] as? Int == 1)
+    #expect(Data(base64Encoded: event["data"] as! String) == Data("HTTP/1.1 200 OK\r\n\r\n".utf8))
+    web.streams[0].onClose()
+    #expect(try phone.open(try #require(rig.lastData(1)))["t"] as? String == "web-closed")
+    // выключенный браузер отказывает, закрытие телефоном закрывает поток
+    _ = try ask(["t": "web-open", "id": 2])
+    rig.data(1, try phone.seal(["t": "web-close", "sid": 2]))
+    #expect(web.streams[1].closed)
+    web.on = false
+    #expect(try ask(["t": "web-open", "id": 3])["error"] as? String == "web-off")
+}

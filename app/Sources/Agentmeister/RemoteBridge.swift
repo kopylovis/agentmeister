@@ -125,6 +125,7 @@ final class RemoteBridge: ObservableObject {
         host.onLiveChanged = { [weak self] in self?.live = $0 }
         host.source = Workspace.main
         host.approvals = approvals
+        host.web = RemoteWeb.shared
         self.host = host
         connect()
     }
