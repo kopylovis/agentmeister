@@ -311,7 +311,18 @@ final class RemoteHost {
             // фон строк: только если он у кого-то есть, "" значит без фона
             if screen.fills.count == screen.lines.count, screen.fills.contains(where: { $0 != nil }) { out["fills"] = screen.fills.map { $0 ?? "" } }
             if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }
+            if let s = screen.subtasks { out["subtasks"] = s.json }
             answer(out)
+        case "subtask":
+            // подробности фонового агента или команды из ряда подзадач вкладки
+            guard let source else { return refuse("unsupported") }
+            switch source.remoteSubtask(tab, kind: msg["kind"] as? String ?? "", item: msg["item"] as? String ?? "") {
+            case .failure(let r): refuse(r.rawValue)
+            case .success(var detail):
+                detail["t"] = "subtask"
+                detail["tab"] = tab
+                answer(detail)
+            }
         case "send":
             guard let source else { return refuse("unsupported") }
             guard let text = msg["text"] as? String, let req = msg["req"] as? String, !req.isEmpty, req.count <= 64 else {

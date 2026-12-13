@@ -1005,3 +1005,24 @@ private final class FakeWeb: RemoteWebSource {
     web.on = false
     #expect(try ask(["t": "web-open", "id": 3])["error"] as? String == "web-off")
 }
+
+@Test func remoteSubtasksListRunningFirstWithinLimits() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let agents = [
+        SubAgent(id: "a1", description: "Read the docs", type: "Explore", file: "/x/a1.jsonl", modified: now.addingTimeInterval(-60), finished: true),
+        SubAgent(id: "a2", description: String(repeating: "long ", count: 80), type: "general-purpose", file: "/x/a2.jsonl", modified: now, finished: false),
+    ]
+    let shells = [
+        BackgroundShell(id: "s1", description: "tests", command: "swift test", output: nil, started: now.addingTimeInterval(-300),
+                        status: "failed", exitCode: 1, finishedAt: now.addingTimeInterval(-200)),
+        BackgroundShell(id: "s2", description: "server", command: "npm run dev", output: nil, started: now, status: nil, exitCode: nil, finishedAt: nil),
+    ]
+    let subs = RemoteSubtasks.of(children: [(id: "c1", title: "Drop files", project: "agentmeister · par/drop-files", running: true, status: "busy")],
+                                 agents: agents, shells: shells)
+    #expect(subs.tabs.first?.branch == "par/drop-files")
+    #expect(subs.agents.map(\.id) == ["a2", "a1"] && subs.agents[0].text.count == RemoteSubtasks.maxText)
+    #expect(subs.shells.map(\.state) == ["running", "failed"] && subs.shells[1].code == 1)
+    let json = subs.json
+    #expect((json["shells"] as? [[String: Any]])?.first?["code"] == nil)
+    #expect(RemoteSubtasks().isEmpty && !subs.isEmpty)
+}

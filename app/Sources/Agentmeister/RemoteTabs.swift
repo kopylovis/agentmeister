@@ -20,6 +20,11 @@ struct RemoteTab: Equatable {
     var readOnly: Bool
     /// id иконки проекта для запроса `icon`, если она есть.
     var icon: String? = nil
+    /// Вкладка параллельной задачи: id вкладки-родителя.
+    var parent: String? = nil
+    /// Сессия идет каскадом (в subscription тогда подписка, на которой каскад сейчас): браузер вкладки тоже
+    /// идет каскадом, а не этой подпиской.
+    var cascade: Bool = false
 
     var json: [String: Any] {
         var out: [String: Any] = ["id": id, "title": title, "project": project, "agent": agent, "status": status,
@@ -27,6 +32,8 @@ struct RemoteTab: Equatable {
         if let subscription { out["sub"] = subscription }
         if let exit { out["exit"] = exit }
         if let icon { out["icon"] = icon }
+        if let parent { out["parent"] = parent }
+        if cascade { out["cascade"] = true }
         return out
     }
 }
@@ -47,6 +54,8 @@ enum RemoteRefusal: String, Error {
     case webOff = "web-off"
     /// Proxy на Mac не настроен: браузеру некуда идти, напрямую он не ходит.
     case noProxy = "no-proxy"
+    /// Подзадачи, о которой спросил телефон, уже нет (агента или команду убрали из ряда).
+    case gone
 }
 
 /// Проект для списка «Новая сессия» на телефоне: имя и id без пути.
@@ -118,6 +127,12 @@ protocol RemoteTabSource: AnyObject {
     func remoteNotes() -> [RemoteNote]
     /// Команды через "/" для агента вкладки.
     func remoteCommands(_ id: String) -> Result<[RemoteCommand], RemoteRefusal>
+    /// Подробности подзадачи вкладки: kind agent или shell. gone: такой подзадачи уже нет.
+    func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal>
+}
+
+extension RemoteTabSource {
+    func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> { .failure(.noTab) }
 }
 
 /// Карточка заметки плагина you-should-know на экране Claude Code: тег, заголовок, пояснение (после Learn more) и
@@ -196,6 +211,8 @@ struct RemoteScreen: Equatable {
     var prompts: [PromptMark] = []
     /// Вопрос с вариантами, на который агент ждет ответа (диалог или оценка). nil: такого нет.
     var choice: RemoteChoice?
+    /// Подзадачи вкладки: параллельные задачи, фоновые агенты и команды. nil: их нет.
+    var subtasks: RemoteSubtasks?
 
     init(lines: [String], runs: [[Run]]? = nil, suggestion: String? = nil, meter: RemoteMeter? = nil) {
         self.lines = lines
@@ -207,7 +224,7 @@ struct RemoteScreen: Equatable {
     /// Экран не больше limit байт UTF-8: лишнее срезается сверху, низ экрана важнее.
     func fit(limit: Int) -> RemoteScreen {
         var out = self
-        let extra = (suggestion?.utf8.count ?? 0) + (draft?.utf8.count ?? 0) + prompts.reduce(0) { $0 + $1.text.utf8.count + 16 }
+        let extra = (suggestion?.utf8.count ?? 0) + (draft?.utf8.count ?? 0) + prompts.reduce(0) { $0 + $1.text.utf8.count + 16 } + (subtasks?.size ?? 0)
         var size = zip(lines, runs).reduce(extra) { $0 + $1.0.utf8.count + 8 + $1.1.count * 24 }
         while size > limit, !out.lines.isEmpty {
             size -= out.lines.removeFirst().utf8.count + 8 + out.runs.removeFirst().count * 24
@@ -612,7 +629,8 @@ extension Workspace: RemoteTabSource {
             return RemoteTab(id: t.id.uuidString, title: t.title, project: s.projectName,
                              agent: s.terminal ? "terminal" : RouteTarget(s.agent).rawValue, status: status,
                              direct: !s.proxied, subscription: sub, exit: exit, strict: s.strictSandbox, readOnly: readOnly,
-                             icon: RemoteIcons.id(forProject: s.projectPath))
+                             icon: RemoteIcons.id(forProject: s.projectPath),
+                             parent: s.parent.map { $0.uuidString }, cascade: s.proxied && s.subscription == nil)
         }
     }
 
@@ -702,7 +720,27 @@ extension Workspace: RemoteTabSource {
             }
             if !meter.isEmpty { screen.meter = meter }
         }
+        let children = subtasks(of: t).filter { !RemoteBridge.shared.hiddenTabs.contains($0.id.uuidString) }.map { c in
+            (id: c.id.uuidString, title: c.title, project: c.spec.projectName, running: c.running,
+             status: !c.running ? "exited" : (c.status.flatMap { ["waiting", "busy", "idle"].contains($0) ? $0 : nil } ?? "unknown"))
+        }
+        let subs = RemoteSubtasks.of(children: children, agents: t.agents, shells: t.shells)
+        if !subs.isEmpty { screen.subtasks = subs }
         return screen
+    }
+
+    func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> {
+        guard let t = tab(id) else { return .failure(.noTab) }
+        switch kind {
+        case "agent":
+            guard let agent = t.agents.first(where: { $0.id == item }) else { return .failure(.gone) }
+            return .success(RemoteSubtasks.agentDetail(agent, transcript: SubAgents.transcript(agent.file)))
+        case "shell":
+            guard let shell = t.shells.first(where: { $0.id == item }) else { return .failure(.gone) }
+            return .success(RemoteSubtasks.shellDetail(shell, output: shell.output.flatMap { RemoteSubtasks.tail($0) }))
+        default:
+            return .failure(.gone)
+        }
     }
 
     /// Номер строки терминала, с которой начинается поле ввода агента (или конец экрана): "❯" в поле ввода не запрос.
