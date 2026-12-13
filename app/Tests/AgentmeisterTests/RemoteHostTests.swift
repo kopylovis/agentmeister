@@ -831,6 +831,15 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(png.count <= 40_000)
 }
 
+@MainActor @Test func remoteIconForHomeIsTheHouse() throws {
+    // домашняя папка: тот же домик, что на Mac, а не пустая иконка
+    let id = try #require(RemoteIcons.id(forProject: NSHomeDirectory()))
+    let png = try #require(RemoteIcons.png(id: id))
+    let rep = try #require(NSBitmapImageRep(data: png))
+    #expect(rep.pixelsWide == 96 && rep.pixelsHigh == 96)
+    #expect(RemoteIcons.id(forProject: NSHomeDirectory()) == id)
+}
+
 @Test func remoteNotesFitDropsOldDetailsFirst() {
     let long = String(repeating: "п", count: 3000)
     let notes = (0..<30).map { i in

@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import SwiftUI
 
 /// Иконки проектов для телефона (remote/PROTOCOL.md, `icon`). В списке вкладок идет только id иконки (хеш PNG),
 /// саму картинку телефон просит один раз и хранит у себя. PNG 96 px: на телефоне иконка до 44 dp.
@@ -14,9 +15,17 @@ enum RemoteIcons {
 
     private static var byPath: [String: Entry] = [:]
 
+    /// Домик домашней папки, как в списке вкладок на Mac. Он рисуется кодом ([HomeIcon]), в ProjectIcons его нет.
+    private static let home: NSImage? = {
+        let renderer = ImageRenderer(content: HomeIcon().frame(width: 96, height: 96))
+        renderer.scale = 2
+        return renderer.nsImage
+    }()
+
     /// id иконки проекта или nil, если ее нет (или поиск в фоне еще идет: тогда id появится в следующем списке).
     static func id(forProject path: String) -> String? {
-        guard let image = ProjectIcons.shared.icon(for: path) else { return nil }
+        let found = path == NSHomeDirectory() ? home : ProjectIcons.shared.icon(for: path)
+        guard let image = found else { return nil }
         if let e = byPath[path], e.image == ObjectIdentifier(image) { return e.id }
         guard let png = png(image) else { return nil }
         let id = SHA256.hash(data: png).prefix(8).map { String(format: "%02x", $0) }.joined()
