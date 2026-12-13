@@ -541,3 +541,25 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(RemoteInput.composerStart(["• Ran tests", "", "› Ask Codex", "", "  ⏎ send"], agent: "codex") == 2)
     #expect(RemoteInput.composerStart(claude, agent: "terminal") == claude.count)
 }
+
+@Test func remoteScreenTakesTheAgentSuggestion() {
+    typealias R = RemoteScreen.Run
+    let rule = String(repeating: "─", count: 40)
+    func screen(_ prompt: String, _ runs: [R], next: [String] = [], nextRuns: [[R]] = []) -> RemoteScreen {
+        RemoteScreen(lines: ["⏺ Готово", rule, prompt] + next + [rule, "  Opus 5.5"],
+                     runs: [[], [], runs] + nextRuns + [[], []])
+    }
+    // курсор агента на первом знаке без цвета, остальное тусклое; продолжение на следующей строке тоже
+    let dim = screen("❯ run the tests", [R(start: 3, length: 12, color: nil, flags: 2)],
+                     next: ["  and commit"], nextRuns: [[R(start: 2, length: 10, color: nil, flags: 2)]])
+    #expect(RemoteInput.suggestion(dim, composer: 1, agent: "claude") == "run the tests and commit")
+    let grey = screen("❯ yes", [R(start: 3, length: 2, color: "#999999", flags: 0)])
+    #expect(RemoteInput.suggestion(grey, composer: 1, agent: "claude") == "yes")
+    // набранный текст цветом по умолчанию, пустое поле и заготовка "Try" подсказкой не считаются
+    #expect(RemoteInput.suggestion(screen("❯ fix it", []), composer: 1, agent: "claude") == nil)
+    #expect(RemoteInput.suggestion(screen("❯", []), composer: 1, agent: "claude") == nil)
+    let tryHint = screen("❯ Try \"fix lint\"", [R(start: 3, length: 13, color: nil, flags: 2)])
+    #expect(RemoteInput.suggestion(tryHint, composer: 1, agent: "claude") == nil)
+    #expect(RemoteInput.suggestion(dim, composer: 1, agent: "codex") == nil)
+    #expect(RemoteInput.gray("a244") && RemoteInput.gray("#8a8a8a") && !RemoteInput.gray("#3fb6a8") && !RemoteInput.gray("a2"))
+}
