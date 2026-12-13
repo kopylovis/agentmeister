@@ -218,6 +218,7 @@
 | `projects` | `projects {projects}` | проекты для новой сессии: `id` (хеш пути) и `name`, без пути |
 | `new {project, agent, text?}` | `opened {tab}` | новая вкладка `claude`, `codex` или `agy` маршрутом по умолчанию |
 | `close {tab}` | `ok` | закрыть вкладку агента, процесс завершается |
+| `history {tab}` | `history {tab, items}` | прошлые запросы для ↑ и ↓ в строке ввода телефона, новые первыми: у Claude Code запросы проекта, у Codex этой сессии, до 50 по 2000 символов |
 | `file {tab, req, name, size, part, parts, data}` | `file-part {req, part}`, на последней части `file {req, path}` | файл для агента частями, путь телефон вставляет в запрос |
 
 Вкладка в `tabs`: `id`, `title`, `project` (имя, без пути), `agent` (`claude`, `codex`, `agy`, `terminal`),

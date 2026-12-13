@@ -256,6 +256,10 @@ private final class FakeTabs: RemoteTabSource {
                               subscription: nil, exit: "KZ", strict: false, readOnly: false))
         return .success("new")
     }
+    func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal> {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return .failure(.noTab) }
+        return tab.readOnly ? .failure(.readOnly) : .success(["второй", "первый"])
+    }
     func remoteClose(_ id: String) -> RemoteRefusal? {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return .noTab }
         if tabs[i].readOnly { return .readOnly }
@@ -491,6 +495,28 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "close", "id": 7, "tab": "new"])["t"] as? String == "ok")
     #expect(!tabs.tabs.contains { $0.id == "new" })
     #expect(try ask(["t": "key", "id": 8, "tab": "a", "key": "y"])["t"] as? String == "ok")
+    #expect(try ask(["t": "history", "id": 9, "tab": "a"])["items"] as? [String] == ["второй", "первый"])
+    #expect(try ask(["t": "history", "id": 10, "tab": "t"])["error"] as? String == "read-only")
+}
+
+@Test func remoteHistoryIsThisProjectNewestFirst() {
+    func line(_ o: [String: Any]) -> Substring {
+        Substring(String(decoding: try! JSONSerialization.data(withJSONObject: o), as: UTF8.self))
+    }
+    let lines = [
+        line(["display": "старый", "project": "/p", "pastedContents": [:]]),
+        line(["display": "чужой", "project": "/other", "pastedContents": [:]]),
+        line(["display": "смотри [Pasted text #1 +3 lines] тут", "project": "/p",
+              "pastedContents": ["1": ["id": 1, "type": "text", "content": "a\nb\nc"]]]),
+        line(["display": "новый", "project": "/p", "pastedContents": [:]]),
+        line(["display": "новый", "project": "/p", "pastedContents": [:]]),
+        "не json",
+    ]
+    #expect(RemoteHistory.claude(lines, project: "/p") == ["новый", "смотри a\nb\nc тут", "старый"])
+    let codex = [line(["session_id": "S1", "text": "раз", "ts": 1]), line(["session_id": "s2", "text": "чужой", "ts": 2]),
+                 line(["session_id": "s1", "text": "два", "ts": 3])]
+    #expect(RemoteHistory.codex(codex, session: "s1") == ["два", "раз"])
+    #expect(RemoteHistory.fit(Array(repeating: String(repeating: "x", count: 2000), count: 50)).count == 23)
 }
 
 @MainActor

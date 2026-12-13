@@ -334,6 +334,12 @@ final class RemoteHost {
             case .success(let id): answer(["t": "opened", "tab": id])
             case .failure(let r): refuse(r.rawValue)
             }
+        case "history":
+            guard let source else { return refuse("unsupported") }
+            switch source.remoteHistory(tab) {
+            case .failure(let r): refuse(r.rawValue)
+            case .success(let items): answer(["t": "history", "tab": tab, "items": RemoteHistory.fit(items)])
+            }
         case "close":
             guard let source else { return refuse("unsupported") }
             if let r = source.remoteClose(tab) { return refuse(r.rawValue) }

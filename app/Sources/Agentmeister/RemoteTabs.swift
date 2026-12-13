@@ -67,6 +67,8 @@ protocol RemoteTabSource: AnyObject {
     func remoteOpen(project: String, agent: String, prompt: String?) -> Result<String, RemoteRefusal>
     /// Закрыть вкладку агента: процесс завершается, как кнопкой закрытия.
     func remoteClose(_ id: String) -> RemoteRefusal?
+    /// Прошлые запросы вкладки для ↑ и ↓ на телефоне, новые первыми.
+    func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal>
 }
 
 /// Экран вкладки для телефона: строки и отрезки с цветом и начертанием (раздел 8 PROTOCOL.md).
@@ -358,6 +360,24 @@ extension Workspace: RemoteTabSource {
         open(spec, select: false)
         guard let tab = tabs.last(where: { $0.spec.projectPath == p.path && $0.spec.agent == a }) else { return .failure(.noProject) }
         return .success(tab.id.uuidString)
+    }
+
+    func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal> {
+        switch agentTab(id) {
+        case .failure(let r): return .failure(r)
+        case .success(let t):
+            switch t.spec.agent {
+            case .claude:
+                let path = (LoginEnvironment.claudeHome as NSString).appendingPathComponent("history.jsonl")
+                return .success(RemoteHistory.claude(RemoteHistory.lines(path), project: t.spec.projectPath))
+            case .codex:
+                guard let sid = t.sessionId else { return .success([]) }
+                let path = (LoginEnvironment.codexHome as NSString).appendingPathComponent("history.jsonl")
+                return .success(RemoteHistory.codex(RemoteHistory.lines(path), session: sid))
+            default:
+                return .success([])
+            }
+        }
     }
 
     func remoteClose(_ id: String) -> RemoteRefusal? {
