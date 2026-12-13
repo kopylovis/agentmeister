@@ -549,6 +549,24 @@ class Fcm:
         with urllib.request.urlopen(req, timeout=15) as r:
             return json.loads(r.read() or b"{}")
 
+    @staticmethod
+    def message(token, kind, sealed, now):
+        """Сообщение FCM для любого телефона. Android берет data и сам рисует уведомление. iOS показывает alert из
+        apns: общий текст по ключу push.<kind> на языке телефона, а расширение уведомлений (mutable-content)
+        расшифровывает box и подставляет настоящий текст. Блок чужой платформы FCM не передает."""
+        data = {"kind": kind}
+        android = {"priority": "high", "ttl": "600s"}
+        headers = {"apns-priority": "10", "apns-push-type": "alert", "apns-expiration": str(int(now) + 600)}
+        if sealed:
+            data["box"] = sealed
+        else:
+            # без текста события одного вида не различить: телефону хватит последнего
+            android["collapse_key"] = kind
+            headers["apns-collapse-id"] = kind
+        aps = {"alert": {"loc-key": f"push.{kind}"}, "mutable-content": 1, "sound": "default"}
+        return {"message": {"token": token, "data": data, "android": android,
+                            "apns": {"headers": headers, "payload": {"aps": aps}}}}
+
     def send(self, token, kind, sealed=None):
         try:
             now = time.time()
@@ -558,14 +576,7 @@ class Fcm:
                                                "assertion": self.jwt(now)}).encode()
                 got = self.post(self.token_uri, body, {"Content-Type": "application/x-www-form-urlencoded"})
                 self.access, self.until = got["access_token"], now + float(got.get("expires_in", 3600))
-            data = {"kind": kind}
-            android = {"priority": "high", "ttl": "600s"}
-            if sealed:
-                data["box"] = sealed
-            else:
-                # без текста события одного вида не различить: телефону хватит последнего
-                android["collapse_key"] = kind
-            msg = {"message": {"token": token, "data": data, "android": android}}
+            msg = self.message(token, kind, sealed, now)
             self.post(f"https://fcm.googleapis.com/v1/projects/{self.project}/messages:send",
                       json.dumps(msg).encode(),
                       {"Authorization": "Bearer " + self.access, "Content-Type": "application/json"})

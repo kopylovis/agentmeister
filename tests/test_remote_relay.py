@@ -447,3 +447,11 @@ class FcmJwtTest(unittest.TestCase):
         body = _json.loads(sent[1][1])
         self.assertEqual(body["message"]["data"], {"kind": "waiting"})
         self.assertNotIn("notification", body["message"])
+        # iOS: общий текст по ключу, расширение уведомлений подставит настоящий; без box одинаковые схлопываются
+        apns = body["message"]["apns"]
+        self.assertEqual(apns["payload"]["aps"], {"alert": {"loc-key": "push.waiting"}, "mutable-content": 1, "sound": "default"})
+        self.assertEqual(apns["headers"]["apns-collapse-id"], "waiting")
+        boxed = rl.Fcm.message("tok", "approval", "b" * 40, 1_765_500_000)["message"]
+        self.assertEqual(boxed["data"], {"kind": "approval", "box": "b" * 40})
+        self.assertNotIn("apns-collapse-id", boxed["apns"]["headers"])
+        self.assertEqual(boxed["apns"]["headers"]["apns-expiration"], "1765500600")
