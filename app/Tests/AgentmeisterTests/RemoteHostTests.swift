@@ -658,6 +658,20 @@ private final class FakeApprovals: RemoteApprovalSource {
                           .init(start: 5, length: 3, color: "a2", flags: 0), .init(start: 10, length: 1, color: "a2", flags: 0)])
 }
 
+@Test func remoteScreenCarriesFullWidthLineFills() {
+    typealias C = RemoteInput.Cell
+    // строка diff: фон у всех ячеек до края; обычная строка без фона; перенесенная терминалом строка берет фон своего последнего ряда
+    let diff: [C] = [C(text: "+", bg: "#1f4a1f"), C(text: "x", bg: "#1f4a1f"), C(text: "", bg: "#1f4a1f")]
+    let plain: [C] = [C(text: "o"), C(text: "k")]
+    let wrapHead: [C] = [C(text: "a", bg: "a236"), C(text: "b", bg: "a236")]
+    let wrapTail: [C] = [C(text: "c", bg: "a236"), C(text: "", bg: "a236")]
+    let s = RemoteInput.screen([diff, plain, wrapHead, wrapTail], wrapped: [false, false, false, true])
+    #expect(s.lines == ["+x", "ok", "abc"])
+    #expect(s.fills == ["#1f4a1f", nil, "a236"])
+    #expect(s.prefix(2).fills == ["#1f4a1f", nil])
+    #expect(s.removing(0..<1).fills == [nil, "a236"])
+}
+
 @Test func remoteScreenDropsTheAgentComposer() {
     let rule = String(repeating: "─", count: 40)
     let claude = ["⏺ Готово", "", "✻ Brewed for 6m", "", rule, "❯ ", rule, "  Opus 5.5 · context 63%", "  ⏵⏵ auto mode on"]
