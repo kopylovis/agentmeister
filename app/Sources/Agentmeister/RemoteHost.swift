@@ -325,6 +325,11 @@ final class RemoteHost {
             if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }
             if let s = screen.subtasks { out["subtasks"] = s.json }
             answer(out)
+        case "tab-set":
+            // «Не спать» и строгий режим вкладки с телефона, как в ее меню на Mac
+            guard let source else { return refuse("unsupported") }
+            if let r = source.remoteSet(tab, awake: msg["awake"] as? Bool, strict: msg["strict"] as? Bool) { return refuse(r.rawValue) }
+            answer(["t": "ok"])
         case "subtask":
             // подробности фонового агента или команды из ряда подзадач вкладки
             guard let source else { return refuse("unsupported") }

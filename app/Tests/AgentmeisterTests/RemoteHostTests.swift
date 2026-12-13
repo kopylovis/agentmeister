@@ -270,6 +270,13 @@ private final class FakeTabs: RemoteTabSource {
                               subscription: via, exit: "KZ", strict: false, readOnly: false))
         return .success("new")
     }
+    var setCalls: [(String, Bool?, Bool?)] = []
+    func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal? {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return .noTab }
+        if tab.readOnly { return .readOnly }
+        setCalls.append((id, awake, strict))
+        return nil
+    }
     func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal> {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .failure(.noTab) }
         return tab.readOnly ? .failure(.readOnly) : .success(["второй", "первый"])
@@ -568,6 +575,9 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "close", "id": 7, "tab": "new"])["t"] as? String == "ok")
     #expect(!tabs.tabs.contains { $0.id == "new" })
     #expect(try ask(["t": "key", "id": 8, "tab": "a", "key": "y"])["t"] as? String == "ok")
+    #expect(try ask(["t": "tab-set", "id": 30, "tab": "a", "awake": true])["t"] as? String == "ok")
+    #expect(tabs.setCalls.last?.1 == true && tabs.setCalls.last?.2 == nil)
+    #expect(try ask(["t": "tab-set", "id": 31, "tab": "t", "strict": true])["error"] as? String == "read-only")
     #expect(try ask(["t": "history", "id": 9, "tab": "a"])["items"] as? [String] == ["второй", "первый"])
     #expect(try ask(["t": "history", "id": 10, "tab": "t"])["error"] as? String == "read-only")
     #expect(try ask(["t": "icon", "id": 11, "icon": "abc"])["png"] as? String == "iVBORw==")
