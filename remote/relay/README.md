@@ -50,10 +50,11 @@ docker run -d --restart unless-stopped --name agentmeister-relay -p 127.0.0.1:87
   `--max-mailboxes-per-ip` (4). Общий ретранслятор Agentmeister, `https://relay.monoroh.com`, работает так.
   На Mac он выбирается кнопкой «Общий» или `agentmeister remote relay default`.
 
-## Push без содержимого
+## Push
 
 С `--fcm-key-file /etc/agentmeister-relay/fcm.json` ретранслятор отправляет телефонам push через Firebase
-Cloud Messaging: только вид события, без текста. Нужен ключ сервисного аккаунта того проекта Firebase, в
+Cloud Messaging. Открыто в нем только вид события. Название сессии и что хочет агент Mac шифрует ключом
+телефона (кадр PUSH_BOX, PROTOCOL.md), ретранслятор передает этот текст как есть и прочитать его не может. Нужен ключ сервисного аккаунта того проекта Firebase, в
 котором собрано приложение на телефоне, и пакет `cryptography` (`apt install python3-cryptography`), сам
 ретранслятор без него работает. Ключ с правами 600 и владельцем `amrelay`. Mac узнает о push из READY и свой
 ключ не держит.
