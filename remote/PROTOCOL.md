@@ -214,6 +214,7 @@
 | `tabs` | `tabs {tabs}` | список вкладок; после него Mac сам присылает `tabs` без `id`, когда список меняется |
 | `screen {tab, from?, to?}` | `screen {tab, lines, runs, suggestion?, meter?, first?, oldest?, card?}` | видимый экран вкладки строками, верх срезан, если не влезает в 48 000 байт; с `from` и `to` кусок истории над экраном |
 | `send {tab, text, req}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке |
+| `card-key {tab, key, headline}` | `ok` | кнопка карточки заметки, только пока она на экране (`gone`) |
 | `key {tab, key}` | `ok` | клавиша: `esc`, `ctrl-c`, `up`, `down`, `enter`, `tab`, `y`, `n`, `0`–`5` |
 | `projects` | `projects {projects}` | проекты для новой сессии: `id` (хеш пути) и `name`, без пути |
 | `new {project, agent, text?}` | `opened {tab}` | новая вкладка `claude`, `codex` или `agy` маршрутом по умолчанию |
@@ -241,9 +242,12 @@
   берет кусок один раз и хранит, а видимый экран дальше просит как обычно. Пока читаешь выше, телефон держит историю
   до `first` экрана и докачивает только строки, которые с экрана ушли. `from` без `to` присылает историю вместе с
   экраном (старые телефоны). У полноэкранных программ (альтернативный буфер) истории нет.
-- `card`: карточка заметки плагина you-should-know (`✦ Heads up · …` и строка `1: Learn more … 0: Dismiss` над полем
-  ввода Claude Code), которую Claude Code показывает сейчас: `{tag, headline}`. Из `lines` она вырезана. Пока она
-  есть, клавиши `1`, `2` и `0` (`key`) отвечают на нее: Learn more, Knew this already, Dismiss.
+- `card`: карточка заметки плагина you-should-know (`✦ Heads up · …` над полем ввода Claude Code), которую Claude
+  Code показывает сейчас: `{tag, headline, detail?, options}`. `detail`: пояснение, если карточку раскрыли (Learn
+  more), `options`: кнопки из ее нижней строки как есть, `[{key, label}]` (`1: Learn more`, а у раскрытой
+  `1: Understood`, `2: Chat in main session` и так далее). Из `lines` она вырезана.
+- `card-key {tab, key, headline}` → `ok`: нажать кнопку карточки. Mac нажимает, только если карточка с этим
+  заголовком и этой кнопкой еще на экране, иначе `gone`: голая цифра попала бы в поле ввода или в диалог разрешения.
 - `meter`: контекст сессии и лимиты подписки, у Claude Code и Codex. `context {used, size?}`: токены в контексте и
   размер окна. `limits [{kind, used, resets?}]`: `kind` это `five_hour`, `seven_day` или `seven_day_fable`, `used`
   процент окна 0–100, `resets` время сброса (секунды Unix). Лимиты общие на аккаунт агента. Claude Code сообщает их
