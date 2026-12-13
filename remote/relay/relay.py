@@ -44,10 +44,14 @@ READY, DATA, OPEN, CLOSE = 0x00, 0x01, 0x02, 0x03
 TOKEN_ADD, TOKEN_DEL, TOKENS_CLEAR = 0x10, 0x11, 0x12
 # push без содержимого (--fcm-key-file): вид события (1 байт) и токен FCM телефона. READY несет флаги, бит 0: push есть
 PUSH = 0x13
+PUSH_BOX = 0x14         # push с зашифрованным текстом (box), понимает только этот ретранслятор и новее
 READY_PUSH = 0x01
+READY_PUSH_BOX = 0x02
 PUSH_KINDS = {1: "approval", 2: "waiting", 3: "done"}
 PUSH_TOKEN_RE = re.compile(r"^[A-Za-z0-9:_-]{20,4096}$")
 PUSH_QUIET = 60.0       # один вид на токен не чаще раза в минуту
+PUSH_BOX_QUIET = 10.0   # у push с текстом событие видно телефону, паузу держит сам Mac
+PUSH_BOX_RE = re.compile(r"^[A-Za-z0-9_-]{40,2048}$")
 PUSH_PER_HOUR = 60      # на ящик
 
 # коды закрытия WebSocket
@@ -375,7 +379,7 @@ class Relay:
         box = self.mailboxes[mid] = Mailbox(mid, ws)
         box.ip = ip
         try:
-            await ws.send(2, bytes([READY, READY_PUSH if self.fcm else 0]))
+            await ws.send(2, bytes([READY, (READY_PUSH | READY_PUSH_BOX) if self.fcm else 0]))
             while True:
                 op, data = await ws.recv()
                 if op != 2 or not data:
@@ -419,6 +423,8 @@ class Relay:
             box.tokens.clear()
         elif kind == PUSH:
             self.push(box, body)
+        elif kind == PUSH_BOX:
+            self.push_box(box, body)
         else:
             raise Closed(1002)
 
@@ -427,12 +433,28 @@ class Relay:
         а телефон узнает подробности по каналу."""
         if not self.fcm or len(body) < 2 or body[0] not in PUSH_KINDS:
             return
-        token = body[1:].decode("ascii", "replace")
+        self.send_push(box, body[0], body[1:], None, PUSH_QUIET)
+
+    def push_box(self, box, body):
+        """Push с текстом, зашифрованным ключом телефона: вид, длина токена (2 байта), токен, box. Ретранслятор
+        текст не видит и передает как есть."""
+        if not self.fcm or len(body) < 4 or body[0] not in PUSH_KINDS:
+            return
+        n = int.from_bytes(body[1:3], "big")
+        if len(body) < 3 + n + 1:
+            return
+        sealed = body[3 + n:].decode("ascii", "replace")
+        if not PUSH_BOX_RE.match(sealed):
+            return
+        self.send_push(box, body[0], body[3:3 + n], sealed, PUSH_BOX_QUIET)
+
+    def send_push(self, box, code, raw_token, sealed, quiet):
+        token = raw_token.decode("ascii", "replace")
         if not PUSH_TOKEN_RE.match(token):
             return
         now = time.time()
-        kind = PUSH_KINDS[body[0]]
-        if now - self.pushed.get((token, kind), 0) < PUSH_QUIET:
+        kind = PUSH_KINDS[code]
+        if now - self.pushed.get((token, kind), 0) < quiet:
             return
         hour = self.push_hour.get(box.id)
         if not hour or now - hour[0] > 3600:
@@ -443,7 +465,7 @@ class Relay:
         self.pushed[(token, kind)] = now
         if len(self.pushed) > 10000:
             self.pushed = {k: t for k, t in self.pushed.items() if now - t < PUSH_QUIET}
-        asyncio.get_running_loop().run_in_executor(None, self.fcm.send, token, kind)
+        asyncio.get_running_loop().run_in_executor(None, self.fcm.send, token, kind, sealed)
 
     # --- телефон ---
 
@@ -527,7 +549,7 @@ class Fcm:
         with urllib.request.urlopen(req, timeout=15) as r:
             return json.loads(r.read() or b"{}")
 
-    def send(self, token, kind):
+    def send(self, token, kind, sealed=None):
         try:
             now = time.time()
             if not self.access or self.until - now < 60:
@@ -536,8 +558,14 @@ class Fcm:
                                                "assertion": self.jwt(now)}).encode()
                 got = self.post(self.token_uri, body, {"Content-Type": "application/x-www-form-urlencoded"})
                 self.access, self.until = got["access_token"], now + float(got.get("expires_in", 3600))
-            msg = {"message": {"token": token, "data": {"kind": kind},
-                               "android": {"priority": "high", "ttl": "600s", "collapse_key": kind}}}
+            data = {"kind": kind}
+            android = {"priority": "high", "ttl": "600s"}
+            if sealed:
+                data["box"] = sealed
+            else:
+                # без текста события одного вида не различить: телефону хватит последнего
+                android["collapse_key"] = kind
+            msg = {"message": {"token": token, "data": data, "android": android}}
             self.post(f"https://fcm.googleapis.com/v1/projects/{self.project}/messages:send",
                       json.dumps(msg).encode(),
                       {"Authorization": "Bearer " + self.access, "Content-Type": "application/json"})

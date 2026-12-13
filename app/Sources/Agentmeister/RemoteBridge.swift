@@ -44,6 +44,8 @@ final class RemoteBridge: ObservableObject {
     let push = RemotePush()
     /// Статусы вкладок с прошлого опроса: переходы будят телефон push без содержимого.
     private var lastStatus: [String: String] = [:]
+    /// Когда push через ретранслятор уходил телефону по ключу события (RemotePushEvent.quietKey).
+    private var relayPushed: [String: Date] = [:]
     private var host: RemoteHost?
     private var task: URLSessionWebSocketTask?
     private let session = URLSession(configuration: .ephemeral)
@@ -84,7 +86,7 @@ final class RemoteBridge: ObservableObject {
             approvals.writeState(on: on, phones: on ? phones.count : 0, push: pushed)
             let changes = approvals.scan()
             host?.approvalsChanged(added: changes.added, gone: changes.gone)
-            if on { wake(newApprovals: !changes.added.isEmpty) }
+            if on { wake(added: changes.added) }
         }
         if task == nil, host != nil, let at = retryAt, Date() >= at { connect() }
     }
@@ -197,28 +199,37 @@ final class RemoteBridge: ObservableObject {
         retry = 2
     }
 
-    /// Push без содержимого телефонам, которые сейчас не на связи: новый запрос разрешения, агент ждет ответа
-    /// или закончил ход.
-    private func wake(newApprovals: Bool) {
-        var kinds: [String] = newApprovals ? ["approval"] : []
+    /// Push телефонам, которые сейчас не на связи: новый запрос разрешения, агент ждет ответа или закончил ход.
+    /// В push вкладка и что там хотят, зашифрованные ключом телефона.
+    private func wake(added: [RemoteApproval]) {
         let tabs = Workspace.main?.remoteTabs() ?? []
+        let byId = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var events = added.map { a in RemotePushEvent.approval(a, tab: a.tab.flatMap { byId[$0] }) }
         let now = Dictionary(tabs.map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a })
         for (id, status) in now where lastStatus[id] == "busy" {
-            if status == "waiting" { kinds.append("waiting") }
-            if status == "idle" { kinds.append("done") }
+            guard let tab = byId[id] else { continue }
+            // ждет из-за запроса разрешения: о нем уже есть свой push
+            if status == "waiting", !added.contains(where: { $0.tab == id }) { events.append(.status("waiting", tab: tab)) }
+            if status == "idle" { events.append(.status("done", tab: tab)) }
         }
         lastStatus = now
-        guard !kinds.isEmpty, let host, push.configured || host.relayCanPush else { return }
+        guard !events.isEmpty, let host, push.configured || host.relayCanPush else { return }
         let away = phones.filter { !host.watchingPhones.contains($0.id) }
         guard !away.isEmpty else { return }
         if !push.configured {
-            // ключа на Mac нет: отправляет ретранслятор, он же держит паузу и предел в час
-            for kind in Set(kinds).sorted() { host.pushViaRelay(kind, to: away) }
+            // ключа Firebase на Mac нет: отправляет ретранслятор. Паузу по вкладке держит Mac, предел в час ретранслятор
+            let t = Date()
+            for e in events {
+                let fresh = away.filter { p in relayPushed["\(p.id)/\(e.quietKey)"].map { t.timeIntervalSince($0) >= RemotePush.quiet } ?? true }
+                for p in fresh { relayPushed["\(p.id)/\(e.quietKey)"] = t }
+                host.pushViaRelay(e, to: fresh)
+            }
+            if relayPushed.count > 500 { relayPushed = relayPushed.filter { t.timeIntervalSince($0.value) < RemotePush.quiet } }
             return
         }
         let push = self.push
         Task { @MainActor in
-            for kind in Set(kinds).sorted() { await push.notify(kind, phones: away) }
+            for e in events { await push.notify(e, phones: away) }
         }
     }
 

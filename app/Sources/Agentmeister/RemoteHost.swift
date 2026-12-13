@@ -8,7 +8,7 @@ enum RelayFrame {
     static let ready: UInt8 = 0x00, data: UInt8 = 0x01, open: UInt8 = 0x02, close: UInt8 = 0x03
     static let tokenAdd: UInt8 = 0x10, tokenDel: UInt8 = 0x11, tokensClear: UInt8 = 0x12
     /// Push без содержимого через ретранслятор: вид (1 approval, 2 waiting, 3 done) и токен FCM телефона.
-    static let push: UInt8 = 0x13
+    static let push: UInt8 = 0x13, pushBox: UInt8 = 0x14
 
     static func sid(_ kind: UInt8, _ sid: UInt32, _ payload: Data = Data()) -> Data {
         Data([kind]) + withUnsafeBytes(of: sid.bigEndian) { Data($0) } + payload
@@ -76,6 +76,8 @@ final class RemoteHost {
     private(set) var connected = false
     /// Ретранслятор сказал в READY, что умеет push (у него ключ Firebase).
     private(set) var relayCanPush = false
+    /// Ретранслятор понимает PUSH_BOX (push с зашифрованным текстом). Старый закрыл бы ящик на незнакомом кадре.
+    private(set) var relayCanPushBox = false
     /// Вкладки для телефона. Без источника Mac отвечает на запросы о вкладках отказом.
     weak var source: RemoteTabSource?
     /// Запросы разрешения Claude Code (этап 1e).
@@ -115,6 +117,7 @@ final class RemoteHost {
     func ready(flags: UInt8 = 0) {
         connected = true
         relayCanPush = flags & 0x01 != 0
+        relayCanPushBox = flags & 0x03 == 0x03
         sendFrame(Data([RelayFrame.tokensClear]))
         for p in phones {
             if let h = Data(hexString: p.token_sha256), h.count == 32 { sendFrame(RelayFrame.tokenAdd(h, once: false, expires: 0)) }
@@ -128,6 +131,7 @@ final class RemoteHost {
     func disconnected() {
         connected = false
         relayCanPush = false
+        relayCanPushBox = false
         channels.removeAll()
         onLiveChanged(0)
         if offer?.sid != nil { failPairing(.relayDropped) }
@@ -318,12 +322,17 @@ final class RemoteHost {
             if let r = source.remoteClose(tab) { return refuse(r.rawValue) }
             answer(["t": "ok"])
         case "push":
-            // токен FCM для push без содержимого; пустая строка выключает push на этот телефон
+            // токен FCM и ключ push (32 байта base64url); пустой токен выключает push на этот телефон
             guard let phoneId = ch.phoneId, let i = phones.firstIndex(where: { $0.id == phoneId }),
                   let token = msg["token"] as? String, token.count <= 4096,
                   token.range(of: "^[A-Za-z0-9:_-]*$", options: .regularExpression) != nil else { return refuse("bad-request") }
-            if phones[i].fcm != (token.isEmpty ? nil : token) {
-                phones[i].fcm = token.isEmpty ? nil : token
+            let key = msg["key"] as? String
+            if let key, Data(b64u: key)?.count != 32 || key.count != 43 { return refuse("bad-request") }
+            let fcm = token.isEmpty ? nil : token
+            let pushKey = fcm == nil ? nil : key
+            if phones[i].fcm != fcm || phones[i].pushKey != pushKey {
+                phones[i].fcm = fcm
+                phones[i].pushKey = pushKey
                 onPhonesChanged(phones)
             }
             answer(["t": "ok"])
@@ -336,12 +345,18 @@ final class RemoteHost {
         }
     }
 
-    /// Push без содержимого через ретранслятор телефонам с токеном FCM.
-    func pushViaRelay(_ kind: String, to phones: [RemoteStore.Phone]) {
-        guard connected, relayCanPush, let code = ["approval": 1, "waiting": 2, "done": 3][kind] else { return }
+    /// Push через ретранслятор телефонам с токеном FCM: с зашифрованным текстом, если у телефона есть ключ push и
+    /// ретранслятор понимает PUSH_BOX, иначе только вид события.
+    func pushViaRelay(_ event: RemotePushEvent, to phones: [RemoteStore.Phone]) {
+        guard connected, relayCanPush, let code = ["approval": 1, "waiting": 2, "done": 3][event.kind] else { return }
         for p in phones {
             guard let tok = p.fcm, !tok.isEmpty else { continue }
-            sendFrame(Data([RelayFrame.push, UInt8(code)]) + Data(tok.utf8))
+            let token = Data(tok.utf8)
+            if relayCanPushBox, let box = event.sealed(key: p.pushKey), token.count <= 0xFFFF {
+                sendFrame(Data([RelayFrame.pushBox, UInt8(code), UInt8(token.count >> 8), UInt8(token.count & 0xFF)]) + token + Data(box.utf8))
+            } else {
+                sendFrame(Data([RelayFrame.push, UInt8(code)]) + token)
+            }
         }
     }
 

@@ -1,9 +1,9 @@
 import Foundation
 import Security
 
-/// Push на телефон через Firebase Cloud Messaging без содержимого (remote/PROTOCOL.md, раздел 8). В push только
-/// вид события: approval (ждет разрешения), waiting (агент ждет ответа), done (агент закончил). Что именно, телефон
-/// узнает у Mac по каналу после разблокировки. Google видит время и вид, но не вкладки и не команды.
+/// Push на телефон через Firebase Cloud Messaging (remote/PROTOCOL.md, раздел «Push»). Открыто идет только вид
+/// события: approval (ждет разрешения), waiting (агент ждет ответа), done (агент закончил). Вкладка, заголовок и
+/// команда лежат в box, зашифрованном ключом push телефона (RemotePushEvent). Google видит время и вид.
 ///
 /// Ключ сервисного аккаунта Firebase лежит в ~/.config/agentmeister/remote/fcm.json (agentmeister remote push
 /// <файл>): сессиям в песочнице proxy папка закрыта. Без ключа push выключен, остальное работает.
@@ -37,21 +37,31 @@ final class RemotePush {
 
     var configured: Bool { account() != nil }
 
-    /// Отправить вид события телефонам с токеном FCM. Возвращает, кому ушло (для тестов).
+    /// Только вид события, без текста.
     @discardableResult
     func notify(_ kind: String, phones: [RemoteStore.Phone]) async -> [String] {
+        await notify(RemotePushEvent(kind: kind), phones: phones)
+    }
+
+    /// Отправить событие телефонам с токеном FCM: с зашифрованным текстом тем, у кого есть ключ push. Возвращает,
+    /// кому ушло (для тестов).
+    @discardableResult
+    func notify(_ event: RemotePushEvent, phones: [RemoteStore.Phone]) async -> [String] {
+        let kind = event.kind
         guard Self.kinds.contains(kind), let acc = account() else { return [] }
         let t = now()
         let targets = phones.filter { p in
             guard let tok = p.fcm, !tok.isEmpty else { return false }
-            return last["\(p.id)/\(kind)"].map { t.timeIntervalSince($0) >= Self.quiet } ?? true
+            return last["\(p.id)/\(event.quietKey)"].map { t.timeIntervalSince($0) >= Self.quiet } ?? true
         }
         guard !targets.isEmpty, let bearer = await token(acc) else { return [] }
         var sent: [String] = []
         for p in targets {
-            last["\(p.id)/\(kind)"] = t
-            let body: [String: Any] = ["message": ["token": p.fcm!, "data": ["kind": kind],
-                                                   "android": ["priority": "high", "ttl": "600s", "collapse_key": kind]]]
+            last["\(p.id)/\(event.quietKey)"] = t
+            var data: [String: Any] = ["kind": kind]
+            var android: [String: Any] = ["priority": "high", "ttl": "600s"]
+            if let box = event.sealed(key: p.pushKey) { data["box"] = box } else { android["collapse_key"] = kind }
+            let body: [String: Any] = ["message": ["token": p.fcm!, "data": data, "android": android]]
             guard let url = URL(string: "https://fcm.googleapis.com/v1/projects/\(acc.project_id)/messages:send"),
                   let json = try? JSONSerialization.data(withJSONObject: body) else { continue }
             var req = URLRequest(url: url)
