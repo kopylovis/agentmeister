@@ -1223,31 +1223,43 @@ Remote Control and the region: the phone opens claude.ai from its own address un
 through the proxy, Anthropic sees both the proxy exit and your real region. The QR popover of a proxied tab and the
 Remote Control chip's tooltip say so. Open the session on the phone while it's on a VPN with the same exit.
 
-### Phone access through your own relay
+### Phone app: Agentmeister for Android and iPhone
 
-The Agentmeister phone app (Android for now, testers get it through Firebase App Distribution)
-sees the Mac's tabs and answers agents without the phone ever talking to Anthropic, OpenAI or Google: only the Mac
-does, on its own route, so the phone doesn't reveal your region. It works for Claude Code, Codex and Antigravity.
+The Agentmeister phone app sees the Mac's tabs and answers agents without the phone ever talking to Anthropic,
+OpenAI or Google: only the Mac does, on its own route, so the phone doesn't reveal your region. It works for
+Claude Code, Codex and Antigravity. Testers get the Android app through Firebase App Distribution and the iPhone
+app through TestFlight; [remote.monoroh.com](https://remote.monoroh.com) explains how to join.
 
-- **Relay.** `remote/relay/relay.py` runs on your own server behind TLS (see `remote/relay/README.md`). It only
-  connects the Mac and the phone and sees neither content nor which phone connected: the two talk Noise
-  (`remote/PROTOCOL.md`). The Mac connects out to it, the app opens no listening port.
-- **Setup.** Settings › Remote access: relay address, the QR link address, the relay admin token (or
-  `agentmeister remote relay <url> --page <url>`, `… | agentmeister remote token`, `agentmeister remote on`).
+- **Relay.** The Mac and the phone meet on a relay: the shared `relay.monoroh.com` by default, or your own
+  `remote/relay/relay.py` behind TLS (see `remote/relay/README.md`). It only connects them and sees neither content
+  nor which phone connected: the two talk Noise (`remote/PROTOCOL.md`). The Mac connects out to it, the app opens no
+  listening port.
+- **Setup.** Settings › Remote access (or `agentmeister remote relay <url> --page <url>`, `agentmeister remote on`).
 - **Pairing.** Pair a phone shows a QR code for 2 minutes. Scan it in the app or with the camera, then type the six
   digits from the phone on the Mac. Up to 3 phones, each with its own key; revoke one in the same pane or with
   `agentmeister remote forget <id>`.
-- **What the phone can do.** See tabs, their status and route; read the tab's screen; prompt agent tabs and press
-  Esc, Ctrl-C, arrows, y/n and digits; answer Claude Code permission requests, questions and plans; start a
-  session on the agent's default proxied route (never direct) and close agent tabs. Terminal tabs are view-only.
-  The phone button on each tab picks Agentmeister or Claude Remote Control and can hide the tab from the phone.
+- **Tabs and screens.** Tabs with their status, route and project icon; the tab's screen with colors, rewrapped
+  to the phone's width, with history above it that keeps your place; the context and plan limits as bars.
+- **Prompts.** Prompt agent tabs, attach files and photos, pick slash commands and past prompts, take the agent's
+  suggestion. Long press on send gives Send now (Ctrl+Enter in Claude Code) for a busy agent. Text already in the
+  Claude Code input on the Mac, such as a note after Chat in main session, shows above the prompt bar and your
+  prompt follows it. Keys: Esc, Ctrl-C, arrows, y/n and digits.
+- **Answers.** Claude Code permission requests, questions and plans; Heads up and You should know notes with their
+  own buttons; new host-run commands, allowed from the phone or the Mac window, whichever answers first.
+- **Sessions.** Start a session on the agent's default proxied route (never direct) and close agent tabs.
+  Terminal tabs are view-only. The phone button on each tab picks Agentmeister or Claude Remote Control and can
+  hide the tab from the phone.
+- **Browser through the proxy.** With Browser from the phone turned on in Remote access, the app opens sites
+  through the Mac's proxy: the tab's subscription, or the cascade when opened from New. Sites see the proxy exit
+  and its time zone, WebRTC is off so the phone's address stays hidden, and the language stays the phone's.
 - **Permission answers can't be forged by the agent.** The Mac writes the phone's answer into
   `~/.config/agentmeister/remote-answers`, which proxied sessions can't write, and binds it to a hash of what the
   phone was shown. The first answer counts: terminal, phone or Telegram.
-- **Push without content.** With a Firebase service account key (`agentmeister remote push <file>` or Settings),
-  the Mac wakes the phone through FCM with only the kind of event (approval, waiting, done). Details come from the
-  Mac after you unlock the app.
-- **Phone lock.** The app locks with the phone's fingerprint or PIN, and its key works only right after that.
+- **Push the relay can't read.** The Mac wakes the phone through the relay's push gateway (FCM and APNs). The
+  push carries an encrypted box with the kind of event and the start of the agent's last reply, which only the
+  phone can open.
+- **Phone lock.** The app locks with the phone's fingerprint, Face ID or PIN at launch and when you open it from
+  a push, and its key works only on an unlocked phone.
 - **Known limit.** Direct and Antigravity tabs run without the sandbox and can read `~/.config/agentmeister/remote`
   and write answers, like any other secret of this user.
 
