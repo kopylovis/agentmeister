@@ -327,6 +327,30 @@ def log_error(text):
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} approve: {text}\n")
 
 
+TRACE_KEEP = 100
+
+
+def trace(payload, phone, tg):
+    """Последние вызовы хука в notify/approve-trace.log: время, инструмент и куда ушел запрос. Без текста
+    команды. По нему видно, вызывал ли Claude Code хук и почему запрос не ушел на телефон."""
+    if not isinstance(payload, dict):
+        return
+    path = os.path.join(os.path.dirname(DIR), "approve-trace.log")
+    line = json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "event": str(payload.get("hook_event_name")),
+                       "tool": str(payload.get("tool_name")), "mode": str(payload.get("permission_mode") or ""),
+                       "phone": bool(phone), "phone_ready": remote_approve.phone_ready(), "telegram": bool(tg)},
+                      ensure_ascii=False)
+    with contextlib.suppress(OSError):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            with open(path) as f:
+                lines = f.read().splitlines()[-(TRACE_KEEP - 1):]
+        except OSError:
+            lines = []
+        with open(path, "w") as f:
+            f.write("\n".join(lines + [line]) + "\n")
+
+
 def answerable(payload, questions=False):
     """Запрос, на который можно ответить не из терминала. Дешевые проверки: хук стоит на каждом запросе.
     questions: вопросы и план тоже (их понимает только телефон)."""
@@ -370,6 +394,7 @@ def hook(stdin=sys.stdin, out=sys.stdout):
         return 0
     phone = answerable(payload, questions=True) and remote_approve.wanted(payload)
     tg = wanted(payload)
+    trace(payload, phone, tg)
     if not tg and not phone:
         return 0
     deadline = time.time() + WAIT

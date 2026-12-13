@@ -80,7 +80,10 @@ class FakeTelegram:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.mkdtemp()
+        # notify/approve внутри своей временной папки: рядом с ней хук пишет approve-trace.log
+        self.root = tempfile.mkdtemp()
+        self.dir = os.path.join(self.root, "approve")
+        os.makedirs(self.dir)
         patches = [mock.patch.object(ta, "DIR", self.dir),
                    mock.patch.object(ta, "enabled", lambda: True),
                    mock.patch.object(ta, "session_title", lambda p: "Сессия"),
@@ -94,7 +97,7 @@ class Base(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
-        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.addCleanup(shutil.rmtree, self.root, True)
 
     def run_hook(self, p, fake):
         out = io.StringIO()
@@ -446,6 +449,24 @@ class Keychain(unittest.TestCase):
             telegram.forget_token()
         self.assertEqual(store, {})
 
+
+
+
+class TraceTest(Base):
+    """Журнал вызовов хука: видно, что Claude Code его звал и куда ушел запрос, без текста команды."""
+
+    def test_trace_records_skipped_calls_and_stays_short(self):
+        p = {"hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "permission_mode": "auto",
+             "session_id": "11111111-2222-3333-4444-555555555555", "tool_input": {"command": "secret-arg"}}
+        with mock.patch.object(telegram, "away", lambda: False):
+            for _ in range(ta.TRACE_KEEP + 5):
+                self.assertEqual(ta.hook(io.StringIO(json.dumps(p)), io.StringIO()), 0)
+        with open(os.path.join(self.root, "approve-trace.log")) as f:
+            lines = f.read().splitlines()
+        self.assertEqual(len(lines), ta.TRACE_KEEP)
+        last = json.loads(lines[-1])
+        self.assertEqual((last["tool"], last["mode"], last["phone"], last["telegram"]), ("AskUserQuestion", "auto", False, False))
+        self.assertNotIn("secret-arg", "\n".join(lines))
 
 if __name__ == "__main__":
     unittest.main()
