@@ -25,7 +25,8 @@ SCENES = {"main": ("main", 7), "subtasks": ("main", 8), "new-session": ("sheet",
           "sessions-clean": ("settings", 10), "agent-updates": ("sheet", 8), "agent-updates-progress": ("sheet", 8), "headsup-session": ("main", 9), "headsup-detail": ("main", 9),
           "telegram-token": ("settings", 10), "telegram-wait": ("settings", 10), "telegram-shared": ("settings", 10)}
 # сцены, которые показывает README
-README_SCENES = ["main", "new-session", "project", "settings"]
+README_SCENES = ["subtasks", "palette", "new-session", "project", "headsup-session", "settings", "browser-start",
+                 "settings-usage", "settings-remote", "settings-agents"]
 THEMES = ["dark", "light"]
 # язык снимка: английские для README.md в docs/screenshots, русские для README.ru.md в docs/screenshots/ru
 LOCALES = {"en": "en_US", "ru": "ru_RU"}
