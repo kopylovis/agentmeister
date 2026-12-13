@@ -213,7 +213,7 @@
 | `hello` | `hello {v}` | проверка канала |
 | `tabs` | `tabs {tabs}` | список вкладок; после него Mac сам присылает `tabs` без `id`, когда список меняется |
 | `screen {tab, from?, to?}` | `screen {tab, lines, runs, suggestion?, draft?, meter?, first?, oldest?, card?}` | видимый экран вкладки строками, верх срезан, если не влезает в 48 000 байт; с `from` и `to` кусок истории над экраном |
-| `send {tab, text, req}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке |
+| `send {tab, text, req, now?}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке. `now: true` у Claude Code вместо Enter жмет «отправить сразу» (Ctrl+Enter, аккорд Ctrl+X Ctrl+S): занятый агент получает запрос сейчас, а не в очереди |
 | `card-key {tab, key, headline}` | `ok` | кнопка карточки заметки, только пока она на экране (`gone`) |
 | `key {tab, key}` | `ok` | клавиша: `esc`, `ctrl-c`, `up`, `down`, `enter`, `tab`, `y`, `n`, `0`–`5` |
 | `projects` | `projects {projects}` | проекты для новой сессии: `id` (хеш пути) и `name`, без пути |

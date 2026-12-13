@@ -314,7 +314,7 @@ final class RemoteHost {
                 return refuse(RemoteRefusal.badText.rawValue)
             }
             if seenRequests.contains(req) { return answer(["t": "sent", "req": req, "repeat": true]) }
-            if let r = source.remoteSend(tab, text: text) { return refuse(r.rawValue) }
+            if let r = source.remoteSend(tab, text: text, now: msg["now"] as? Bool == true) { return refuse(r.rawValue) }
             seenRequests.append(req)
             if seenRequests.count > 256 { seenRequests.removeFirst(seenRequests.count - 256) }
             answer(["t": "sent", "req": req])
