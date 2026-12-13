@@ -64,6 +64,33 @@ enum SessionContext {
         }
     }
 
+    /// Последний ответ агента текстом: у Claude Code последнее сообщение assistant с текстом в переписке, у Codex
+    /// последнее agent_message в rollout. Для push «закончил» и «ждет»: по нему видно, чем кончился ход.
+    static func lastReply(agent: String, sessionId: String) -> String? {
+        let path = agent == "codex" ? codexFile(sessionId) : file(sessionId)
+        guard let path else { return nil }
+        return lastMatch(in: path, limit: 4 << 20) { raw in
+            agent == "codex" ? codexReply(raw) : claudeReply(raw)
+        }
+    }
+
+    static func claudeReply(_ raw: Data) -> String? {
+        guard TranscriptBytes.contains(raw, "\"assistant\""),
+              let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any], o["type"] as? String == "assistant",
+              let content = (o["message"] as? [String: Any])?["content"] as? [[String: Any]] else { return nil }
+        let text = content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    static func codexReply(_ raw: Data) -> String? {
+        guard TranscriptBytes.contains(raw, "\"agent_message\""),
+              let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+              let payload = o["payload"] as? [String: Any], payload["type"] as? String == "agent_message",
+              let text = (payload["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
     /// Токены в контексте и размер окна, если он известен.
     struct Usage: Equatable {
         let used: Int

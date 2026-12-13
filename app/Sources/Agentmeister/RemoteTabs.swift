@@ -459,6 +459,14 @@ extension Workspace: RemoteTabSource {
         return RemoteNote.fit(store.entries.map { e in RemoteNote.from(e, tab: e.session.flatMap { bySession[$0] }) })
     }
 
+    /// Последний ответ агента вкладки для push: у Claude Code и Codex, у которых есть переписка.
+    func remoteLastReply(_ id: String) -> String? {
+        guard let t = tab(id), let sid = t.sessionId, t.spec.utility == nil, !t.spec.terminal else { return nil }
+        let agent = RouteTarget(t.spec.agent).rawValue
+        guard agent == "claude" || agent == "codex" else { return nil }
+        return SessionContext.lastReply(agent: agent, sessionId: sid)
+    }
+
     func remoteScreen(_ id: String, from: Int?, to: Int?) -> RemoteScreen? {
         guard let t = tab(id) else { return nil }
         guard let viewport = t.view.terminalContentSnapshot(region: .viewport) else { return RemoteScreen(lines: []) }
