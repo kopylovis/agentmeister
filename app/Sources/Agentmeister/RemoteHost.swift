@@ -281,6 +281,7 @@ final class RemoteHost {
             guard let screen = source.remoteScreen(tab)?.fit(limit: Self.screenLimit) else { return refuse(RemoteRefusal.noTab.rawValue) }
             var out: [String: Any] = ["t": "screen", "tab": tab, "lines": screen.lines, "runs": screen.runs.map { $0.map(\.json) }]
             if let s = screen.suggestion { out["suggestion"] = s }
+            if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }
             answer(out)
         case "send":
             guard let source else { return refuse("unsupported") }
