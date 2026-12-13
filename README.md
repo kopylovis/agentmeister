@@ -7,18 +7,111 @@
 
 <p align="center">English · <a href="README.ru.md">Русский</a></p>
 
-A macOS toolkit for starting [Claude Code](https://code.claude.com) or Codex in a project and resuming saved sessions.
-Both agents can use humanize writing rules, manage the project backlog and prepare release notes. You can run
-individual sessions through your proxy.
-In Claude Code, you can restart or slim the current session, get notified when Claude is waiting and review risky
-commands before they run.
+Agentmeister is a macOS app for AI coding agents. Claude Code, Codex and Antigravity run in tabs grouped by
+project, and every tab has its own route: direct, or through your proxy in a sandbox, so the agent goes online only
+from the exit you chose. Around the terminal the app keeps what the agents don't: sessions to resume, notes, usage
+and limits, the backlog, notifications and a phone app. The `agentmeister` command line tool comes with it.
 
 <p align="center">
-  <img src="docs/screenshots/main-dark.png#gh-dark-mode-only" width="900" alt="Agentmeister with Claude Code, Codex and terminal tabs, each through its own proxy subscription"><img src="docs/screenshots/main-light.png#gh-light-mode-only" width="900" alt="Agentmeister with Claude Code, Codex and terminal tabs, each through its own proxy subscription">
+  <img src="docs/screenshots/subtasks-dark.png#gh-dark-mode-only" width="900" alt="Agentmeister with Claude Code, Codex and terminal tabs, each through its own proxy subscription, and the agent's subtasks under the tabs"><img src="docs/screenshots/subtasks-light.png#gh-light-mode-only" width="900" alt="Agentmeister with Claude Code, Codex and terminal tabs, each through its own proxy subscription, and the agent's subtasks under the tabs">
 </p>
 
-The menu and the commands follow the macOS language, Russian or English. `agentmeister lang ru` or
-`agentmeister lang en` fixes the language.
+**[Download the latest version](https://github.com/kopylovis/agentmeister/releases/latest)**: a signed and notarized
+DMG for macOS 26 on Apple Silicon or Intel. The app updates itself and brings the command line tool along. The
+command line tool alone: `brew install kopylovis/tap/agentmeister`.
+
+## What's inside
+
+### Projects, tabs and sessions
+
+The sidebar lists projects from your folders with their saved sessions. A tab shows its agent, project and route;
+the bar above the terminal shows the path, branch, Heads up notes and the sandbox exit. The inspector on the right
+holds the route, one-click Restart, Slim, Fresh start and Forget, git changes, the backlog and host-run. Background
+agents and commands of a session show as a ring on its tab and a row of subtasks; the arrows above the terminal jump
+between your prompts. ⌘K opens a palette with every session, action and tool.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/new-session-dark.png#gh-dark-mode-only" alt="New session sheet with agent, route and subscription"><img src="docs/screenshots/new-session-light.png#gh-light-mode-only" alt="New session sheet with agent, route and subscription"></td>
+    <td width="50%"><img src="docs/screenshots/project-dark.png#gh-dark-mode-only" alt="Project screen with sessions, tools, backlog and a parallel task"><img src="docs/screenshots/project-light.png#gh-light-mode-only" alt="Project screen with sessions, tools, backlog and a parallel task"></td>
+  </tr>
+  <tr>
+    <td>A new session: agent, route, proxy subscription and how to start.</td>
+    <td>The project screen: sessions, tools, backlog, parallel tasks and recent commits.</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/palette-dark.png#gh-dark-mode-only" width="900" alt="Command palette with sessions across projects"><img src="docs/screenshots/palette-light.png#gh-light-mode-only" width="900" alt="Command palette with sessions across projects">
+</p>
+
+### A proxy per session
+
+Each tab can go through its own proxy subscription. mihomo carries the traffic, sandbox-exec closes the direct
+network from launch, and strict mode closes DNS and every other way out too. Agents see the exit country's time
+zone and language. Several subscriptions form an order with fallback, and one in another country can be picked for a
+single tab. Pages the agent opens go to a built-in browser on the same exit, with its time zone. Details:
+[Session networking](#session-networking).
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/settings-dark.png#gh-dark-mode-only" alt="Proxy settings with the exit, the default route and three subscriptions"><img src="docs/screenshots/settings-light.png#gh-light-mode-only" alt="Proxy settings with the exit, the default route and three subscriptions"></td>
+    <td width="50%"><img src="docs/screenshots/browser-start-dark.png#gh-dark-mode-only" alt="Built-in proxy browser showing the network exit"><img src="docs/screenshots/browser-start-light.png#gh-light-mode-only" alt="Built-in proxy browser showing the network exit"></td>
+  </tr>
+  <tr>
+    <td>Proxy settings: the exit, the default route and subscriptions. main and backup form the order, work in SE is used only on its own.</td>
+    <td>The proxy browser: the exit IP, country, subscription and time zone before you open a page.</td>
+  </tr>
+</table>
+
+### Notes, usage and agents
+
+Claude Code's Heads up and You should know notes are kept per session, so you can read one later or put it into the
+input. Usage counts active time, sessions, requests and tokens per project and model, with Claude's weekly limits.
+The Agents pane installs, updates and signs in Claude Code, Codex and Antigravity and keeps their launch flags.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/headsup-session-dark.png#gh-dark-mode-only" alt="Heads up notes of a session in a popover"><img src="docs/screenshots/headsup-session-light.png#gh-light-mode-only" alt="Heads up notes of a session in a popover"></td>
+    <td width="50%"><img src="docs/screenshots/settings-usage-dark.png#gh-dark-mode-only" alt="Usage with active time, sessions, requests, tokens and weekly limits"><img src="docs/screenshots/settings-usage-light.png#gh-light-mode-only" alt="Usage with active time, sessions, requests, tokens and weekly limits"></td>
+  </tr>
+  <tr>
+    <td>Heads up notes of this session, with Insert into input.</td>
+    <td>Usage: active time by day and project, requests, tokens and Claude's weekly limits.</td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/settings-agents-dark.png#gh-dark-mode-only" alt="Agents pane with Claude Code, Codex and Antigravity"><img src="docs/screenshots/settings-agents-light.png#gh-light-mode-only" alt="Agents pane with Claude Code, Codex and Antigravity"></td>
+    <td width="50%"><img src="docs/screenshots/settings-remote-dark.png#gh-dark-mode-only" alt="Remote access with the relay, push and a paired phone"><img src="docs/screenshots/settings-remote-light.png#gh-light-mode-only" alt="Remote access with the relay, push and a paired phone"></td>
+  </tr>
+  <tr>
+    <td>Agents: version, account, plan, launch flags and Remote Control per agent.</td>
+    <td>Remote access: pair a phone, the relay and push sealed with the phone's key.</td>
+  </tr>
+</table>
+
+### On your phone
+
+The Agentmeister app for Android and iPhone sees the Mac's tabs and screens, sends prompts and files, answers
+permission requests and notes, starts sessions and opens sites through the Mac's proxy. Only the Mac talks to the AI
+services. See [Phone app](#phone-app-agentmeister-for-android-and-iphone).
+
+### Modes
+
+Switches in the sidebar that work in every session: **humanize** (writing without AI tells), **translate** (your
+prompt goes to the agent in English), **guard** (asks before risky commands and reading secrets), **notify**
+(the Mac and your phone tell you when an agent waits), **buildlog** (a digest of long build output) and **lid**
+(stay awake with the lid closed).
+
+The screenshots use made-up projects and data from the app's demo mode, see [app/README.md](app/README.md). Each
+follows your GitHub theme; the app follows macOS or stays light or dark.
+
+## Command line
+
+Everything the app does also works from the terminal. The menu and the commands follow the macOS language, Russian or
+English. `agentmeister lang ru` or `agentmeister lang en` fixes the language.
 
 ```
 # Open the menu for Claude Code or Codex
@@ -85,13 +178,6 @@ agentmeister alias          short name am; on, off
 
 ## Install
 
-```bash
-brew install kopylovis/tap/agentmeister
-agentmeister
-```
-
-`am` is the short name.
-
 ### Desktop app
 
 Download `Agentmeister-<version>.dmg` from the [latest release](https://github.com/kopylovis/agentmeister/releases/latest),
@@ -116,33 +202,16 @@ theme reads an iTerm2 `.itermcolors` file or a Ghostty theme (`background`, `for
 lines), and a right-click on an imported theme deletes it. Imported themes
 are kept in `~/.config/agentmeister/terminal-themes/`.
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/new-session-dark.png#gh-dark-mode-only" alt="New session sheet with agent, route and subscription"><img src="docs/screenshots/new-session-light.png#gh-light-mode-only" alt="New session sheet with agent, route and subscription"></td>
-    <td width="50%"><img src="docs/screenshots/project-dark.png#gh-dark-mode-only" alt="Project screen with sessions, tools, backlog and a parallel task"><img src="docs/screenshots/project-light.png#gh-light-mode-only" alt="Project screen with sessions, tools, backlog and a parallel task"></td>
-  </tr>
-  <tr>
-    <td>A new session: agent, route, proxy subscription and how to start.</td>
-    <td>The project screen: sessions, tools, backlog, parallel tasks and recent commits.</td>
-  </tr>
-  <tr>
-    <td colspan="2"><img src="docs/screenshots/settings-dark.png#gh-dark-mode-only" alt="Proxy settings with three subscriptions"><img src="docs/screenshots/settings-light.png#gh-light-mode-only" alt="Proxy settings with three subscriptions"></td>
-  </tr>
-  <tr>
-    <td colspan="2">Proxy settings: the exit, the default route and subscription, and the subscriptions. main and backup
-    in KZ form the order for plain <code>-x</code>, work in SE is used only on its own.</td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/main-light.png" alt="Main window in the light theme"></td>
-    <td width="50%"><img src="docs/screenshots/main-dark.png" alt="Main window in the dark theme"></td>
-  </tr>
-  <tr>
-    <td colspan="2">The light and dark themes. The app follows macOS or stays light or dark, Settings → General →
-    Appearance. The terminal switches with the window. The other screenshots on this page follow your GitHub theme.</td>
-  </tr>
-</table>
-
 The screenshots use made-up projects and data from the app's demo mode, see [app/README.md](app/README.md).
+
+### Command line only
+
+```bash
+brew install kopylovis/tap/agentmeister
+agentmeister
+```
+
+`am` is the short name.
 
 ### Codex
 

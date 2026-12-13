@@ -7,16 +7,112 @@
 
 <p align="center"><a href="README.md">English</a> · Русский</p>
 
-Запуск [Claude Code](https://code.claude.com) и Codex на macOS с выбором проекта и сессии. В обоих агентах
-работают правила письма humanize, бэклог и заметки к релизу. Отдельную сессию можно пустить через свой прокси.
-В Claude Code также есть перезапуск и сжатие сессии, уведомления и вопросы перед опасными командами.
+Agentmeister — приложение для macOS для ИИ-агентов, которые пишут код. Claude Code, Codex и Antigravity работают во
+вкладках по проектам, и у каждой вкладки свой маршрут: напрямую или через твой proxy в песочнице, так что агент
+выходит в сеть только через выбранный выход. Вокруг терминала приложение держит то, чего нет у самих агентов:
+сессии, к которым можно вернуться, заметки, статистику и лимиты, бэклог, уведомления и приложение на телефоне. Команда
+`agentmeister` идет вместе с ним.
 
 <p align="center">
-  <img src="docs/screenshots/ru/main-dark.png#gh-dark-mode-only" width="900" alt="Agentmeister с вкладками Claude Code, Codex и терминала, каждая через свою подписку proxy"><img src="docs/screenshots/ru/main-light.png#gh-light-mode-only" width="900" alt="Agentmeister с вкладками Claude Code, Codex и терминала, каждая через свою подписку proxy">
+  <img src="docs/screenshots/ru/subtasks-dark.png#gh-dark-mode-only" width="900" alt="Agentmeister с вкладками Claude Code, Codex и терминала, каждая через свою подписку proxy, и подзадачи агента под вкладками"><img src="docs/screenshots/ru/subtasks-light.png#gh-light-mode-only" width="900" alt="Agentmeister с вкладками Claude Code, Codex и терминала, каждая через свою подписку proxy, и подзадачи агента под вкладками">
 </p>
 
-Меню и команды говорят на языке macOS, русском или английском. `agentmeister lang ru` или
-`agentmeister lang en` закрепляет язык.
+**[Скачать последнюю версию](https://github.com/kopylovis/agentmeister/releases/latest)**: подписанный и
+нотаризованный DMG для macOS 26 на Apple Silicon или Intel. Приложение обновляется само и ставит командную строку.
+Только командная строка: `brew install kopylovis/tap/agentmeister`.
+
+## Что внутри
+
+### Проекты, вкладки и сессии
+
+В боковой панели проекты из твоих папок с сохраненными сессиями. На вкладке видно агента, проект и маршрут, над
+терминалом путь, ветка, заметки Heads up и выход песочницы. Справа инспектор: маршрут, Перезапуск, Сжатие, Новый
+старт и Забыть в один клик, изменения git, бэклог и host-run. Фоновые агенты и команды сессии видны кольцом на ее
+вкладке и строкой подзадач, стрелки над терминалом переходят между твоими запросами. ⌘K открывает палитру со всеми
+сессиями, действиями и инструментами.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/ru/new-session-dark.png#gh-dark-mode-only" alt="Лист новой сессии с агентом, маршрутом и подпиской"><img src="docs/screenshots/ru/new-session-light.png#gh-light-mode-only" alt="Лист новой сессии с агентом, маршрутом и подпиской"></td>
+    <td width="50%"><img src="docs/screenshots/ru/project-dark.png#gh-dark-mode-only" alt="Экран проекта с сессиями, инструментами, бэклогом и параллельной задачей"><img src="docs/screenshots/ru/project-light.png#gh-light-mode-only" alt="Экран проекта с сессиями, инструментами, бэклогом и параллельной задачей"></td>
+  </tr>
+  <tr>
+    <td>Новая сессия: агент, маршрут, подписка proxy и как запустить.</td>
+    <td>Экран проекта: сессии, инструменты, бэклог, параллельные задачи и последние коммиты.</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/ru/palette-dark.png#gh-dark-mode-only" width="900" alt="Палитра команд с сессиями из разных проектов"><img src="docs/screenshots/ru/palette-light.png#gh-light-mode-only" width="900" alt="Палитра команд с сессиями из разных проектов">
+</p>
+
+### Свой proxy у каждой сессии
+
+Каждая вкладка может идти через свою подписку proxy. Трафик везет mihomo, sandbox-exec закрывает прямую сеть с
+запуска, а строгий режим закрывает и DNS, и все остальные пути наружу. Агенты видят часовой пояс и язык страны
+выхода. Несколько подписок образуют порядок с запасными, а подписку другой страны можно выбрать для одной вкладки.
+Страницы, которые открывает агент, идут во встроенный браузер через тот же выход, с его часовым поясом. Подробнее:
+[Сеть сессии](#сеть-сессии).
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/ru/settings-dark.png#gh-dark-mode-only" alt="Настройки proxy с выходом, маршрутом по умолчанию и тремя подписками"><img src="docs/screenshots/ru/settings-light.png#gh-light-mode-only" alt="Настройки proxy с выходом, маршрутом по умолчанию и тремя подписками"></td>
+    <td width="50%"><img src="docs/screenshots/ru/browser-start-dark.png#gh-dark-mode-only" alt="Встроенный браузер proxy с выходом в сеть"><img src="docs/screenshots/ru/browser-start-light.png#gh-light-mode-only" alt="Встроенный браузер proxy с выходом в сеть"></td>
+  </tr>
+  <tr>
+    <td>Настройки proxy: выход, маршрут по умолчанию и подписки. main и backup образуют порядок, work в SE только сама по себе.</td>
+    <td>Браузер proxy: IP выхода, страна, подписка и часовой пояс до открытия страницы.</td>
+  </tr>
+</table>
+
+### Заметки, статистика и агенты
+
+Заметки Heads up и You should know от Claude Code хранятся по сессиям: их можно прочитать позже или вставить в поле
+ввода. Статистика считает активное время, сессии, запросы и токены по проектам и моделям, вместе с недельными лимитами
+Claude. Раздел «Агенты» ставит, обновляет и подключает Claude Code, Codex и Antigravity и хранит их флаги запуска.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/ru/headsup-session-dark.png#gh-dark-mode-only" alt="Заметки Heads up сессии во всплывающем окне"><img src="docs/screenshots/ru/headsup-session-light.png#gh-light-mode-only" alt="Заметки Heads up сессии во всплывающем окне"></td>
+    <td width="50%"><img src="docs/screenshots/ru/settings-usage-dark.png#gh-dark-mode-only" alt="Статистика: активное время, сессии, запросы, токены и недельные лимиты"><img src="docs/screenshots/ru/settings-usage-light.png#gh-light-mode-only" alt="Статистика: активное время, сессии, запросы, токены и недельные лимиты"></td>
+  </tr>
+  <tr>
+    <td>Заметки Heads up этой сессии с кнопкой «Вставить в поле ввода».</td>
+    <td>Статистика: активное время по дням и проектам, запросы, токены и недельные лимиты Claude.</td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/ru/settings-agents-dark.png#gh-dark-mode-only" alt="Раздел агентов с Claude Code, Codex и Antigravity"><img src="docs/screenshots/ru/settings-agents-light.png#gh-light-mode-only" alt="Раздел агентов с Claude Code, Codex и Antigravity"></td>
+    <td width="50%"><img src="docs/screenshots/ru/settings-remote-dark.png#gh-dark-mode-only" alt="Удаленный доступ с ретранслятором, push и подключенным телефоном"><img src="docs/screenshots/ru/settings-remote-light.png#gh-light-mode-only" alt="Удаленный доступ с ретранслятором, push и подключенным телефоном"></td>
+  </tr>
+  <tr>
+    <td>Агенты: версия, аккаунт, план, флаги запуска и Remote Control у каждого.</td>
+    <td>Удаленный доступ: подключить телефон, ретранслятор и push, зашифрованный ключом телефона.</td>
+  </tr>
+</table>
+
+### На телефоне
+
+Приложение Agentmeister для Android и iPhone видит вкладки и экраны Mac, отправляет запросы и файлы, отвечает на
+запросы разрешения и заметки, запускает сессии и открывает сайты через proxy Mac. К сервисам ИИ ходит только Mac.
+Подробнее: [Приложение на телефоне](#приложение-на-телефоне-agentmeister-для-android-и-iphone).
+
+### Режимы
+
+Переключатели в боковой панели, которые действуют во всех сессиях: **humanize** (текст без признаков ИИ),
+**translate** (запрос уходит агенту на английском), **guard** (вопрос перед опасными командами и чтением секретов),
+**notify** (Mac и телефон скажут, когда агент ждет), **buildlog** (выжимка длинного вывода сборки) и **lid** (не спать
+с закрытой крышкой).
+
+На скриншотах выдуманные проекты и данные из демо-режима приложения, он описан в [app/README.md](app/README.md).
+Каждый снимок следует теме GitHub, а приложение следует macOS или остается светлым или темным.
+
+## Командная строка
+
+Все, что умеет приложение, работает и из терминала. Меню и команды говорят на языке macOS, русском или английском.
+`agentmeister lang ru` или `agentmeister lang en` закрепляет язык.
 
 ```
 # Меню для Claude Code и Codex
@@ -83,13 +179,6 @@ agentmeister alias          короткое имя am; on, off
 
 ## Установка
 
-```bash
-brew install kopylovis/tap/agentmeister
-agentmeister
-```
-
-`am` открывает то же меню.
-
 ### Десктопное приложение
 
 Скачай `Agentmeister-<версия>.dmg` из [последнего релиза](https://github.com/kopylovis/agentmeister/releases/latest),
@@ -115,34 +204,14 @@ GitHub Dark и Light, Gruvbox Dark и Light, Solarized Dark и Light, Tomorrow N
 тему удаляет правый клик по ней. Свои темы лежат в
 `~/.config/agentmeister/terminal-themes/`.
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/ru/new-session-dark.png#gh-dark-mode-only" alt="Лист новой сессии с агентом, маршрутом и подпиской"><img src="docs/screenshots/ru/new-session-light.png#gh-light-mode-only" alt="Лист новой сессии с агентом, маршрутом и подпиской"></td>
-    <td width="50%"><img src="docs/screenshots/ru/project-dark.png#gh-dark-mode-only" alt="Экран проекта с сессиями, инструментами, бэклогом и параллельной задачей"><img src="docs/screenshots/ru/project-light.png#gh-light-mode-only" alt="Экран проекта с сессиями, инструментами, бэклогом и параллельной задачей"></td>
-  </tr>
-  <tr>
-    <td>Новая сессия: агент, маршрут, подписка proxy и как начать.</td>
-    <td>Экран проекта: сессии, инструменты, бэклог, параллельные задачи и последние коммиты.</td>
-  </tr>
-  <tr>
-    <td colspan="2"><img src="docs/screenshots/ru/settings-dark.png#gh-dark-mode-only" alt="Настройки proxy с тремя подписками"><img src="docs/screenshots/ru/settings-light.png#gh-light-mode-only" alt="Настройки proxy с тремя подписками"></td>
-  </tr>
-  <tr>
-    <td colspan="2">Настройки proxy: выход, маршрут и подписка по умолчанию, список подписок. main и backup в KZ
-    идут по очереди для просто <code>-x</code>, work в SE только отдельно.</td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/ru/main-light.png" alt="Главное окно в светлой теме"></td>
-    <td width="50%"><img src="docs/screenshots/ru/main-dark.png" alt="Главное окно в темной теме"></td>
-  </tr>
-  <tr>
-    <td colspan="2">Светлая и темная тема. Приложение следует за macOS или всегда светлое либо темное, это
-    Настройки → Основные → Оформление. Терминал меняется вместе с окном. Остальные снимки на этой странице
-    идут в теме вашего GitHub.</td>
-  </tr>
-</table>
+### Только командная строка
 
-На скриншотах выдуманные проекты и данные из демо-режима приложения, он описан в [app/README.md](app/README.md).
+```bash
+brew install kopylovis/tap/agentmeister
+agentmeister
+```
+
+`am` открывает то же меню.
 
 ### Codex
 
