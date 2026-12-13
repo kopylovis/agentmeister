@@ -7,6 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var updateObserver: Any?
     /// Выход уже подтвердили в вопросе у крестика окна, второй раз не спрашиваем.
     private var quitConfirmed = false
+    /// Перезапуск из меню уже спросил о занятых агентах: выход идет без второго вопроса.
+    @MainActor static var restarting = false
     /// Выход отменили, когда окон уже не было. Закрытие самого вопроса AppKit считает закрытием последнего окна
     /// и снова начинает выход, поэтому до следующего открытия главного окна приложение само не завершается.
     private var stayWithoutWindows = false
@@ -52,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Выход останавливает всех агентов. Если кто-то из них может сейчас работать, сначала спрашиваем.
     @MainActor
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if quitConfirmed { return .terminateNow }
+        if quitConfirmed || Self.restarting { return .terminateNow }
         let busy = Self.busyTabs()
         if busy == 0 || Self.confirmQuit(busy: busy) { return .terminateNow }
         if !NSApp.windows.contains(where: Self.isMain) { stayWithoutWindows = true }
@@ -283,6 +285,7 @@ struct AppCommands: Commands {
         }
         CommandGroup(after: .appInfo) {
             UpdateCommands(l: l)
+            RestartCommand(l: l)
         }
         CommandGroup(replacing: .newItem) {
             Button(l.newSession + "…") {
