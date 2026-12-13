@@ -68,7 +68,13 @@ enum RemoteRefusal: String, Error {
 struct RemoteProject: Equatable {
     var id: String
     var name: String
-    var json: [String: Any] { ["id": id, "name": name] }
+    /// id иконки проекта, как у вкладок: картинку телефон берет запросом `icon`.
+    var icon: String? = nil
+    var json: [String: Any] {
+        var out: [String: Any] = ["id": id, "name": name]
+        if let icon { out["icon"] = icon }
+        return out
+    }
 
     /// Короткий хеш пути: телефону не нужен путь с именем пользователя.
     static func id(_ path: String) -> String {
@@ -804,7 +810,7 @@ extension Workspace: RemoteTabSource {
     }
 
     func remoteProjects() -> [RemoteProject] {
-        (Backend.main?.state.projects ?? []).map { RemoteProject(id: RemoteProject.id($0.path), name: $0.name) }
+        (Backend.main?.state.projects ?? []).map { RemoteProject(id: RemoteProject.id($0.path), name: $0.name, icon: RemoteIcons.id(forProject: $0.path)) }
     }
 
     func remoteRoutes() -> RemoteRoutes? {

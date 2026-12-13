@@ -216,7 +216,7 @@
 | `send {tab, text, req, now?}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке. `now: true` у Claude Code вместо Enter жмет «отправить сразу» (Ctrl+Enter, аккорд Ctrl+X Ctrl+S): занятый агент получает запрос сейчас, а не в очереди |
 | `card-key {tab, key, headline}` | `ok` | кнопка карточки заметки, только пока она на экране (`gone`) |
 | `key {tab, key}` | `ok` | клавиша: `esc`, `ctrl-c`, `up`, `down`, `enter`, `tab`, `y`, `n`, `0`–`5` |
-| `projects` | `projects {projects, routes?}` | проекты для новой сессии: `id` (хеш пути) и `name`, без пути; `routes` маршруты на выбор (ниже) |
+| `projects` | `projects {projects, routes?}` | проекты для новой сессии: `id` (хеш пути), `name` и `icon?` (id иконки, как у вкладок), без пути; `routes` маршруты на выбор (ниже) |
 | `new {project, agent, text?, via?}` | `opened {tab}` | новая вкладка `claude`, `codex` или `agy`: без `via` маршрутом по умолчанию, `via: ""` каскадом, иначе через эту подписку |
 | `close {tab}` | `ok` | закрыть вкладку агента, процесс завершается |
 | `tab-set {tab, awake?, strict?}` | `ok` | «Не спать» и строгий режим вкладки, как в ее меню на Mac. Строгий режим только у Claude Code через proxy (`canStrict` в списке вкладок), иначе `route`; его смена перезапускает ту же сессию |

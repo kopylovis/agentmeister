@@ -831,6 +831,11 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(png.count <= 40_000)
 }
 
+@Test func remoteProjectCarriesItsIconOnlyWhenThereIsOne() {
+    #expect(RemoteProject(id: "a", name: "ledger", icon: "f00d").json["icon"] as? String == "f00d")
+    #expect(RemoteProject(id: "a", name: "ledger").json["icon"] == nil)
+}
+
 @MainActor @Test func remoteIconForHomeIsTheHouse() throws {
     // домашняя папка: тот же домик, что на Mac, а не пустая иконка
     let id = try #require(RemoteIcons.id(forProject: NSHomeDirectory()))
