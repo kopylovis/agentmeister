@@ -256,12 +256,18 @@ private final class FakeTabs: RemoteTabSource {
     }
     var directDefault = false
     func remoteProjects() -> [RemoteProject] { [RemoteProject(id: RemoteProject.id("/Users/x/ledger"), name: "ledger")] }
-    func remoteOpen(project: String, agent: String, prompt: String?) -> Result<String, RemoteRefusal> {
+    func remoteRoutes() -> RemoteRoutes? {
+        RemoteRoutes(subs: [.init(name: "main", exit: "KZ"), .init(name: "work", exit: "SE")], cascadeExit: "KZ",
+                     defaults: ["claude": .init(mode: "proxy", via: "work"), "codex": .init(mode: "proxy"), "agy": .init(mode: "ask"), "browser": .init(mode: "proxy")])
+    }
+    var openedVia: String??
+    func remoteOpen(project: String, agent: String, prompt: String?, via: String?) -> Result<String, RemoteRefusal> {
         guard project == RemoteProject.id("/Users/x/ledger") else { return .failure(.noProject) }
         guard ["claude", "codex", "agy"].contains(agent) else { return .failure(.badAgent) }
-        if directDefault { return .failure(.route) }
+        if directDefault && via == nil { return .failure(.route) }
+        openedVia = .some(via)
         tabs.append(RemoteTab(id: "new", title: prompt ?? "", project: "ledger", agent: agent, status: "busy", direct: false,
-                              subscription: nil, exit: "KZ", strict: false, readOnly: false))
+                              subscription: via, exit: "KZ", strict: false, readOnly: false))
         return .success("new")
     }
     func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal> {
@@ -547,8 +553,17 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "new", "id": 2, "project": pid, "agent": "codex", "text": "тесты"])["tab"] as? String == "new")
     #expect(try ask(["t": "new", "id": 3, "project": pid, "agent": "bash"])["error"] as? String == "bad-agent")
     #expect(try ask(["t": "new", "id": 4, "project": "nope", "agent": "claude"])["error"] as? String == "no-project")
+    // маршруты для выбора на телефоне: подписки и умолчания агентов и браузера
+    let routes = try #require(try ask(["t": "projects", "id": 20])["routes"] as? [String: Any])
+    #expect((routes["subs"] as? [[String: Any]])?.map { $0["name"] as? String } == ["main", "work"])
+    let defaults = try #require(routes["defaults"] as? [String: [String: Any]])
+    #expect(defaults["claude"]?["via"] as? String == "work" && defaults["agy"]?["mode"] as? String == "ask" && defaults["codex"]?["via"] == nil)
     tabs.directDefault = true
     #expect(try ask(["t": "new", "id": 5, "project": pid, "agent": "claude"])["error"] as? String == "route")
+    // выбранный на телефоне маршрут не зависит от умолчания «напрямую»: сессия все равно идет через proxy
+    tabs.tabs.removeAll { $0.id == "new" }
+    #expect(try ask(["t": "new", "id": 21, "project": pid, "agent": "claude", "via": "main"])["tab"] as? String == "new")
+    #expect(tabs.openedVia == .some("main"))
     #expect(try ask(["t": "close", "id": 6, "tab": "t"])["error"] as? String == "read-only")
     #expect(try ask(["t": "close", "id": 7, "tab": "new"])["t"] as? String == "ok")
     #expect(!tabs.tabs.contains { $0.id == "new" })

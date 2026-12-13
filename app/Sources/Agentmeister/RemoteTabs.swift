@@ -61,6 +61,37 @@ struct RemoteProject: Equatable {
     }
 }
 
+/// Маршруты новой сессии и браузера для телефона: подписки proxy на выбор и что на Mac стоит по умолчанию у
+/// каждого агента и у браузера. Телефон показывает выбор с этим умолчанием и может его сменить.
+struct RemoteRoutes: Equatable {
+    struct Sub: Equatable {
+        var name: String
+        var exit: String?
+    }
+
+    /// Маршрут по умолчанию: mode proxy (via подписка, nil каскад), direct или ask (выбирать при запуске).
+    struct Default: Equatable {
+        var mode: String
+        var via: String?
+    }
+
+    /// Подписки на выбор; пусто, если подписка одна (тогда есть только каскад).
+    var subs: [Sub]
+    /// Страна выхода каскада.
+    var cascadeExit: String?
+    /// claude, codex, agy и browser.
+    var defaults: [String: Default]
+
+    var json: [String: Any] {
+        var out: [String: Any] = [
+            "subs": subs.map { s in s.exit.map { ["name": s.name, "exit": $0] } ?? ["name": s.name] },
+            "defaults": defaults.mapValues { d in d.via.map { ["mode": d.mode, "via": $0] } ?? ["mode": d.mode] },
+        ]
+        if let cascadeExit { out["cascadeExit"] = cascadeExit }
+        return out
+    }
+}
+
 /// Откуда мост берет вкладки. В приложении это Workspace, в тестах подделка.
 @MainActor
 protocol RemoteTabSource: AnyObject {
@@ -72,8 +103,11 @@ protocol RemoteTabSource: AnyObject {
     func remoteSend(_ id: String, text: String, now: Bool) -> RemoteRefusal?
     func remoteKey(_ id: String, key: String) -> RemoteRefusal?
     func remoteProjects() -> [RemoteProject]
-    /// Новая вкладка агента в проекте маршрутом по умолчанию (не напрямую). Возвращает id вкладки.
-    func remoteOpen(project: String, agent: String, prompt: String?) -> Result<String, RemoteRefusal>
+    /// Подписки и маршруты по умолчанию для выбора на телефоне. nil: proxy не настроен.
+    func remoteRoutes() -> RemoteRoutes?
+    /// Новая вкладка агента в проекте. [via] nil: маршрутом по умолчанию (не напрямую), "" каскад, иначе эта
+    /// подписка. Напрямую с телефона сессию не открыть. Возвращает id вкладки.
+    func remoteOpen(project: String, agent: String, prompt: String?, via: String?) -> Result<String, RemoteRefusal>
     /// Закрыть вкладку агента: процесс завершается, как кнопкой закрытия.
     func remoteClose(_ id: String) -> RemoteRefusal?
     /// Прошлые запросы вкладки для ↑ и ↓ на телефоне, новые первыми.
@@ -711,14 +745,37 @@ extension Workspace: RemoteTabSource {
         (Backend.main?.state.projects ?? []).map { RemoteProject(id: RemoteProject.id($0.path), name: $0.name) }
     }
 
-    func remoteOpen(project: String, agent: String, prompt: String?) -> Result<String, RemoteRefusal> {
+    func remoteRoutes() -> RemoteRoutes? {
+        guard let state = Backend.main?.state, let proxy = state.proxy, proxy.configured else { return nil }
+        let subs = proxy.choices.filter { $0.blocked != true }.map { RemoteRoutes.Sub(name: $0.name, exit: BrowserRoute.subscription($0.name).exit(proxy)) }
+        var defaults: [String: RemoteRoutes.Default] = [:]
+        for target in [RouteTarget.claude, .codex, .agy, .browser] {
+            let route = state.route(for: target)
+            let mode = route == "direct" || route == "ask" ? route : "proxy"
+            defaults[target.rawValue] = RemoteRoutes.Default(mode: mode, via: mode == "proxy" ? state.defaultSubscription(target) : nil)
+        }
+        return RemoteRoutes(subs: subs, cascadeExit: BrowserRoute.cascade.exit(proxy), defaults: defaults)
+    }
+
+    func remoteOpen(project: String, agent: String, prompt: String?, via: String?) -> Result<String, RemoteRefusal> {
         guard let state = Backend.main?.state,
               let p = state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
         guard let a = LaunchSpec.Agent(rawValue: agent) else { return .failure(.badAgent) }
         let target = RouteTarget(a)
-        guard state.route(for: target).hasPrefix("vps") else { return .failure(.route) }
-        var spec = LaunchSpec(projectName: p.name, projectPath: p.path, agent: a, direct: false,
-                              subscription: state.defaultSubscription(target))
+        var subscription = state.defaultSubscription(target)
+        if let via {
+            // телефон выбрал маршрут сам: каскад или подписку, только через proxy
+            guard let proxy = state.proxy, proxy.configured else { return .failure(.route) }
+            if via.isEmpty {
+                subscription = nil
+            } else {
+                guard proxy.subscriptions?.contains(where: { $0.name == via }) == true else { return .failure(.route) }
+                subscription = via
+            }
+        } else {
+            guard state.route(for: target).hasPrefix("vps") else { return .failure(.route) }
+        }
+        var spec = LaunchSpec(projectName: p.name, projectPath: p.path, agent: a, direct: false, subscription: subscription)
         if let prompt {
             guard let clean = RemoteInput.clean(prompt) else { return .failure(.badText) }
             spec.firstPrompt = clean
