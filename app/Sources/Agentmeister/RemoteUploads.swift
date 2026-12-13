@@ -30,13 +30,17 @@ final class RemoteUploads {
     }
 
     private var open: [String: Upload] = [:]
+    /// Собранные файлы: повтор последней части после обрыва связи получает тот же путь, а не ошибку.
+    private var finished: [String: (path: String, at: Date)] = [:]
 
-    /// Имя без пути, управляющих символов и разделителей, не длиннее 100 символов, с расширением.
+    /// Имя без пути, управляющих символов, разделителей и пробелов (путь идет в запрос без кавычек), не длиннее
+    /// 100 символов, с расширением.
     static func safeName(_ raw: String) -> String {
         let base = (raw as NSString).lastPathComponent
         let cleaned = String(base.unicodeScalars.filter { s in
             !(s.value < 0x20 || s.value == 0x7f || "/\\:".unicodeScalars.contains(s))
         }.map(Character.init)).trimmingCharacters(in: .whitespaces)
+            .components(separatedBy: .whitespaces).filter { !$0.isEmpty }.joined(separator: "_")
         let name = cleaned.hasPrefix(".") ? "file" + cleaned : cleaned
         guard !name.isEmpty else { return "file" }
         if name.count <= 100 { return name }
@@ -49,6 +53,10 @@ final class RemoteUploads {
     func receive(req: String, name: String, size: Int, part: Int, parts: Int, data: Data) -> Outcome {
         let t = now()
         open = open.filter { t.timeIntervalSince($0.value.touched) < Self.idle }
+        finished = finished.filter { t.timeIntervalSince($0.value.at) < Self.idle }
+        if let done = finished[req], part >= 0, part < parts {
+            return part == parts - 1 ? .done(done.path) : .part(part)
+        }
         guard req.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) != nil,
               size > 0, size <= Self.maxSize, parts == (size + Self.partSize - 1) / Self.partSize,
               part >= 0, part < parts, data.count <= Self.partSize else { return .refused("bad-file") }
@@ -68,7 +76,9 @@ final class RemoteUploads {
             return .part(part)
         }
         open[req] = nil
-        return save(u, req: req)
+        let out = save(u, req: req)
+        if case .done(let path) = out { finished[req] = (path, t) }
+        return out
     }
 
     private func save(_ u: Upload, req: String) -> Outcome {
