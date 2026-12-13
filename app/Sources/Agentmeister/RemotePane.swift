@@ -91,7 +91,8 @@ struct RemotePane: View {
                     }
                     .buttonStyle(PillStyle(small: true))
                 }
-                row(l.t("Ключ Mac", "Mac key"), keyText(r.key)) { EmptyView() }
+                // отпечаток для сверки с настройками телефона: там он стоит в строке «Ключ Mac»
+                row(l.t("Ключ Mac", "Mac key"), keyText(r.key) + (bridge.keyFingerprint.map { " · " + l.t("отпечаток ", "fingerprint ") + $0 } ?? "")) { EmptyView() }
                 row(l.t("Push на телефон", "Push to the phone"),
                     r.push.map { l.t("Через Firebase \($0), зашифрован ключом телефона: прочитать его может только телефон", "Through Firebase \($0), sealed with the phone's key: only the phone can read it") }
                         ?? (bridge.relayPush || Demo.active ? l.t("Через ретранслятор, зашифрован ключом телефона: ретранслятор его не прочитает", "Through the relay, sealed with the phone's key: the relay can't read it")

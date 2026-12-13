@@ -24,6 +24,8 @@ final class RemoteBridge: ObservableObject {
     @Published private(set) var live = 0
     @Published private(set) var phones: [RemoteStore.Phone] = []
     @Published private(set) var keyKind: String?
+    /// Отпечаток ключа Mac, как его показывает телефон в настройках: первые 6 байт SHA-256 публичного ключа.
+    @Published private(set) var keyFingerprint: String?
     /// Push идет через ретранслятор (у него ключ Firebase), свой ключ на Mac не нужен.
     @Published private(set) var relayPush = false
     /// Вкладки, скрытые с телефона (окно у кнопки телефона). id вкладок переживают перезапуск приложения.
@@ -109,6 +111,7 @@ final class RemoteBridge: ObservableObject {
             let k = try RemoteStore.macKey()
             key = k.key
             keyKind = k.kind
+            keyFingerprint = RemoteHost.fingerprint(k.key.publicKey)
         } catch {
             status = .keyError
             return
@@ -263,6 +266,7 @@ final class RemoteBridge: ObservableObject {
         self.pairing = pairing
         self.live = live
         self.keyKind = keyKind
+        keyFingerprint = "0AE6 · F278 · F648"
     }
 
     func startPairing() {

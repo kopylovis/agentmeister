@@ -101,6 +101,17 @@ final class RemoteHost {
     var onPhonesChanged: ([RemoteStore.Phone]) -> Void = { _ in }
     var onLiveChanged: (Int) -> Void = { _ in }
 
+    /// Имя этого Mac из «Основные → Общий доступ» (до 64 символов): телефон показывает его вместо «My Mac».
+    nonisolated static var macName: String { String((Host.current().localizedName ?? "Mac").prefix(64)) }
+
+    /// Отпечаток публичного ключа Mac: первые 6 байт SHA-256 по 4 знака через точку, как в настройках телефона.
+    nonisolated static func fingerprint(_ publicKey: Data) -> String {
+        let hex = SHA256.hash(data: publicKey).prefix(6).map { String(format: "%02X", $0) }.joined()
+        return stride(from: 0, to: hex.count, by: 4).map { i in
+            String(hex[hex.index(hex.startIndex, offsetBy: i)..<hex.index(hex.startIndex, offsetBy: min(i + 4, hex.count))])
+        }.joined(separator: " · ")
+    }
+
     init(macKey: NoiseKey, mailbox: String, relayURL: String, pageURL: String, phones: [RemoteStore.Phone],
          now: @escaping () -> Date = Date.init, send: @escaping (Data) -> Void) {
         self.macKey = macKey
@@ -284,7 +295,8 @@ final class RemoteHost {
         let tab = msg["tab"] as? String ?? ""
         switch msg["t"] as? String {
         case "hello":
-            answer(["t": "hello", "v": 1])
+            // имя Mac: телефон ставит его вместо имени по умолчанию, если свое ему не давали
+            answer(["t": "hello", "v": 1, "name": Self.macName])
         case "tabs":
             guard let source else { return refuse("unsupported") }
             ch.watching = true
@@ -603,7 +615,7 @@ final class RemoteHost {
         phones.append(phone)
         onPhonesChanged(phones)
         ch.phoneId = phone.id
-        reply(ch, ["t": "paired", "id": phone.id, "token": token, "relay": relayURL, "mailbox": mailbox])
+        reply(ch, ["t": "paired", "id": phone.id, "token": token, "relay": relayURL, "mailbox": mailbox, "name": Self.macName])
         onLiveChanged(liveCount)
         onPairing(.paired(name: phone.name ?? phone.device ?? ""))
     }
