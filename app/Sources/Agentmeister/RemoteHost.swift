@@ -83,6 +83,7 @@ final class RemoteHost {
     /// Запросы разрешения Claude Code (этап 1e).
     weak var approvals: RemoteApprovalSource?
     private var lastTabs: [RemoteTab]?
+    private var lastNotes: [RemoteNote]?
     /// Номера недавних запросов send: повтор после обрыва связи не отправит запрос агенту второй раз.
     private var seenRequests: [String] = []
     /// Файлы с телефона, которые еще собираются по частям.
@@ -341,6 +342,13 @@ final class RemoteHost {
             case .failure(let r): refuse(r.rawValue)
             case .success(let items): answer(["t": "history", "tab": tab, "items": RemoteHistory.fit(items)])
             }
+        case "notes":
+            // заметки Heads up и You should know; потом Mac сам присылает notes без id, когда они меняются
+            guard let source else { return refuse("unsupported") }
+            ch.watching = true
+            let notes = source.remoteNotes()
+            lastNotes = notes
+            answer(["t": "notes", "items": notes.map(\.json)])
         case "icon":
             // иконка проекта по id из списка вкладок; телефон хранит ее у себя и просит один раз
             guard let source else { return refuse("unsupported") }
@@ -402,12 +410,21 @@ final class RemoteHost {
     func refreshTabs() {
         guard let source, channels.values.contains(where: { $0.watching && $0.phase == .live && $0.phoneId != nil }) else {
             lastTabs = nil
+            lastNotes = nil
             return
         }
         let tabs = source.remoteTabs()
-        guard tabs != lastTabs else { return }
-        lastTabs = tabs
-        let event: [String: Any] = ["t": "tabs", "tabs": tabs.map(\.json)]
+        if tabs != lastTabs {
+            lastTabs = tabs
+            let event: [String: Any] = ["t": "tabs", "tabs": tabs.map(\.json)]
+            for ch in channels.values where ch.watching && ch.phase == .live && ch.phoneId != nil { reply(ch, event) }
+        }
+        // заметки шлем только тем, кто уже спрашивал их (lastNotes не nil): старый телефон про notes не знает
+        guard lastNotes != nil else { return }
+        let notes = source.remoteNotes()
+        guard notes != lastNotes else { return }
+        lastNotes = notes
+        let event: [String: Any] = ["t": "notes", "items": notes.map(\.json)]
         for ch in channels.values where ch.watching && ch.phase == .live && ch.phoneId != nil { reply(ch, event) }
     }
 

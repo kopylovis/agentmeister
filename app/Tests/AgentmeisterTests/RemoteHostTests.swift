@@ -262,6 +262,9 @@ private final class FakeTabs: RemoteTabSource {
         return tab.readOnly ? .failure(.readOnly) : .success(["второй", "первый"])
     }
     func remoteIcon(_ id: String) -> Data? { id == "abc" ? Data([0x89, 0x50, 0x4e, 0x47]) : nil }
+    func remoteNotes() -> [RemoteNote] {
+        [RemoteNote(id: "n1", tag: "Heads up", headline: "Фикс по догадке", project: "ledger", tab: "a", at: 1_797_145_727, detail: nil, read: false, times: 1)]
+    }
     func remoteClose(_ id: String) -> RemoteRefusal? {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return .noTab }
         if tabs[i].readOnly { return .readOnly }
@@ -501,6 +504,8 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "history", "id": 10, "tab": "t"])["error"] as? String == "read-only")
     #expect(try ask(["t": "icon", "id": 11, "icon": "abc"])["png"] as? String == "iVBORw==")
     #expect(try ask(["t": "icon", "id": 12, "icon": "zzz"])["error"] as? String == "no-icon")
+    let notes = try #require(try ask(["t": "notes", "id": 13])["items"] as? [[String: Any]])
+    #expect(notes.first?["headline"] as? String == "Фикс по догадке" && notes.first?["tab"] as? String == "a")
 }
 
 @Test func remoteHistoryIsThisProjectNewestFirst() {
@@ -691,4 +696,17 @@ private final class FakeApprovals: RemoteApprovalSource {
     let rep = try #require(NSBitmapImageRep(data: png))
     #expect(rep.pixelsWide == 96 && rep.pixelsHigh == 96)
     #expect(png.count <= 40_000)
+}
+
+@Test func remoteNotesFitDropsOldDetailsFirst() {
+    let long = String(repeating: "п", count: 3000)
+    let notes = (0..<30).map { i in
+        RemoteNote(id: "n\(i)", tag: "Heads up", headline: "заметка \(i)", project: "p", tab: nil, at: 100 - i, detail: long, read: false, times: 1)
+    }
+    let fit = RemoteNote.fit(notes, limit: 20_000)
+    #expect(fit.count == 30)
+    #expect(fit.first?.detail != nil)
+    #expect(fit.last?.detail == nil)
+    #expect(RemoteNote.fit(notes, limit: 2_000).count < 30)
+    #expect(RemoteNote.id(1.5, "a") == RemoteNote.id(1.5, "a") && RemoteNote.id(1.5, "a") != RemoteNote.id(1.5, "b"))
 }
