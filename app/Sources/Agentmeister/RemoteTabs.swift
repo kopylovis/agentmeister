@@ -81,6 +81,30 @@ protocol RemoteTabSource: AnyObject {
     func remoteCommands(_ id: String) -> Result<[RemoteCommand], RemoteRefusal>
 }
 
+/// Карточка заметки плагина you-should-know на экране Claude Code: тег, заголовок, пояснение (после Learn more) и
+/// кнопки из ее нижней строки, как они там написаны: "1: Learn more", "2: Chat in main session" и так далее.
+struct RemoteCard: Equatable {
+    struct Option: Equatable {
+        var key: String
+        var label: String
+    }
+    var tag: String
+    var headline: String
+    var detail: String?
+    var options: [Option]
+
+    var json: [String: Any] {
+        var out: [String: Any] = ["tag": tag, "headline": headline, "options": options.map { ["key": $0.key, "label": $0.label] }]
+        if let detail { out["detail"] = detail }
+        return out
+    }
+
+    /// Заголовок без лишних пробелов: им телефон и Mac сверяют, та ли карточка на экране.
+    static func same(_ a: String, _ b: String) -> Bool {
+        a.split(whereSeparator: \.isWhitespace).joined(separator: " ") == b.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}
+
 /// Экран вкладки для телефона: строки и отрезки с цветом и начертанием (раздел 8 PROTOCOL.md).
 struct RemoteScreen: Equatable {
     /// Отрезок строки: начало и длина в UTF-16 (как строки в Kotlin), цвет ("a<0-255>" из палитры терминала или
@@ -104,12 +128,7 @@ struct RemoteScreen: Equatable {
     /// Самая старая строка, которую терминал еще хранит: выше нее истории нет.
     var oldest: Int?
     /// Карточка Heads up или You should know, которую Claude Code сейчас показывает (из текста она вырезана).
-    var card: (tag: String, headline: String)?
-
-    static func == (a: RemoteScreen, b: RemoteScreen) -> Bool {
-        a.lines == b.lines && a.runs == b.runs && a.suggestion == b.suggestion && a.meter == b.meter && a.rows == b.rows
-            && a.oldest == b.oldest && a.card?.tag == b.card?.tag && a.card?.headline == b.card?.headline
-    }
+    var card: RemoteCard?
 
     init(lines: [String], runs: [[Run]]? = nil, suggestion: String? = nil, meter: RemoteMeter? = nil) {
         self.lines = lines
@@ -294,29 +313,58 @@ enum RemoteInput {
     }
 
     /// Карточка заметки плагина you-should-know над полем ввода Claude Code: строка "[-]" (или "[+]"), строка
-    /// "✦ Heads up · заголовок" (или You should know), продолжение заголовка и строка "1: Learn more ... 0: Dismiss".
-    /// Ищем в последних 40 строках. Возвращает строки карточки, тег и заголовок.
-    static func noteCard(_ lines: [String]) -> (range: Range<Int>, tag: String, headline: String)? {
-        let from = max(0, lines.count - 40)
+    /// "✦ Heads up · заголовок" (или You should know), продолжение заголовка, после пустой строки пояснение (когда
+    /// нажали Learn more) и строка кнопок "1: … 2: … 0: …". Ищем в последних 60 строках. Без строки кнопок карточкой
+    /// считаем только заголовок до пустой строки, а кнопок нет.
+    static func noteCard(_ lines: [String]) -> (range: Range<Int>, card: RemoteCard)? {
+        let from = max(0, lines.count - 60)
         for i in stride(from: lines.count - 1, through: from, by: -1) {
             let t = lines[i].trimmingCharacters(in: .whitespaces)
             guard t.hasPrefix("✦ ") else { continue }
             let body = t.dropFirst(2)
             guard let tag = ["Heads up", "You should know"].first(where: { body.hasPrefix($0 + " · ") }) else { continue }
-            var parts = [String(body.dropFirst(tag.count + 3))]
+            var headline = [String(body.dropFirst(tag.count + 3))]
+            var detail: [String] = []
+            var inDetail = false
             var end = i + 1
-            while end < lines.count, end - i <= 12 {
-                let l = lines[end].trimmingCharacters(in: .whitespaces)
-                if l.isEmpty { break }
-                end += 1
-                if l.contains("1: Learn more") || l.contains("0: Dismiss") { break }
-                parts.append(l)
+            var options: [RemoteCard.Option] = []
+            var j = i + 1
+            while j < lines.count, j - i <= 60 {
+                let l = lines[j].trimmingCharacters(in: .whitespaces)
+                let found = cardOptions(l)
+                if !found.isEmpty {
+                    options = found
+                    end = j + 1
+                    break
+                }
+                if l.isEmpty {
+                    if !inDetail { end = j }
+                    inDetail = true
+                } else if inDetail {
+                    detail.append(l)
+                } else {
+                    headline.append(l)
+                    end = j + 1
+                }
+                j += 1
             }
+            if options.isEmpty { detail = [] }
             var start = i
             if start > 0, ["[-]", "[+]"].contains(lines[start - 1].trimmingCharacters(in: .whitespaces)) { start -= 1 }
-            return (start..<end, tag, parts.joined(separator: " "))
+            let card = RemoteCard(tag: tag, headline: headline.joined(separator: " "), detail: detail.isEmpty ? nil : detail.joined(separator: "\n"), options: options)
+            return (start..<end, card)
         }
         return nil
+    }
+
+    /// Строка кнопок карточки: "1: Learn more   2: Knew this already   0: Dismiss". Пусто, если это не она.
+    static func cardOptions(_ line: String) -> [RemoteCard.Option] {
+        guard line.range(of: #"^\d: \S"#, options: .regularExpression) != nil,
+              let re = try? NSRegularExpression(pattern: #"(\d):\s+(.+?)(?=\s{2,}\d:\s|$)"#) else { return [] }
+        let ns = line as NSString
+        return re.matches(in: line, range: NSRange(location: 0, length: ns.length)).map {
+            RemoteCard.Option(key: ns.substring(with: $0.range(at: 1)), label: ns.substring(with: $0.range(at: 2)).trimmingCharacters(in: .whitespaces))
+        }
     }
 
     /// Подсказка в поле ввода Claude Code: текст после "❯" до черты снизу, если он весь тусклый или серый.
@@ -347,7 +395,8 @@ enum RemoteInput {
             if !body.isEmpty { parts.append(body) }
         }
         let text = parts.joined(separator: " ")
-        guard chars >= 2, !text.hasPrefix("Try \""), text.utf8.count <= maxText else { return nil }
+        // служебные подсказки пустого поля: заготовка "Try …" и "Press up to edit queued messages" при очереди
+        guard chars >= 2, !text.hasPrefix("Try \""), !text.hasPrefix("Press up to edit queued"), text.utf8.count <= maxText else { return nil }
         return text
     }
 
@@ -440,9 +489,9 @@ extension Workspace: RemoteTabSource {
         }
         screen = screen.prefix(composer)
         // карточку заметки телефон показывает своей: из текста ее убираем, а что на ней, сообщаем отдельно
-        if agent == "claude", let card = RemoteInput.noteCard(screen.lines) {
-            screen = screen.removing(card.range)
-            screen.card = (card.tag, card.headline)
+        if agent == "claude", let found = RemoteInput.noteCard(screen.lines) {
+            screen = screen.removing(found.range)
+            screen.card = found.card
         }
         while screen.lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { screen = screen.prefix(screen.lines.count - 1) }
         if let sid = t.sessionId, t.spec.utility == nil, agent == "claude" || agent == "codex" {

@@ -286,7 +286,7 @@ final class RemoteHost {
             var out: [String: Any] = ["t": "screen", "tab": tab, "lines": screen.lines, "runs": screen.runs.map { $0.map(\.json) }]
             if let first = screen.rows.first { out["first"] = first }
             if let oldest = screen.oldest { out["oldest"] = oldest }
-            if let card = screen.card { out["card"] = ["tag": card.tag, "headline": card.headline] }
+            if let card = screen.card { out["card"] = card.json }
             if let s = screen.suggestion { out["suggestion"] = s }
             if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }
             answer(out)
@@ -385,6 +385,15 @@ final class RemoteHost {
                 phones[i].pushKey = pushKey
                 onPhonesChanged(phones)
             }
+            answer(["t": "ok"])
+        case "card-key":
+            // ответ на карточку заметки: клавиша уходит, только если та же карточка с этой кнопкой еще на экране,
+            // иначе цифра попала бы в поле ввода или в диалог разрешения
+            guard let source else { return refuse("unsupported") }
+            let key = msg["key"] as? String ?? ""
+            guard let headline = msg["headline"] as? String, let card = source.remoteScreen(tab, from: nil, to: nil)?.card,
+                  RemoteCard.same(card.headline, headline), card.options.contains(where: { $0.key == key }) else { return refuse("gone") }
+            if let r = source.remoteKey(tab, key: key) { return refuse(r.rawValue) }
             answer(["t": "ok"])
         case "key":
             guard let source else { return refuse("unsupported") }

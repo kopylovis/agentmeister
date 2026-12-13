@@ -732,18 +732,28 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(s.prefix(1).rows == [0])
 }
 
-@Test func remoteScreenCutsTheHeadsUpCard() {
+@Test func remoteScreenCutsTheHeadsUpCard() throws {
     let rule = String(repeating: "─", count: 40)
     let lines = ["⏺ Готово", "", "✻ Ideating… (7m 16s)", "  ⎿  Tip: Use /btw", "", "[-]",
                  "✦ Heads up · Пока ты читаешь историю сессии на телефоне, он каждые полторы секунды",
                  "  мобильный трафик.", "  1: Learn more   2: Knew this already   0: Dismiss", "", rule, "❯", rule]
-    let card = try! #require(RemoteInput.noteCard(Array(lines.prefix(10))))
-    #expect(card.range == 5..<9 && card.tag == "Heads up")
-    #expect(card.headline == "Пока ты читаешь историю сессии на телефоне, он каждые полторы секунды мобильный трафик.")
-    let left = RemoteScreen(lines: Array(lines.prefix(10))).removing(card.range).lines
+    let found = try #require(RemoteInput.noteCard(Array(lines.prefix(10))))
+    #expect(found.range == 5..<9 && found.card.tag == "Heads up")
+    #expect(found.card.headline == "Пока ты читаешь историю сессии на телефоне, он каждые полторы секунды мобильный трафик.")
+    #expect(found.card.options.map(\.key) == ["1", "2", "0"] && found.card.options[1].label == "Knew this already")
+    let left = RemoteScreen(lines: Array(lines.prefix(10))).removing(found.range).lines
     #expect(left == ["⏺ Готово", "", "✻ Ideating… (7m 16s)", "  ⎿  Tip: Use /btw", "", ""])
     #expect(RemoteInput.noteCard(["✦ Готово, но не заметка"]) == nil)
     #expect(RemoteInput.keys["0"] == "0")
+    // раскрытая после Learn more: пояснение и другие кнопки
+    let open = ["[-]", "✦ Heads up · Кнопки шлют голые цифры.", "", "  Кнопки карточки могут нажать не туда",
+                "  - Телефон узнает о карточке из снимка", "", "  1: Understood   2: Chat in main session   3: I knew this", ""]
+    let wide = try #require(RemoteInput.noteCard(open))
+    #expect(wide.range == 0..<7)
+    #expect(wide.card.headline == "Кнопки шлют голые цифры.")
+    #expect(wide.card.detail == "Кнопки карточки могут нажать не туда\n- Телефон узнает о карточке из снимка")
+    #expect(wide.card.options.map(\.label) == ["Understood", "Chat in main session", "I knew this"])
+    #expect(RemoteCard.same("a  b\nc", "a b c"))
 }
 
 @Test func remoteCommandsReadClaudeCommandsAndSkills() throws {
