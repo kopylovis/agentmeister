@@ -306,6 +306,7 @@ final class RemoteHost {
             if let card = screen.card { out["card"] = card.json }
             if let s = screen.suggestion { out["suggestion"] = s }
             if let d = screen.draft { out["draft"] = d }
+            if !screen.prompts.isEmpty { out["prompts"] = screen.prompts.map { [$0.row, $0.text] as [Any] } }
             // фон строк: только если он у кого-то есть, "" значит без фона
             if screen.fills.count == screen.lines.count, screen.fills.contains(where: { $0 != nil }) { out["fills"] = screen.fills.map { $0 ?? "" } }
             if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }

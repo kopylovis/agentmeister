@@ -235,6 +235,7 @@ private final class FakeTabs: RemoteTabSource {
         var s = RemoteScreen(lines: (0..<4000).map { "строка \($0)" })
         s.rows = Array((from ?? 1000)..<((from ?? 1000) + 4000))
         s.oldest = 10
+        s.prompts = [PromptMark(row: 1200, text: "проверь все")]
         return s
     }
     var sentNow: [Bool] = []
@@ -307,6 +308,9 @@ private final class FakeTabs: RemoteTabSource {
     #expect(lines.last == "строка 3999" && lines.count < 4000)  // верх срезан под предел сообщения
     // номер первой строки сдвигается вместе со срезанным верхом
     #expect(screen["first"] as? Int == 1000 + 4000 - lines.count && screen["oldest"] as? Int == 10)
+    // запросы всей прокрутки: строка и начало текста, даже если строка запроса срезана с экрана
+    let prompts = screen["prompts"] as? [[Any]]
+    #expect(prompts?.count == 1 && prompts?[0][0] as? Int == 1200 && prompts?[0][1] as? String == "проверь все")
     let back = try ask(["t": "screen", "id": 22, "tab": "a", "from": 500])
     #expect((back["first"] as? Int ?? 0) >= 500)
     #expect(try ask(["t": "screen", "id": 3, "tab": "zz"])["error"] as? String == "no-tab")

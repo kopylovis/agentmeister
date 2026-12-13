@@ -141,6 +141,9 @@ struct RemoteScreen: Equatable {
     var cols: Int?
     /// Фон каждой строки во всю ширину (подложка diff и запросов), nil: без фона. Пусто, если неизвестно.
     var fills: [String?] = []
+    /// Запросы пользователя во всей прокрутке вкладки: номер строки терминала и текст, как у закрепленной полосы
+    /// на Mac. Телефон по ним показывает свой закрепленный заголовок, даже когда строки запроса у него нет.
+    var prompts: [PromptMark] = []
 
     init(lines: [String], runs: [[Run]]? = nil, suggestion: String? = nil, meter: RemoteMeter? = nil) {
         self.lines = lines
@@ -152,7 +155,8 @@ struct RemoteScreen: Equatable {
     /// Экран не больше limit байт UTF-8: лишнее срезается сверху, низ экрана важнее.
     func fit(limit: Int) -> RemoteScreen {
         var out = self
-        var size = zip(lines, runs).reduce((suggestion?.utf8.count ?? 0) + (draft?.utf8.count ?? 0)) { $0 + $1.0.utf8.count + 8 + $1.1.count * 24 }
+        let extra = (suggestion?.utf8.count ?? 0) + (draft?.utf8.count ?? 0) + prompts.reduce(0) { $0 + $1.text.utf8.count + 16 }
+        var size = zip(lines, runs).reduce(extra) { $0 + $1.0.utf8.count + 8 + $1.1.count * 24 }
         while size > limit, !out.lines.isEmpty {
             size -= out.lines.removeFirst().utf8.count + 8 + out.runs.removeFirst().count * 24
             if !out.rows.isEmpty { out.rows.removeFirst() }
@@ -165,6 +169,7 @@ struct RemoteScreen: Equatable {
         var out = RemoteScreen(lines: Array(lines.prefix(n)), runs: Array(runs.prefix(n)), suggestion: suggestion, meter: meter)
         out.rows = Array(rows.prefix(n))
         out.fills = Array(fills.prefix(n))
+        out.prompts = prompts
         out.oldest = oldest
         out.card = card
         out.cols = cols
@@ -190,6 +195,10 @@ enum RemoteInput {
                                          "enter": "\r", "tab": "\t", "y": "y", "n": "n", "1": "1", "2": "2", "3": "3",
                                          "4": "4", "5": "5", "0": "0"]
     static let maxText = 16_000
+    /// Сколько последних запросов вкладки уходит на телефон с экраном и сколько знаков их текста: заголовку хватает
+    /// начала, а все сообщение должно влезть в 64 КБ Noise вместе с экраном.
+    static let promptLimit = 100
+    static let promptText = 80
     /// Ctrl+X, Ctrl+S: «отправить сразу» в Claude Code.
     static let sendNowChord = ["\u{18}", "\u{13}"]
     /// Сколько строк истории над экраном телефон может попросить.
@@ -559,6 +568,15 @@ extension Workspace: RemoteTabSource {
         var composer = RemoteInput.composerStart(screen.lines, agent: agent)
         screen.suggestion = RemoteInput.suggestion(screen, composer: composer, agent: agent)
         if screen.suggestion == nil { screen.draft = RemoteInput.draft(screen, composer: composer, agent: agent) }
+        // запросы всей прокрутки, как у закрепленной полосы на Mac: прокрутка читается один раз и потом из кеша
+        if agent == "claude" || agent == "codex" {
+            if case .scan(let scan) = t.prompts.index.update(TerminalRef(view: t.view), agent: t.spec.agent) {
+                // у Codex метки сверяются с перепиской сессии, это делает полоса на Mac, когда вкладку видно
+                let marks = agent == "codex" ? (t.prompts.scan?.marks ?? scan.marks) : scan.marks
+                screen.prompts = marks.suffix(RemoteInput.promptLimit).filter { $0.row < composerRow(screen, composer) }
+                    .map { PromptMark(row: $0.row, text: String($0.text.prefix(RemoteInput.promptText))) }
+            }
+        }
         // запрос разрешения, вопрос или план телефон показывает своим листом: тот же диалог в тексте экрана лишний
         if agent == "claude", composer == screen.lines.count,
            RemoteBridge.shared.approvals.remoteApprovals().contains(where: { $0.tab == id }),
@@ -581,6 +599,11 @@ extension Workspace: RemoteTabSource {
             if !meter.isEmpty { screen.meter = meter }
         }
         return screen
+    }
+
+    /// Номер строки терминала, с которой начинается поле ввода агента (или конец экрана): "❯" в поле ввода не запрос.
+    private func composerRow(_ screen: RemoteScreen, _ composer: Int) -> Int {
+        composer < screen.rows.count ? screen.rows[composer] : (screen.rows.last.map { $0 + 1 } ?? Int.max)
     }
 
     private func agentTab(_ id: String) -> Result<TerminalTab, RemoteRefusal> {
