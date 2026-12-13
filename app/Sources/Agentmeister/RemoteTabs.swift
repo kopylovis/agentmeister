@@ -120,10 +120,16 @@ enum RemoteInput {
         return out
     }
 
-    /// Что вписать в терминал: многострочный текст вставкой (bracketed paste), чтобы переводы строк не
-    /// отправили его по частям, и Enter в конце.
+    /// Что вписать в терминал до Enter: многострочный текст вставкой (bracketed paste), чтобы переводы строк не
+    /// отправили его по частям. Enter идет отдельно и позже (enterDelay): пришедший в той же записи Claude Code
+    /// считает частью вставки и ставит перевод строки вместо отправки.
     static func typed(_ text: String) -> String {
-        text.contains("\n") ? "\u{1b}[200~" + text + "\u{1b}[201~\r" : text + "\r"
+        text.contains("\n") ? "\u{1b}[200~" + text + "\u{1b}[201~" : text
+    }
+
+    /// Пауза перед Enter: дольше для длинного текста, который агент разбирает не сразу.
+    static func enterDelay(_ text: String) -> TimeInterval {
+        0.25 + min(0.75, Double(text.utf8.count) / 20_000)
     }
 
     /// Строки экрана для телефона. row.text: пустые ячейки пробелами, вторые половины широких символов пропущены.
@@ -277,6 +283,10 @@ extension Workspace: RemoteTabSource {
         case .success(let t):
             guard let clean = RemoteInput.clean(text) else { return .badText }
             t.view.send(txt: RemoteInput.typed(clean))
+            DispatchQueue.main.asyncAfter(deadline: .now() + RemoteInput.enterDelay(clean)) { [weak t] in
+                guard let t, t.running else { return }
+                t.view.send(txt: "\r")
+            }
             return nil
         }
     }
