@@ -242,11 +242,42 @@ def answer_of(rid, tokens):
     return None
 
 
-def wait_answer(rid, chat_id, deadline, tokens, phone=None):
-    """('allow' | 'deny', откуда) или (исход, None): 'back' (ты вернулся к Mac), 'timeout', 'conflict'.
-    tokens None: Telegram не ждем. phone: хеш запроса, который ждет ответа с телефона (remote_approve)."""
+def session_status(sid):
+    """Статус сессии из реестра Claude Code (waiting, busy, idle) или None, если ее там нет."""
+    import claude_live
+    for s in claude_live.live():
+        if str(s.get("sessionId") or "").lower() == str(sid or "").lower():
+            return s.get("status")
+    return None
+
+
+class Watch:
+    """Ответили ли в терминале. Claude Code не снимает хук, когда на вопрос или разрешение ответили на Mac, и хук
+    ждал бы до конца, а телефон все это время показывал бы вопрос. Пока висит диалог, сессия в статусе waiting;
+    ушла из него после того, как была в нем, значит ответ уже дан."""
+
+    def __init__(self, sid):
+        self.sid = sid
+        self.seen = False
+
+    def answered(self):
+        if not self.sid:
+            return False
+        status = session_status(self.sid)
+        if status == "waiting":
+            self.seen = True
+            return False
+        return self.seen and status is not None
+
+
+def wait_answer(rid, chat_id, deadline, tokens, phone=None, watch=None):
+    """('allow' | 'deny', откуда) или (исход, None): 'back' (ты вернулся к Mac), 'gone' (ответили в терминале),
+    'timeout', 'conflict'. tokens None: Telegram не ждем. phone: хеш запроса, который ждет ответа с телефона
+    (remote_approve). watch: Watch этой сессии."""
     tg = tokens is not None
     while True:
+        if watch and watch.answered():
+            return "gone", None
         if phone:
             answer = remote_approve.answer(rid, phone)
             if answer:
@@ -428,7 +459,7 @@ def hook(stdin=sys.stdin, out=sys.stdout):
                 if not phone:
                     raise
                 tokens = None
-        outcome, where = wait_answer(rid, chat_id, deadline, tokens, want)
+        outcome, where = wait_answer(rid, chat_id, deadline, tokens, want, Watch(payload.get("session_id")))
         if where == "phone":
             got, outcome = outcome, outcome["decision"]
     except Gone:

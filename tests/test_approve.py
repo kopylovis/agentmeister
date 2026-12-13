@@ -93,7 +93,9 @@ class Base(unittest.TestCase):
                    mock.patch.object(telegram, "plugin_token", lambda: ""),
                    mock.patch.object(ta.time, "sleep", lambda s: None),
                    # без приложения на Mac телефон запросов не ждет, что бы ни лежало в настоящей папке
-                   mock.patch.object(ta.remote_approve, "phone_ready", lambda now=None: False)]
+                   mock.patch.object(ta.remote_approve, "phone_ready", lambda now=None: False),
+                   # настоящий реестр сессий Claude Code тестам не нужен
+                   mock.patch.object(ta, "session_status", lambda sid: None)]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -477,6 +479,30 @@ class CliGateTest(unittest.TestCase):
         with open(os.path.join(answers, "state.json"), "w") as f:
             f.write('{"at":1,"on":true,"phones":1,"push":0}')
         self.assertTrue(self.run_cli(home))
+
+
+class WatchTest(Base):
+    """Ответ в терминале: сессия была в waiting и ушла из него. Хук выходит сразу, запрос с телефона убирается."""
+
+    def test_terminal_answer_ends_the_wait(self):
+        seq = iter(["busy", "waiting", "waiting", "busy"])
+        with mock.patch.object(ta, "session_status", lambda sid: next(seq)):
+            w = ta.Watch("s")
+            self.assertEqual([w.answered() for _ in range(4)], [False, False, False, True])
+
+    def test_never_waiting_or_gone_session_keeps_waiting(self):
+        with mock.patch.object(ta, "session_status", lambda sid: "busy"):
+            self.assertFalse(ta.Watch("s").answered())
+        seq = iter(["waiting", None])
+        with mock.patch.object(ta, "session_status", lambda sid: next(seq)):
+            w = ta.Watch("s")
+            self.assertEqual([w.answered(), w.answered()], [False, False])
+
+    def test_wait_answer_returns_gone(self):
+        seq = iter(["waiting", "busy"])
+        with mock.patch.object(ta, "session_status", lambda sid: next(seq)):
+            got = ta.wait_answer("r", "", ta.time.time() + 30, None, phone="h", watch=ta.Watch("s"))
+        self.assertEqual(got, ("gone", None))
 
 
 class TraceTest(Base):
