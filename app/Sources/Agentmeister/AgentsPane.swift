@@ -37,8 +37,10 @@ final class AgentChecks: ObservableObject {
         busy = true
         checking.insert(agent)
         let command = TerminalTab.checkCommand(direct: !proxied, agent: agent)
+        let demo = Demo.active
         Task.detached {
-            let out = TerminalTab.shell(command).1
+            // демо в сеть не ходит: агенты в нем последней версии, а не "не удалось проверить"
+            let out = demo ? #"{"update": false}"# : TerminalTab.shell(command).1
             let line = out.split(separator: "\n").last { $0.hasPrefix("{") }.map(String.init) ?? ""
             let result = (try? JSONDecoder().decode(UpdateCheck.self, from: Data(line.utf8)))
                 ?? UpdateCheck(current: nil, latest: nil, update: false, error: out.isEmpty ? "no answer" : String(out.suffix(300)))
