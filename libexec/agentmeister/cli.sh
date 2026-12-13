@@ -240,7 +240,9 @@ case "${1:-}" in
   humanize|humanize-hook) exec /usr/bin/python3 "$(dirname "$MENU")/humanize.py" "$@" ;;
   buildlog|buildlog-hook) exec /usr/bin/python3 "$(dirname "$MENU")/claude_buildlog.py" "$@" ;;
   guard|guard-hook) exec /usr/bin/python3 "$(dirname "$MENU")/claude_guard.py" "$@" ;;
-  approve-hook) grep -qsx "telegram_approve=on" "$CONF" || exit 0; exec /usr/bin/python3 "$(dirname "$MENU")/telegram_approve.py" "$@" ;;
+  # кнопки в Telegram или мост к телефону (приложение пишет remote-answers/state.json, пока он включен)
+  approve-hook) grep -qsx "telegram_approve=on" "$CONF" || grep -qs '"on":true' "$(dirname "$CONF")/remote-answers/state.json" || exit 0
+    exec /usr/bin/python3 "$(dirname "$MENU")/telegram_approve.py" "$@" ;;
   notify|notify-hook|focus) exec /usr/bin/python3 "$(dirname "$MENU")/notify.py" "$@" ;;
   remote) shift; exec /usr/bin/python3 "$LIB/remote.py" "$@" ;;
   agy-hook) shift; exec /usr/bin/python3 "$LIB/agy_hook.py" "$@" ;;

@@ -452,6 +452,33 @@ class Keychain(unittest.TestCase):
 
 
 
+class CliGateTest(unittest.TestCase):
+    """agentmeister approve-hook запускает Python, если включены кнопки Telegram или мост к телефону. Раньше
+    хук ждал только Telegram, и вопросы с разрешениями без него до телефона не доходили."""
+
+    def run_cli(self, home):
+        import subprocess
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = {"HOME": home, "PATH": "/usr/bin:/bin"}
+        p = {"hook_event_name": "PermissionRequest", "tool_name": "Read", "session_id": "not-a-uuid"}
+        subprocess.run(["/bin/bash", os.path.join(root, "libexec", "agentmeister", "cli.sh"), "approve-hook"],
+                       input=json.dumps(p), text=True, env=env, capture_output=True, timeout=60)
+        return os.path.exists(os.path.join(home, ".cache", "agentmeister", "notify", "approve-trace.log"))
+
+    def test_phone_bridge_alone_runs_the_hook(self):
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        answers = os.path.join(home, ".config", "agentmeister", "remote-answers")
+        os.makedirs(answers)
+        self.assertFalse(self.run_cli(home))
+        with open(os.path.join(answers, "state.json"), "w") as f:
+            f.write('{"at":1,"on":false,"phones":1,"push":0}')
+        self.assertFalse(self.run_cli(home))
+        with open(os.path.join(answers, "state.json"), "w") as f:
+            f.write('{"at":1,"on":true,"phones":1,"push":0}')
+        self.assertTrue(self.run_cli(home))
+
+
 class TraceTest(Base):
     """Журнал вызовов хука: видно, что Claude Code его звал и куда ушел запрос, без текста команды."""
 
