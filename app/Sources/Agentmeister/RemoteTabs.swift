@@ -125,6 +125,9 @@ struct RemoteScreen: Equatable {
     /// Подсказка агента в поле ввода (тусклый текст, который Claude Code предлагает отправить следующим).
     /// Само поле ввода на телефон не идет, телефон показывает подсказку в своей строке ввода.
     var suggestion: String?
+    /// Текст, который уже стоит в поле ввода агента на Mac (набрали там или вставила заметка). Запрос с телефона
+    /// допишется после него.
+    var draft: String?
     /// Контекст сессии и лимиты подписки агента, если они известны.
     var meter: RemoteMeter?
     /// Абсолютный номер строки терминала, с которой начинается каждая строка (пусто, если неизвестно).
@@ -146,7 +149,7 @@ struct RemoteScreen: Equatable {
     /// Экран не больше limit байт UTF-8: лишнее срезается сверху, низ экрана важнее.
     func fit(limit: Int) -> RemoteScreen {
         var out = self
-        var size = zip(lines, runs).reduce(suggestion?.utf8.count ?? 0) { $0 + $1.0.utf8.count + 8 + $1.1.count * 24 }
+        var size = zip(lines, runs).reduce((suggestion?.utf8.count ?? 0) + (draft?.utf8.count ?? 0)) { $0 + $1.0.utf8.count + 8 + $1.1.count * 24 }
         while size > limit, !out.lines.isEmpty {
             size -= out.lines.removeFirst().utf8.count + 8 + out.runs.removeFirst().count * 24
             if !out.rows.isEmpty { out.rows.removeFirst() }
@@ -160,6 +163,7 @@ struct RemoteScreen: Equatable {
         out.oldest = oldest
         out.card = card
         out.cols = cols
+        out.draft = draft
         return out
     }
 
@@ -288,11 +292,15 @@ enum RemoteInput {
             return t.count >= 8 && t.allSatisfy { "─━═".contains($0) }
         }
         let end = (lines.lastIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? -1) + 1
-        let from = max(0, end - 16)
         switch agent {
         case "claude":
-            guard let i = (from..<end).reversed().first(where: {
-                lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("❯") && $0 > 0 && rule(lines[$0 - 1])
+            // Набранный текст делает поле высоким (заметка после Chat in main session в два десятка строк),
+            // поэтому ищем глубже, но только поле целиком: черта, "❯", черта снизу и под ней не больше строк,
+            // чем у строки состояния.
+            guard let i = (max(0, end - 80)..<end).reversed().first(where: { i in
+                guard i > 0, lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("❯"), rule(lines[i - 1]) else { return false }
+                guard let bottom = ((i + 1)..<end).first(where: { rule(lines[$0]) }) else { return false }
+                return end - bottom <= 12
             }) else { return lines.count }
             return i - 1
         case "codex":
@@ -407,6 +415,44 @@ enum RemoteInput {
         return text
     }
 
+    /// Текст, набранный в поле ввода Claude Code: на Mac руками или заметкой после Chat in main session. Строки
+    /// поля как есть, без "❯" и отступа продолжения. nil: поле пустое или в нем подсказка, заготовка "Try" или
+    /// подсказка очереди (они тусклые или серые).
+    static func draft(_ screen: RemoteScreen, composer start: Int, agent: String) -> String? {
+        guard agent == "claude", start + 1 < screen.lines.count else { return nil }
+        let first = screen.lines[start + 1]
+        guard let mark = first.firstIndex(of: "❯") else { return nil }
+        var parts: [String] = []
+        var plain = false
+        var chars = 0
+        for i in (start + 1)..<screen.lines.count {
+            let line = screen.lines[i]
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if i > start + 1, t.count >= 8, t.allSatisfy({ "─━═".contains($0) }) { break }
+            let from = i == start + 1 ? mark.utf16Offset(in: line) + 1 : 0
+            let u = Array(line.utf16)
+            for (k, unit) in u.enumerated() where k >= from && !plain {
+                guard let scalar = Unicode.Scalar(unit), !CharacterSet.whitespaces.contains(scalar) else { continue }
+                // первый знак не проверяется: на нем может стоять курсор агента (инверсия без цвета)
+                chars += 1
+                if chars == 1 { continue }
+                let styled = screen.runs[i].contains { r in
+                    r.start <= k && k < r.start + r.length && (r.flags & 2 != 0 || gray(r.color))
+                }
+                if !styled { plain = true }
+            }
+            var body = String(decoding: u[min(from, u.count)...], as: UTF16.self)
+            body = String(body.reversed().drop(while: \.isWhitespace).reversed())
+            // продолжение поля Claude Code сдвинуто на два знака под "❯ "
+            if i > start + 1, body.hasPrefix("  ") { body.removeFirst(2) } else if i == start + 1, body.hasPrefix(" ") { body.removeFirst() }
+            parts.append(body)
+        }
+        while parts.last?.isEmpty == true { parts.removeLast() }
+        let text = parts.joined(separator: "\n")
+        guard plain, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return String(text.prefix(maxText))
+    }
+
     /// Серый цвет: 8 и оттенки 240–250 палитры или #rrggbb с почти равными каналами в середине яркости.
     static func gray(_ color: String?) -> Bool {
         guard let c = color else { return false }
@@ -498,6 +544,7 @@ extension Workspace: RemoteTabSource {
         let agent = t.spec.terminal ? "terminal" : RouteTarget(t.spec.agent).rawValue
         var composer = RemoteInput.composerStart(screen.lines, agent: agent)
         screen.suggestion = RemoteInput.suggestion(screen, composer: composer, agent: agent)
+        if screen.suggestion == nil { screen.draft = RemoteInput.draft(screen, composer: composer, agent: agent) }
         // запрос разрешения, вопрос или план телефон показывает своим листом: тот же диалог в тексте экрана лишний
         if agent == "claude", composer == screen.lines.count,
            RemoteBridge.shared.approvals.remoteApprovals().contains(where: { $0.tab == id }),
@@ -534,8 +581,10 @@ extension Workspace: RemoteTabSource {
         case .failure(let r): return r
         case .success(let t):
             guard let clean = RemoteInput.clean(text) else { return .badText }
-            t.view.send(txt: RemoteInput.typed(clean))
-            DispatchQueue.main.asyncAfter(deadline: .now() + RemoteInput.enterDelay(clean)) { [weak t] in
+            // в поле ввода на Mac уже есть текст (заметка после Chat in main session): запрос идет после него абзацем
+            let typed = remoteScreen(id, from: nil, to: nil)?.draft == nil ? clean : "\n\n" + clean
+            t.view.send(txt: RemoteInput.typed(typed))
+            DispatchQueue.main.asyncAfter(deadline: .now() + RemoteInput.enterDelay(typed)) { [weak t] in
                 guard let t, t.running else { return }
                 t.view.send(txt: "\r")
             }

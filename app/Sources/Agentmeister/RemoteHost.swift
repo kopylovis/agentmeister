@@ -305,6 +305,7 @@ final class RemoteHost {
             if let cols = screen.cols { out["cols"] = cols }
             if let card = screen.card { out["card"] = card.json }
             if let s = screen.suggestion { out["suggestion"] = s }
+            if let d = screen.draft { out["draft"] = d }
             if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }
             answer(out)
         case "send":
