@@ -716,10 +716,11 @@ amounts: on a subscription tokens and time are what matter. Claude gets the same
 
 In the Mac app, the Usage section of Settings (Shift-Command-U) shows Claude's weekly limits, active time by day and project, the heaviest sessions, and token totals for each agent with its models. Codex counts come from local rollouts. The traffic table tracks uploads and downloads through each route in newly opened agent tabs. Use the sliders beside a route to set its monthly allowance in GB. The allowance covers all tabs using that route and renews on the first day of the month. When it runs out, Agentmeister closes the agent connections. The shell and commands using their own sockets keep running. Proxy routes are counted by mihomo itself: the count covers everything sent through that route, a connection that opens and closes within about two seconds can be missed, and running out closes all of the route's connections.
 
-Per-day totals are cached in `~/.cache/agentmeister/usage/<id>.json` (260 KB for 700 MB of transcripts) and, like the
+Per-day totals are kept in `~/.local/state/agentmeister/usage/<id>.json` (260 KB for 700 MB of transcripts) and, like the
 search index, only new lines are read. The first run over all sessions takes about 3 s, later ones 0.05 s, and
-the cache is also refreshed in the background when a session starts. A rewritten session (`slim`) is counted
-again from scratch, and a deleted one loses its cache.
+the totals are also refreshed in the background when a session starts. A rewritten session (`slim`) is counted
+again from scratch. Totals outlive the transcripts Claude Code deletes, deleted sessions and **Restart → Clear the cache**.
+They go only with `agentmeister usage reset -y`, **Reset Usage…** at the bottom of the Usage section, or `/forget` for its own session.
 
 ## Outdated dependencies: `agentmeister deps`
 
