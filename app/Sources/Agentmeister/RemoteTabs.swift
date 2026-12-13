@@ -25,6 +25,10 @@ struct RemoteTab: Equatable {
     /// Сессия идет каскадом (в subscription тогда подписка, на которой каскад сейчас): браузер вкладки тоже
     /// идет каскадом, а не этой подпиской.
     var cascade: Bool = false
+    /// «Не спать»: Mac не уснет, пока идет сессия.
+    var awake: Bool = false
+    /// Строгий режим можно включить: Claude Code через proxy (у остальных его нет).
+    var canStrict: Bool = false
 
     var json: [String: Any] {
         var out: [String: Any] = ["id": id, "title": title, "project": project, "agent": agent, "status": status,
@@ -34,6 +38,8 @@ struct RemoteTab: Equatable {
         if let icon { out["icon"] = icon }
         if let parent { out["parent"] = parent }
         if cascade { out["cascade"] = true }
+        if awake { out["awake"] = true }
+        if canStrict { out["canStrict"] = true }
         return out
     }
 }
@@ -129,10 +135,13 @@ protocol RemoteTabSource: AnyObject {
     func remoteCommands(_ id: String) -> Result<[RemoteCommand], RemoteRefusal>
     /// Подробности подзадачи вкладки: kind agent или shell. gone: такой подзадачи уже нет.
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal>
+    /// «Не спать» и строгий режим вкладки, как в ее меню на Mac. Строгий режим перезапускает ту же сессию.
+    func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal?
 }
 
 extension RemoteTabSource {
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> { .failure(.noTab) }
+    func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal? { .noTab }
 }
 
 /// Карточка заметки плагина you-should-know на экране Claude Code: тег, заголовок, пояснение (после Learn more) и
@@ -630,7 +639,8 @@ extension Workspace: RemoteTabSource {
                              agent: s.terminal ? "terminal" : RouteTarget(s.agent).rawValue, status: status,
                              direct: !s.proxied, subscription: sub, exit: exit, strict: s.strictSandbox, readOnly: readOnly,
                              icon: RemoteIcons.id(forProject: s.projectPath),
-                             parent: s.parent.map { $0.uuidString }, cascade: s.proxied && s.subscription == nil)
+                             parent: s.parent.map { $0.uuidString }, cascade: s.proxied && s.subscription == nil,
+                             awake: s.awake, canStrict: s.proxied && s.agent == .claude && !s.terminal && s.utility == nil)
         }
     }
 
@@ -727,6 +737,20 @@ extension Workspace: RemoteTabSource {
         let subs = RemoteSubtasks.of(children: children, agents: t.agents, shells: t.shells)
         if !subs.isEmpty { screen.subtasks = subs }
         return screen
+    }
+
+    func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal? {
+        switch agentTab(id) {
+        case .failure(let r): return r
+        case .success(let t):
+            if let strict, strict != t.spec.strict {
+                // как переключатель в меню вкладки на Mac: только у Claude Code через proxy
+                guard t.spec.proxied, t.spec.agent == .claude, !t.spec.terminal else { return .route }
+                t.switchStrict()
+            }
+            if let awake, awake != t.spec.awake { t.setAwake(awake) }
+            return nil
+        }
     }
 
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> {
