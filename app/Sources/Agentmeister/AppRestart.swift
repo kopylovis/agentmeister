@@ -2,11 +2,12 @@ import AppKit
 import SwiftUI
 
 /// Кэш, который Agentmeister и agentmeister CLI собирают заново сами: удалить его безопасно, вернется при первом
-/// обращении. Профили браузера proxy (входы на сайты), бэкапы slim, запросы с телефона и заметки уведомлений сюда
-/// не входят: это не кэш, хоть и лежит в ~/.cache.
+/// обращении. Итоги usage, профили браузера proxy (входы на сайты), бэкапы slim, запросы с телефона и заметки
+/// уведомлений сюда не входят: это не кэш, хоть и лежит в ~/.cache.
 enum AppCache {
-    /// Папки внутри ~/.cache/agentmeister: индекс поиска сессий, разбор переписок для списка сессий, итоги usage.
-    static let rebuilt = ["sessions-index", "app-state", "usage"]
+    /// Папки внутри ~/.cache/agentmeister: индекс поиска сессий и разбор переписок для списка сессий. Итоги usage
+    /// (usage/) не кэш: Claude Code удаляет старые переписки, и пересчитать по ним прошлые итоги уже нельзя.
+    static let rebuilt = ["sessions-index", "app-state"]
 
     static func paths(home: String = NSHomeDirectory(), cache: String = AppDirs.cache) -> [String] {
         let bundle = Bundle.main.bundleIdentifier ?? "com.agentmeister.app"
@@ -47,8 +48,8 @@ extension AppDelegate {
         }
         alert.informativeText = info
         alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = l.t("Очистить кэш (индекс поиска, список сессий, usage, кэш приложения)",
-                                             "Clear the cache (search index, session list, usage, app cache)")
+        alert.suppressionButton?.title = l.t("Очистить кэш (индекс поиска, список сессий, кэш приложения)",
+                                             "Clear the cache (search index, session list, app cache)")
         alert.suppressionButton?.state = .off
         alert.addButton(withTitle: l.t("Перезапустить", "Restart"))
         alert.addButton(withTitle: l.t("Отмена", "Cancel"))
