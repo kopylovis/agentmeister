@@ -20,6 +20,8 @@ import Testing
     }
     #expect(path.hasPrefix(dir + "/") && (path as NSString).lastPathComponent == "shot.png")
     #expect(FileManager.default.contents(atPath: path) == bytes)
+    // связь оборвалась после сохранения: повтор последней части получает тот же путь
+    #expect(u.receive(req: "r1", name: "shot.png", size: size, part: 2, parts: 3, data: part(2)) == .done(path))
 }
 
 @Test func remoteUploadRefusesBrokenUploads() {
@@ -34,5 +36,6 @@ import Testing
     #expect(RemoteUploads.safeName("a/b:c\u{0}d.txt") == "bcd.txt")
     #expect(RemoteUploads.safeName(".env") == "file.env")
     #expect(RemoteUploads.safeName("") == "file")
+    #expect(RemoteUploads.safeName("  Screen Shot  1.png ") == "Screen_Shot_1.png")
     #expect(RemoteUploads.safeName(String(repeating: "я", count: 150) + ".png").count == 100)
 }
