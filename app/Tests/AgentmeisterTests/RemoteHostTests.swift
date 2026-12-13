@@ -607,6 +607,11 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(RemoteInput.composerStart(dialog, agent: "claude") == dialog.count)
     #expect(RemoteInput.composerStart(["• Ran tests", "", "› Ask Codex", "", "  ⏎ send"], agent: "codex") == 2)
     #expect(RemoteInput.composerStart(claude, agent: "terminal") == claude.count)
+    // во время /compact интерфейс стал ниже, под ним пустые строки терминала
+    let compacting = ["❯ /compact", "", "· Compacting conversation… (41s)", "", rule, "❯", rule, "  Opus 5.5 · context 50%"]
+        + Array(repeating: "", count: 20)
+    #expect(RemoteInput.composerStart(compacting, agent: "claude") == 4)
+    #expect(RemoteInput.composerStart(["• Ran tests", "", "› Ask Codex", "", "  ⏎ send"] + Array(repeating: " ", count: 12), agent: "codex") == 2)
 }
 
 @Test func remoteScreenTakesTheAgentSuggestion() {

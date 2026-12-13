@@ -209,21 +209,24 @@ enum RemoteInput {
 
     /// Поле ввода агента и строка состояния под ним: на телефоне вместо них своя строка ввода. Сколько строк сверху
     /// оставить. У Claude Code это черта, строка с "❯", черта и строка состояния; у Codex строка с "›" и подсказки
-    /// под ней. Диалог разрешения стоит на месте поля ввода, поэтому его экран не обрезается.
+    /// под ней. Диалог разрешения стоит на месте поля ввода, поэтому его экран не обрезается. Пустые строки внизу
+    /// не считаются: когда интерфейс агента становится ниже (например, во время /compact), терминал оставляет под
+    /// ним пустые строки, и поле ввода оказывается выше последних 16.
     static func composerStart(_ lines: [String], agent: String) -> Int {
         func rule(_ s: String) -> Bool {
             let t = s.trimmingCharacters(in: .whitespaces)
             return t.count >= 8 && t.allSatisfy { "─━═".contains($0) }
         }
-        let from = max(0, lines.count - 16)
+        let end = (lines.lastIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? -1) + 1
+        let from = max(0, end - 16)
         switch agent {
         case "claude":
-            guard let i = (from..<lines.count).reversed().first(where: {
+            guard let i = (from..<end).reversed().first(where: {
                 lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("❯") && $0 > 0 && rule(lines[$0 - 1])
             }) else { return lines.count }
             return i - 1
         case "codex":
-            guard let i = (max(0, lines.count - 8)..<lines.count).reversed().first(where: {
+            guard let i = (max(0, end - 8)..<end).reversed().first(where: {
                 lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("›")
             }) else { return lines.count }
             return i
