@@ -281,10 +281,12 @@ final class RemoteHost {
             guard let source else { return refuse("unsupported") }
             // from: телефон листает историю над экраном и держит верх на месте
             let from = (msg["from"] as? NSNumber).map(\.intValue)
-            guard let screen = source.remoteScreen(tab, from: from)?.fit(limit: Self.screenLimit) else { return refuse(RemoteRefusal.noTab.rawValue) }
+            let to = (msg["to"] as? NSNumber).map(\.intValue)
+            guard let screen = source.remoteScreen(tab, from: from, to: to)?.fit(limit: Self.screenLimit) else { return refuse(RemoteRefusal.noTab.rawValue) }
             var out: [String: Any] = ["t": "screen", "tab": tab, "lines": screen.lines, "runs": screen.runs.map { $0.map(\.json) }]
             if let first = screen.rows.first { out["first"] = first }
             if let oldest = screen.oldest { out["oldest"] = oldest }
+            if let card = screen.card { out["card"] = ["tag": card.tag, "headline": card.headline] }
             if let s = screen.suggestion { out["suggestion"] = s }
             if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }
             answer(out)

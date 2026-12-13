@@ -62,8 +62,8 @@ struct RemoteProject: Equatable {
 protocol RemoteTabSource: AnyObject {
     func remoteTabs() -> [RemoteTab]
     /// Видимый экран вкладки текстом, строки без хвостовых пробелов. nil: такой вкладки нет.
-    /// Видимый экран вкладки; [from]: абсолютный номер строки терминала, с которой начать (история над экраном).
-    func remoteScreen(_ id: String, from: Int?) -> RemoteScreen?
+    /// Видимый экран вкладки. С [to]: только строки истории [from, to) без обрезки поля ввода (кусок над экраном).
+    func remoteScreen(_ id: String, from: Int?, to: Int?) -> RemoteScreen?
     func remoteSend(_ id: String, text: String) -> RemoteRefusal?
     func remoteKey(_ id: String, key: String) -> RemoteRefusal?
     func remoteProjects() -> [RemoteProject]
@@ -101,6 +101,13 @@ struct RemoteScreen: Equatable {
     var rows: [Int] = []
     /// Самая старая строка, которую терминал еще хранит: выше нее истории нет.
     var oldest: Int?
+    /// Карточка Heads up или You should know, которую Claude Code сейчас показывает (из текста она вырезана).
+    var card: (tag: String, headline: String)?
+
+    static func == (a: RemoteScreen, b: RemoteScreen) -> Bool {
+        a.lines == b.lines && a.runs == b.runs && a.suggestion == b.suggestion && a.meter == b.meter && a.rows == b.rows
+            && a.oldest == b.oldest && a.card?.tag == b.card?.tag && a.card?.headline == b.card?.headline
+    }
 
     init(lines: [String], runs: [[Run]]? = nil, suggestion: String? = nil, meter: RemoteMeter? = nil) {
         self.lines = lines
@@ -124,6 +131,16 @@ struct RemoteScreen: Equatable {
         var out = RemoteScreen(lines: Array(lines.prefix(n)), runs: Array(runs.prefix(n)), suggestion: suggestion, meter: meter)
         out.rows = Array(rows.prefix(n))
         out.oldest = oldest
+        out.card = card
+        return out
+    }
+
+    /// Без строк [range]: карточка заметки, вырезанная из середины.
+    func removing(_ range: Range<Int>) -> RemoteScreen {
+        var out = self
+        out.lines.removeSubrange(range)
+        out.runs.removeSubrange(range)
+        if out.rows.count >= range.upperBound { out.rows.removeSubrange(range) }
         return out
     }
 }
@@ -133,7 +150,7 @@ enum RemoteInput {
     /// y, n и цифры отвечают на диалоги Codex и Antigravity, у которых нет хука разрешений.
     static let keys: [String: String] = ["esc": "\u{1b}", "ctrl-c": "\u{03}", "up": "\u{1b}[A", "down": "\u{1b}[B",
                                          "enter": "\r", "tab": "\t", "y": "y", "n": "n", "1": "1", "2": "2", "3": "3",
-                                         "4": "4", "5": "5"]
+                                         "4": "4", "5": "5", "0": "0"]
     static let maxText = 16_000
     /// Сколько строк истории над экраном телефон может попросить.
     static let scrollbackLimit = 3000
@@ -274,6 +291,32 @@ enum RemoteInput {
         return top
     }
 
+    /// Карточка заметки плагина you-should-know над полем ввода Claude Code: строка "[-]" (или "[+]"), строка
+    /// "✦ Heads up · заголовок" (или You should know), продолжение заголовка и строка "1: Learn more ... 0: Dismiss".
+    /// Ищем в последних 40 строках. Возвращает строки карточки, тег и заголовок.
+    static func noteCard(_ lines: [String]) -> (range: Range<Int>, tag: String, headline: String)? {
+        let from = max(0, lines.count - 40)
+        for i in stride(from: lines.count - 1, through: from, by: -1) {
+            let t = lines[i].trimmingCharacters(in: .whitespaces)
+            guard t.hasPrefix("✦ ") else { continue }
+            let body = t.dropFirst(2)
+            guard let tag = ["Heads up", "You should know"].first(where: { body.hasPrefix($0 + " · ") }) else { continue }
+            var parts = [String(body.dropFirst(tag.count + 3))]
+            var end = i + 1
+            while end < lines.count, end - i <= 12 {
+                let l = lines[end].trimmingCharacters(in: .whitespaces)
+                if l.isEmpty { break }
+                end += 1
+                if l.contains("1: Learn more") || l.contains("0: Dismiss") { break }
+                parts.append(l)
+            }
+            var start = i
+            if start > 0, ["[-]", "[+]"].contains(lines[start - 1].trimmingCharacters(in: .whitespaces)) { start -= 1 }
+            return (start..<end, tag, parts.joined(separator: " "))
+        }
+        return nil
+    }
+
     /// Подсказка в поле ввода Claude Code: текст после "❯" до черты снизу, если он весь тусклый или серый.
     /// Набранный текст идет цветом по умолчанию, поэтому не считается. Первый знак не проверяется: на нем курсор
     /// агента (инверсия). Заготовка пустого поля "Try "…"" подсказкой не считается.
@@ -362,18 +405,28 @@ extension Workspace: RemoteTabSource {
         return RemoteNote.fit(store.entries.map { e in RemoteNote.from(e, tab: e.session.flatMap { bySession[$0] }) })
     }
 
-    func remoteScreen(_ id: String, from: Int?) -> RemoteScreen? {
+    func remoteScreen(_ id: String, from: Int?, to: Int?) -> RemoteScreen? {
         guard let t = tab(id) else { return nil }
         guard let viewport = t.view.terminalContentSnapshot(region: .viewport) else { return RemoteScreen(lines: []) }
         let top = viewport.liveTopRow
         // история над экраном есть только в обычном буфере; не дальше 3000 строк выше экрана
         let normal = viewport.bufferKind == .normal
-        let oldest = normal ? (t.view.terminalContentSnapshot(region: .rows(0..<0))?.capturedRange.lowerBound ?? top) : top
-        let start = from.map { min(top, max(oldest, top - RemoteInput.scrollbackLimit, $0)) } ?? top
+        let oldest = max(normal ? (t.view.terminalContentSnapshot(region: .rows(0..<0))?.capturedRange.lowerBound ?? top) : top,
+                         top - RemoteInput.scrollbackLimit)
+        let start = from.map { min(top, max(oldest, $0)) } ?? top
+        if let to {
+            // кусок истории: телефон берет его один раз и держит у себя, экран дальше просит отдельно
+            let end = min(max(start, to), top)
+            let rows = end > start ? (t.view.terminalContentSnapshot(region: .rows(start..<end))?.rows ?? []) : []
+            var chunk = RemoteInput.screen(rows)
+            chunk.rows = chunk.rows.map { start + $0 }
+            chunk.oldest = oldest
+            return chunk
+        }
         let rows = t.view.terminalContentSnapshot(region: .rows(start..<(top + viewport.dimensions.rows)))?.rows ?? viewport.rows
         var screen = RemoteInput.screen(rows)
         screen.rows = screen.rows.map { start + $0 }
-        screen.oldest = max(oldest, top - RemoteInput.scrollbackLimit)
+        screen.oldest = oldest
         let agent = t.spec.terminal ? "terminal" : RouteTarget(t.spec.agent).rawValue
         var composer = RemoteInput.composerStart(screen.lines, agent: agent)
         screen.suggestion = RemoteInput.suggestion(screen, composer: composer, agent: agent)
@@ -384,6 +437,11 @@ extension Workspace: RemoteTabSource {
             composer = dialog
         }
         screen = screen.prefix(composer)
+        // карточку заметки телефон показывает своей: из текста ее убираем, а что на ней, сообщаем отдельно
+        if agent == "claude", let card = RemoteInput.noteCard(screen.lines) {
+            screen = screen.removing(card.range)
+            screen.card = (card.tag, card.headline)
+        }
         while screen.lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { screen = screen.prefix(screen.lines.count - 1) }
         if let sid = t.sessionId, t.spec.utility == nil, agent == "claude" || agent == "codex" {
             let meter = RemoteMeter.memoized(id + "/" + sid) {
