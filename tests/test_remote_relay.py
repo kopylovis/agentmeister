@@ -364,8 +364,8 @@ class PushTest(RelayTest):
         def __init__(self):
             self.sent = []
 
-        def send(self, token, kind):
-            self.sent.append((token, kind))
+        def send(self, token, kind, sealed=None):
+            self.sent.append((token, kind) if sealed is None else (token, kind, sealed))
 
     def setUp(self):
         super().setUp()
@@ -377,7 +377,7 @@ class PushTest(RelayTest):
     def test_ready_says_push_and_kinds_go_out_once_a_minute(self):
         h = self.ws(f"/v1/mailbox/{MBX}/host")
         h.json({"admin": ADMIN})
-        self.assertEqual(h.recv(), (2, bytes([rl.READY, rl.READY_PUSH])))
+        self.assertEqual(h.recv(), (2, bytes([rl.READY, rl.READY_PUSH | rl.READY_PUSH_BOX])))
         tok = "fcm-token-" + "x" * 30
         self.push(h, 1, tok)
         self.push(h, 1, tok)            # тот же вид в ту же минуту
@@ -397,11 +397,27 @@ class PushTest(RelayTest):
         time.sleep(0.5)
         self.assertEqual(len(self.fcm.sent), rl.PUSH_PER_HOUR)
 
+    def test_box_push_carries_the_sealed_text(self):
+        h = self.host()
+        tok = "fcm-token-" + "z" * 30
+        sealed = "A" * 60
+
+        def box(kind, token, body):
+            h.send(2, bytes([rl.PUSH_BOX, kind]) + len(token).to_bytes(2, "big") + token.encode() + body.encode())
+        box(1, tok, sealed)
+        box(1, tok, sealed)                 # пауза 10 секунд на вид
+        box(2, tok, "bad box!")             # не base64url
+        box(3, tok, "")                     # пустой
+        h.send(2, bytes([rl.PUSH_BOX, 3, 0, 200]) + tok.encode())   # длина токена больше кадра
+        time.sleep(0.3)
+        self.assertEqual(self.fcm.sent, [(tok, "approval", sealed)])
+        self.add_token(h, "t" * 43)
+
     def host(self, mbx=MBX):
         h = self.ws(f"/v1/mailbox/{mbx}/host")
         self.assertEqual(h.status, 101)
         h.json({"admin": ADMIN})
-        self.assertEqual(h.recv(), (2, bytes([rl.READY, rl.READY_PUSH])))
+        self.assertEqual(h.recv(), (2, bytes([rl.READY, rl.READY_PUSH | rl.READY_PUSH_BOX])))
         return h
 
 

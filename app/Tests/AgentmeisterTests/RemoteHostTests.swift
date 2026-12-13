@@ -453,8 +453,13 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "push", "id": 1, "token": "abc:DEF_123-x"])["t"] as? String == "ok")
     #expect(rig.saved.last?.first?.fcm == "abc:DEF_123-x")
     #expect(try ask(["t": "push", "id": 2, "token": "a b"])["error"] as? String == "bad-request")
+    // ключ push: ровно 32 байта base64url
+    let key = Data(repeating: 7, count: 32).b64u
+    #expect(try ask(["t": "push", "id": 5, "token": "abc", "key": key])["t"] as? String == "ok")
+    #expect(rig.saved.last?.first?.pushKey == key)
+    #expect(try ask(["t": "push", "id": 6, "token": "abc", "key": "short"])["error"] as? String == "bad-request")
     #expect(try ask(["t": "push", "id": 3, "token": ""])["t"] as? String == "ok")
-    #expect(rig.saved.last?.first?.fcm == nil)
+    #expect(rig.saved.last?.first?.fcm == nil && rig.saved.last?.first?.pushKey == nil)
     #expect(rig.host.watchingPhones.isEmpty)
     _ = try ask(["t": "approvals", "id": 4])
     #expect(rig.host.watchingPhones.isEmpty)  // без источника запросов канал не считается смотрящим
@@ -497,13 +502,49 @@ private final class FakeApprovals: RemoteApprovalSource {
     rig.frames.removeAll()
     let phones = [RemoteStore.Phone(id: "p1", pub: "", token_sha256: "", fcm: "tok-abc"),
                   RemoteStore.Phone(id: "p2", pub: "", token_sha256: "")]
-    rig.host.pushViaRelay("waiting", to: phones)
-    rig.host.pushViaRelay("secret", to: phones)
+    rig.host.pushViaRelay(RemotePushEvent(kind: "waiting"), to: phones)
+    rig.host.pushViaRelay(RemotePushEvent(kind: "secret"), to: phones)
     #expect(rig.frames == [Data([RelayFrame.push, 2]) + Data("tok-abc".utf8)])
+    // ретранслятор без PUSH_BOX: у телефона с ключом все равно push без текста
+    let key = Data(repeating: 1, count: 32).b64u
+    let keyed = [RemoteStore.Phone(id: "p3", pub: "", token_sha256: "", fcm: "tok-k", pushKey: key)]
+    rig.frames.removeAll()
+    rig.host.pushViaRelay(RemotePushEvent(kind: "done", tab: "t1", title: "Секрет"), to: keyed)
+    #expect(rig.frames == [Data([RelayFrame.push, 3]) + Data("tok-k".utf8)])
     rig.host.disconnected()
-    #expect(!rig.host.relayCanPush)
+    #expect(!rig.host.relayCanPush && !rig.host.relayCanPushBox)
     rig.host.receive(Data([RelayFrame.ready]))  // старый ретранслятор без флагов
     #expect(!rig.host.relayCanPush)
+    rig.host.receive(Data([RelayFrame.ready, 0x03]))
+    rig.frames.removeAll()
+    rig.host.pushViaRelay(RemotePushEvent(kind: "done", tab: "t1", title: "Секрет"), to: keyed)
+    let f = try #require(rig.frames.first)
+    #expect(Array(f.prefix(4)) == [RelayFrame.pushBox, 3, 0, 5] && f.dropFirst(4).prefix(5) == Data("tok-k".utf8))
+    let box = String(decoding: f.dropFirst(9), as: UTF8.self)
+    #expect(!box.contains("Секрет"))
+    #expect(RemotePushEvent.open(box, key: key, kind: "done")?["title"] as? String == "Секрет")
+}
+
+@Test func remotePushEventSealsForThePhoneOnly() throws {
+    let key = Data(repeating: 9, count: 32).b64u
+    let a = RemoteApproval(rid: "r1", sid: "11111111-2222-3333-4444-555555555555", tool: "Bash", text: "git push\n--force",
+                           note: "Push", cut: false, warning: "", project: "app", title: "Релиз", agent: "", at: 1, tab: "t1")
+    let tab = RemoteTab(id: "t1", title: "Релиз 1.70", project: "agentmeister", agent: "claude", status: "waiting",
+                        direct: false, subscription: nil, exit: nil, strict: false, readOnly: false)
+    let e = RemotePushEvent.approval(a, tab: tab)
+    #expect(e.text == "Bash: git push" && e.title == "Релиз 1.70" && e.ask == "permission" && e.quietKey == "approval/r1")
+    let box = try #require(e.sealed(key: key))
+    let got = try #require(RemotePushEvent.open(box, key: key, kind: "approval"))
+    #expect(got["tab"] as? String == "t1" && got["project"] as? String == "agentmeister" && got["ask"] as? String == "permission")
+    // другой вид в aad или чужой ключ не открывают
+    #expect(RemotePushEvent.open(box, key: key, kind: "done") == nil)
+    #expect(RemotePushEvent.open(box, key: Data(repeating: 8, count: 32).b64u, kind: "approval") == nil)
+    #expect(RemotePushEvent(kind: "done").sealed(key: nil) == nil)
+    var q = a
+    q.tool = "AskUserQuestion"
+    q.text = #"[{"question":"Сколько попыток?","header":"","options":[],"multiSelect":false}]"#
+    #expect(RemotePushEvent.approval(q, tab: nil).text == "Сколько попыток?")
+    #expect(RemotePushEvent.clip(String(repeating: "я", count: 300), 200).count == 200)
 }
 
 @Test func remoteScreenKeepsSpacesAndJoinsSoftWraps() {
