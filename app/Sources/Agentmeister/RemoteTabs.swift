@@ -238,6 +238,20 @@ enum RemoteInput {
         }
     }
 
+    /// Диалог Claude Code на месте поля ввода (разрешение, вопрос, план): его верхняя черта. Ищем снизу вверх до
+    /// первой строки ответа агента ("⏺"): самая верхняя черта ниже нее и есть начало диалога, черты внутри диалога
+    /// ниже ее. nil: черты нет.
+    static func dialogStart(_ lines: [String]) -> Int? {
+        let end = (lines.lastIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? -1) + 1
+        var top: Int?
+        for i in stride(from: end - 1, through: max(0, end - 80), by: -1) {
+            let t = lines[i].trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("⏺") || t.hasPrefix("●") { break }
+            if t.count >= 8, t.allSatisfy({ "─━═".contains($0) }) { top = i }
+        }
+        return top
+    }
+
     /// Подсказка в поле ввода Claude Code: текст после "❯" до черты снизу, если он весь тусклый или серый.
     /// Набранный текст идет цветом по умолчанию, поэтому не считается. Первый знак не проверяется: на нем курсор
     /// агента (инверсия). Заготовка пустого поля "Try "…"" подсказкой не считается.
@@ -319,8 +333,14 @@ extension Workspace: RemoteTabSource {
         let rows = t.view.terminalContentSnapshot(region: .rows(top..<(top + viewport.dimensions.rows)))?.rows ?? viewport.rows
         var screen = RemoteInput.screen(rows)
         let agent = t.spec.terminal ? "terminal" : RouteTarget(t.spec.agent).rawValue
-        let composer = RemoteInput.composerStart(screen.lines, agent: agent)
+        var composer = RemoteInput.composerStart(screen.lines, agent: agent)
         screen.suggestion = RemoteInput.suggestion(screen, composer: composer, agent: agent)
+        // запрос разрешения, вопрос или план телефон показывает своим листом: тот же диалог в тексте экрана лишний
+        if agent == "claude", composer == screen.lines.count,
+           RemoteBridge.shared.approvals.remoteApprovals().contains(where: { $0.tab == id }),
+           let dialog = RemoteInput.dialogStart(screen.lines) {
+            composer = dialog
+        }
         screen = screen.prefix(composer)
         while screen.lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { screen = screen.prefix(screen.lines.count - 1) }
         if let sid = t.sessionId, t.spec.utility == nil, agent == "claude" || agent == "codex" {
