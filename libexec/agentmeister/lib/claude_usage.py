@@ -3,7 +3,9 @@
 
 Берётся поле usage у ответов модели (одно на запрос, хотя строк в переписке у ответа бывает несколько) и время
 строк. Активное время — сумма промежутков меньше 5 минут между соседними строками, вместе с субагентами.
-Итоги по дням хранятся в ~/.cache/agentmeister/usage/<id>.json и дочитываются только по новым строкам.
+Итоги по дням хранятся в ~/.local/state/agentmeister/usage/<id>.json и дочитываются только по новым строкам.
+Это не кэш: Claude Code удаляет старые переписки, а итоги по ним остаются, пока их не сбросят
+(agentmeister usage reset или кнопка в окне статистики). Удаление сессии в Agentmeister убирает и ее итоги.
 """
 import glob
 import json
@@ -18,7 +20,9 @@ from mnrhlib import HOME, has_flag, tr, write_json  # noqa: E402
 import claude_search  # noqa: E402
 
 from mnrhlib import CACHE_HOME, CONFIG_HOME, STATE_HOME, app_dir  # noqa: E402
-CACHE = os.path.join(app_dir(CACHE_HOME), "usage")
+STORE = os.path.join(app_dir(STATE_HOME), "usage")
+# до 1.6x итоги лежали в кэше, их переносит migrate()
+LEGACY = os.path.join(app_dir(CACHE_HOME), "usage")
 VERSION = 1
 GAP = 300  # перерыв дольше 5 минут не считается работой
 KINDS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
@@ -32,7 +36,34 @@ TITLES = ((b'"custom-title"', "custom", "customTitle"), (b'"ai-title"', "ai", "a
 
 
 def cache_path(sid):
-    return os.path.join(CACHE, sid + ".json")
+    return os.path.join(STORE, sid + ".json")
+
+
+def migrate():
+    """Итоги из старой папки в кэше переезжают в STORE. Что уже есть в STORE, не затирается."""
+    if not os.path.isdir(LEGACY):
+        return
+    import shutil
+    os.makedirs(STORE, mode=0o700, exist_ok=True)
+    for name in os.listdir(LEGACY):
+        src, dst = os.path.join(LEGACY, name), os.path.join(STORE, name)
+        try:
+            if os.path.isdir(src) and os.path.isdir(dst):
+                for inner in os.listdir(src):
+                    if not os.path.exists(os.path.join(dst, inner)):
+                        shutil.move(os.path.join(src, inner), os.path.join(dst, inner))
+            elif not os.path.exists(dst):
+                shutil.move(src, dst)
+        except OSError:
+            pass
+    shutil.rmtree(LEGACY, ignore_errors=True)
+
+
+def reset():
+    """Сбросить все итоги Claude Code и Codex. Только по явной просьбе: восстановить их уже нельзя."""
+    import shutil
+    migrate()
+    shutil.rmtree(STORE, ignore_errors=True)
 
 
 def drop(sid):
@@ -173,12 +204,14 @@ def update(sid, path):
         if data["files"].get(key, {}).get("offset") != st.st_size:
             changed = read_file(data, key, files[key], st) or changed
     if changed or not os.path.exists(cache_path(sid)):
-        os.makedirs(CACHE, mode=0o700, exist_ok=True)
+        os.makedirs(STORE, mode=0o700, exist_ok=True)
         write_json(cache_path(sid), data, mode=0o600, ensure_ascii=False, separators=(",", ":"))
     return data
 
 
 def refresh():
+    """Итоги всех сессий: живые дочитываются, а сессии, чьи переписки Claude Code уже удалил, остаются как были."""
+    migrate()
     found = claude_search.sessions()
     out = {}
     for sid, path in found.items():
@@ -188,12 +221,17 @@ def refresh():
             data = None
         if data:
             out[sid] = data
-    for f in glob.glob(os.path.join(glob.escape(CACHE), "*.json")):
-        if os.path.basename(f)[:-5] not in found:
-            try:
-                os.remove(f)
-            except OSError:
-                pass
+    for f in glob.glob(os.path.join(glob.escape(STORE), "*.json")):
+        sid = os.path.basename(f)[:-5]
+        if sid in found:
+            continue
+        try:
+            with open(f, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("v") == VERSION and isinstance(data.get("days"), dict):
+            out[sid] = data
     return out
 
 
@@ -360,17 +398,30 @@ USAGE = """agentmeister usage [--days N] [--project P] [--top N]
   токены и активное время Claude Code и Codex по проектам и моделям
   --days N     за N последних дней, считая сегодня (по умолчанию 7; 0 — за всё время)
   --project P  только этот проект: имя папки или его начало, ~ — домашний каталог
-  --top N      сколько самых тяжёлых сессий показать (по умолчанию 5)"""
+  --top N      сколько самых тяжёлых сессий показать (по умолчанию 5)
+agentmeister usage reset -y
+  стереть всю накопленную статистику (итоги переживают удаление переписок и очистку кэша)"""
 USAGE_EN = """agentmeister usage [--days N] [--project P] [--top N]
   Claude Code and Codex tokens and active time by project and model
   --days N     the last N days, today included (7 by default; 0 for all time)
   --project P  only this project: a folder name or its start, ~ for the home folder
-  --top N      how many of the heaviest sessions to show (5 by default)"""
+  --top N      how many of the heaviest sessions to show (5 by default)
+agentmeister usage reset -y
+  erase all accumulated usage (totals outlive deleted transcripts and cache clearing)"""
 
 
 def main(argv):
     if has_flag(argv, "-h", "--help"):
         print(tr(USAGE, USAGE_EN))
+        return 0
+    if argv[:1] == ["reset"]:
+        if argv[1:] != ["-y"]:
+            print(tr("agentmeister usage reset -y: стереть всю статистику Claude Code и Codex. Вернуть ее нельзя.",
+                     "agentmeister usage reset -y: erase all Claude Code and Codex usage. It can't be brought back."),
+                  file=sys.stderr)
+            return 2
+        reset()
+        print(tr("Статистика сброшена", "Usage reset"))
         return 0
     opts = {"--days": "7", "--project": None, "--top": "5"}
     short = {"-d": "--days", "-p": "--project", "-t": "--top"}

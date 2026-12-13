@@ -13,7 +13,8 @@ LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
 def in_sandbox(code):
     """Пути считаются при импорте, поэтому каждый тест идет в своем процессе с временным HOME."""
     home = tempfile.mkdtemp(prefix="cm-test-")
-    env = dict(os.environ, HOME=home, XDG_CACHE_HOME=os.path.join(home, ".cache"), PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, HOME=home, XDG_CACHE_HOME=os.path.join(home, ".cache"), XDG_STATE_HOME=os.path.join(home, ".local", "state"),
+               PYTHONDONTWRITEBYTECODE="1")
     env.pop("MNRH_CLAUDE_HOME", None)
     r = subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {LIB!r})\n" + textwrap.dedent(code)],
                        env=env, capture_output=True, text=True)

@@ -463,8 +463,7 @@ def forget_deleted_session(s):
         forget_history(s["id"])
         forget_caches(s["id"])
     claude_search.drop(s["id"])
-    import claude_usage
-    claude_usage.drop(s["id"])
+    # итоги usage остаются: их стирает только сброс статистики или /forget
 
 
 def forget_caches(sid):
