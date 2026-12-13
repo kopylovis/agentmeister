@@ -85,6 +85,8 @@ final class RemoteHost {
     private var lastTabs: [RemoteTab]?
     /// Номера недавних запросов send: повтор после обрыва связи не отправит запрос агенту второй раз.
     private var seenRequests: [String] = []
+    /// Файлы с телефона, которые еще собираются по частям.
+    var uploads = RemoteUploads()
     static let screenLimit = 48_000
 
     var onPairing: (RemotePairing) -> Void = { _ in }
@@ -290,6 +292,21 @@ final class RemoteHost {
             seenRequests.append(req)
             if seenRequests.count > 256 { seenRequests.removeFirst(seenRequests.count - 256) }
             answer(["t": "sent", "req": req])
+        case "file":
+            // файл с телефона частями по 32 КБ; собранный ложится в uploads, телефон вставит путь в запрос
+            guard let source else { return refuse("unsupported") }
+            guard let t = source.remoteTabs().first(where: { $0.id == tab }) else { return refuse(RemoteRefusal.noTab.rawValue) }
+            if t.readOnly { return refuse(RemoteRefusal.readOnly.rawValue) }
+            if t.status == "exited" { return refuse(RemoteRefusal.exited.rawValue) }
+            guard let req = msg["req"] as? String, let name = msg["name"] as? String, name.utf8.count <= 1000,
+                  let size = (msg["size"] as? NSNumber)?.intValue, let part = (msg["part"] as? NSNumber)?.intValue,
+                  let parts = (msg["parts"] as? NSNumber)?.intValue, let b64 = msg["data"] as? String,
+                  let data = Data(base64Encoded: b64) else { return refuse("bad-file") }
+            switch uploads.receive(req: req, name: name, size: size, part: part, parts: parts, data: data) {
+            case .part(let n): answer(["t": "file-part", "req": req, "part": n])
+            case .done(let path): answer(["t": "file", "req": req, "path": path])
+            case .refused(let code): refuse(code)
+            }
         case "approvals":
             guard let approvals else { return refuse("unsupported") }
             ch.watching = true

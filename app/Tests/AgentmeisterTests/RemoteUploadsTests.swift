@@ -1,0 +1,38 @@
+import Foundation
+import Testing
+@testable import Agentmeister
+
+/// Файл с телефона собирается по частям по порядку и ложится в свою папку с безопасным именем.
+@Test func remoteUploadAssemblesPartsInOrder() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("am-up-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let u = RemoteUploads()
+    u.dir = dir
+    let size = RemoteUploads.partSize * 2 + 10
+    let bytes = Data((0..<size).map { UInt8($0 % 251) })
+    func part(_ i: Int) -> Data { bytes.subdata(in: (i * RemoteUploads.partSize)..<min(size, (i + 1) * RemoteUploads.partSize)) }
+    #expect(u.receive(req: "r1", name: "../../etc/shot.png", size: size, part: 0, parts: 3, data: part(0)) == .part(0))
+    // повтор после обрыва связи подтверждается, не дописываясь второй раз
+    #expect(u.receive(req: "r1", name: "shot.png", size: size, part: 0, parts: 3, data: part(0)) == .part(0))
+    #expect(u.receive(req: "r1", name: "shot.png", size: size, part: 1, parts: 3, data: part(1)) == .part(1))
+    guard case .done(let path) = u.receive(req: "r1", name: "shot.png", size: size, part: 2, parts: 3, data: part(2)) else {
+        Issue.record("not done"); return
+    }
+    #expect(path.hasPrefix(dir + "/") && (path as NSString).lastPathComponent == "shot.png")
+    #expect(FileManager.default.contents(atPath: path) == bytes)
+}
+
+@Test func remoteUploadRefusesBrokenUploads() {
+    let u = RemoteUploads()
+    u.dir = FileManager.default.temporaryDirectory.appendingPathComponent("am-up-\(UUID().uuidString)").path
+    let p = Data(count: RemoteUploads.partSize)
+    #expect(u.receive(req: "a", name: "x", size: RemoteUploads.maxSize + 1, part: 0, parts: 641, data: p) == .refused("bad-file"))
+    #expect(u.receive(req: "a", name: "x", size: 100, part: 0, parts: 2, data: Data(count: 100)) == .refused("bad-file"))  // parts не сходится
+    #expect(u.receive(req: "b c", name: "x", size: 10, part: 0, parts: 1, data: Data(count: 10)) == .refused("bad-file"))
+    #expect(u.receive(req: "d", name: "x", size: RemoteUploads.partSize + 1, part: 1, parts: 2, data: Data(count: 1)) == .refused("bad-file"))  // не по порядку
+    #expect(u.receive(req: "e", name: "x", size: RemoteUploads.partSize + 1, part: 0, parts: 2, data: Data(count: 5)) == .refused("bad-file"))  // короткая не последняя
+    #expect(RemoteUploads.safeName("a/b:c\u{0}d.txt") == "bcd.txt")
+    #expect(RemoteUploads.safeName(".env") == "file.env")
+    #expect(RemoteUploads.safeName("") == "file")
+    #expect(RemoteUploads.safeName(String(repeating: "я", count: 150) + ".png").count == 100)
+}
