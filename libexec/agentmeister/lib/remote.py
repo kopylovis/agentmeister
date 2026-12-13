@@ -189,7 +189,10 @@ def state():
     return {"relay": r["url"], "page": r["page"], "enabled": r["enabled"], "mailbox": bool(r["mailbox"]),
             "token": has_token(), "key": mac_key_kind(), "shared": r["url"] == DEFAULT_RELAY, "push": push_project(),
             "phones": [{"id": p["id"], "name": p.get("name") or "", "device": p.get("device") or "",
-                        "added": p.get("added") or 0} for p in phones()]}
+                        "added": p.get("added") or 0,
+                        # push: none, plain (без текста) или text (телефон прислал ключ push)
+                        "push": "text" if p.get("pushKey") and p.get("fcm") else "plain" if p.get("fcm") else "none"}
+                       for p in phones()]}
 
 
 def show():
@@ -205,7 +208,8 @@ def show():
         print(tr("  телефонов нет", "  no phones"))
     for p in s["phones"]:
         when = time.strftime("%Y-%m-%d", time.localtime(p["added"])) if p["added"] else ""
-        print(f"  {p['id']}  {p['name'] or p['device']}  {when}")
+        push = {"text": tr("push с текстом", "push with text"), "plain": tr("push без текста", "push without text")}.get(p["push"], "")
+        print(f"  {p['id']}  {p['name'] or p['device']}  {when}  {push}".rstrip())
 
 
 USAGE = tr("""agentmeister remote                       состояние

@@ -328,6 +328,11 @@ extension SettingsData.Remote.Phone {
         if let added, added > 0 {
             parts.append(l.t("с ", "since ") + Date(timeIntervalSince1970: added).formatted(.dateTime.day().month().year().locale(l.locale)))
         }
+        switch push {
+        case "text": parts.append(l.t("push с текстом", "push with text"))
+        case "plain": parts.append(l.t("push без текста", "push without text"))
+        default: break
+        }
         return parts.joined(separator: " · ")
     }
 }
