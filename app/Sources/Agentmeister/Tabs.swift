@@ -68,7 +68,13 @@ struct LaunchSpec: Hashable {
     /// Подписка proxy, только через которую идет вкладка (agentmeister -x <имя>). Nil значит каскад по всем.
     var subscription: String? = nil
     /// Строгий режим proxy (-x --strict): у Claude Code нет прямой сети и DNS, кроме localhost. Только у Claude.
-    var strict = false
+    /// Новая вкладка строгая, если строгий режим включен для всех сессий: аргументы вкладки всегда несут --strict или
+    /// --no-strict, и без этого вкладки из экрана проекта, листа новой вкладки, возобновления и с телефона шли с
+    /// --no-strict мимо настройки. Восстановленные и переключенные в меню вкладки ставят свое значение сами.
+    var strict = LaunchSpec.strictForNewTabs
+
+    /// Строгий режим для всех сессий из настроек proxy; Backend обновляет при каждой загрузке состояния.
+    nonisolated(unsafe) static var strictForNewTabs = false
     /// Строгая ли эта вкладка на деле: строгим бывает только Claude Code через proxy.
     var strictSandbox: Bool { strict && !direct && agent == .claude && utility == nil && !terminal }
     /// id сессии Claude Code или треда Codex, который продолжить. nil значит новая сессия.
