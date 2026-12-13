@@ -690,6 +690,27 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(RemoteInput.gray("a244") && RemoteInput.gray("#8a8a8a") && !RemoteInput.gray("#3fb6a8") && !RemoteInput.gray("a2"))
 }
 
+@Test func remoteScreenFindsATallComposerAndItsDraft() {
+    typealias R = RemoteScreen.Run
+    let rule = String(repeating: "─", count: 40)
+    // Chat in main session вставил заметку в поле ввода: поле в два десятка строк, под ним строка состояния
+    let note = (1...22).map { "  > строка заметки \($0)" }
+    let status = ["  Opus 5.5 high · proxy main GE · context 85%", "  week 46%", "  main · memory 13.0/16 GB", "  session file 142 MB", "  ⏵⏵ auto mode on"]
+    let lines = ["⏺ Готово", "", rule, "❯ Here is a note offered by a side agent:"] + note + [rule] + status
+    #expect(RemoteInput.composerStart(lines, agent: "claude") == 2)
+    let screen = RemoteScreen(lines: lines)
+    #expect(RemoteInput.draft(screen, composer: 2, agent: "claude") == (["Here is a note offered by a side agent:"] + note.map { String($0.dropFirst(2)) }).joined(separator: "\n"))
+    // пустое поле, подсказка и заготовка "Try" черновиком не считаются
+    let empty = RemoteScreen(lines: ["⏺ Готово", rule, "❯", rule, "  Opus 5.5"])
+    #expect(RemoteInput.draft(empty, composer: 1, agent: "claude") == nil)
+    let dim = RemoteScreen(lines: ["⏺ Готово", rule, "❯ run the tests", rule, "  Opus 5.5"],
+                           runs: [[], [], [R(start: 3, length: 12, color: nil, flags: 2)], [], []])
+    #expect(RemoteInput.draft(dim, composer: 1, agent: "claude") == nil)
+    #expect(RemoteInput.draft(RemoteScreen(lines: ["⏺ Готово", rule, "❯ fix it", rule]), composer: 1, agent: "claude") == "fix it")
+    // "❯" и черта сверху есть, а черты снизу нет (диалог или старый текст): это не поле ввода
+    #expect(RemoteInput.composerStart(["⏺ a", rule, "❯ 1. Yes", "  2. No"], agent: "claude") == 4)
+}
+
 @Test func remoteMeterTakesTheFresherClaudeLimits() throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("meter-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir.appendingPathComponent("promptsill"), withIntermediateDirectories: true)
