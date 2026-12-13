@@ -676,6 +676,24 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(s.removing(0..<1).fills == [nil, "a236"])
 }
 
+@Test func remoteScreenFindsDialogAndSurveyChoices() {
+    let rule = String(repeating: "─", count: 40)
+    // диалог разрешения Claude Code на месте поля ввода
+    let dialog = ["⏺ Bash(npm run build)", rule, " Bash command", "", "   npm run build", "   Build the app", "",
+                  " Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and don't ask again for npm run commands in ~/app", "   3. No, and tell Claude what to do differently (esc)",
+                  "", " Esc to cancel · Tab to amend"]
+    let d = RemoteInput.dialogChoice(dialog)
+    #expect(d?.kind == "dialog" && d?.title == "Bash command" && d?.question == "Do you want to proceed?")
+    #expect(d?.options.map(\.key) == ["1", "2", "3"] && d?.options.first?.label == "Yes")
+    // нумерованный список в ответе агента без черты диалога: не диалог
+    #expect(RemoteInput.dialogChoice(["⏺ Варианты?", "  1. Да", "  2. Нет"]) == nil)
+    // оценка сессии над полем ввода
+    let survey = ["⏺ Готово", "", "● How is Claude doing this session? (optional)", "  1: Bad    2: Fine    3: Good    0: Dismiss"]
+    let s = RemoteInput.surveyChoice(survey)
+    #expect(s?.kind == "survey" && s?.question == "How is Claude doing this session? (optional)" && s?.options.map(\.key) == ["1", "2", "3", "0"])
+    #expect(RemoteInput.surveyChoice(["⏺ Готово", "просто текст"]) == nil)
+}
+
 @Test func remoteScreenDropsTheAgentComposer() {
     let rule = String(repeating: "─", count: 40)
     let claude = ["⏺ Готово", "", "✻ Brewed for 6m", "", rule, "❯ ", rule, "  Opus 5.5 · context 63%", "  ⏵⏵ auto mode on"]

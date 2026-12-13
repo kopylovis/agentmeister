@@ -212,7 +212,7 @@
 |---|---|---|
 | `hello` | `hello {v}` | проверка канала |
 | `tabs` | `tabs {tabs}` | список вкладок; после него Mac сам присылает `tabs` без `id`, когда список меняется |
-| `screen {tab, from?, to?}` | `screen {tab, lines, runs, suggestion?, draft?, meter?, first?, oldest?, card?, fills?, prompts?}` | видимый экран вкладки строками, верх срезан, если не влезает в 48 000 байт; с `from` и `to` кусок истории над экраном |
+| `screen {tab, from?, to?}` | `screen {tab, lines, runs, suggestion?, draft?, meter?, first?, oldest?, card?, fills?, prompts?, choice?}` | видимый экран вкладки строками, верх срезан, если не влезает в 48 000 байт; с `from` и `to` кусок истории над экраном |
 | `send {tab, text, req, now?}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке. `now: true` у Claude Code вместо Enter жмет «отправить сразу» (Ctrl+Enter, аккорд Ctrl+X Ctrl+S): занятый агент получает запрос сейчас, а не в очереди |
 | `card-key {tab, key, headline}` | `ok` | кнопка карточки заметки, только пока она на экране (`gone`) |
 | `key {tab, key}` | `ok` | клавиша: `esc`, `ctrl-c`, `up`, `down`, `enter`, `tab`, `y`, `n`, `0`–`5` |
@@ -263,6 +263,12 @@
   Code показывает сейчас: `{tag, headline, detail?, options}`. `detail`: пояснение, если карточку раскрыли (Learn
   more), `options`: кнопки из ее нижней строки как есть, `[{key, label}]` (`1: Learn more`, а у раскрытой
   `1: Understood`, `2: Chat in main session` и так далее). Из `lines` она вырезана.
+- `choice`: вопрос Claude Code с вариантами, `{kind, title?, question, options}`. `kind` `dialog`: диалог на месте
+  поля ввода (разрешение, которое не пришло листом через хук, или выбор), `title` его заголовок ("Bash command"),
+  `options` пункты `1. …` как есть. `survey`: оценка сессии "How is Claude doing this session? (optional)" с
+  вариантами `1: Bad … 0: Dismiss`. Нет такого вопроса, нет поля.
+- `choice-key {tab, key, question}` → `ok`: ответить вариантом. Mac нажимает клавишу, только если тот же вопрос с
+  этим вариантом еще на экране, иначе `gone`.
 - `card-key {tab, key, headline}` → `ok`: нажать кнопку карточки. Mac нажимает, только если карточка с этим
   заголовком и этой кнопкой еще на экране, иначе `gone`: голая цифра попала бы в поле ввода или в диалог разрешения.
 - `meter`: контекст сессии и лимиты подписки, у Claude Code и Codex. `context {used, size?}`: токены в контексте и

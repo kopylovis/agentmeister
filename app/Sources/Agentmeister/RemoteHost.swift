@@ -304,6 +304,7 @@ final class RemoteHost {
             if let oldest = screen.oldest { out["oldest"] = oldest }
             if let cols = screen.cols { out["cols"] = cols }
             if let card = screen.card { out["card"] = card.json }
+            if let choice = screen.choice { out["choice"] = choice.json }
             if let s = screen.suggestion { out["suggestion"] = s }
             if let d = screen.draft { out["draft"] = d }
             if !screen.prompts.isEmpty { out["prompts"] = screen.prompts.map { [$0.row, $0.text] as [Any] } }
@@ -451,6 +452,15 @@ final class RemoteHost {
             let key = msg["key"] as? String ?? ""
             guard let headline = msg["headline"] as? String, let card = source.remoteScreen(tab, from: nil, to: nil)?.card,
                   RemoteCard.same(card.headline, headline), card.options.contains(where: { $0.key == key }) else { return refuse("gone") }
+            if let r = source.remoteKey(tab, key: key) { return refuse(r.rawValue) }
+            answer(["t": "ok"])
+        case "choice-key":
+            // ответ на вопрос с вариантами: клавиша уходит, только если тот же вопрос с этим вариантом еще на экране,
+            // иначе цифра попала бы в поле ввода
+            guard let source else { return refuse("unsupported") }
+            let key = msg["key"] as? String ?? ""
+            guard let question = msg["question"] as? String, let choice = source.remoteScreen(tab, from: nil, to: nil)?.choice,
+                  RemoteCard.same(choice.question, question), choice.options.contains(where: { $0.key == key }) else { return refuse("gone") }
             if let r = source.remoteKey(tab, key: key) { return refuse(r.rawValue) }
             answer(["t": "ok"])
         case "key":

@@ -110,6 +110,22 @@ struct RemoteCard: Equatable {
     }
 }
 
+/// Вопрос агента с вариантами ответа на экране: диалог Claude Code на месте поля ввода (разрешение, которое не прошло
+/// через хук, выбор) или оценка сессии "How is Claude doing this session?". Телефон показывает его карточкой с
+/// кнопками, ответ уходит клавишей варианта.
+struct RemoteChoice: Equatable {
+    var kind: String
+    var title: String?
+    var question: String
+    var options: [RemoteCard.Option]
+
+    var json: [String: Any] {
+        var out: [String: Any] = ["kind": kind, "question": question, "options": options.map { ["key": $0.key, "label": $0.label] }]
+        if let title { out["title"] = title }
+        return out
+    }
+}
+
 /// Экран вкладки для телефона: строки и отрезки с цветом и начертанием (раздел 8 PROTOCOL.md).
 struct RemoteScreen: Equatable {
     /// Отрезок строки: начало и длина в UTF-16 (как строки в Kotlin), цвет ("a<0-255>" из палитры терминала или
@@ -144,6 +160,8 @@ struct RemoteScreen: Equatable {
     /// Запросы пользователя во всей прокрутке вкладки: номер строки терминала и текст, как у закрепленной полосы
     /// на Mac. Телефон по ним показывает свой закрепленный заголовок, даже когда строки запроса у него нет.
     var prompts: [PromptMark] = []
+    /// Вопрос с вариантами, на который агент ждет ответа (диалог или оценка). nil: такого нет.
+    var choice: RemoteChoice?
 
     init(lines: [String], runs: [[Run]]? = nil, suggestion: String? = nil, meter: RemoteMeter? = nil) {
         self.lines = lines
@@ -170,6 +188,7 @@ struct RemoteScreen: Equatable {
         out.rows = Array(rows.prefix(n))
         out.fills = Array(fills.prefix(n))
         out.prompts = prompts
+        out.choice = choice
         out.oldest = oldest
         out.card = card
         out.cols = cols
@@ -395,6 +414,50 @@ enum RemoteInput {
         return nil
     }
 
+    /// Диалог Claude Code на месте поля ввода: верхняя черта (dialogStart), вопрос и пункты "❯ 1. Yes", "2. No" до
+    /// подсказки внизу ("Esc to cancel"). Вопрос: последняя строка над пунктами, заголовок: первая строка под чертой
+    /// ("Bash command"). Пунктов меньше двух или они не идут с 1 по порядку: не диалог.
+    static func dialogChoice(_ lines: [String]) -> RemoteChoice? {
+        guard let top = dialogStart(lines) else { return nil }
+        let option = try? NSRegularExpression(pattern: #"^\s*(?:❯\s*)?(\d)\.\s+(\S.*?)\s*$"#)
+        var options: [RemoteCard.Option] = []
+        var first: Int?
+        var last: Int?
+        for i in (top + 1)..<lines.count {
+            let line = lines[i]
+            let ns = line as NSString
+            if let m = option?.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
+                let key = ns.substring(with: m.range(at: 1))
+                // пункты идут подряд с 1, повтор номера значит новый список (например, в тексте над пунктами)
+                if key == "1" { options = []; first = i }
+                guard key == String(options.count + 1) else { continue }
+                options.append(.init(key: key, label: ns.substring(with: m.range(at: 2))))
+                last = i
+            }
+        }
+        guard options.count >= 2, let first, last != nil else { return nil }
+        let above = lines[(top + 1)..<first].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.allSatisfy { "─━═│╭╮╰╯".contains($0) } }
+        guard let question = above.last else { return nil }
+        let title = above.count > 1 ? above.first : nil
+        return RemoteChoice(kind: "dialog", title: title, question: question, options: options)
+    }
+
+    /// Оценка сессии Claude Code: строка вопроса ("● How is Claude doing this session? (optional)") и под ней
+    /// варианты "1: Bad    2: Fine    3: Good    0: Dismiss". Ищем в последних 12 строках.
+    static func surveyChoice(_ lines: [String]) -> RemoteChoice? {
+        let from = max(0, lines.count - 12)
+        for i in stride(from: lines.count - 1, to: from, by: -1) {
+            let found = cardOptions(lines[i].trimmingCharacters(in: .whitespaces))
+            guard found.count >= 2 else { continue }
+            guard let q = (from..<i).reversed().map({ lines[$0].trimmingCharacters(in: .whitespaces) }).first(where: { !$0.isEmpty }),
+                  q.hasSuffix("?") || q.hasSuffix("(optional)") else { return nil }
+            // маркер строки (●, ⏺) не часть вопроса
+            let question = q.drop(while: { "●⏺•*✻ ".contains($0) })
+            return RemoteChoice(kind: "survey", title: nil, question: String(question), options: found)
+        }
+        return nil
+    }
+
     /// Строка кнопок карточки: "1: Learn more   2: Knew this already   0: Dismiss". Пусто, если это не она.
     static func cardOptions(_ line: String) -> [RemoteCard.Option] {
         guard line.range(of: #"^\d: \S"#, options: .regularExpression) != nil,
@@ -576,6 +639,13 @@ extension Workspace: RemoteTabSource {
                 screen.prompts = marks.suffix(RemoteInput.promptLimit).filter { $0.row < composerRow(screen, composer) }
                     .map { PromptMark(row: $0.row, text: String($0.text.prefix(RemoteInput.promptText))) }
             }
+        }
+        // вопрос с вариантами, на который телефон ответит кнопкой: диалог на месте поля ввода (когда его нет в листе
+        // разрешений) или оценка сессии над полем ввода
+        let viaSheet = RemoteBridge.shared.approvals.remoteApprovals().contains(where: { $0.tab == id })
+        if agent == "claude" {
+            if composer == screen.lines.count, !viaSheet { screen.choice = RemoteInput.dialogChoice(screen.lines) }
+            else if composer < screen.lines.count { screen.choice = RemoteInput.surveyChoice(Array(screen.lines.prefix(composer))) }
         }
         // запрос разрешения, вопрос или план телефон показывает своим листом: тот же диалог в тексте экрана лишний
         if agent == "claude", composer == screen.lines.count,
