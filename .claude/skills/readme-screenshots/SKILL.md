@@ -38,7 +38,9 @@ description: Переснять скриншоты Agentmeister для README в
 (DemoMac в agentmeister-mobile). Нужен запущенный эмулятор (`emulator -avd Pixel_9_Pro`) и отладочная сборка
 (`./gradlew :app:assembleDebug` в agentmeister-mobile), потом
 `python3 ~/Developer/agentmeister-mobile/scripts/readme_shots.py <этот репозиторий>/docs/screenshots`: 5 сцен в двух
-темах и на двух языках с чистой строкой состояния. В README идут tabs, approval, choice и browser.
+темах и на двух языках с чистой строкой состояния. В README идут tabs, approval, choice и browser. Снимки iPhone
+(`iphone-*.png`) снимает `python3 ~/Developer/agentmeister-mobile/scripts/readme_shots_ios.py <этот репозиторий>/docs/screenshots`
+в запущенном симуляторе после `agentmeister host-run agentmeister-ios-check`.
 
 ## На что смотреть
 
