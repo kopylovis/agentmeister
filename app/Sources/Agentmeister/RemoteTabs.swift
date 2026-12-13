@@ -82,23 +82,29 @@ struct RemoteScreen: Equatable {
     }
     var lines: [String]
     var runs: [[Run]]
+    /// Подсказка агента в поле ввода (тусклый текст, который Claude Code предлагает отправить следующим).
+    /// Само поле ввода на телефон не идет, телефон показывает подсказку в своей строке ввода.
+    var suggestion: String?
 
-    init(lines: [String], runs: [[Run]]? = nil) {
+    init(lines: [String], runs: [[Run]]? = nil, suggestion: String? = nil) {
         self.lines = lines
         self.runs = runs ?? lines.map { _ in [] }
+        self.suggestion = suggestion
     }
 
     /// Экран не больше limit байт UTF-8: лишнее срезается сверху, низ экрана важнее.
     func fit(limit: Int) -> RemoteScreen {
         var out = self
-        var size = zip(lines, runs).reduce(0) { $0 + $1.0.utf8.count + 8 + $1.1.count * 24 }
+        var size = zip(lines, runs).reduce(suggestion?.utf8.count ?? 0) { $0 + $1.0.utf8.count + 8 + $1.1.count * 24 }
         while size > limit, !out.lines.isEmpty {
             size -= out.lines.removeFirst().utf8.count + 8 + out.runs.removeFirst().count * 24
         }
         return out
     }
 
-    func prefix(_ n: Int) -> RemoteScreen { RemoteScreen(lines: Array(lines.prefix(n)), runs: Array(runs.prefix(n))) }
+    func prefix(_ n: Int) -> RemoteScreen {
+        RemoteScreen(lines: Array(lines.prefix(n)), runs: Array(runs.prefix(n)), suggestion: suggestion)
+    }
 }
 
 enum RemoteInput {
@@ -224,6 +230,46 @@ enum RemoteInput {
         }
     }
 
+    /// Подсказка в поле ввода Claude Code: текст после "❯" до черты снизу, если он весь тусклый или серый.
+    /// Набранный текст идет цветом по умолчанию, поэтому не считается. Первый знак не проверяется: на нем курсор
+    /// агента (инверсия). Заготовка пустого поля "Try "…"" подсказкой не считается.
+    static func suggestion(_ screen: RemoteScreen, composer start: Int, agent: String) -> String? {
+        guard agent == "claude", start + 1 < screen.lines.count else { return nil }
+        let first = screen.lines[start + 1]
+        guard let mark = first.firstIndex(of: "❯") else { return nil }
+        var parts: [String] = []
+        var chars = 0
+        for i in (start + 1)..<screen.lines.count {
+            let line = screen.lines[i]
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if i > start + 1, t.count >= 8, t.allSatisfy({ "─━═".contains($0) }) { break }
+            let from = i == start + 1 ? mark.utf16Offset(in: line) + 1 : 0
+            let u = Array(line.utf16)
+            for (k, unit) in u.enumerated() where k >= from {
+                guard let scalar = Unicode.Scalar(unit), !CharacterSet.whitespaces.contains(scalar) else { continue }
+                chars += 1
+                if chars == 1 { continue }
+                let styled = screen.runs[i].contains { r in
+                    r.start <= k && k < r.start + r.length && (r.flags & 2 != 0 || gray(r.color))
+                }
+                if !styled { return nil }
+            }
+            let body = String(decoding: u[min(from, u.count)...], as: UTF16.self).trimmingCharacters(in: .whitespaces)
+            if !body.isEmpty { parts.append(body) }
+        }
+        let text = parts.joined(separator: " ")
+        guard chars >= 2, !text.hasPrefix("Try \""), text.utf8.count <= maxText else { return nil }
+        return text
+    }
+
+    /// Серый цвет: 8 и оттенки 240–250 палитры или #rrggbb с почти равными каналами в середине яркости.
+    static func gray(_ color: String?) -> Bool {
+        guard let c = color else { return false }
+        if c.hasPrefix("a"), let n = Int(c.dropFirst()) { return n == 8 || (240...250).contains(n) }
+        guard c.hasPrefix("#"), c.count == 7, let v = Int(c.dropFirst(), radix: 16) else { return false }
+        let r = v >> 16 & 0xff, g = v >> 8 & 0xff, b = v & 0xff
+        return max(r, g, b) - min(r, g, b) < 24 && (0x50...0xb8).contains(r)
+    }
 }
 
 @MainActor
@@ -265,7 +311,9 @@ extension Workspace: RemoteTabSource {
         let rows = t.view.terminalContentSnapshot(region: .rows(top..<(top + viewport.dimensions.rows)))?.rows ?? viewport.rows
         var screen = RemoteInput.screen(rows)
         let agent = t.spec.terminal ? "terminal" : RouteTarget(t.spec.agent).rawValue
-        screen = screen.prefix(RemoteInput.composerStart(screen.lines, agent: agent))
+        let composer = RemoteInput.composerStart(screen.lines, agent: agent)
+        screen.suggestion = RemoteInput.suggestion(screen, composer: composer, agent: agent)
+        screen = screen.prefix(composer)
         while screen.lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { screen = screen.prefix(screen.lines.count - 1) }
         return screen
     }
