@@ -291,6 +291,8 @@ final class RemoteHost {
             guard let screen = source.remoteScreen(tab, from: from, to: to)?.fit(limit: Self.screenLimit) else { return refuse(RemoteRefusal.noTab.rawValue) }
             var out: [String: Any] = ["t": "screen", "tab": tab, "lines": screen.lines, "runs": screen.runs.map { $0.map(\.json) }]
             if let first = screen.rows.first { out["first"] = first }
+            // номер строки терминала у каждой строки: Mac склеивает перенесенные терминалом строки, и first + i врет
+            if screen.rows.count == screen.lines.count { out["rows"] = screen.rows }
             if let oldest = screen.oldest { out["oldest"] = oldest }
             if let cols = screen.cols { out["cols"] = cols }
             if let card = screen.card { out["card"] = card.json }
