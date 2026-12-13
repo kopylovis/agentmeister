@@ -99,6 +99,21 @@ Claude. Раздел «Агенты» ставит, обновляет и под
 запросы разрешения и заметки, запускает сессии и открывает сайты через proxy Mac. К сервисам ИИ ходит только Mac.
 Подробнее: [Приложение на телефоне](#приложение-на-телефоне-agentmeister-для-android-и-iphone).
 
+<table>
+  <tr>
+    <td width="25%"><img src="docs/screenshots/ru/phone-tabs-dark.png#gh-dark-mode-only" alt="Вкладки на телефоне"><img src="docs/screenshots/ru/phone-tabs-light.png#gh-light-mode-only" alt="Вкладки на телефоне"></td>
+    <td width="25%"><img src="docs/screenshots/ru/phone-approval-dark.png#gh-dark-mode-only" alt="Вкладка с запросом разрешения"><img src="docs/screenshots/ru/phone-approval-light.png#gh-light-mode-only" alt="Вкладка с запросом разрешения"></td>
+    <td width="25%"><img src="docs/screenshots/ru/phone-choice-dark.png#gh-dark-mode-only" alt="Вопрос Claude с вариантами"><img src="docs/screenshots/ru/phone-choice-light.png#gh-light-mode-only" alt="Вопрос Claude с вариантами"></td>
+    <td width="25%"><img src="docs/screenshots/ru/phone-browser-dark.png#gh-dark-mode-only" alt="Браузер через proxy Mac"><img src="docs/screenshots/ru/phone-browser-light.png#gh-light-mode-only" alt="Браузер через proxy Mac"></td>
+  </tr>
+  <tr>
+    <td>Вкладки Mac и запрос разрешения сверху.</td>
+    <td>Вкладка: контекст и лимиты, заметка, заголовок запросов и запрос.</td>
+    <td>Вопросы Claude с вариантами, здесь оценка сессии.</td>
+    <td>Браузер через proxy Mac, без WebRTC.</td>
+  </tr>
+</table>
+
 ### Режимы
 
 Переключатели в боковой панели, которые действуют во всех сессиях: **humanize** (текст без признаков ИИ),
