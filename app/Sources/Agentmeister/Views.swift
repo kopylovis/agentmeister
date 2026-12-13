@@ -2158,6 +2158,11 @@ struct InfoBar: View {
         .padding(.horizontal, 4)
         .task(id: tab.sessionId) {
             context = nil
+            // демо без файлов сессии: контекст как в его строке состояния (62k из 200k)
+            if Demo.active, tab.spec.utility == nil, !tab.spec.terminal {
+                context = SessionContext.Usage(used: 62_000, size: 200_000)
+                return
+            }
             guard let sid = tab.sessionId, tab.spec.utility == nil else { return }
             let codex = tab.spec.agent == .codex
             while !Task.isCancelled {
