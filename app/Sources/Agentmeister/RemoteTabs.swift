@@ -74,6 +74,8 @@ protocol RemoteTabSource: AnyObject {
     func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal>
     /// PNG иконки проекта по id из списка вкладок. nil: такой иконки нет.
     func remoteIcon(_ id: String) -> Data?
+    /// Заметки Heads up и You should know от Claude Code, новые первыми.
+    func remoteNotes() -> [RemoteNote]
 }
 
 /// Экран вкладки для телефона: строки и отрезки с цветом и начертанием (раздел 8 PROTOCOL.md).
@@ -333,6 +335,17 @@ extension Workspace: RemoteTabSource {
     }
 
     func remoteIcon(_ id: String) -> Data? { RemoteIcons.png(id: id) }
+
+    func remoteNotes() -> [RemoteNote] {
+        let store = HeadsUpStore.shared
+        store.start()
+        let hidden = RemoteBridge.shared.hiddenTabs
+        var bySession: [String: String] = [:]
+        for t in tabs where !hidden.contains(t.id.uuidString) {
+            if let sid = t.sessionId { bySession[sid] = t.id.uuidString }
+        }
+        return RemoteNote.fit(store.entries.map { e in RemoteNote.from(e, tab: e.session.flatMap { bySession[$0] }) })
+    }
 
     func remoteScreen(_ id: String) -> RemoteScreen? {
         guard let t = tab(id) else { return nil }
