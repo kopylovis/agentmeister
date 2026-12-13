@@ -620,7 +620,9 @@ struct SessionPreview: Decodable {
 /// Раз в несколько секунд спрашивает agentmeister app-state и раздает результат окнам.
 @MainActor
 final class Backend: ObservableObject {
-    @Published private(set) var state = AppState()
+    @Published private(set) var state = AppState() {
+        didSet { LaunchSpec.strictForNewTabs = state.proxy?.strict == true }
+    }
     @Published private(set) var lastError: String?
     /// Выход proxy сменился сам, пока шли сессии. Баннер вкладки показывает это, пока его не скроют.
     @Published var exitChange: (from: String, to: String)?
