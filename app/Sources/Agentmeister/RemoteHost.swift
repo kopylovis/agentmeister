@@ -183,9 +183,15 @@ final class RemoteHost {
 
         if !phones.isEmpty, let hs = try? NoiseHandshake(pattern: .ik, initiator: false, mailbox: mailbox, s: macKey),
            let payload = try? hs.read(msg1), let rs = hs.remoteStatic,
-           let phone = phones.first(where: { Data(b64u: $0.pub) == rs }), fresh(payload, t) {
+           let i = phones.firstIndex(where: { Data(b64u: $0.pub) == rs || $0.next.flatMap { Data(b64u: $0) } == rs }), fresh(payload, t) {
             seenEphemeral[e] = t
-            ch.phoneId = phone.id
+            ch.phoneId = phones[i].id
+            // телефон вошел новым ключом: смена закончена, старый больше не принимаем
+            if let next = phones[i].next, Data(b64u: next) == rs {
+                phones[i].pub = next
+                phones[i].next = nil
+                onPhonesChanged(phones)
+            }
             return answer(ch, hs)
         }
         if let offer, offer.sid == nil, t < offer.expires,
@@ -384,6 +390,16 @@ final class RemoteHost {
             if phones[i].fcm != fcm || phones[i].pushKey != pushKey {
                 phones[i].fcm = fcm
                 phones[i].pushKey = pushKey
+                onPhonesChanged(phones)
+            }
+            answer(["t": "ok"])
+        case "rekey":
+            // новый постоянный ключ телефона (P-256, 65 байт base64url); старый работает, пока телефон не войдет новым
+            guard let phoneId = ch.phoneId, let i = phones.firstIndex(where: { $0.id == phoneId }),
+                  let pub = msg["pub"] as? String, pub.count == 87, let raw = Data(b64u: pub), (try? NoiseP256.peer(raw)) != nil,
+                  !phones.contains(where: { $0.pub == pub }) else { return refuse("bad-request") }
+            if phones[i].next != pub {
+                phones[i].next = pub
                 onPhonesChanged(phones)
             }
             answer(["t": "ok"])
