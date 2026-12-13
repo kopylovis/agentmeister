@@ -52,6 +52,9 @@ final class RemoteHost {
         var sas = ""
         /// Телефон спросил список вкладок: дальше Mac сам присылает его, когда он меняется.
         var watching = false
+        /// Потоки браузера телефона этого канала (web-open): номер → соединение с mihomo.
+        var web: [Int: RemoteWebStream] = [:]
+        var nextWeb = 1
         init(sid: UInt32) { self.sid = sid }
     }
 
@@ -82,6 +85,9 @@ final class RemoteHost {
     weak var source: RemoteTabSource?
     /// Запросы разрешения Claude Code (этап 1e).
     weak var approvals: RemoteApprovalSource?
+    weak var web: RemoteWebSource?
+    /// Сколько потоков браузера держит один телефон: страница открывает их десятками, но не сотнями.
+    static let webStreams = 48
     private var lastTabs: [RemoteTab]?
     private var lastNotes: [RemoteNote]?
     /// Номера недавних запросов send: повтор после обрыва связи не отправит запрос агенту второй раз.
@@ -163,6 +169,8 @@ final class RemoteHost {
     private func drop(_ sid: UInt32, tellRelay: Bool) {
         guard let ch = channels.removeValue(forKey: sid) else { return }
         ch.phase = .closed
+        ch.web.values.forEach { $0.close() }
+        ch.web.removeAll()
         if tellRelay { sendFrame(RelayFrame.sid(RelayFrame.close, sid)) }
         if ch.pairing, offer?.sid == sid {
             failPairing(.phoneLeft)
@@ -405,6 +413,33 @@ final class RemoteHost {
                 onPhonesChanged(phones)
             }
             answer(["t": "ok"])
+        case "web-open":
+            guard let web else { return refuse("unsupported") }
+            guard ch.web.count < Self.webStreams else { return refuse("busy") }
+            switch web.webRoute(via: msg["via"] as? String) {
+            case .failure(let r): refuse(r.rawValue)
+            case .success(let route):
+                let stream = ch.nextWeb
+                ch.nextWeb += 1
+                let sid = ch.sid
+                ch.web[stream] = web.connect(port: route.port, onData: { [weak self] data in
+                    self?.webEvent(sid, ["t": "web-data", "sid": stream, "data": data.base64EncodedString()])
+                }, onClose: { [weak self] in
+                    self?.webClosed(sid, stream)
+                })
+                var out = route.json
+                out["t"] = "web"
+                out["sid"] = stream
+                answer(out)
+            }
+        case "web-data":
+            // без ответа: байты идут потоком, порядок держит канал
+            guard let stream = (msg["sid"] as? NSNumber)?.intValue, let raw = msg["data"] as? String,
+                  let data = Data(base64Encoded: raw), let s = ch.web[stream] else { return }
+            s.send(data)
+        case "web-close":
+            guard let stream = (msg["sid"] as? NSNumber)?.intValue else { return }
+            ch.web.removeValue(forKey: stream)?.close()
         case "card-key":
             // ответ на карточку заметки: клавиша уходит, только если та же карточка с этой кнопкой еще на экране,
             // иначе цифра попала бы в поле ввода или в диалог разрешения
@@ -445,6 +480,17 @@ final class RemoteHost {
             for a in added { reply(ch, ["t": "approval-needed", "approval": a.json]) }
             for rid in gone { reply(ch, ["t": "approval-gone", "rid": rid]) }
         }
+    }
+
+    private func webEvent(_ sid: UInt32, _ obj: [String: Any]) {
+        guard let ch = channels[sid], ch.phase == .live else { return }
+        reply(ch, obj)
+    }
+
+    /// mihomo закрыл соединение: телефон закрывает свое.
+    private func webClosed(_ sid: UInt32, _ stream: Int) {
+        guard let ch = channels[sid], ch.web.removeValue(forKey: stream) != nil, ch.phase == .live else { return }
+        reply(ch, ["t": "web-closed", "sid": stream])
     }
 
     /// Мост зовет по таймеру: если вкладки изменились, Mac сам присылает их телефонам, которые их смотрят.
