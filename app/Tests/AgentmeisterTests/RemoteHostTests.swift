@@ -667,3 +667,14 @@ private final class FakeApprovals: RemoteApprovalSource {
                                                          .init(kind: "seven_day", used: 1, resets: 1_797_494_936)])
     #expect(RemoteMeter.isoDate("2026-12-10T12:59:59.909211+00:00")?.timeIntervalSince1970 == 1_796_907_599)
 }
+
+@Test func remoteScreenFindsTheClaudeDialogTop() {
+    let rule = String(repeating: "─", count: 40)
+    let permission = ["⏺ Готово", "", "⏺ Bash(rm -rf build)", "", rule, " Bash command", "   rm -rf build", "", " Do you want to proceed?",
+                      " ❯ 1. Yes", "   2. No", "", " Esc to cancel", "", ""]
+    #expect(RemoteInput.dialogStart(permission) == 4)
+    // план с чертами внутри: режем по верхней
+    let plan = ["⏺ План готов", "", rule, " Ready to code?", "", " Here is Claude's plan:", rule, " 1. Шаг", rule, " ❯ 1. Yes", "   2. No"]
+    #expect(RemoteInput.dialogStart(plan) == 2)
+    #expect(RemoteInput.dialogStart(["⏺ Готово", "", "просто текст"]) == nil)
+}
