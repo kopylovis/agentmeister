@@ -348,6 +348,13 @@ final class RemoteHost {
             case .failure(let r): refuse(r.rawValue)
             case .success(let items): answer(["t": "history", "tab": tab, "items": RemoteHistory.fit(items)])
             }
+        case "commands":
+            // команды через "/" для строки ввода телефона
+            guard let source else { return refuse("unsupported") }
+            switch source.remoteCommands(tab) {
+            case .failure(let r): refuse(r.rawValue)
+            case .success(let items): answer(["t": "commands", "tab": tab, "items": items.map(\.json)])
+            }
         case "notes":
             // заметки Heads up и You should know; потом Mac сам присылает notes без id, когда они меняются
             guard let source else { return refuse("unsupported") }

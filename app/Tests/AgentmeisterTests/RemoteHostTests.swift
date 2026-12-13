@@ -266,6 +266,10 @@ private final class FakeTabs: RemoteTabSource {
         return tab.readOnly ? .failure(.readOnly) : .success(["второй", "первый"])
     }
     func remoteIcon(_ id: String) -> Data? { id == "abc" ? Data([0x89, 0x50, 0x4e, 0x47]) : nil }
+    func remoteCommands(_ id: String) -> Result<[RemoteCommand], RemoteRefusal> {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return .failure(.noTab) }
+        return tab.readOnly ? .failure(.readOnly) : .success([RemoteCommand(name: "compact", description: "Summarize", source: "builtin")])
+    }
     func remoteNotes() -> [RemoteNote] {
         [RemoteNote(id: "n1", tag: "Heads up", headline: "Фикс по догадке", project: "ledger", tab: "a", at: 1_797_145_727, detail: nil, read: false, times: 1)]
     }
@@ -512,6 +516,8 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "history", "id": 10, "tab": "t"])["error"] as? String == "read-only")
     #expect(try ask(["t": "icon", "id": 11, "icon": "abc"])["png"] as? String == "iVBORw==")
     #expect(try ask(["t": "icon", "id": 12, "icon": "zzz"])["error"] as? String == "no-icon")
+    #expect((try ask(["t": "commands", "id": 14, "tab": "a"])["items"] as? [[String: Any]])?.first?["name"] as? String == "compact")
+    #expect(try ask(["t": "commands", "id": 15, "tab": "t"])["error"] as? String == "read-only")
     let notes = try #require(try ask(["t": "notes", "id": 13])["items"] as? [[String: Any]])
     #expect(notes.first?["headline"] as? String == "Фикс по догадке" && notes.first?["tab"] as? String == "a")
 }
@@ -738,4 +744,25 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(left == ["⏺ Готово", "", "✻ Ideating… (7m 16s)", "  ⎿  Tip: Use /btw", "", ""])
     #expect(RemoteInput.noteCard(["✦ Готово, но не заметка"]) == nil)
     #expect(RemoteInput.keys["0"] == "0")
+}
+
+@Test func remoteCommandsReadClaudeCommandsAndSkills() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("cmds-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let fm = FileManager.default
+    try fm.createDirectory(atPath: root + "/home/commands/front", withIntermediateDirectories: true)
+    try fm.createDirectory(atPath: root + "/home/skills/release", withIntermediateDirectories: true)
+    try fm.createDirectory(atPath: root + "/home/skills/hidden", withIntermediateDirectories: true)
+    try fm.createDirectory(atPath: root + "/proj/.claude/commands", withIntermediateDirectories: true)
+    try "---\nname: where\ndescription: \"Where we left off\"\n---\nbody".write(toFile: root + "/home/commands/where.md", atomically: true, encoding: .utf8)
+    try "---\ndescription: Test the front\n---\n".write(toFile: root + "/home/commands/front/test.md", atomically: true, encoding: .utf8)
+    try "---\nname: release\ndescription: Ship it\n---\n".write(toFile: root + "/home/skills/release/SKILL.md", atomically: true, encoding: .utf8)
+    try "---\nname: hidden\nuser-invocable: false\n---\n".write(toFile: root + "/home/skills/hidden/SKILL.md", atomically: true, encoding: .utf8)
+    try "---\ndescription: Project version\n---\n".write(toFile: root + "/proj/.claude/commands/where.md", atomically: true, encoding: .utf8)
+    let list = RemoteCommands.claude(project: root + "/proj", claudeHome: root + "/home")
+    let custom = list.filter { $0.source != "builtin" }
+    // команда проекта закрывает одноименную пользовательскую, скилл со скрытым вызовом пропущен
+    #expect(custom.map(\.name) == ["where", "front:test", "release"])
+    #expect(custom.first?.description == "Project version" && custom.first?.source == "project")
+    #expect(list.first?.name == "compact")
 }

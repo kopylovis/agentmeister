@@ -219,6 +219,7 @@
 | `new {project, agent, text?}` | `opened {tab}` | новая вкладка `claude`, `codex` или `agy` маршрутом по умолчанию |
 | `close {tab}` | `ok` | закрыть вкладку агента, процесс завершается |
 | `history {tab}` | `history {tab, items}` | прошлые запросы для ↑ и ↓ в строке ввода телефона, новые первыми: у Claude Code запросы проекта, у Codex этой сессии, до 50 по 2000 символов |
+| `commands {tab}` | `commands {tab, items}` | команды через `/` для строки ввода телефона: `{name, description, source}`, `source` это `builtin`, `user` или `project`. У Claude Code встроенные команды, которые работают текстом (без меню со стрелками), команды и скиллы из `~/.claude` и `.claude` проекта (проектные закрывают одноименные), у Codex встроенные и `prompts:<имя>` из `~/.codex/prompts`. До 300 |
 | `notes` | `notes {items}` | заметки Heads up и You should know от Claude Code, новые первыми; после него Mac сам присылает `notes` без `id`, когда они меняются |
 | `icon {icon}` | `icon {icon, png}` | иконка проекта по id из списка вкладок: квадратный PNG 96 px (шумная 64 px) в base64, до 40 КБ; нет такой, `no-icon` |
 | `file {tab, req, name, size, part, parts, data}` | `file-part {req, part}`, на последней части `file {req, path}` | файл для агента частями, путь телефон вставляет в запрос |
