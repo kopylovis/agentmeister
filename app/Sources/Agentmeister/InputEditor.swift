@@ -1,4 +1,5 @@
 import AppKit
+import Quartz
 import SwiftUI
 
 /// Окно правки строки ввода агента (⌘E). Обычный текстовый редактор macOS вместо vim: мышь, ⌘A, ⌘Z, ⌘F, выделение.
@@ -97,14 +98,21 @@ final class InputEditorModel: ObservableObject {
     /// Подсказка после формата справа в ряду инструментов, warn красит ее как предупреждение.
     @Published var notice: (text: String, warn: Bool)?
     let l: L
+    /// Файл картинки [Image #N] из вкладки: по нему поле показывает миниатюру.
+    let imageFile: (Int) -> URL?
+    /// Шрифт и цвет простого текста поля: с ними встает текст из перевода и формата.
+    static let textAttributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), .foregroundColor: NSColor.textColor,
+    ]
     /// Текст ввода, каким его отдал агент. Его агент сверяет перед заменой.
     private let original: String
     private let close: () -> Void
 
-    init(tab: TerminalTab, text: String, l: L, close: @escaping () -> Void) {
+    init(tab: TerminalTab, text: String, l: L, imageFile: ((Int) -> URL?)? = nil, close: @escaping () -> Void) {
         self.tab = tab
         self.text = text
         self.l = l
+        self.imageFile = imageFile ?? { [weak tab] number in tab?.view.pastedImageFile(number) }
         original = text
         self.close = close
     }
@@ -112,10 +120,10 @@ final class InputEditorModel: ObservableObject {
     /// Перевести выделение, а без него весь текст, через agentmeister translate text, как кнопка у поля первого
     /// запроса. Перевод встает на место оригинала одной правкой, ⌘Z ее отменяет.
     func translate() {
-        guard !translating, let view = textView else { return }
-        let whole = NSRange(location: 0, length: (view.string as NSString).length)
+        guard !translating, let view = textView, let storage = view.textStorage else { return }
+        let whole = NSRange(location: 0, length: storage.length)
         let range = view.selectedRange().length > 0 ? view.selectedRange() : whole
-        let source = (view.string as NSString).substring(with: range)
+        let source = InputImages.plain(storage, range: range)
         guard TranslateFieldButton.needsTranslation(source) else {
             fail(l.t("Переводить нечего: нет нелатинских букв", "Nothing to translate: no non-Latin letters"))
             return
@@ -126,8 +134,8 @@ final class InputEditorModel: ObservableObject {
             let r = await Task.detached(priority: .userInitiated) { Backend.runWithInput(["translate", "text"], input: source) }.value
             translating = false
             // пока шел перевод, этот кусок поправили руками: перевод старого текста не ставим
-            guard let view = textView, NSMaxRange(range) <= (view.string as NSString).length,
-                  (view.string as NSString).substring(with: range) == source else { return }
+            guard let view = textView, let storage = view.textStorage, NSMaxRange(range) <= storage.length,
+                  InputImages.plain(storage, range: range) == source else { return }
             guard r.ok, !r.text.isEmpty else {
                 fail(r.text.isEmpty ? l.t("Перевод не удался", "Translation failed") : r.text)
                 return
@@ -140,10 +148,12 @@ final class InputEditorModel: ObservableObject {
 
     /// Правка поля одной операцией: ⌘Z возвращает как было, новый текст остается выделенным.
     private func replace(_ range: NSRange, with text: String, in view: NSTextView) {
-        guard view.shouldChangeText(in: range, replacementString: text) else { return }
-        view.textStorage?.replaceCharacters(in: range, with: text)
+        // [Image #N] в новом тексте снова миниатюры
+        let piece = InputImages.attributed(text, attributes: Self.textAttributes, file: imageFile)
+        guard view.shouldChangeText(in: range, replacementString: piece.string) else { return }
+        view.textStorage?.replaceCharacters(in: range, with: piece)
         view.didChangeText()
-        view.setSelectedRange(NSRange(location: range.location, length: (text as NSString).length))
+        view.setSelectedRange(NSRange(location: range.location, length: piece.length))
         view.scrollRangeToVisible(view.selectedRange())
     }
 
@@ -151,9 +161,9 @@ final class InputEditorModel: ObservableObject {
 
     /// Формат выделения, а без него блока у курсора (TextFormat).
     func format(_ action: FormatAction) {
-        guard let view = textView else { return }
+        guard let view = textView, let storage = view.textStorage else { return }
         let text = view.string, selection = view.selectedRange()
-        let sub = { (r: NSRange) in (text as NSString).substring(with: r) }
+        let sub = { (r: NSRange) in InputImages.plain(storage, range: r) }
         var result: (NSRange, String)?
         switch action {
         case .pretty:
@@ -389,7 +399,8 @@ struct InputTextView: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
-        let view = PlainTextView()
+        // TextKit 1: клик по миниатюре приходит делегату как клик по вложению
+        let view = PlainTextView(usingTextLayoutManager: false)
         view.cancel = cancel
         view.isRichText = false
         view.importsGraphics = false
@@ -413,12 +424,14 @@ struct InputTextView: NSViewRepresentable {
         view.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         // подсветка до текста: первая же запись в поле его раскрасит
         view.textStorage?.delegate = context.coordinator.highlight
-        view.string = text
+        view.textStorage?.setAttributedString(InputImages.attributed(text, attributes: InputEditorModel.textAttributes,
+                                                                     file: model.imageFile))
+        view.typingAttributes = InputEditorModel.textAttributes
         view.delegate = context.coordinator
         model.textView = view
         scroll.documentView = view
         // курсор в конце текста, как в строке ввода после набора
-        let caret = (text as NSString).length
+        let caret = view.textStorage?.length ?? 0
         DispatchQueue.main.async {
             view.window?.makeFirstResponder(view)
             view.setSelectedRange(NSRange(location: caret, length: 0))
@@ -435,14 +448,56 @@ struct InputTextView: NSViewRepresentable {
         init(_ parent: InputTextView) { self.parent = parent }
 
         func textDidChange(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView else { return }
-            parent.text = view.string
+            guard let view = notification.object as? NSTextView, let storage = view.textStorage else { return }
+            parent.text = InputImages.plain(storage)
+        }
+
+        /// Клик по миниатюре открывает картинку в Quick Look.
+        func textView(_ textView: NSTextView, clickedOn cell: any NSTextAttachmentCellProtocol, in cellFrame: NSRect,
+                      at charIndex: Int) {
+            guard let view = textView as? PlainTextView,
+                  let attachment = textView.textStorage?.attribute(.attachment, at: charIndex, effectiveRange: nil)
+                    as? InputImages.Attachment else { return }
+            view.preview(attachment.url)
         }
     }
 
     /// Esc в NSTextView по умолчанию предлагает дополнения слов, здесь он отменяет правку.
-    final class PlainTextView: NSTextView {
+    final class PlainTextView: NSTextView, QLPreviewPanelDataSource {
         var cancel: (() -> Void)?
         override func cancelOperation(_ sender: Any?) { cancel?() }
+
+        /// ⌘C, вырезание и перетаскивание берут текст, где миниатюры снова [Image #N].
+        override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+            guard let storage = textStorage else { return false }
+            let text = selectedRanges.map { InputImages.plain(storage, range: $0.rangeValue) }.joined(separator: "\n")
+            guard !text.isEmpty else { return false }
+            pboard.clearContents()
+            return pboard.setString(text, forType: .string)
+        }
+
+        private var previewURL: URL?
+
+        func preview(_ url: URL) {
+            previewURL = url
+            guard let panel = QLPreviewPanel.shared() else { return }
+            if panel.isVisible, panel.dataSource === self { panel.reloadData() } else { panel.makeKeyAndOrderFront(nil) }
+        }
+
+        override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { previewURL != nil }
+
+        override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+            panel.dataSource = self
+            panel.reloadData()
+        }
+
+        override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+            panel.dataSource = nil
+            previewURL = nil
+        }
+
+        func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURL == nil ? 0 : 1 }
+
+        func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { previewURL as NSURL? }
     }
 }
