@@ -3329,8 +3329,12 @@ struct NewSessionSheet: View {
     }
 
     private var project: AppState.Project? { backend.state.projects.first { $0.path == projectPath } }
-    /// Последняя сессия выбранного агента в проекте: ее продолжает "Продолжить последнюю".
-    private var lastSession: AppState.Session? { project.flatMap { backend.state.sessions(in: $0, agent: agent).first } }
+    /// Последняя сессия выбранного агента в проекте: ее продолжает "Продолжить последнюю". У Ori свой список,
+    /// и сессия с другого маршрута переедет в хранилище выбранного (agentmeister --harness ori).
+    private var lastSession: AppState.Session? {
+        guard let project else { return nil }
+        return agent == .ori ? backend.state.lastOriSession(in: project) : backend.state.sessions(in: project, agent: agent).first
+    }
 
     var body: some View {
         let project = self.project

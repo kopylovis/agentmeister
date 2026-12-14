@@ -96,6 +96,7 @@ def sessions():
 
 
 CODEX_CACHE = os.path.join(mnrhlib.CACHE, "app-state", "codex.json")
+ORI_CACHE = os.path.join(mnrhlib.CACHE, "app-state", "ori.json")
 # служебные сообщения, которые Codex сам кладет в начало разговора от имени пользователя: это не запрос
 CODEX_INJECTED = ("# AGENTS.md instructions", "<environment_context>", "<user_instructions>", "<image", "</image>",
                   "<turn_aborted>", "<user_shell_command>", "<permissions instructions>", "<collaboration_mode>")
@@ -216,6 +217,96 @@ COMMAND_TAGS = ("<command-name>", "<command-message>", "<command-args>", "<local
                 "<local-command-stderr>", "<local-command-caveat>")
 # формат заголовка в кеше: старые записи с заголовком из служебной записи разбираются заново
 TITLE_FORMAT = 2
+
+
+def ori_listing(line):
+    """Строка ori code sessions: id, затем поля ключ=значение через табуляцию, последним первый запрос."""
+    parts = line.split("\t")
+    out = {"id": parts[0]}
+    rest = []
+    for part in parts[1:]:
+        key, eq, value = part.partition("=")
+        if eq and key in ("updated_at_ms", "active_model", "cwd", "title", "status"):
+            out[key] = value
+        else:
+            rest.append(part)
+    out["preview"] = "\t".join(rest)
+    return out
+
+
+def ori_sessions(cache_path=None):
+    """Сессии Ori Code из хранилищ маршрутов agentmeister (~/.ori/agent/am/<маршрут>/state.db) в том же виде, что
+    сессии Claude Code, с agent: ori. Запущенный сервер маршрута отдает их по своему сокету сразу. Без сервера
+    хранилище читает ori code sessions, и то только если база изменилась с прошлого раза. Общее хранилище ori code
+    из обычного терминала agentmeister не читает."""
+    import ori_harness
+    ori = ori_harness.executable()
+    try:
+        names = sorted(os.listdir(ori_harness.ROUTES_DIR))
+    except OSError:
+        return []
+    if not ori or not names:
+        return []
+    cache_path = cache_path or ORI_CACHE
+    try:
+        with open(cache_path) as f:
+            cache = json.load(f)
+        if not isinstance(cache, dict):
+            cache = {}
+    except (OSError, ValueError):
+        cache = {}
+    fresh, found = {}, {}
+    for name in names:
+        route = ori_harness.Route(os.path.join(ori_harness.ROUTES_DIR, name))
+        if not os.path.exists(route.db):
+            continue
+        version = [int(os.stat(p).st_mtime_ns) for p in (route.db, route.db + "-wal") if os.path.exists(p)]
+        rows = None
+        if ori_harness.alive(route.sock):
+            try:
+                code, data = ori_harness.request(route.sock, "GET", "/v1/agents/sessions?limit=200")
+            except OSError:
+                code, data = 0, None
+            if code == 200 and isinstance(data, dict):
+                # сессия без хода: продолжать в ней нечего, как и в сессии Claude без ответа
+                rows = [{"id": s.get("id"), "updated_at_ms": s.get("updated_at_ms"), "title": s.get("title") or "",
+                         "preview": s.get("preview") or "", "status": s.get("status"),
+                         "cwd": (s.get("metadata") or {}).get("cwd") or ""}
+                        for s in data.get("data") or []
+                        if isinstance(s, dict) and not s.get("archived") and s.get("turn_count")]
+        else:
+            item = cache.get(route.dir)
+            if isinstance(item, dict) and item.get("v") == version:
+                rows = item.get("rows")
+            else:
+                try:
+                    out = ori_harness.ori_code(ori, "sessions", "--store", route.store, check=False)
+                except (OSError, subprocess.SubprocessError):
+                    out = ""
+                # ori code sessions пишет (empty) у сессии без запроса: в ней не было хода
+                rows = [r for r in (ori_listing(line) for line in out.splitlines() if line.startswith("ses_"))
+                        if r["preview"].strip() not in ("", "(empty)")]
+                fresh[route.dir] = {"v": version, "rows": rows}
+        for row in rows or []:
+            sid = row.get("id")
+            try:
+                mtime = int(row.get("updated_at_ms") or 0) / 1000
+            except (TypeError, ValueError):
+                mtime = 0
+            if not isinstance(sid, str) or not sid.startswith("ses_") or (sid in found and found[sid]["mtime"] >= mtime):
+                continue
+            cwd = row.get("cwd") or ""
+            title = (row.get("title") or row.get("preview") or "").strip().splitlines()
+            found[sid] = {"id": sid, "agent": "ori", "cwd": cwd, "title": title[0][:200] if title else "", "branch": "",
+                          "mtime": mtime, "size": 0, "running": row.get("status") in ori_harness.BUSY,
+                          "cwdExists": bool(cwd) and os.path.isdir(cwd)}
+    if fresh and {**cache, **fresh} != cache:
+        try:
+            os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+            mnrhlib.write_json(cache_path, {**cache, **fresh}, mode=0o600, ensure_ascii=False, separators=(",", ":"))
+        except OSError:
+            pass
+    return sorted(found.values(), key=lambda s: -s["mtime"])[:SESSION_LIMIT]
 
 
 def codex_sessions(cache_path=None):
@@ -469,6 +560,8 @@ def collect():
              "projectsDirs": mnrhlib.projects_dirs(), "sessionDefaults": session_defaults_state(),
              "generatedAt": time.time(), "errors": {}}
     for name, part, empty in (("projects", projects, []), ("sessions", sessions, []), ("live", live, []),
+                              # сессии Ori отдельно от общего списка: продолжить последнюю в листе New session
+                              ("oriSessions", ori_sessions, []),
                               ("proxy", proxy_state, None), ("modes", modes, {}), ("hostRun", host_run_summary, None),
                               ("signedIn", lambda: {b: signed_in(b)["signedIn"] for b in AGENTS}, None),
                               # какие агенты стоят: неустановленных нет в выборе агента. Только поиск в PATH, без запуска

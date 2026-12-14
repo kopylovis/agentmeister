@@ -2,8 +2,12 @@ import Foundation
 import Testing
 @testable import Agentmeister
 
-/// Тесты трогают модель по умолчанию в UserDefaults: сохраняют и возвращают ее.
-private func withDefaults(_ body: () -> Void) {
+/// Тесты, которые читают или меняют настройки Ori в UserDefaults (модель по умолчанию, недавние, флаги запуска).
+/// Swift Testing гоняет тесты параллельно, поэтому они в одной последовательной группе.
+@Suite(.serialized) struct OriDefaults {}
+
+/// Настройки Ori на время теста пустые, потом прежние.
+func withOriDefaults(_ body: () -> Void) {
     let keys = [OriModels.defaultKey, OriModels.recentKey, AgentPrefs.flagsKey(.ori)]
     let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
     keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
@@ -34,8 +38,9 @@ private func model(_ id: String, _ input: Double?, _ output: Double?, free: Bool
     #expect(OriModels.flagModel(["--model=x/z"]) == "x/z")
 }
 
+extension OriDefaults {
 @Test func newOriTabGetsTheChosenOrDefaultModel() {
-    withDefaults {
+    withOriDefaults {
         var spec = LaunchSpec(projectName: "app", projectPath: "/tmp/app", agent: .ori, direct: true)
         spec.oriSession = "ses_am0123456789abcdef0123"
         #expect(spec.needsOriModel)
@@ -55,9 +60,10 @@ private func model(_ id: String, _ input: Double?, _ output: Double?, free: Bool
 }
 
 @Test func recentModelsKeepFiveNewestFirst() {
-    withDefaults {
+    withOriDefaults {
         for id in ["a/1", "a/2", "a/3", "a/4", "a/5", "a/6", "a/2"] { OriModels.remember(id) }
         #expect(OriModels.recent == ["a/2", "a/6", "a/5", "a/4", "a/3"])
         #expect(OriModels.defaultModel == "a/2")
     }
+}
 }

@@ -2,7 +2,9 @@ import AppKit
 import Testing
 @testable import Agentmeister
 
+extension OriDefaults {
 @Test func oriTabStartsItsOwnSessionWithTheFirstPrompt() {
+    withOriDefaults {
     var spec = LaunchSpec(projectName: "sample", projectPath: "/tmp/My Project", agent: .ori,
                           subscription: "work", firstPrompt: "Show the project structure")
     spec.oriSession = "ses_am0123456789abcdef0123"
@@ -10,12 +12,16 @@ import Testing
     #expect(spec.arguments.contains("--new"))
     #expect(spec.arguments.suffix(5) == ["--", "--session", "ses_am0123456789abcdef0123",
                                          "--prompt", "Show the project structure"])
+    }
 }
 
 @Test func oriRestartContinuesTheSameSessionWithoutTheFirstPrompt() {
-    let spec = LaunchSpec(projectName: "sample", projectPath: "/tmp/app", agent: .ori, direct: true,
-                          resumeId: "ses_am0123456789abcdef0123")
-    #expect(spec.arguments == ["--harness", "ori", "/tmp/app", "-n", "-d", "--", "--session", "ses_am0123456789abcdef0123"])
+    withOriDefaults {
+        let spec = LaunchSpec(projectName: "sample", projectPath: "/tmp/app", agent: .ori, direct: true,
+                              resumeId: "ses_am0123456789abcdef0123")
+        #expect(spec.arguments == ["--harness", "ori", "/tmp/app", "-n", "-d", "--", "--session", "ses_am0123456789abcdef0123"])
+    }
+}
 }
 
 @Test func oriSessionIdLooksLikeOris() {

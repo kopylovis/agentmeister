@@ -263,12 +263,12 @@ struct AppState: Decodable, Equatable {
         let running: Bool
         /// Есть ли еще папка проекта. Nil в старом ответе app-state.
         let cwdExists: Bool?
-        /// claude или codex. Nil в старом ответе app-state, это Claude Code.
+        /// claude, codex или ori. Nil в старом ответе app-state, это Claude Code.
         var agent: String? = nil
         /// Когда тред Codex начался, секунды Unix.
         var created: Double? = nil
 
-        var kind: LaunchSpec.Agent { agent == "codex" ? .codex : .claude }
+        var kind: LaunchSpec.Agent { agent == "codex" ? .codex : agent == "ori" ? .ori : .claude }
     }
 
     struct Live: Decodable, Hashable {
@@ -457,6 +457,9 @@ struct AppState: Decodable, Equatable {
     var sessions: [Session] = []
     /// Треды Codex. app-state отдает их отдельно, Backend сливает их в sessions.
     var codexSessions: [Session]?
+    /// Сессии Ori Code из хранилищ маршрутов. В sessions их нет: боковая панель, библиотека и превью читают
+    /// переписки Claude и Codex, а Ori нужен только для «Продолжить последнюю» в листе New session.
+    var oriSessions: [Session]?
     var live: [Live] = []
     var proxy: Proxy?
     var modes: [String: Bool] = [:]
@@ -518,6 +521,11 @@ struct AppState: Decodable, Equatable {
 
     static func deepestProject(containing path: String, in projects: [Project]) -> Project? {
         projects.filter { $0.contains(path) }.max { $0.path.count < $1.path.count }
+    }
+
+    /// Последняя сессия Ori Code в проекте: их список отдельный (oriSessions), в общий список сессий они не входят.
+    func lastOriSession(in project: Project) -> Session? {
+        (oriSessions ?? []).filter { project.contains($0.cwd) }.max { $0.mtime < $1.mtime }
     }
 
     func sessions(in project: Project, agent: LaunchSpec.Agent? = nil) -> [Session] {

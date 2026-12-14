@@ -472,7 +472,8 @@ restart continues the same session. Ori Code has no hooks, so the app asks the r
 agent asks (`ask_user`) shows as waiting. Notifications work too: while the tab's TUI runs, a small watcher turns the
 session's status changes into the same events the Codex hooks send, so the Mac banner and the phone channels get
 "Answer needed" with the question and its options, and "Done in …" with the last reply when a turn took longer than
-the notify threshold. Continuing a session on another route moves it into that route's store.
+the notify threshold. Continuing a session on another route moves it into that route's store. "Continue the last one" in the New session
+sheet finds the newest Ori session of the project across the route stores.
 Sessions of `ori code` started in a plain terminal (`~/.ori/agent/state.db`) are never read or changed. Without a model Ori uses
 `openrouter/auto`, where OpenRouter picks a model for every request, so the app never opens an Ori tab that way. The
 New session sheet has a Model row: search the 300-odd OpenRouter models that can call tools, with the price per

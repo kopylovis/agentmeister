@@ -304,6 +304,43 @@ class Watcher(unittest.TestCase):
         self.assertEqual(calls, ["UserPromptSubmit", "Question", "UserPromptSubmit", "Stop"])
 
 
+class OriSessions(unittest.TestCase):
+    """«Продолжить последнюю» для Ori: сессии из хранилищ маршрутов, с сервера или из ori code sessions."""
+
+    def test_sessions_from_cli_and_server_newest_first(self):
+        import app_state
+        with tempfile.TemporaryDirectory() as tmp, routes(tmp):
+            direct, kz = ori_harness.Route.of("direct"), ori_harness.Route.of("vps:kz")
+            for route in (direct, kz):
+                os.makedirs(route.dir)
+                Path(route.db).touch()
+            terminal = os.path.join(ori_harness.AGENT_DIR, "state.db")
+            Path(terminal).touch()
+            listing = ("ses_amold\tupdated_at_ms=1000000\tactive_model=x/y\tcwd=/w/app\tfix the login bug\n"
+                       "ses_amempty\tupdated_at_ms=2000000\tactive_model=x/y\tcwd=/w/app\t(empty)\n")
+            calls = []
+
+            def ori_code(ori, *args, check=True):
+                calls.append(args)
+                return listing
+            api = {"/v1/agents/sessions": {"data": [
+                {"id": "ses_amnew", "updated_at_ms": 3000000, "title": None, "preview": "add dark mode\nplease",
+                 "status": "in_progress", "turn_count": 2, "metadata": {"cwd": "/w/app"}},
+                {"id": "ses_amblank", "updated_at_ms": 4000000, "turn_count": 0, "metadata": {"cwd": "/w/app"}}]}}
+            with FakeOri(api) as server, patch.object(ori_harness, "executable", return_value="/opt/ori"), \
+                    patch.object(ori_harness, "ori_code", ori_code):
+                os.symlink(server.sock, kz.sock)
+                cache = os.path.join(tmp, "ori.json")
+                found = app_state.ori_sessions(cache)
+                self.assertEqual([s["id"] for s in found], ["ses_amnew", "ses_amold"])
+                self.assertEqual((found[0]["title"], found[0]["running"], found[0]["agent"]), ("add dark mode", True, "ori"))
+                self.assertEqual((found[1]["title"], found[1]["mtime"], found[1]["cwd"]), ("fix the login bug", 1000, "/w/app"))
+                # терминальное хранилище не читается, а хранилище без сервера читается только после изменения
+                self.assertEqual(calls, [("sessions", "--store", direct.store)])
+                app_state.ori_sessions(cache)
+                self.assertEqual(len(calls), 1)
+
+
 class Mcp(unittest.TestCase):
     def test_setup_adds_and_removes_only_its_server(self):
         with tempfile.TemporaryDirectory() as tmp, routes(tmp):
