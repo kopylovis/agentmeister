@@ -37,7 +37,7 @@ class Doctor(unittest.TestCase):
     def test_codex_mode_rows_follow_menu_switches_and_actual_hooks(self):
         with patch("main_menu.mode_on", side_effect=lambda mode: mode in ("translate", "buildlog")):
             rows = doctor.check_codex_modes([])
-        self.assertEqual([level for level, _ in rows], ["off", "bad", "off", "off", "bad"])
+        self.assertEqual([level for level, _ in rows], ["off", "bad", "off", "off", "bad", "off"])
         hook = dict(command="agentmeister guard-hook", enabled=True, trustStatus="trusted", eventName="preToolUse")
         for matcher, level in (("Read", "bad"), ("Bash", "bad"), ("Bash|Edit", "ok"), (None, "ok")):
             self.assertEqual(doctor.check_codex_hooks([dict(hook, matcher=matcher)], "guard-hook")[0], level)

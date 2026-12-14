@@ -72,6 +72,10 @@ def render(tool, inp):
         body, cut = short(inp.get("command", ""))
         note = short(inp.get("description", ""), 200)[0]
         return body, note, cut
+    # правка файлов в Codex: сам патч
+    if tool == "apply_patch" and isinstance(inp.get("command"), str):
+        body, cut = short(inp["command"])
+        return body, "", cut
     for key in ("file_path", "notebook_path", "path"):
         if isinstance(inp.get(key), str):
             body, cut = short(tilde(inp[key]))
@@ -101,10 +105,11 @@ def guard_warning(tool, inp, cwd):
     return found[1] if found else ""
 
 
-def message(payload, title=""):
+def message(payload, title="", codex=False):
     tool = str(payload.get("tool_name") or "?")
     body, note, cut = render(tool, payload.get("tool_input"))
-    parts = [tr("<b>Claude Code: нужно разрешение</b>", "<b>Claude Code needs permission</b>")]
+    parts = [tr("<b>Codex: нужно разрешение</b>", "<b>Codex needs permission</b>") if codex else
+             tr("<b>Claude Code: нужно разрешение</b>", "<b>Claude Code needs permission</b>")]
     if payload.get("cwd"):
         parts.append(f"<i>{html.escape(project_name(payload['cwd']))}</i>")
     if title:
@@ -270,14 +275,17 @@ class Watch:
         return self.seen and status is not None
 
 
-def wait_answer(rid, chat_id, deadline, tokens, phone=None, watch=None):
+def wait_answer(rid, chat_id, deadline, tokens, phone=None, watch=None, blocking=False):
     """('allow' | 'deny', откуда) или (исход, None): 'back' (ты вернулся к Mac), 'gone' (ответили в терминале),
     'timeout', 'conflict'. tokens None: Telegram не ждем. phone: хеш запроса, который ждет ответа с телефона
-    (remote_approve). watch: Watch этой сессии."""
+    (remote_approve). watch: Watch этой сессии. blocking: пока хук ждет, агент свой диалог не показывает (Codex),
+    поэтому, как только ты вернулся к Mac, хук уступает ему."""
     tg = tokens is not None
     while True:
         if watch and watch.answered():
             return "gone", None
+        if blocking and not telegram.away():
+            return "back", None
         if phone:
             answer = remote_approve.answer(rid, phone)
             if answer:
@@ -418,12 +426,15 @@ def _gone(*_):
     raise Gone()
 
 
-def hook(stdin=sys.stdin, out=sys.stdout):
+def hook(stdin=sys.stdin, out=sys.stdout, codex=False):
+    """codex: хук Codex. Codex зовет его до своего диалога и ждет, поэтому на телефон запрос уходит, только когда
+    тебя нет за Mac, а когда вернулся, хук уходит без решения и Codex спрашивает как обычно. У Claude Code диалог
+    висит одновременно с хуком, и телефон может ответить всегда."""
     try:
         payload = json.load(stdin)
     except ValueError:
         return 0
-    phone = answerable(payload, questions=True) and remote_approve.wanted(payload)
+    phone = answerable(payload, questions=True) and remote_approve.wanted(payload) and (not codex or telegram.away())
     tg = wanted(payload)
     trace(payload, phone, tg)
     if not tg and not phone:
@@ -434,7 +445,7 @@ def hook(stdin=sys.stdin, out=sys.stdout):
     tokens = new_tokens() if tg else None
     chat_id = str(telegram.chat()) if tg else ""
     title = session_title(payload)
-    text = message(payload, title) if tg else ""
+    text = message(payload, title, codex) if tg else ""
     msg_id = None
     outcome, where = "error", None
     want = got = None
@@ -459,7 +470,7 @@ def hook(stdin=sys.stdin, out=sys.stdout):
                 if not phone:
                     raise
                 tokens = None
-        outcome, where = wait_answer(rid, chat_id, deadline, tokens, want, Watch(payload.get("session_id")))
+        outcome, where = wait_answer(rid, chat_id, deadline, tokens, want, Watch(payload.get("session_id")), blocking=codex)
         if where == "phone":
             got, outcome = outcome, outcome["decision"]
     except Gone:
@@ -553,4 +564,4 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(hook())
+    sys.exit(hook(codex="--codex" in sys.argv[1:]))

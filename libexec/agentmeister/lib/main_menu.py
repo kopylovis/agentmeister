@@ -144,6 +144,10 @@ def mode_on(name):
         if name == "notify":
             import notify
             return notify.enabled()
+        if name == "approve":
+            import remote_approve
+            import telegram_approve
+            return telegram_approve.enabled() or remote_approve.phone_ready()
         if name == "lid":
             import claude_lid
             return claude_lid.active()

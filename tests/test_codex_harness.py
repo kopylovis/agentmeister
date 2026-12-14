@@ -230,6 +230,16 @@ class CodexHarness(unittest.TestCase):
             codex_harness.configure_hooks(True)
             self.assertEqual(json.loads(path.read_text()), original)
 
+    def test_approve_hook_waits_for_the_phone_synchronously(self):
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"CODEX_HOME": home}):
+            codex_harness.configure_hooks(False)
+            groups = json.loads((Path(home) / "hooks.json").read_text())["hooks"]["PermissionRequest"]
+            handler = next(h for g in groups for h in g["hooks"] if "approve-hook" in h["command"])
+            self.assertTrue(handler["command"].endswith("approve-hook --codex"))
+            self.assertEqual((handler["timeout"], handler.get("async")), (600, None))
+            self.assertEqual(handler["statusMessage"], "Agentmeister approvals")
+            self.assertEqual(codex_harness.configured_hooks("approve-hook"), 1)
+
     def test_existing_tool_hooks_keep_their_matchers_on_setup(self):
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"CODEX_HOME": home}):
             path = Path(home) / "hooks.json"

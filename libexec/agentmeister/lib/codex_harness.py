@@ -14,7 +14,7 @@ from pathlib import Path
 import open_flow
 from harness_launch import exec_session, launch_args as parse_launch_args, project_directory
 from menu import Quit, Screen
-from mnrhlib import CM, HOME, LOCAL_CLI, RESTART_QUEUE, ROOT, UUID_RE, hook_command, is_hook, promptsill_path, tr, write_json
+from mnrhlib import CM, HOME, HOOK_TIMEOUTS, LOCAL_CLI, RESTART_QUEUE, ROOT, UUID_RE, hook_command, is_hook, promptsill_path, tr, write_json
 
 
 HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
@@ -25,6 +25,8 @@ HOOK_COMMANDS = {
     "guard-hook": ("PreToolUse",),
     "notify-hook": NOTIFY_EVENTS,
     "buildlog-hook": ("PreToolUse", "PostToolUse"),
+    # запрос разрешения на телефон или в Telegram, когда тебя нет за Mac (telegram_approve.hook, codex=True)
+    "approve-hook": ("PermissionRequest",),
 }
 TOOL_MATCHERS = {"guard-hook": "Bash|apply_patch", "buildlog-hook": "Bash"}
 
@@ -261,7 +263,7 @@ def covers_tools(name, matcher):
 
 
 def requires_sync(name, event):
-    return name in ("guard-hook", "translate-hook") or (name == "buildlog-hook" and event == "PreToolUse")
+    return name in ("guard-hook", "translate-hook", "approve-hook") or (name == "buildlog-hook" and event == "PreToolUse")
 
 
 def configured_hooks(name):
@@ -346,6 +348,8 @@ def configure_hooks(remove):
                     handler["additionalContextLimit"] = 0
                 if name == "translate-hook":
                     handler.update({"timeout": 15, "additionalContextLimit": 0})
+                if name == "approve-hook":
+                    handler["timeout"] = HOOK_TIMEOUTS["approve-hook"]
                 if name == "notify-hook" and event != "UserPromptSubmit":
                     handler.update({"async": True, "timeout": 60})
                 group = {"hooks": [handler]}
