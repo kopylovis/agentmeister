@@ -48,3 +48,16 @@ extension OriDefaults {
     terminal.terminal = true
     #expect(!terminal.translatesInput)
 }
+
+@Test func typedExitCommandIsRecognized() {
+    var line = TypedLine()
+    #expect(line.feed(ArraySlice("/exti\u{7f}\u{7f}it\r".utf8)) == ["/exit"])
+    #expect(TypedLine.asksToExit("/exit", terminal: false) && TypedLine.asksToExit(" /QUIT ", terminal: false))
+    #expect(!TypedLine.asksToExit("/exit now", terminal: false) && !TypedLine.asksToExit("exit", terminal: false))
+    #expect(TypedLine.asksToExit("exit", terminal: true))
+    // стрелка в строке: что в поле, неизвестно до Enter
+    #expect(line.feed(ArraySlice("/ex\u{1b}[Ait\r".utf8)).isEmpty)
+    #expect(line.feed(ArraySlice("привет\u{7f}\r".utf8)) == ["приве"])
+    // Ctrl+C очищает поле
+    #expect(line.feed(ArraySlice("draft\u{03}/quit\r".utf8)) == ["/quit"])
+}

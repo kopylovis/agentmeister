@@ -311,6 +311,10 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     @Published var title: String
     @Published var running = true
     @Published var exitCode: Int32?
+    /// Когда во вкладке набрали /exit или /quit (в терминале exit): если процесс вскоре завершится, вкладка
+    /// закроется сама. Перезапуск через /quit (задание restart_job) процесс вкладки не завершает, его это не задевает.
+    var exitAskedAt: Date?
+    static let exitWindow: TimeInterval = 15
     /// Сессия Claude Code (или тред Codex) в этой вкладке и ее статус из реестра Claude Code (waiting, busy, idle).
     /// У Codex статуса нет, а id треда находит Workspace.trackCodexThreads. id сессии Ori Code задает сама вкладка,
     /// а статус берет Workspace.trackOri с сервера Ori.
@@ -1073,6 +1077,13 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
             // перезапуск, о котором попросили: даем SwiftTerm вернуть сессию в покой и продолжаем
             pendingAfterExit = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { action() }
+            return
+        }
+        if let asked = exitAskedAt, Date().timeIntervalSince(asked) < Self.exitWindow {
+            exitAskedAt = nil
+            onExit?()
+            let id = self.id
+            DispatchQueue.main.async { Workspace.main?.close(id) }
             return
         }
         let code = exitCode.map(String.init) ?? "?"
@@ -2014,6 +2025,17 @@ enum TranslateKey {
 /// место берется из настройки, по умолчанию приложение спрашивает (LinkPlaceSheet).
 final class AppTerminalView: LocalProcessTerminalView {
     weak var tab: TerminalTab?
+    /// Что набрано с последнего Enter: клавиатура и телефон шлют агенту байты через send.
+    private var line = TypedLine()
+
+    override func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        if let tab {
+            for typed in line.feed(data) where TypedLine.asksToExit(typed, terminal: tab.spec.terminal) {
+                tab.exitAskedAt = Date()
+            }
+        }
+        super.send(source: source, data: data)
+    }
     /// Ключ темы, которую TerminalThemes.apply уже поставила этому терминалу. nil, пока не ставила.
     var themeKey: String?
 
@@ -2501,5 +2523,42 @@ extension AppTerminalView: QLPreviewPanelDataSource {
 
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
         previewURL as NSURL?
+    }
+}
+
+/// Строка, которую набирают во вкладке, по байтам, уходящим агенту. Стрелки, Tab и прочие управляющие клавиши
+/// делают ее неизвестной до Enter: где курсор и что дописал агент, уже не понять. Ctrl+U и Ctrl+C очищают поле.
+struct TypedLine {
+    private var bytes: [UInt8] = []
+    private var unknown = false
+
+    /// Законченные Enter строки.
+    mutating func feed(_ data: ArraySlice<UInt8>) -> [String] {
+        var done: [String] = []
+        for b in data {
+            switch b {
+            case 0x0d, 0x0a:
+                if !unknown, let text = String(bytes: bytes, encoding: .utf8) { done.append(text) }
+                bytes = []
+                unknown = false
+            case 0x7f, 0x08:
+                // знак UTF-8 целиком: продолжения и первый байт
+                while let last = bytes.popLast(), last & 0xC0 == 0x80 {}
+            case 0x03, 0x15:
+                bytes = []
+                unknown = false
+            case 0..<0x20:
+                unknown = true
+            default:
+                bytes.append(b)
+            }
+        }
+        return done
+    }
+
+    /// Команда выхода агента (/exit, /quit, у Ori Code еще /q) или shell во вкладке терминала (exit, logout).
+    static func asksToExit(_ line: String, terminal: Bool) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespaces).lowercased()
+        return terminal ? ["exit", "logout"].contains(t) : ["/exit", "/quit", "/q"].contains(t)
     }
 }
