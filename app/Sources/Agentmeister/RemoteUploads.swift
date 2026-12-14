@@ -4,7 +4,8 @@ import Foundation
 /// 32 КБ по порядку. Собранный файл ложится в ~/.cache/agentmeister/remote/uploads/<время>-<req>/<имя>, путь
 /// уходит телефону, тот вставляет его в запрос агенту. Агент в песочнице proxy эту папку читает.
 final class RemoteUploads {
-    static let maxSize = 20 * 1024 * 1024
+    /// Видео с телефона (запись экрана, ролик из галереи) часто больше прежних 20 МБ.
+    static let maxSize = 100 * 1024 * 1024
     static let partSize = 32 * 1024
     /// Недособранный файл без новых частей дольше этого забывается.
     static let idle: TimeInterval = 120
