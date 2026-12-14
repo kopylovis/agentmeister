@@ -937,7 +937,8 @@ without their `xmlns`. Claude Code folds back only pastes it finds unchanged, so
 input as text rather than `[Pasted text #N]`. The text is highlighted: JSON keys, strings and values, XML tags,
 `@files`, `[Image #N]`, `/commands`, ``` lines and `code`. An `[Image #N]` pasted into the tab through the app
 (⌘V or a drag) shows as a thumbnail in the text: a click opens it in Quick Look, Delete drops it from the message.
-The agent, Translate, Format and ⌘C get `[Image #N]` back as text.
+The agent, Translate, Format and ⌘C get `[Image #N]` back as text. The numbered-list button next to Format shows
+line numbers, and the window remembers the choice.
 
 The input line in the tab itself works like a text field too: a click puts the cursor at the nearest character
 boundary, a drag, ⌘A, ⇧← and ⇧→ (by words with ⌥, ⌘ or Ctrl) highlight text, and Delete erases the

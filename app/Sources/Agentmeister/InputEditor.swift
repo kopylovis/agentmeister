@@ -95,6 +95,10 @@ final class InputEditorModel: ObservableObject {
     @Published var translating = false
     /// Почему перевод не вышел, пару секунд на месте кнопки.
     @Published var translateFailure: String?
+    /// Номера строк слева от текста, выбор помнится между окнами.
+    @Published var lineNumbers = UserDefaults.standard.bool(forKey: "inputEditorLineNumbers") {
+        didSet { UserDefaults.standard.set(lineNumbers, forKey: "inputEditorLineNumbers") }
+    }
     /// Подсказка после формата справа в ряду инструментов, warn красит ее как предупреждение.
     @Published var notice: (text: String, warn: Bool)?
     let l: L
@@ -338,6 +342,17 @@ struct InputEditorView: View {
             .foregroundStyle(Ink.text2)
             .fixedSize()
             .help(l.t("Выделенное, а без выделения блок у курсора", "The selection, or the block at the cursor without one"))
+            Button { model.lineNumbers.toggle() } label: {
+                Image(systemName: "list.number")
+                    .font(.system(size: 12))
+                    .foregroundStyle(model.lineNumbers ? Ink.teal : Ink.text2)
+                    .frame(width: 30, height: 26)
+                    .background(Capsule().fill(model.lineNumbers ? Ink.tealChip : Ink.chip))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.hoverCapsule(.overlay))
+            .help(model.lineNumbers ? l.t("Скрыть номера строк", "Hide line numbers") : l.t("Показать номера строк", "Show line numbers"))
+            .accessibilityLabel(l.t("Номера строк", "Line numbers"))
             Spacer(minLength: 12)
             Text(model.notice?.text ?? l.t("Вставки раскрыты целиком, агент работает дальше", "Pastes are shown in full, the agent keeps working"))
                 .font(.system(size: 11))
@@ -430,6 +445,9 @@ struct InputTextView: NSViewRepresentable {
         view.delegate = context.coordinator
         model.textView = view
         scroll.documentView = view
+        scroll.verticalRulerView = LineNumberRuler(textView: view, scrollView: scroll)
+        scroll.hasVerticalRuler = true
+        scroll.rulersVisible = model.lineNumbers
         // курсор в конце текста, как в строке ввода после набора
         let caret = view.textStorage?.length ?? 0
         DispatchQueue.main.async {
@@ -440,7 +458,9 @@ struct InputTextView: NSViewRepresentable {
         return scroll
     }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {}
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        if scroll.rulersVisible != model.lineNumbers { scroll.rulersVisible = model.lineNumbers }
+    }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         let parent: InputTextView
