@@ -40,3 +40,11 @@ extension OriDefaults {
     #expect(AgentLogos.image(AgentLogos.ori)?.size == NSSize(width: 128, height: 128))
     #expect(AgentIcons.icon(.ori)?.size == NSSize(width: 128, height: 128))
 }
+
+@Test func oriTabTranslatesItsInputLikeClaudeAndCodex() {
+    #expect(LaunchSpec(projectName: "sample", projectPath: "/tmp/app", agent: .ori).translatesInput)
+    #expect(LaunchSpec(projectName: "sample", projectPath: "/tmp/app", agent: .claude).translatesInput)
+    var terminal = LaunchSpec(projectName: "sample", projectPath: "/tmp/app", agent: .ori)
+    terminal.terminal = true
+    #expect(!terminal.translatesInput)
+}

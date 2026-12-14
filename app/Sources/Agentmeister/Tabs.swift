@@ -124,6 +124,9 @@ struct LaunchSpec: Hashable {
     static let codexQuestionFlags = ["-c", #"tui.notifications=["approval-requested","plan-mode-prompt","async-question"]"#,
                                      "-c", #"tui.notification_method="bel""#]
     var claudeSession: Bool { agent == .claude && utility == nil && !terminal }
+    var oriCode: Bool { agent == .ori && utility == nil && !terminal }
+    /// ⌘⇧T переводит строку ввода через внешний редактор: Claude Code, Codex и Ori Code открывают его по Ctrl+G.
+    var translatesInput: Bool { claudeSession || codexSession || oriCode }
 
     /// Идет ли вкладка через proxy: обычная сессия без -d или служебная agentmeister proxy run.
     var proxied: Bool {
@@ -413,9 +416,9 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
         env["AGENTMEISTER_METER_AGENT"] = spec.utility == nil && !spec.terminal ? "1" : nil
         // классический режим Claude Code: переписка в прокрутке терминала, ⌘F по ней ищет (Settings > Terminal)
         if spec.agent == .claude && TerminalPrefs.classicRenderer { env["CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN"] = "1" }
-        // ⌘⇧T: Ctrl+G открывает строку ввода в EDITOR (у Claude Code и у Codex), а он переводит ее и сразу
+        // ⌘⇧T: Ctrl+G открывает строку ввода в EDITOR (у Claude Code, Codex и Ori Code), а он переводит ее и сразу
         // выходит. Свой редактор пользователя остается в AGENTMEISTER_EDITOR, обычный Ctrl+G открывает его
-        if spec.claudeSession || spec.codexSession, let editor = LoginEnvironment.translateEditor, !editor.contains(" ") {
+        if spec.translatesInput, let editor = LoginEnvironment.translateEditor, !editor.contains(" ") {
             env["AGENTMEISTER_EDITOR"] = env["VISUAL"] ?? env["EDITOR"] ?? "vi"
             env["VISUAL"] = editor
             env["EDITOR"] = editor
@@ -790,7 +793,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     @Published var askingKey = false
 
     var canTranslateInput: Bool {
-        (spec.claudeSession || spec.codexSession) && running && LoginEnvironment.translateEditor != nil && editorKey != nil
+        spec.translatesInput && running && LoginEnvironment.translateEditor != nil && editorKey != nil
     }
 
     /// Чем агент открывает строку ввода во внешнем редакторе. Claude Code всегда Ctrl+G. Codex тоже, если клавишу
