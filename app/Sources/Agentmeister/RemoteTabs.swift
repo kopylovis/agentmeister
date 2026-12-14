@@ -84,6 +84,9 @@ enum RemoteRefusal: String, Error {
     case noKey = "no-key"
     /// В поле ввода Claude Code на Mac уже есть текст: сообщение из очереди встало бы к нему, а очистка стерла бы его.
     case draft
+    /// Ori Code с телефона без модели: ни своей в запросе, ни модели по умолчанию на Mac. Ori взял бы
+    /// openrouter/auto, где модель под каждый запрос выбирает OpenRouter.
+    case noModel = "no-model"
 }
 
 /// Сохраненная сессия проекта для «Продолжить» в листе новой сессии на телефоне (`sessions`), как последние
@@ -186,9 +189,14 @@ protocol RemoteTabSource: AnyObject {
     /// Подписки и маршруты по умолчанию для выбора на телефоне. nil: proxy не настроен.
     func remoteRoutes() -> RemoteRoutes?
     /// Новая вкладка агента в проекте. [via] nil: маршрутом по умолчанию (не напрямую), "" каскад, иначе эта
-    /// подписка. Напрямую с телефона сессию не открыть. Возвращает id вкладки.
-    func remoteOpen(project: String, agent: String, prompt: String?, via: String?) -> Result<String, RemoteRefusal>
-    /// Последние сохраненные сессии проекта, новые первыми. [agent] nil: claude и codex вместе.
+    /// подписка. Напрямую с телефона сессию не открыть. [model]: модель Ori Code, nil модель по умолчанию на Mac.
+    /// Возвращает id вкладки.
+    func remoteOpen(project: String, agent: String, prompt: String?, via: String?, model: String?) -> Result<String, RemoteRefusal>
+    /// Агенты, которые стоят на Mac, для выбора в новой сессии на телефоне.
+    func remoteAgents() -> [String]
+    /// Модель Ori Code по умолчанию на Mac: ее возьмет новая вкладка Ori с телефона без своей.
+    func remoteOriModel() -> String?
+    /// Последние сохраненные сессии проекта, новые первыми. [agent] nil: claude, codex и ori вместе.
     func remoteSessions(project: String, agent: String?) -> Result<[RemoteSession], RemoteRefusal>
     /// Продолжить сохраненную сессию проекта маршрутом [via], как у [remoteOpen]. Уже открыта во вкладке, видной
     /// телефону: id этой вкладки без второго запуска. Возвращает id вкладки.
@@ -925,7 +933,7 @@ extension Workspace: RemoteTabSource {
         guard let state = Backend.main?.state, let proxy = state.proxy, proxy.configured else { return nil }
         let subs = proxy.choices.filter { $0.blocked != true }.map { RemoteRoutes.Sub(name: $0.name, exit: BrowserRoute.subscription($0.name).exit(proxy)) }
         var defaults: [String: RemoteRoutes.Default] = [:]
-        for target in [RouteTarget.claude, .codex, .agy, .browser] {
+        for target in [RouteTarget.claude, .codex, .agy, .ori, .browser] {
             let route = state.route(for: target)
             let mode = route == "direct" || route == "ask" ? route : "proxy"
             defaults[target.rawValue] = RemoteRoutes.Default(mode: mode, via: mode == "proxy" ? state.defaultSubscription(target) : nil)
@@ -933,7 +941,16 @@ extension Workspace: RemoteTabSource {
         return RemoteRoutes(subs: subs, cascadeExit: BrowserRoute.cascade.exit(proxy), defaults: defaults)
     }
 
-    func remoteOpen(project: String, agent: String, prompt: String?, via: String?) -> Result<String, RemoteRefusal> {
+    func remoteAgents() -> [String] { Backend.main?.state.availableAgents.map(\.rawValue) ?? [] }
+
+    func remoteOriModel() -> String? { OriModels.defaultModel }
+
+    /// Модель Ori с телефона: id OpenRouter вида vendor/model, без пробелов и управляющих символов.
+    nonisolated static func validOriModel(_ model: String) -> Bool {
+        model.count <= 200 && model.range(of: #"^[A-Za-z0-9~][A-Za-z0-9._:/~-]*$"#, options: .regularExpression) != nil
+    }
+
+    func remoteOpen(project: String, agent: String, prompt: String?, via: String?, model: String?) -> Result<String, RemoteRefusal> {
         guard let state = Backend.main?.state,
               let p = state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
         guard let a = LaunchSpec.Agent(rawValue: agent) else { return .failure(.badAgent) }
@@ -943,6 +960,13 @@ extension Workspace: RemoteTabSource {
         case .success(let s): subscription = s
         }
         var spec = LaunchSpec(projectName: p.name, projectPath: p.path, agent: a, direct: false, subscription: subscription)
+        if a == .ori, let model {
+            guard Self.validOriModel(model) else { return .failure(.badText) }
+            spec.oriModel = model
+            OriModels.remember(model)
+        }
+        // как на Mac: без модели Ori не открываем, иначе он взял бы openrouter/auto
+        if spec.needsOriModel { return .failure(.noModel) }
         if let prompt {
             guard let clean = RemoteInput.clean(prompt) else { return .failure(.badText) }
             spec.firstPrompt = clean
@@ -987,11 +1011,14 @@ extension Workspace: RemoteTabSource {
         var kind: LaunchSpec.Agent?
         if let agent {
             guard let a = LaunchSpec.Agent(rawValue: agent) else { return .failure(.badAgent) }
-            // сохраненные сессии agentmeister знает только у Claude Code и Codex
-            guard a == .claude || a == .codex else { return .success([]) }
+            // сохраненные сессии agentmeister знает у Claude Code, Codex и Ori (у Ori свой список)
+            guard a == .claude || a == .codex || a == .ori else { return .success([]) }
             kind = a
         }
-        return .success(RemoteSession.list(state.sessions(in: p, agent: kind), tabs: remoteSessionTabs, elsewhere: remoteSessionsElsewhere))
+        let ori = (state.oriSessions ?? []).filter { p.contains($0.cwd) }
+        let saved = kind == .ori ? ori : kind == nil ? (state.sessions(in: p) + ori).sorted { $0.mtime > $1.mtime }
+            : state.sessions(in: p, agent: kind)
+        return .success(RemoteSession.list(saved, tabs: remoteSessionTabs, elsewhere: remoteSessionsElsewhere))
     }
 
     func remoteCanTranslate() -> Bool { TranslateKey.saved }
@@ -1017,7 +1044,8 @@ extension Workspace: RemoteTabSource {
         guard let state = Backend.main?.state,
               let p = state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
         guard let a = LaunchSpec.Agent(rawValue: agent) else { return .failure(.badAgent) }
-        guard let saved = state.sessions(in: p, agent: a).first(where: { $0.id == session }) else { return .failure(.gone) }
+        let known = a == .ori ? (state.oriSessions ?? []).filter { p.contains($0.cwd) } : state.sessions(in: p, agent: a)
+        guard let saved = known.first(where: { $0.id == session }) else { return .failure(.gone) }
         // уже открыта: та же вкладка, какой бы маршрут у нее ни был, второй агент на переписке не нужен
         if let tab = remoteSessionTabs[session] { return .success(tab) }
         if remoteSessionsElsewhere.contains(session) { return .failure(.live) }
