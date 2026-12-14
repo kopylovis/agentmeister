@@ -182,6 +182,43 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
     #expect(!codex.view.selectionActive)
 }
 
+@MainActor @Test func shiftArrowsStepByCharactersOrWords() throws {
+    let screen = try promptScreen("──────────────\r\n❯ alpha, beta_2\r\n  gamma")
+    let line = try #require(PromptMouseLine(screen, agent: .claude))
+    #expect(line.length == 19)
+    #expect(line.step(from: 19, forward: false, word: false) == 18)
+    #expect(line.step(from: 19, forward: false, word: true) == 14)
+    #expect(line.step(from: 14, forward: false, word: true) == 7)
+    #expect(line.step(from: 7, forward: false, word: true) == 0)
+    #expect(line.step(from: 0, forward: true, word: true) == 5)
+    #expect(line.step(from: 5, forward: true, word: true) == 13)
+    #expect(line.step(from: 0, forward: false, word: false) == 0)
+    #expect(line.step(from: 40, forward: true, word: true) == 19)
+}
+
+@MainActor @Test func shiftArrowsHighlightThePromptAndDeleteErasesIt() throws {
+    let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m alpha beta gamma")
+    defer { codex.close() }
+    // the demo shell turns the echo off at start, or the arrows sent to it would show up on the screen
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    for _ in 0..<3 { #expect(AppTerminalView.handleTerminalKey(try codex.arrow(123, [.shift])) == nil) }
+    #expect(codex.view.getSelection() == "mma")
+    // the screen does not move the cursor here, the view keeps where the arrows took it
+    #expect(AppTerminalView.handleTerminalKey(try codex.arrow(123, [.shift, .option])) == nil)
+    #expect(codex.view.getSelection() == "gamma")
+    #expect(AppTerminalView.handleTerminalKey(try codex.arrow(123, [.shift, .command])) == nil)
+    #expect(codex.view.getSelection() == "beta gamma")
+    // from the start of "beta" a word forward goes to its end, as ⌥⇧→ in a macOS field
+    #expect(AppTerminalView.handleTerminalKey(try codex.arrow(124, [.shift, .control])) == nil)
+    #expect(codex.view.getSelection() == " gamma")
+    #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) == nil)
+    #expect(!codex.view.selectionActive)
+    // a plain arrow ends the highlight and goes on to the agent
+    #expect(AppTerminalView.handleTerminalKey(try codex.arrow(123, [.shift])) == nil)
+    #expect(AppTerminalView.handleTerminalKey(try codex.arrow(123, [])) != nil)
+    #expect(!codex.view.selectionActive)
+}
+
 @MainActor private struct CodexPrompt {
     let tab: TerminalTab
     let window: NSWindow
@@ -222,6 +259,14 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
                                       windowNumber: window.windowNumber, context: nil, characters: character,
                                       charactersIgnoringModifiers: ignoringModifiers ?? character, isARepeat: false,
                                       keyCode: 0))
+    }
+
+    func arrow(_ key: UInt16, _ modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+        let character = key == 123 ? "\u{F702}" : "\u{F703}"
+        return try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers.union([.function, .numericPad]),
+                                             timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                             characters: character, charactersIgnoringModifiers: character,
+                                             isARepeat: false, keyCode: key))
     }
 
     func delete(_ key: Int) throws -> NSEvent {

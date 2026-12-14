@@ -930,6 +930,10 @@ window is open. Done (⌘↩) puts the text back into the input, unless the inpu
 asks), Cancel (Esc) keeps it as it was.
 "Use Selection for Find" moved to ⌥⌘E.
 
+The input line in the tab itself works like a text field too: a click puts the cursor at the nearest character
+boundary, a drag, ⌘A, ⇧← and ⇧→ (by words with ⌥, ⌘ or Ctrl) highlight text, and Delete erases the
+highlight, even when it also caught the prompt mark or the rule over the input.
+
 ## Where we left off
 
 When a new session starts, the `SessionStart` hook gives Claude a brief about the project as background (it

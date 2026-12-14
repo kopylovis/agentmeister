@@ -210,8 +210,35 @@ struct PromptMouseLine: Equatable {
         return (line.row, line.stops[offset - line.start])
     }
 
-    func movement(to offset: Int) -> String {
-        let arrow = (applicationCursor ? "\u{1b}O" : "\u{1b}[") + (offset < cursor ? "D" : "C")
-        return String(repeating: arrow, count: abs(offset - cursor))
+    /// Стрелки, которые переводят курсор агента из `start` (по умолчанию где он на экране) в `offset`.
+    func movement(from start: Int? = nil, to offset: Int) -> String {
+        let from = start ?? cursor
+        let arrow = (applicationCursor ? "\u{1b}O" : "\u{1b}[") + (offset < from ? "D" : "C")
+        return String(repeating: arrow, count: abs(offset - from))
+    }
+
+    /// Где стоит курсор агента.
+    var caret: Int { cursor }
+
+    /// Тот же текст ввода на тех же строках экрана, курсор может стоять в другом месте.
+    func sameInput(as other: PromptMouseLine) -> Bool {
+        characters == other.characters && rows == other.rows && columns == other.columns
+    }
+
+    /// Следующая граница при выделении стрелками: на символ или на слово, как ⌥← и ⌥→ в полях macOS. Слово это
+    /// буквы, цифры и _, перевод строки его разделяет.
+    func step(from offset: Int, forward: Bool, word: Bool) -> Int {
+        let offset = min(max(offset, 0), characters.count)
+        guard word else { return min(max(offset + (forward ? 1 : -1), 0), characters.count) }
+        let inWord: (Character) -> Bool = { $0.isLetter || $0.isNumber || $0 == "_" }
+        var i = offset
+        if forward {
+            while i < characters.count, !inWord(characters[i]) { i += 1 }
+            while i < characters.count, inWord(characters[i]) { i += 1 }
+        } else {
+            while i > 0, !inWord(characters[i - 1]) { i -= 1 }
+            while i > 0, inWord(characters[i - 1]) { i -= 1 }
+        }
+        return i
     }
 }
