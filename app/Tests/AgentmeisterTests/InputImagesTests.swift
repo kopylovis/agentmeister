@@ -31,3 +31,12 @@ func testImageFile(_ size: NSSize = NSSize(width: 120, height: 80)) throws -> UR
     #expect(InputImages.plain(rich, range: at) == "[Image #1]")
     #expect(InputImages.plain(rich, range: NSRange(location: 0, length: at.location + 1)) == "Смотри [Image #1]")
 }
+
+@Test func lineNumbersCountLineBreaksBeforeAPosition() {
+    let text = "first\nsecond\n\nfourth" as NSString
+    #expect(LineNumberRuler.line(at: 0, in: text) == 1)
+    #expect(LineNumberRuler.line(at: 6, in: text) == 2)
+    #expect(LineNumberRuler.line(at: 13, in: text) == 3)
+    #expect(LineNumberRuler.line(at: 14, in: text) == 4)
+    #expect(LineNumberRuler.line(at: 99, in: text) == 4)
+}
