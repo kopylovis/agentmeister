@@ -61,8 +61,49 @@ enum RemoteRefusal: String, Error {
     case webOff = "web-off"
     /// Proxy на Mac не настроен: браузеру некуда идти, напрямую он не ходит.
     case noProxy = "no-proxy"
-    /// Подзадачи, о которой спросил телефон, уже нет (агента или команду убрали из ряда).
+    /// Подзадачи, о которой спросил телефон, уже нет (агента или команду убрали из ряда). У продолжения сессии:
+    /// такой сохраненной сессии в проекте нет.
     case gone
+    /// Сессия, которую телефон просит продолжить, уже идет не во вкладке, видной телефону: в другом окне, в
+    /// терминале или в скрытой с телефона вкладке. Второй агент на той же переписке перемешал бы ответы.
+    case live
+}
+
+/// Сохраненная сессия проекта для «Продолжить» в листе новой сессии на телефоне (`sessions`), как последние
+/// сессии проекта в боковой панели Mac.
+struct RemoteSession: Equatable {
+    var id: String
+    var title: String
+    /// claude или codex.
+    var agent: String
+    /// Секунды Unix последней записи в сессию.
+    var at: Int
+    var branch: String?
+    /// Вкладка, в которой сессия открыта, если телефон ее видит: продолжение просто откроет ее.
+    var tab: String?
+    /// Идет вне вкладок, видных телефону (другое окно, терминал, скрытая вкладка): продолжить нельзя, `live`.
+    var elsewhere = false
+
+    var json: [String: Any] {
+        var out: [String: Any] = ["id": id, "title": title, "agent": agent, "at": at]
+        if let branch { out["branch"] = branch }
+        if let tab { out["tab"] = tab }
+        if elsewhere { out["elsewhere"] = true }
+        return out
+    }
+
+    /// Новые первыми, не больше [limit]. [tabs]: id сессии -> id вкладки, видной телефону; [elsewhere]: идут
+    /// где-то еще.
+    static func list(_ sessions: [AppState.Session], tabs: [String: String], elsewhere: Set<String>,
+                     limit: Int = 20) -> [RemoteSession] {
+        sessions.sorted { $0.mtime > $1.mtime }.prefix(limit).map { s in
+            let title = s.title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            let tab = tabs[s.id]
+            return RemoteSession(id: s.id, title: String(title.prefix(200)), agent: s.kind.rawValue, at: Int(s.mtime),
+                                 branch: s.branch.isEmpty ? nil : s.branch, tab: tab,
+                                 elsewhere: tab == nil && elsewhere.contains(s.id))
+        }
+    }
 }
 
 /// Проект для списка «Новая сессия» на телефоне: имя и id без пути.
@@ -130,6 +171,11 @@ protocol RemoteTabSource: AnyObject {
     /// Новая вкладка агента в проекте. [via] nil: маршрутом по умолчанию (не напрямую), "" каскад, иначе эта
     /// подписка. Напрямую с телефона сессию не открыть. Возвращает id вкладки.
     func remoteOpen(project: String, agent: String, prompt: String?, via: String?) -> Result<String, RemoteRefusal>
+    /// Последние сохраненные сессии проекта, новые первыми. [agent] nil: claude и codex вместе.
+    func remoteSessions(project: String, agent: String?) -> Result<[RemoteSession], RemoteRefusal>
+    /// Продолжить сохраненную сессию проекта маршрутом [via], как у [remoteOpen]. Уже открыта во вкладке, видной
+    /// телефону: id этой вкладки без второго запуска. Возвращает id вкладки.
+    func remoteResume(project: String, agent: String, session: String, via: String?) -> Result<String, RemoteRefusal>
     /// Закрыть вкладку агента: процесс завершается, как кнопкой закрытия.
     func remoteClose(_ id: String) -> RemoteRefusal?
     /// Прошлые запросы вкладки для ↑ и ↓ на телефоне, новые первыми.
@@ -830,19 +876,10 @@ extension Workspace: RemoteTabSource {
         guard let state = Backend.main?.state,
               let p = state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
         guard let a = LaunchSpec.Agent(rawValue: agent) else { return .failure(.badAgent) }
-        let target = RouteTarget(a)
-        var subscription = state.defaultSubscription(target)
-        if let via {
-            // телефон выбрал маршрут сам: каскад или подписку, только через proxy
-            guard let proxy = state.proxy, proxy.configured else { return .failure(.route) }
-            if via.isEmpty {
-                subscription = nil
-            } else {
-                guard proxy.subscriptions?.contains(where: { $0.name == via }) == true else { return .failure(.route) }
-                subscription = via
-            }
-        } else {
-            guard state.route(for: target).hasPrefix("vps") else { return .failure(.route) }
+        let subscription: String?
+        switch remoteSubscription(state, target: RouteTarget(a), via: via) {
+        case .failure(let r): return .failure(r)
+        case .success(let s): subscription = s
         }
         var spec = LaunchSpec(projectName: p.name, projectPath: p.path, agent: a, direct: false, subscription: subscription)
         if let prompt {
@@ -851,6 +888,69 @@ extension Workspace: RemoteTabSource {
         }
         open(spec, select: false)
         guard let tab = tabs.last(where: { $0.spec.projectPath == p.path && $0.spec.agent == a }) else { return .failure(.noProject) }
+        return .success(tab.id.uuidString)
+    }
+
+    /// Подписка новой сессии с телефона. [via] nil: маршрутом агента по умолчанию, только если он через proxy;
+    /// "" каскад, иначе эта подписка. nil в ответе: каскад. Напрямую с телефона никогда.
+    private func remoteSubscription(_ state: AppState, target: RouteTarget, via: String?) -> Result<String?, RemoteRefusal> {
+        guard let via else {
+            return state.route(for: target).hasPrefix("vps") ? .success(state.defaultSubscription(target)) : .failure(.route)
+        }
+        // телефон выбрал маршрут сам: каскад или подписку, только через proxy
+        guard let proxy = state.proxy, proxy.configured else { return .failure(.route) }
+        if via.isEmpty { return .success(nil) }
+        guard proxy.subscriptions?.contains(where: { $0.name == via }) == true else { return .failure(.route) }
+        return .success(via)
+    }
+
+    /// Сессии во вкладках, видных телефону: id сессии -> id вкладки.
+    private var remoteSessionTabs: [String: String] {
+        let hidden = RemoteBridge.shared.hiddenTabs
+        var out: [String: String] = [:]
+        for t in tabs where t.running && !hidden.contains(t.id.uuidString) {
+            if let sid = t.sessionId { out[sid] = t.id.uuidString }
+        }
+        return out
+    }
+
+    /// Сессии, которые идут не во вкладках, видных телефону: в другом окне, в терминале, в скрытой вкладке.
+    private var remoteSessionsElsewhere: Set<String> {
+        let hidden = RemoteBridge.shared.hiddenTabs
+        return liveElsewhere.union(tabs.filter { $0.running && hidden.contains($0.id.uuidString) }.compactMap(\.sessionId))
+    }
+
+    func remoteSessions(project: String, agent: String?) -> Result<[RemoteSession], RemoteRefusal> {
+        guard let state = Backend.main?.state,
+              let p = state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
+        var kind: LaunchSpec.Agent?
+        if let agent {
+            guard let a = LaunchSpec.Agent(rawValue: agent) else { return .failure(.badAgent) }
+            // сохраненные сессии agentmeister знает только у Claude Code и Codex
+            guard a == .claude || a == .codex else { return .success([]) }
+            kind = a
+        }
+        return .success(RemoteSession.list(state.sessions(in: p, agent: kind), tabs: remoteSessionTabs, elsewhere: remoteSessionsElsewhere))
+    }
+
+    func remoteResume(project: String, agent: String, session: String, via: String?) -> Result<String, RemoteRefusal> {
+        guard let state = Backend.main?.state,
+              let p = state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
+        guard let a = LaunchSpec.Agent(rawValue: agent) else { return .failure(.badAgent) }
+        guard let saved = state.sessions(in: p, agent: a).first(where: { $0.id == session }) else { return .failure(.gone) }
+        // уже открыта: та же вкладка, какой бы маршрут у нее ни был, второй агент на переписке не нужен
+        if let tab = remoteSessionTabs[session] { return .success(tab) }
+        if remoteSessionsElsewhere.contains(session) { return .failure(.live) }
+        let subscription: String?
+        switch remoteSubscription(state, target: RouteTarget(a), via: via) {
+        case .failure(let r): return .failure(r)
+        case .success(let s): subscription = s
+        }
+        var spec = LaunchSpec.resume(saved, project: p, state: state)
+        spec.direct = false
+        spec.subscription = subscription
+        open(spec, select: false)
+        guard let tab = tabs.last(where: { $0.sessionId == session }) else { return .failure(.live) }
         return .success(tab.id.uuidString)
     }
 
