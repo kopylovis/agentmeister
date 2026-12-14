@@ -19,12 +19,12 @@ struct TerminalSample: View {
         func ansi(_ i: Int) -> Color { theme.color(i) }
         return VStack(alignment: .leading, spacing: 2) {
             (Text("❯ ").foregroundStyle(ansi(5)) + Text(l.t("собери debug", "build debug")))
-            (Text("● ").foregroundStyle(ansi(2)) + Text("Bash(./gradlew :app:assembleDebug)"))
-            Text("  ⎿  BUILD SUCCESSFUL in 41s").foregroundStyle(ansi(8))
-            (Text("● ").foregroundStyle(ansi(2)) + Text("Update(") + Text("Theme.kt").foregroundStyle(ansi(6)) + Text(")"))
-            Text("  -  val theme = Dracula").foregroundStyle(ansi(1))
+            (Text("● ").foregroundStyle(ansi(2)) + Text("Bash(swift build)"))
+            Text("  ⎿  Build complete! (41.2s)").foregroundStyle(ansi(8))
+            (Text("● ").foregroundStyle(ansi(2)) + Text("Update(") + Text("Theme.swift").foregroundStyle(ansi(6)) + Text(")"))
+            Text("  -  let theme = Dracula").foregroundStyle(ansi(1))
             HStack(spacing: 0) {
-                Text("  +  val theme = ")
+                Text("  +  let theme = ")
                 // выделенное слово: видно цвет выделения
                 Text("Mocha").background(theme.selection.map { Color(nsColor: $0) } ?? .clear)
             }

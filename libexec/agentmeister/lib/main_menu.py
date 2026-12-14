@@ -79,8 +79,8 @@ ITEMS = [
      "Перед чтением файлов с ключами и перед опасными командами агент спросит разрешение.",
      "Claude Code and Codex ask before reading key files or running risky commands."),
     ("mode buildlog", "🔨", "Выжимка сборок", "Build digest",
-     "Длинный вывод Gradle и xcodebuild сжимается до ошибок и упавших тестов, чтобы не тратить контекст.",
-     "Long Gradle and xcodebuild output is cut down to errors and failed tests, so it does not eat "
+     "Длинный вывод сборок (xcodebuild, swift, npm и других) сжимается до ошибок и упавших тестов, чтобы не тратить контекст.",
+     "Long build output (xcodebuild, swift, npm and others) is cut down to errors and failed tests, so it does not eat "
      "the context."),
     ("mode notify", "🔔", "Уведомления", "Notifications",
      "Уведомления о запросах разрешения и долгих ответах Claude Code и Codex. "
