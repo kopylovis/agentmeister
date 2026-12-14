@@ -418,6 +418,7 @@ struct MainView: View {
             workspace.takeFocusRequest(state: backend.state)
             workspace.takeOpenRequests(state: backend.state)
             workspace.trackCodexThreads()
+            workspace.trackOri()
         }
     }
 

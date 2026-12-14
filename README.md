@@ -466,7 +466,9 @@ Ori Code (`agentmeister --harness ori -x`) runs in the strict profile like Codex
 server: the server makes the model calls and runs the tools, and it outlives the tab. Each route therefore gets its
 own session store and server in `~/.ori/agent/am/<route>/`, started inside that route's proxy and sandbox, and the
 strict profile opens Unix sockets only in that folder. The tab sets the session id itself (`--session`), so a
-restart continues the same session. Continuing a session on another route moves it into that route's store.
+restart continues the same session. Ori Code has no hooks, so the app asks the route's server for that session every
+2 seconds: the tab's status dot, the question sound and the Dock count work as with Claude Code, and a question the
+agent asks (`ask_user`) shows as waiting. Continuing a session on another route moves it into that route's store.
 Sessions of `ori code` started in a plain terminal (`~/.ori/agent/state.db`) are never read or changed. Every `ori`
 call agentmeister makes sets `ORI_TELEMETRY=0`. The OpenRouter key that `ori login` saves
 (`~/.ori/credentials.json`, `~/.ori/auth`, with its decryption key in a plain file next to it) and the Ori Code

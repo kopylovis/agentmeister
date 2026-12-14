@@ -293,8 +293,11 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     @Published var running = true
     @Published var exitCode: Int32?
     /// Сессия Claude Code (или тред Codex) в этой вкладке и ее статус из реестра Claude Code (waiting, busy, idle).
-    /// У Codex статуса нет, а id треда находит Workspace.trackCodexThreads.
+    /// У Codex статуса нет, а id треда находит Workspace.trackCodexThreads. id сессии Ori Code задает сама вкладка,
+    /// а статус берет Workspace.trackOri с сервера Ori.
     @Published var sessionId: String?
+    /// Сокет сервера Ori Code, где сессия вкладки нашлась в прошлый раз (OriStatus.lookup).
+    var oriSocket: String?
     @Published var status: String?
     /// Агент свободен. Claude Code пишет shell вместо idle, если ход кончился, а фоновая команда еще идет.
     var idle: Bool { status == "idle" || status == "shell" }
@@ -1504,6 +1507,36 @@ final class Workspace: ObservableObject {
 
     private var codexScanAt = Date.distantPast
     private var codexScanning = false
+    private var oriPollAt = Date.distantPast
+    private var oriPolling = false
+
+    /// Статус вкладок Ori Code с их серверов маршрутов: идет ход, ждет ответа или свободна. Зовется раз
+    /// в секунду, а сокеты спрашивает раз в 2 секунды и только пока такие вкладки есть. Вопрос агента
+    /// (requires_action) играет звук вопроса и попадает в счетчик Dock, как у Claude Code.
+    func trackOri() {
+        let tabs = tabs.filter { $0.running && $0.spec.agent == .ori && $0.spec.utility == nil && $0.sessionId != nil }
+        guard !tabs.isEmpty, !oriPolling, Date().timeIntervalSince(oriPollAt) >= 2 else { return }
+        oriPollAt = Date()
+        oriPolling = true
+        let asks = tabs.map { (id: $0.id, sid: $0.sessionId ?? "", socket: $0.oriSocket) }
+        Task.detached(priority: .utility) {
+            let found = asks.map { OriStatus.lookup($0.sid, known: $0.socket) }
+            await MainActor.run {
+                self.oriPolling = false
+                for (ask, result) in zip(asks, found) {
+                    guard let tab = self.tabs.first(where: { $0.id == ask.id }), tab.running,
+                          tab.sessionId == ask.sid else { continue }
+                    if let result { tab.oriSocket = result.socket }
+                    // сервер еще не поднялся или сессия только создается: статус пока неизвестен
+                    let status = OriStatus.tabStatus(result?.status)
+                    guard tab.status != status else { continue }
+                    if status == "waiting", let old = tab.status, old != "waiting" { QuestionSound.asked(by: tab) }
+                    tab.status = status
+                }
+                DockAttention.update(waiting: self.tabs.filter { $0.running && $0.status == "waiting" }.count)
+            }
+        }
+    }
 
     /// Узнать тред Codex у вкладок, где его id еще нет: самый ранний новый тред в папке вкладки, начатый после
     /// ее запуска, не занятый другой вкладкой и принадлежащий процессу этой вкладки. Свой значит, что rollout
