@@ -831,6 +831,12 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(png.count <= 40_000)
 }
 
+@Test func remoteTabAlwaysSaysWhetherItStaysAwake() {
+    // телефон прячет «Не спать», если поля нет: так он узнает старый Mac
+    #expect(RemoteTab(id: "a", title: "t", project: "p", agent: "claude", status: "idle", direct: false, subscription: nil, exit: nil, strict: false, readOnly: false).json["awake"] as? Bool == false)
+    #expect(RemoteTab(id: "a", title: "t", project: "p", agent: "claude", status: "idle", direct: false, subscription: nil, exit: nil, strict: false, readOnly: false, awake: true).json["awake"] as? Bool == true)
+}
+
 @Test func remoteProjectCarriesItsIconOnlyWhenThereIsOne() {
     #expect(RemoteProject(id: "a", name: "ledger", icon: "f00d").json["icon"] as? String == "f00d")
     #expect(RemoteProject(id: "a", name: "ledger").json["icon"] == nil)

@@ -38,7 +38,8 @@ struct RemoteTab: Equatable {
         if let icon { out["icon"] = icon }
         if let parent { out["parent"] = parent }
         if cascade { out["cascade"] = true }
-        if awake { out["awake"] = true }
+        // всегда, и false тоже: по отсутствию поля телефон узнает Mac старее 1.64, который tab-set не понимает
+        out["awake"] = awake
         if canStrict { out["canStrict"] = true }
         return out
     }
