@@ -218,8 +218,16 @@ class FakeOri:
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                path = self.path.split("?")[0]
+                path, _, query = self.path.partition("?")
                 body = routes.get(path)
+                # как настоящий сервер: limit больше 100 он отклоняет
+                limit = next((int(v) for k, _, v in (p.partition("=") for p in query.split("&")) if k == "limit"), 0)
+                if limit > 100:
+                    body = {"error": {"code": "invalid_params", "message": "limit must be between 1 and 100"}}
+                    self.send_response(400)
+                    self.end_headers()
+                    self.wfile.write(json.dumps(body).encode())
+                    return
                 self.send_response(200 if body is not None else 404)
                 self.end_headers()
                 if isinstance(body, str):
@@ -372,6 +380,19 @@ class OriSessions(unittest.TestCase):
                 self.assertEqual(calls, [("sessions", "--store", direct.store)])
                 app_state.ori_sessions(cache)
                 self.assertEqual(len(calls), 1)
+
+    def test_server_error_falls_back_to_the_store(self):
+        import app_state
+        with tempfile.TemporaryDirectory() as tmp, routes(tmp):
+            route = ori_harness.Route.of("direct")
+            os.makedirs(route.dir)
+            Path(route.db).touch()
+            listing = "ses_amold\tupdated_at_ms=1000000\tactive_model=x/y\tcwd=/w/app\tfix the login bug\n"
+            with FakeOri({}) as server, patch.object(ori_harness, "executable", return_value="/opt/ori"), \
+                    patch.object(ori_harness, "ori_code", lambda ori, *args, check=True: listing):
+                os.symlink(server.sock, route.sock)
+                found = app_state.ori_sessions(os.path.join(tmp, "ori.json"))
+            self.assertEqual([s["id"] for s in found], ["ses_amold"])
 
 
 class OriGuard(unittest.TestCase):

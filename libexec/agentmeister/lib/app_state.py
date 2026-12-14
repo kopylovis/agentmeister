@@ -264,7 +264,8 @@ def ori_sessions(cache_path=None):
         rows = None
         if ori_harness.alive(route.sock):
             try:
-                code, data = ori_harness.request(route.sock, "GET", "/v1/agents/sessions?limit=200")
+                # больше 100 сервер не отдает: limit=200 он отклоняет ошибкой invalid_params
+                code, data = ori_harness.request(route.sock, "GET", "/v1/agents/sessions?limit=100")
             except OSError:
                 code, data = 0, None
             if code == 200 and isinstance(data, dict):
@@ -274,7 +275,7 @@ def ori_sessions(cache_path=None):
                          "cwd": (s.get("metadata") or {}).get("cwd") or ""}
                         for s in data.get("data") or []
                         if isinstance(s, dict) and not s.get("archived") and s.get("turn_count")]
-        else:
+        if rows is None:
             item = cache.get(route.dir)
             if isinstance(item, dict) and item.get("v") == version:
                 rows = item.get("rows")
