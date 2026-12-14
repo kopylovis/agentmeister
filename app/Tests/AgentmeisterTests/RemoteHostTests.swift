@@ -276,6 +276,13 @@ private final class FakeTabs: RemoteTabSource {
                    RemoteSession(id: "s2", title: "ревью", agent: "codex", at: 100, elsewhere: true)]
         return .success(agent.map { a in all.filter { $0.agent == a } } ?? all)
     }
+    var translateKey = true
+    func remoteCanTranslate() -> Bool { translateKey }
+    func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal? {
+        guard translateKey else { return .noKey }
+        if text.hasPrefix("/") { done(nil, "слэш-команда") } else { done("check the tests", nil) }
+        return nil
+    }
     var resumed: [(String, String?)] = []
     func remoteResume(project: String, agent: String, session: String, via: String?) -> Result<String, RemoteRefusal> {
         guard project == RemoteProject.id("/Users/x/ledger") else { return .failure(.noProject) }
@@ -638,6 +645,31 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "new", "id": 8, "project": pid, "agent": "claude", "resume": "s3", "text": "привет"])["error"] as? String == "bad-request")
     #expect(try ask(["t": "new", "id": 9, "project": pid, "agent": "claude", "resume": ""])["error"] as? String == "bad-request")
     #expect(tabs.resumed.count == 1)
+}
+
+@MainActor
+@Test func remotePhoneTranslatesWithTheMacKey() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let tabs = FakeTabs()
+    rig.host.source = tabs
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(1, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+    #expect(try ask(["t": "hello", "id": 1])["translate"] as? Bool == true)
+    let done = try ask(["t": "translate", "id": 2, "text": "проверь тесты"])
+    #expect(done["t"] as? String == "translated" && done["text"] as? String == "check the tests" && done["reason"] == nil)
+    let skipped = try ask(["t": "translate", "id": 3, "text": "/compact"])
+    #expect(skipped["text"] == nil && skipped["reason"] as? String == "слэш-команда")
+    #expect(try ask(["t": "translate", "id": 4, "text": "  "])["error"] as? String == "bad-text")
+    // без ключа на Mac кнопки нет, а запрос получает no-key
+    tabs.translateKey = false
+    #expect(try ask(["t": "hello", "id": 5])["translate"] == nil)
+    #expect(try ask(["t": "translate", "id": 6, "text": "привет"])["error"] as? String == "no-key")
 }
 
 @Test func remoteSessionsNewestFirstWithTabAndElsewhere() {

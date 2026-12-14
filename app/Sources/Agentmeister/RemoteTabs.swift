@@ -67,6 +67,8 @@ enum RemoteRefusal: String, Error {
     /// Сессия, которую телефон просит продолжить, уже идет не во вкладке, видной телефону: в другом окне, в
     /// терминале или в скрытой с телефона вкладке. Второй агент на той же переписке перемешал бы ответы.
     case live
+    /// Перевести запрос нечем: на Mac нет ключа OpenRouter или Google AI Studio.
+    case noKey = "no-key"
 }
 
 /// Сохраненная сессия проекта для «Продолжить» в листе новой сессии на телефоне (`sessions`), как последние
@@ -176,6 +178,11 @@ protocol RemoteTabSource: AnyObject {
     /// Продолжить сохраненную сессию проекта маршрутом [via], как у [remoteOpen]. Уже открыта во вкладке, видной
     /// телефону: id этой вкладки без второго запуска. Возвращает id вкладки.
     func remoteResume(project: String, agent: String, session: String, via: String?) -> Result<String, RemoteRefusal>
+    /// На Mac есть ключ перевода: телефон тогда показывает кнопку перевода в строке ввода.
+    func remoteCanTranslate() -> Bool
+    /// Перевести запрос на английский, как ⌘⇧T в строке ввода Mac. Отказ сразу или nil, а потом [done] с переводом
+    /// или с причиной, почему перевода нет (короткий текст для человека).
+    func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal?
     /// Закрыть вкладку агента: процесс завершается, как кнопкой закрытия.
     func remoteClose(_ id: String) -> RemoteRefusal?
     /// Прошлые запросы вкладки для ↑ и ↓ на телефоне, новые первыми.
@@ -193,6 +200,8 @@ protocol RemoteTabSource: AnyObject {
 }
 
 extension RemoteTabSource {
+    func remoteCanTranslate() -> Bool { false }
+    func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal? { .noKey }
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> { .failure(.noTab) }
     func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal? { .noTab }
 }
@@ -931,6 +940,19 @@ extension Workspace: RemoteTabSource {
             kind = a
         }
         return .success(RemoteSession.list(state.sessions(in: p, agent: kind), tabs: remoteSessionTabs, elsewhere: remoteSessionsElsewhere))
+    }
+
+    func remoteCanTranslate() -> Bool { TranslateKey.saved }
+
+    func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal? {
+        guard TranslateKey.saved else { return .noKey }
+        guard let clean = RemoteInput.clean(text) else { return .badText }
+        Task {
+            // тот же agentmeister translate text, что у поля первого запроса: секреты, слэш-команды и длинное наружу не уходят
+            let r = await Task.detached(priority: .userInitiated) { Backend.runWithInput(["translate", "text"], input: clean) }.value
+            if r.ok, !r.text.isEmpty { done(r.text, nil) } else { done(nil, r.text) }
+        }
+        return nil
     }
 
     func remoteResume(project: String, agent: String, session: String, via: String?) -> Result<String, RemoteRefusal> {
