@@ -483,7 +483,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
         status = nil
         startedAt = Date()
         if let screen = spec.demoScreen {
-            view.startProcess(executable: "/bin/sh", args: ["-c", "cat \"$0\"; exec sleep 86400", screen],
+            // без эха: нажатия в демо-вкладке не мусорят на экране, а тесты видят тот же экран после отправки стрелок
+            view.startProcess(executable: "/bin/sh", args: ["-c", "stty -echo 2>/dev/null; cat \"$0\"; exec sleep 86400", screen],
                               environment: ["TERM=xterm-256color", "LANG=en_US.UTF-8"], execName: "sh",
                               currentDirectory: NSHomeDirectory())
             return
@@ -2182,8 +2183,20 @@ final class AppTerminalView: LocalProcessTerminalView {
             return nil
         }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        if let view = event.window?.firstResponder as? AppTerminalView,
-           view.handlePromptDelete(event, modifiers: modifiers) { return nil }
+        if let view = event.window?.firstResponder as? AppTerminalView {
+            if view.handlePromptDelete(event, modifiers: modifiers) { return nil }
+            // ⇧← ⇧→ по символу, вместе с ⌥, ⌘ или Ctrl по слову
+            let arrows: [UInt16: Bool] = [123: false, 124: true]
+            if let forward = arrows[event.keyCode], modifiers.contains(.shift),
+               modifiers.subtracting(.shift).isEmpty || [.option, .command, .control].contains(modifiers.subtracting(.shift)),
+               view.tab?.spec.claudeSession == true || view.tab?.spec.codexSession == true,
+               view.extendPromptSelection(forward: forward, word: modifiers != .shift) {
+                return nil
+            }
+            if event.type == .keyDown, !event.modifierFlags.contains(.command) || arrows[event.keyCode] != nil {
+                view.endPromptKeys()
+            }
+        }
         if modifiers == .command, event.shortcutLetter == "a",
            let view = event.window?.firstResponder as? AppTerminalView, view.selectPromptText() { return nil }
         // картинка в поле первого запроса, там вставка только по ⌘V
@@ -2385,6 +2398,9 @@ final class AppTerminalView: LocalProcessTerminalView {
     private var promptPress: (line: PromptMouseLine, offset: Int, clicks: Int, inRow: Bool)?
     private var lastPromptDrag: NSEvent?
     private var promptSelection: (line: PromptMouseLine, range: Range<Int>, text: String)?
+    /// Выделение стрелками с Shift: неподвижный конец и куда ушел курсор агента. Экран за быстрыми нажатиями
+    /// отстает, поэтому положение курсора помним сами.
+    private var promptKeys: (line: PromptMouseLine, anchor: Int, head: Int)?
     /// The last drag started or ended in the prompt: on its rows or under them, not in the output above.
     private var promptTouched = false
 
@@ -2428,10 +2444,54 @@ final class AppTerminalView: LocalProcessTerminalView {
     /// SwiftTerm's own, made by a drag from the input start to its end, so ⌘C copies it too. False when the cursor is
     /// not in the input or the input is empty: then ⌘A selects the whole terminal as before.
     func selectPromptText() -> Bool {
-        guard let (line, top, cell) = promptLine(tokens: true), line.length > 0, cell.width > 0, cell.height > 0,
-              let window, let first = line.position(of: 0), var last = line.position(of: line.length) else {
+        guard let (line, top, cell) = promptLine(tokens: true), line.length > 0 else { return false }
+        promptKeys = nil
+        guard highlightPrompt(line, 0..<line.length, top: top, cell: cell), let text = getSelection(),
+              let range = line.selection(from: 0, to: line.length, word: false, selected: text) else {
+            selectNone()
             return false
         }
+        promptSelection = (line, range, text)
+        promptTouched = true
+        return true
+    }
+
+    /// ⇧← и ⇧→ выделяют по символу, с ⌥, ⌘ или Ctrl по слову: так же, как без Shift прыгает курсор агента (⌘← SwiftTerm
+    /// шлет как Esc b). Курсор агента едет за подвижным концом, Delete стирает выделенное.
+    func extendPromptSelection(forward: Bool, word: Bool) -> Bool {
+        guard let (line, top, cell) = promptLine() else { return false }
+        var keys: (line: PromptMouseLine, anchor: Int, head: Int) =
+            promptKeys.flatMap { $0.line.sameInput(as: line) ? $0 : nil } ?? (line, line.caret, line.caret)
+        let head = line.step(from: keys.head, forward: forward, word: word)
+        let range = min(keys.anchor, head)..<max(keys.anchor, head)
+        let move = line.movement(from: keys.head, to: head)
+        keys.head = head
+        promptKeys = keys
+        promptSelection = nil
+        if !move.isEmpty { send(txt: move) }
+        if range.isEmpty {
+            selectNone()
+            return true
+        }
+        if highlightPrompt(line, range, top: top, cell: cell), let text = getSelection() {
+            promptSelection = (line, range, text)
+            promptTouched = true
+        }
+        return true
+    }
+
+    /// Любая другая клавиша заканчивает выделение стрелками: следующее начнется от курсора.
+    func endPromptKeys() {
+        guard promptKeys != nil else { return }
+        promptKeys = nil
+        promptSelection = nil
+        if selectionActive { selectNone() }
+    }
+
+    /// Подсветка SwiftTerm над частью ввода: его же выделение, протянутое мышью, поэтому ⌘C его копирует.
+    private func highlightPrompt(_ line: PromptMouseLine, _ range: Range<Int>, top: Int, cell: CGSize) -> Bool {
+        guard cell.width > 0, cell.height > 0, let window, let first = line.position(of: range.lowerBound),
+              var last = line.position(of: range.upperBound) else { return false }
         // a full last row: the highlight ends at the start of the row under it
         if last.column >= line.columns { last = (last.row + 1, 0) }
         func event(_ type: NSEvent.EventType, _ at: (row: Int, column: Int)) -> NSEvent? {
@@ -2449,14 +2509,7 @@ final class AppTerminalView: LocalProcessTerminalView {
         super.mouseDown(with: down)
         super.mouseDragged(with: drag)
         super.mouseUp(with: up)
-        guard let text = getSelection(),
-              let range = line.selection(from: 0, to: line.length, word: false, selected: text) else {
-            selectNone()
-            return false
-        }
-        promptSelection = (line, range, text)
-        promptTouched = true
-        return true
+        return selectionActive
     }
 
     private func finishPromptGesture(_ event: NSEvent) {
@@ -2487,12 +2540,18 @@ final class AppTerminalView: LocalProcessTerminalView {
         // Delete would erase a character before the cursor and leave the highlight in place, for example on a
         // highlight across two rows of a long prompt. A highlight in the output lets Delete through.
         guard let edit = promptSelection else { return promptTouched }
-        defer { promptSelection = nil }
+        let keys = promptKeys
+        defer {
+            promptSelection = nil
+            promptKeys = nil
+        }
         // the screen changed since the drag: the highlight no longer matches the input
         let whole = edit.range == 0..<edit.line.length
-        guard getSelection() == edit.text, promptLine(tokens: whole)?.line == edit.line else { return true }
+        guard getSelection() == edit.text, let current = promptLine(tokens: whole)?.line,
+              current.sameInput(as: edit.line) else { return true }
         selectNone()
-        let move = edit.line.movement(to: edit.range.lowerBound)
+        // after Shift+arrows the screen may not show the cursor where the last arrows took it yet
+        let move = current.movement(from: keys?.head, to: edit.range.lowerBound)
         let erase = String(repeating: "\u{1b}[3~", count: edit.range.count)
         guard !move.isEmpty, let start = edit.line.position(of: edit.range.lowerBound) else {
             send(txt: move + erase)
@@ -2519,6 +2578,7 @@ final class AppTerminalView: LocalProcessTerminalView {
         promptPress = nil
         lastPromptDrag = nil
         promptSelection = nil
+        promptKeys = nil
         promptTouched = false
         downloadPress = nil
         imagePressTaken = false
