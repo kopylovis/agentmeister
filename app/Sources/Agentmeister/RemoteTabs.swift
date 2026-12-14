@@ -499,7 +499,7 @@ enum RemoteInput {
     }
 
     /// Поле ввода агента и строка состояния под ним: на телефоне вместо них своя строка ввода. Сколько строк сверху
-    /// оставить. У Claude Code это черта, строка с "❯", черта и строка состояния; у Codex строка с "›" и подсказки
+    /// оставить. У Claude Code и Ori Code это черта, строка с "❯", черта и строка состояния; у Codex строка с "›" и подсказки
     /// под ней. Диалог разрешения стоит на месте поля ввода, поэтому его экран не обрезается. Пустые строки внизу
     /// не считаются: когда интерфейс агента становится ниже (например, во время /compact), терминал оставляет под
     /// ним пустые строки, и поле ввода оказывается выше последних 16.
@@ -510,7 +510,8 @@ enum RemoteInput {
         }
         let end = (lines.lastIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? -1) + 1
         switch agent {
-        case "claude":
+        case "claude", "ori":
+            // У Ori Code поле устроено так же: черта, "❯", черта и строка состояния в одну-три строки.
             // Набранный текст делает поле высоким (заметка после Chat in main session в два десятка строк),
             // поэтому ищем глубже, но только поле целиком: черта, "❯", черта снизу и под ней не больше строк,
             // чем у строки состояния.
@@ -1085,6 +1086,7 @@ extension Workspace: RemoteTabSource {
             switch t.spec.agent {
             case .claude: return .success(RemoteCommands.claude(project: t.spec.projectPath))
             case .codex: return .success(RemoteCommands.codex())
+            case .ori: return .success(RemoteCommands.ori(project: t.spec.projectPath))
             default: return .success([])
             }
         }

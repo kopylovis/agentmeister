@@ -1089,6 +1089,33 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(list.first?.name == "compact")
 }
 
+@Test func remoteScreenDropsTheOriComposerAndFooter() {
+    let rule = String(repeating: "─", count: 40)
+    // как на телефоне во время хода: подсказка в поле на две строки и строка состояния в три
+    let ori = ["  └ ✓ shell find Assets -name \"*.prefab\"", "", ":. Working…", rule,
+               "❯ Enter to steer · Tab to queue follow-up · Esc", "  to interrupt", rule,
+               " nemotron-3-ultra-550b-a55b:free · high · running", " │ monorax-fixes", " 62k/1M (6%) · $0.00 · online"]
+    #expect(RemoteInput.composerStart(ori, agent: "ori") == 3)
+}
+
+@Test func remoteCommandsReadOriSkills() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("ori-cmds-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let fm = FileManager.default
+    for dir in ["/home/.agents/skills/release", "/home/.claude/skills/where", "/proj/.ori/skills/release"] {
+        try fm.createDirectory(atPath: root + dir, withIntermediateDirectories: true)
+    }
+    try "---\nname: release\ndescription: Ship it\n---\n".write(toFile: root + "/home/.agents/skills/release/SKILL.md", atomically: true, encoding: .utf8)
+    try "---\nname: where\ndescription: Where we left off\n---\n".write(toFile: root + "/home/.claude/skills/where/SKILL.md", atomically: true, encoding: .utf8)
+    try "---\nname: release\ndescription: Project release\n---\n".write(toFile: root + "/proj/.ori/skills/release/SKILL.md", atomically: true, encoding: .utf8)
+    let list = RemoteCommands.ori(project: root + "/proj", home: root + "/home")
+    let custom = list.filter { $0.source != "builtin" }
+    // скилл проекта закрывает одноименный пользовательский
+    #expect(custom.map(\.name) == ["release", "where"])
+    #expect(custom.first?.description == "Project release")
+    #expect(list.contains { $0.name == "effort" && $0.source == "builtin" })
+}
+
 @Test func remoteScreenKeepsTheTerminalWidthWhenCut() {
     var screen = RemoteScreen(lines: ["a", "b", "c"])
     screen.cols = 120

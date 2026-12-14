@@ -38,6 +38,36 @@ enum RemoteCommands {
         ("mention", "Mention a file"),
     ]
 
+    /// Команды Ori Code, которые работают текстом. Меню (resume, rewind, threads, mcp, skills, config, theme) телефон
+    /// не листает, их здесь нет.
+    static let oriBuiltins: [(String, String)] = [
+        ("compact", "Summarize the thread to free the context; a focus may follow"),
+        ("clear", "Clear this thread"),
+        ("new", "Start a new session in this workspace"),
+        ("model", "Switch the model: a slug after it"),
+        ("effort", "Set how hard the model thinks: a level after it"),
+        ("fast", "Fast mode on or off"),
+        ("btw", "Ask a side question while the main thread keeps running"),
+        ("fork", "Start a side chat from here"),
+        ("title", "Rename this session"),
+        ("context", "Show what fills the context"),
+        ("status", "Connection, server, session and model"),
+    ]
+
+    /// Скиллы Ori Code: он читает папки skills в .ori, .agents и .claude, в проекте и в домашней папке.
+    static func ori(project: String, home: String = NSHomeDirectory()) -> [RemoteCommand] {
+        var out = oriBuiltins.map { RemoteCommand(name: $0.0, description: $0.1, source: "builtin") }
+        var seen = Set(out.map(\.name))
+        for (root, source) in [(project, "project"), (home, "user")] {
+            for dir in [".ori", ".agents", ".claude"] {
+                for c in skills(in: root + "/" + dir + "/skills", source: source) where seen.insert(c.name).inserted {
+                    out.append(c)
+                }
+            }
+        }
+        return Array(out.prefix(300))
+    }
+
     static func claude(project: String, claudeHome: String = LoginEnvironment.claudeHome) -> [RemoteCommand] {
         var out = claudeBuiltins.map { RemoteCommand(name: $0.0, description: $0.1, source: "builtin") }
         let sources = [(project + "/.claude", "project"), (claudeHome, "user")]
