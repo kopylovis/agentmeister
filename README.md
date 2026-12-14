@@ -485,7 +485,16 @@ call agentmeister makes sets `ORI_TELEMETRY=0`. The OpenRouter key that `ori log
 sockets in `~/.ori/agent` are closed to Claude Code, Codex and terminal tabs that go through the proxy: such a tab
 can't read the key or drive an Ori Code server, which runs commands without a password. Direct and Antigravity
 tabs run without the sandbox, so this doesn't apply to them; a spending limit on the key in OpenRouter covers
-the rest. Sign in with `ori login` or the Sign in button in Settings →
+the rest.
+
+guard works in Ori tabs only for shell commands. Ori Code has no hooks, but it runs commands through
+`zsh -l -c`, and zsh reads `$ZDOTDIR/.zshenv` first. The route server gets `ZDOTDIR` pointing at
+`share/agentmeister/ori-zdot`, whose `.zshenv` hands the command to the guard rules. A risky command (git push
+--force, rm -r outside the project, curl | sh…) stops before it runs, and the model is told to ask you. A "yes", in
+the chat or as the `ask_user` answer, lets exactly that command through once. Your own `ZDOTDIR` and `.zshenv` still
+load. Ori's own `read`, `edit` and `write` tools don't go through the shell, so guard doesn't see them: the
+secrets rules (`.env`, keys) barely apply to Ori, and the model can read such a file and send it to the model
+provider. Keep secrets out of projects where Ori works. Sign in with `ori login` or the Sign in button in Settings →
 Agents, which opens it in a direct terminal tab: the login waits for the browser on 127.0.0.1.
 
 The restriction takes effect at launch. To apply it to an open session, exit and resume through
