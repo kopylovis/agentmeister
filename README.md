@@ -325,7 +325,7 @@ mode needs trusted handlers for its events. Diagnostics lists disabled modes and
 
 Codex guard checks shell commands and patch paths. Confirm a held call in chat to retry it. With several calls
 pending, use the confirmation shown for that call. Buildlog shortens output from direct build commands such as
-`./gradlew test` or `cd app && make test` and preserves the exit code. Interactive terminals, pipelines and
+`swift test` or `cd app && make test` and preserves the exit code. Interactive terminals, pipelines and
 redirected output keep their usual behavior.
 
 Update with `brew upgrade agentmeister`. Open sessions pick up the new version on their own: before each
@@ -960,7 +960,7 @@ PR. In Claude Code the same is `parallel_finish` with `action: "pr"`.
 ## Window screenshot: `agentmeister shot`
 
 `/shot chrome why did the button move` takes a screenshot of Chrome's front window (or Safari, Simulator,
-Android Studio, Figma, VS Code…), and Claude looks at it and answers. Without an app it lists windows, hiding
+Xcode, Figma, VS Code…), and Claude looks at it and answers. Without an app it lists windows, hiding
 title fragments that look like tokens. The screenshot is scaled down to 1600 px and kept in
 `~/.cache/agentmeister/shots` for three days. The terminal needs Screen Recording permission. The `window_screenshot`
 tool hands the image straight to Claude and asks for permission every time, since the screen may show other
@@ -1099,7 +1099,7 @@ toward mobile work (keystores, .p8, fastlane); `agentmeister guard secret add '*
 
 ### Long build output: `agentmeister buildlog`
 
-A Gradle or xcodebuild run easily prints thousands of lines, and all of them land in Claude's context. The
+An xcodebuild or Gradle run easily prints thousands of lines, and all of them land in Claude's context. The
 `PostToolUse` hook for Bash looks at commands that run `./gradlew` or `gradle`, `xcodebuild`, `swift build` or
 `swift test`, `npm`/`pnpm`/`yarn` `test` or `build`, `pytest` or `make`. When the output is longer than 200 lines
 or 20 KB, Claude sees a digest instead: errors with a few lines around them, failed tasks and tests, warnings
@@ -1115,13 +1115,13 @@ event fires only when the command exits with 0. So a `PreToolUse` hook appends
 and exits with 0, and `PostToolUse` removes the marker and says in the digest's first line that the command
 failed. Short output from a failed build stays whole with the same note added. The tail has no expansions such
 as `$?`, because Claude Code treats such an `echo` as safe and doesn't ask for permission, and rules like
-`Bash(./gradlew:*)` keep matching. The cost is that the exit code is lost and Claude Code shows the failed call
+`Bash(xcodebuild:*)` keep matching. The cost is that the exit code is lost and Claude Code shows the failed call
 as successful. Multi-line commands, heredocs, comments and commands ending in `&` are left alone, and their
 failed output reaches Claude as before. `agentmeister buildlog off` turns the hook off, `on`
 turns it back on, and `buildlog test <file>` shows what Claude would see for a saved log.
 
 In iTerm2 3.7.7 and later, a build that runs longer than a second and a half is named in the tab next to
-Claude's status, for example `gradlew :app:assembleDebug` or `xcodebuild test`. It is set with `it2 session
+Claude's status, for example `swift build` or `xcodebuild test`. It is set with `it2 session
 set-status --detail`. The iTerm2 hook clears that text on every Claude Code event, so agentmeister sets it after
 a short delay, and the same iTerm2 hook clears it when the build ends. It works inside tmux too.
 `buildlog off` turns it off along with the digest.

@@ -387,7 +387,7 @@ LABEL_CHARS = 48
 
 
 def tab_label(cmd):
-    """Подпись для вкладки: программа и цели сборки без ключей, например gradlew :app:assembleDebug."""
+    """Подпись для вкладки: программа и цели сборки без ключей, например xcodebuild test."""
     found = find_build(cmd)
     if not found:
         return None
@@ -634,24 +634,24 @@ def usage():
         print("agentmeister buildlog test <file>     what Claude sees instead of such output")
         print("agentmeister buildlog lines|kb|days <N>|default  digest thresholds and how long logs are kept")
         print()
-        print(f"The PostToolUse hook compacts long output (over {max_lines()} lines or {max_bytes() // 1024} KB) of Gradle, "
+        print(f"The PostToolUse hook compacts long output (over {max_lines()} lines or {max_bytes() // 1024} KB) of "
               "xcodebuild,")
-        print("swift build/test, npm/pnpm/yarn test and build, pytest and make: Claude sees errors, warnings and the summary,")
+        print("swift build/test, npm/pnpm/yarn test and build, pytest, make and Gradle: Claude sees errors, warnings and the summary,")
         print(f"and the full log is in {tilde(LOGS)}/<session>/ ({keep_days()} days). To compact a failed build too,")
         print("the PreToolUse hook appends || echo with a marker: Claude learns the build failed, but not the exit code.")
-        print(f"In iTerm2 a build longer than {TAB_DELAY:g} s is labeled in the tab next to Claude's status: gradlew :app:assembleDebug.")
+        print(f"In iTerm2 a build longer than {TAB_DELAY:g} s is labeled in the tab next to Claude's status: xcodebuild test.")
         return
     print("agentmeister buildlog                 включено ли и где логи")
     print("agentmeister buildlog on | off        включить или выключить")
     print("agentmeister buildlog test <файл>     что увидит Claude вместо такого вывода")
     print("agentmeister buildlog lines|kb|days <N>|default  пороги выжимки и сколько хранить логи")
     print()
-    print(f"Хук PostToolUse сжимает длинный вывод (больше {max_lines()} строк или {max_bytes() // 1024} КБ) Gradle, "
+    print(f"Хук PostToolUse сжимает длинный вывод (больше {max_lines()} строк или {max_bytes() // 1024} КБ) "
           "xcodebuild,")
-    print("swift build/test, npm/pnpm/yarn test и build, pytest и make: Claude видит ошибки, предупреждения и итог,")
+    print("swift build/test, npm/pnpm/yarn test и build, pytest, make и Gradle: Claude видит ошибки, предупреждения и итог,")
     print(f"а полный лог лежит в {tilde(LOGS)}/<сессия>/ ({keep_days()} дней). Чтобы сжать и вывод упавшей сборки,")
     print("хук PreToolUse дописывает к ней || echo с меткой: Claude узнает, что сборка упала, но не код возврата.")
-    print(f"В iTerm2 сборка дольше {TAB_DELAY:g} с подписана во вкладке рядом со статусом Claude: gradlew :app:assembleDebug.")
+    print(f"В iTerm2 сборка дольше {TAB_DELAY:g} с подписана во вкладке рядом со статусом Claude: xcodebuild test.")
 
 
 def main():

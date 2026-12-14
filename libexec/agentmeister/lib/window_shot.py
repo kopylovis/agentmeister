@@ -111,13 +111,13 @@ def shot(app=None, title=None):
 
 TOOL = {
     "name": "window_screenshot",
-    "description": ("Снимок окна приложения на этом Mac: Chrome, Safari, Android Studio, Xcode, Figma, симулятор, "
+    "description": ("Снимок окна приложения на этом Mac: Chrome, Safari, Xcode, Figma, симулятор, "
                     "VS Code и т. п. Чтобы посмотреть, как сейчас выглядит страница, превью или экран. Без app — список "
                     "открытых окон (заголовки, токены в них скрыты). app — имя приложения или кусок заголовка, "
                     "title — уточнение по заголовку окна. Снимок приходит картинкой. Снимай только то, о чём просит "
                     "пользователь: на экране могут быть чужие переписки и пароли."),
     "inputSchema": {"type": "object", "properties": {
-        "app": {"type": "string", "description": "приложение: Chrome, Safari, Simulator, Android Studio…"},
+        "app": {"type": "string", "description": "приложение: Chrome, Safari, Simulator, Xcode…"},
         "title": {"type": "string", "description": "кусок заголовка окна"}}},
 }
 

@@ -111,12 +111,12 @@ EN = {
                         {"no_merge": "for pr: only push and open the PR, don't merge",
                          "force": "for drop: drop even with uncommitted files or unmerged commits. Only if the user "
                                   "said so"}),
-    "window_screenshot": ("Screenshot of an app window on this Mac: Chrome, Safari, Android Studio, Xcode, Figma, the "
+    "window_screenshot": ("Screenshot of an app window on this Mac: Chrome, Safari, Xcode, Figma, the "
                           "simulator, VS Code and so on. To see how a page, preview or screen looks right now. Without "
                           "app, the list of open windows (titles, tokens in them hidden). app is the app name or part of "
                           "the title, title narrows by window title. The screenshot comes back as an image. Capture only "
                           "what the user asks for: the screen may show other people's chats and passwords.",
-                          {"app": "app: Chrome, Safari, Simulator, Android Studio…",
+                          {"app": "app: Chrome, Safari, Simulator, Xcode…",
                            "title": "part of the window title"}),
     "open_browser": ("Open a page in the Agentmeister browser, which reaches the network through the proxy (mihomo). For "
                      "pages the user has to see or sign in on: login, OAuth, checking a site by eye. Without url it opens "

@@ -534,7 +534,7 @@ struct ModesPane: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 12) {
             GridRow {
                 fieldLabel(l.t("Команды", "Commands"))
-                Text("Gradle, xcodebuild, swift build/test, npm, pnpm, yarn, pytest, make")
+                Text("xcodebuild, swift build/test, npm, pnpm, yarn, pytest, make, Gradle")
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -2268,7 +2268,7 @@ struct ThemeCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("❯ ").foregroundStyle(colors.color(5)) + Text("build debug")
-                    Text("● ").foregroundStyle(colors.color(2)) + Text("Bash(gradlew)")
+                    Text("● ").foregroundStyle(colors.color(2)) + Text("Bash(swift build)")
                     Text("+ added ").foregroundStyle(colors.color(2)) + Text("- gone").foregroundStyle(colors.color(1))
                     HStack(spacing: 3) {
                         ForEach(1..<7, id: \.self) { i in
