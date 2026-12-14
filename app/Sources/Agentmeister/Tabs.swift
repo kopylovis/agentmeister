@@ -2185,12 +2185,18 @@ final class AppTerminalView: LocalProcessTerminalView {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if let view = event.window?.firstResponder as? AppTerminalView {
             if view.handlePromptDelete(event, modifiers: modifiers) { return nil }
-            // ⇧← ⇧→ по символу, вместе с ⌥, ⌘ или Ctrl по слову
-            let arrows: [UInt16: Bool] = [123: false, 124: true]
-            if let forward = arrows[event.keyCode], modifiers.contains(.shift),
-               modifiers.subtracting(.shift).isEmpty || [.option, .command, .control].contains(modifiers.subtracting(.shift)),
+            // ⇧← ⇧→ по символу, ⌥⇧ и ⌃⇧ по слову, ⌘⇧ до края строки, ⌘⇧↑ ⌘⇧↓ до края ввода
+            let arrows: [UInt16: Bool] = [123: false, 124: true, 126: false, 125: true]
+            let vertical = event.keyCode == 126 || event.keyCode == 125
+            let unit: PromptMouseLine.StepUnit? = switch modifiers.subtracting(.shift) {
+            case [] where !vertical: .character
+            case .option where !vertical, .control where !vertical: .word
+            case .command: vertical ? .all : .line
+            default: nil
+            }
+            if let forward = arrows[event.keyCode], modifiers.contains(.shift), let unit,
                view.tab?.spec.claudeSession == true || view.tab?.spec.codexSession == true,
-               view.extendPromptSelection(forward: forward, word: modifiers != .shift) {
+               view.extendPromptSelection(forward: forward, unit: unit) {
                 return nil
             }
             if event.type == .keyDown, !event.modifierFlags.contains(.command) || arrows[event.keyCode] != nil {
@@ -2471,11 +2477,11 @@ final class AppTerminalView: LocalProcessTerminalView {
 
     /// ⇧← и ⇧→ выделяют по символу, с ⌥, ⌘ или Ctrl по слову: так же, как без Shift прыгает курсор агента (⌘← SwiftTerm
     /// шлет как Esc b). Курсор агента едет за подвижным концом, Delete стирает выделенное.
-    func extendPromptSelection(forward: Bool, word: Bool) -> Bool {
+    func extendPromptSelection(forward: Bool, unit: PromptMouseLine.StepUnit) -> Bool {
         guard let (line, top, cell) = promptLine() else { return false }
         var keys: (line: PromptMouseLine, anchor: Int, head: Int) =
             promptKeys.flatMap { $0.line.sameInput(as: line) ? $0 : nil } ?? (line, line.caret, line.caret)
-        let head = line.step(from: keys.head, forward: forward, word: word)
+        let head = line.step(from: keys.head, forward: forward, unit: unit)
         let range = min(keys.anchor, head)..<max(keys.anchor, head)
         let move = line.movement(from: keys.head, to: head)
         keys.head = head
@@ -2563,6 +2569,10 @@ final class AppTerminalView: LocalProcessTerminalView {
         guard getSelection() == edit.text, let current = promptLine(tokens: whole)?.line,
               current.sameInput(as: edit.line) else { return true }
         selectNone()
+        if whole {
+            clearPromptInput(current, head: keys?.head)
+            return true
+        }
         // after Shift+arrows the screen may not show the cursor where the last arrows took it yet
         let move = current.movement(from: keys?.head, to: edit.range.lowerBound)
         let erase = String(repeating: "\u{1b}[3~", count: edit.range.count)
@@ -2585,6 +2595,23 @@ final class AppTerminalView: LocalProcessTerminalView {
             }
         }
         return true
+    }
+
+    /// Стереть весь ввод. У Claude Code одним заходом в его редактор с пустым текстом: стрелки через переносы строк
+    /// Claude Code считает не так, как видно на экране, и курсор не доходил до начала. У Codex, или если заход не
+    /// вышел, стрелками в начало и Delete с запасом: лишние упрутся в края ввода.
+    private func clearPromptInput(_ line: PromptMouseLine, head: Int?) {
+        let keys = { [weak self] in
+            let spare = line.length * 2 + 16
+            self?.send(txt: line.movement(from: spare, to: 0) + String(repeating: "\u{1b}[3~", count: spare))
+        }
+        guard let tab, tab.spec.claudeSession, tab.canEditInput, !tab.inputBusy else {
+            keys()
+            return
+        }
+        tab.callInputEditor(["mode": "write", "text": "", "force": true]) { status in
+            if status?["ok"] as? Bool != true { keys() }
+        }
     }
 
     override func mouseDown(with event: NSEvent) {

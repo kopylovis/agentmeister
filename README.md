@@ -942,8 +942,9 @@ line numbers, and the window remembers the choice. The highlighting menu picks t
 text, Markdown, JSON, XML, YAML or SQL. Preview shows the Markdown rendered next to the text.
 
 The input line in the tab itself works like a text field too: a click puts the cursor at the nearest character
-boundary, a drag, ⌘A, ⇧← and ⇧→ (by words with ⌥, ⌘ or Ctrl) highlight text, and Delete erases the
-highlight, even when it also caught the prompt mark or the rule over the input.
+boundary, a drag, ⌘A and Shift with arrows highlight text (⇧←→ by characters, ⌥⇧ or ⌃⇧ by words, ⌘⇧←→ to the
+row edges, ⌘⇧↑↓ to the input edges), and Delete erases the highlight, even when it also caught the prompt mark or
+the rule over the input. ⌘A and Delete clear a Claude Code input in one quick Ctrl+G round.
 
 ## Where we left off
 
