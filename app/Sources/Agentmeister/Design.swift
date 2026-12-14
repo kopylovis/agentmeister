@@ -143,17 +143,18 @@ enum AgentIcons {
         switch agent {
         case .claude: image = AgentLogos.image(AgentLogos.claude)
         case .codex: image = AgentLogos.image(AgentLogos.codex)
-        case .agy: image = AgentLogos.image(AgentLogos.antigravity).map(tile)
-        // своего логотипа у Ori Code в приложении пока нет: буква O на круге
-        case .ori: image = nil
+        case .agy: image = AgentLogos.image(AgentLogos.antigravity).map { tile($0) }
+        // на темной плитке OpenRouter #03080A; у знака свои поля, поэтому без внутреннего отступа
+        case .ori: image = AgentLogos.image(AgentLogos.ori).map { tile($0, fill: NSColor(hex: 0x03080A), inset: 0) }
         }
         cache[agent] = image
         return image
     }
 
-    /// Логотип на белой плитке по сетке иконок macOS: тело 824 из 1024, скругление 22%, легкая тень. Так значок
-    /// Antigravity встает в ряд с иконками приложений Claude и Codex.
-    private static func tile(_ logo: NSImage) -> NSImage {
+    /// Логотип на плитке по сетке иконок macOS: тело 824 из 1024, скругление 22%, легкая тень. Так значки
+    /// Antigravity (белая плитка) и Ori Code (темная) встают в ряд с иконками приложений Claude и Codex.
+    /// inset: поля логотипа внутри плитки, доля ее стороны.
+    private static func tile(_ logo: NSImage, fill: NSColor = .white, inset: CGFloat = 0.12) -> NSImage {
         let side: CGFloat = 128
         return NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
             let body = side * 824 / 1024
@@ -165,10 +166,10 @@ enum AgentIcons {
             shadow.shadowOffset = NSSize(width: 0, height: -1.5)
             shadow.shadowBlurRadius = 3
             shadow.set()
-            NSColor.white.setFill()
+            fill.setFill()
             path.fill()
             NSGraphicsContext.restoreGraphicsState()
-            let inner = rect.insetBy(dx: body * 0.12, dy: body * 0.12)
+            let inner = rect.insetBy(dx: body * inset, dy: body * inset)
             logo.draw(in: inner, from: .zero, operation: .sourceOver, fraction: 1)
             return true
         }
