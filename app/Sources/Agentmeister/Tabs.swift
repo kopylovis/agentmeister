@@ -2108,6 +2108,8 @@ final class AppTerminalView: LocalProcessTerminalView {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if let view = event.window?.firstResponder as? AppTerminalView,
            view.handlePromptDelete(event, modifiers: modifiers) { return nil }
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "a",
+           let view = event.window?.firstResponder as? AppTerminalView, view.selectPromptText() { return nil }
         // картинка в поле первого запроса, там вставка только по ⌘V
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "v", PromptPaste.handle(event) {
             return nil
@@ -2303,39 +2305,82 @@ final class AppTerminalView: LocalProcessTerminalView {
 
     private var downloadPress: (point: NSPoint, label: String?)?
 
-    private var promptPress: (line: PromptMouseLine, offset: Int, clicks: Int)?
+    /// `inRow` says the press was on an input row, a drag may also start above or below the input.
+    private var promptPress: (line: PromptMouseLine, offset: Int, clicks: Int, inRow: Bool)?
     private var lastPromptDrag: NSEvent?
     private var promptSelection: (line: PromptMouseLine, range: Range<Int>, text: String)?
     /// The last drag started or ended in the prompt: on its rows or under them, not in the output above.
     private var promptTouched = false
 
-    private func promptLine() -> (line: PromptMouseLine, top: Int)? {
+    private func promptLine() -> (line: PromptMouseLine, top: Int, cell: CGSize)? {
         guard let tab, tab.running, tab.inputTranslation == nil, !hasMarkedText(),
               tab.spec.claudeSession || tab.spec.codexSession,
               let screen = terminalContentSnapshot(region: .viewport),
               let line = PromptMouseLine(screen, agent: tab.spec.agent) else { return nil }
-        return (line, screen.capturedRange.lowerBound)
+        // the caret covers the character under it, two columns wide over a wide one
+        let cells = screen.rows.first { $0.absoluteRow == screen.cursorRow }?.cells ?? []
+        let span = screen.cursorColumn < cells.count ? max(1, cells[screen.cursorColumn].width) : 1
+        let cell = CGSize(width: caretFrame.width / CGFloat(span), height: caretFrame.height)
+        return (line, screen.capturedRange.lowerBound, cell)
     }
 
-    /// Where the pointer is in the input. A drag may end above or below it, or out of the view: then the end
-    /// counts from the input start or the input end, and `inRow` is false. `inComposer` says the pointer is on the
-    /// prompt rows or under them.
+    /// Where the pointer is in the input. `offset` is before the character under the pointer, as SwiftTerm starts and
+    /// ends a highlight, `caret` is the character boundary nearest to it, where a click puts the cursor. A drag may
+    /// start or end above or below the input, or out of the view: then it counts from the input start or the input
+    /// end, and `inRow` is false. `inComposer` says the pointer is on the prompt rows or under them.
     private func promptHit(_ event: NSEvent, drag: Bool = false)
-        -> (line: PromptMouseLine, offset: Int, inRow: Bool, inComposer: Bool)? {
+        -> (line: PromptMouseLine, offset: Int, caret: Int, inRow: Bool, inComposer: Bool)? {
         guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-              let (line, top) = promptLine(), line.columns > 0 else { return nil }
+              let (line, top, cell) = promptLine(), line.columns > 0 else { return nil }
         var point = convert(event.locationInWindow, from: nil)
         // SwiftTerm counts the strip right of the last column as the next row
-        let width = caretFrame.width
+        let width = cell.width
         if width > 0 { point.x = min(max(point.x, 0), CGFloat(line.columns) * width - width / 2) }
         let index = bounds.contains(point) ? characterIndex(for: convert(point, to: nil)) : -1
         // out of the view: just above its top or below its bottom
         let row = index >= 0 ? top + index / line.columns : point.y > bounds.maxY ? top - 1 : Int.max
         if index >= 0, let offset = line.offset(row: row, column: index % line.columns) {
-            return (line, offset, true, true)
+            let column = width > 0 ? Double(point.x / width) : Double(index % line.columns)
+            return (line, offset, line.caretOffset(row: row, column: column) ?? offset, true, true)
         }
         guard drag else { return nil }
-        return (line, row < line.top ? 0 : line.length, false, row >= line.top)
+        let end = row < line.top ? 0 : line.length
+        return (line, end, end, false, row >= line.top)
+    }
+
+    /// ⌘A in the agent's input highlights its text, as in a text field, and Delete then erases it. The highlight is
+    /// SwiftTerm's own, made by a drag from the input start to its end, so ⌘C copies it too. False when the cursor is
+    /// not in the input or the input is empty: then ⌘A selects the whole terminal as before.
+    func selectPromptText() -> Bool {
+        guard let (line, top, cell) = promptLine(), line.length > 0, cell.width > 0, cell.height > 0,
+              let window, let first = line.position(of: 0), var last = line.position(of: line.length) else {
+            return false
+        }
+        // a full last row: the highlight ends at the start of the row under it
+        if last.column >= line.columns { last = (last.row + 1, 0) }
+        func event(_ type: NSEvent.EventType, _ at: (row: Int, column: Int)) -> NSEvent? {
+            let point = NSPoint(x: (CGFloat(at.column) + 0.5) * cell.width,
+                                y: frame.height - (CGFloat(at.row - top) + 0.5) * cell.height)
+            return NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+                                      timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                      clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
+        }
+        guard let down = event(.leftMouseDown, first), let drag = event(.leftMouseDragged, last),
+              let up = event(.leftMouseUp, last) else { return false }
+        promptPress = nil
+        lastPromptDrag = nil
+        super.mouseDown(with: down)
+        super.mouseDragged(with: drag)
+        super.mouseUp(with: up)
+        guard let text = getSelection(),
+              let range = line.selection(from: 0, to: line.length, word: false, selected: text) else {
+            selectNone()
+            return false
+        }
+        promptSelection = (line, range, text)
+        promptTouched = true
+        return true
     }
 
     private func finishPromptGesture(_ event: NSEvent) {
@@ -2351,10 +2396,10 @@ final class AppTerminalView: LocalProcessTerminalView {
             if let range = hit.line.selection(from: press.offset, to: hit.offset, word: press.clicks == 2, selected: text) {
                 promptSelection = (hit.line, range, text)
             }
-        } else if press.clicks == 1, hit.inRow, press.offset == hit.offset {
+        } else if press.clicks == 1, press.inRow, hit.inRow, press.offset == hit.offset {
             // the hand shook a little during the click: SwiftTerm may keep an empty selection
             if selectionActive { selectNone() }
-            let keys = hit.line.movement(to: hit.offset)
+            let keys = hit.line.movement(to: hit.caret)
             if !keys.isEmpty { send(txt: keys) }
         }
     }
@@ -2418,7 +2463,10 @@ final class AppTerminalView: LocalProcessTerminalView {
         }
         if let hit = promptHit(event, drag: true) {
             promptTouched = hit.inComposer
-            if hit.inRow, (1...2).contains(event.clickCount) { promptPress = (hit.line, hit.offset, event.clickCount) }
+            // a drag may start in the output above, on the rule over the input or under it and take the input too
+            if event.clickCount == 1 || hit.inRow && event.clickCount == 2 {
+                promptPress = (hit.line, hit.offset, event.clickCount, hit.inRow)
+            }
         }
         super.mouseDown(with: event)
     }

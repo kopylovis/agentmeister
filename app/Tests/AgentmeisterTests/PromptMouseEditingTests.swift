@@ -26,7 +26,37 @@ import Testing
     #expect(line.selection(from: 0, to: line.length, word: false, selected: "❯\u{a0}аб界é xy xy  ") == 0..<10)
     #expect(line.selection(from: 8, to: line.length, word: false, selected: "xy\n\n") == 8..<10)
     #expect(line.selection(from: 8, to: line.length, word: false, selected: "xy\n────") == 8..<10)
-    #expect(line.selection(from: 8, to: line.length, word: false, selected: "xy\nanswer") == nil)
+    #expect(line.selection(from: 8, to: line.length, word: false, selected: "xz\nanswer") == nil)
+}
+
+@MainActor @Test func aHighlightThatCatchesTheMarkTheRuleOrTheOutputStillErasesItsInputPart() throws {
+    let screen = try promptScreen("answer\r\n──────────────\r\n❯\u{a0}аб界e\u{301} xy xy")
+    let line = try #require(PromptMouseLine(screen, agent: .claude))
+    // from the output above or the rule with the session name in it down into the input
+    #expect(line.selection(from: 0, to: 4, word: false, selected: "answer\n── agentmeister ──\n❯\u{a0}аб界é") == 0..<4)
+    #expect(line.selection(from: 0, to: 4, word: false, selected: "─────\n❯\u{a0}аб界é") == 0..<4)
+    // the whole input with the border and the hints under it
+    #expect(line.selection(from: 0, to: line.length, word: false,
+                           selected: "answer\n────\n❯\u{a0}аб界é xy xy\n────\n? for shortcuts") == 0..<10)
+    #expect(line.selection(from: 8, to: line.length, word: false, selected: "xy\nanswer") == 8..<10)
+    // something outside the input only where the highlight goes past the input start or end
+    #expect(line.selection(from: 2, to: 4, word: false, selected: "answer\n界é") == nil)
+    #expect(line.selection(from: 0, to: 4, word: false, selected: "❯ аб界é\nanswer") == nil)
+    #expect(line.selection(from: 0, to: 4, word: false, selected: "answer\n❯ аб界") == nil)
+}
+
+@MainActor @Test func aClickPutsTheCursorAtTheNearestCharacterBoundary() throws {
+    let screen = try promptScreen("──────────────\r\n❯\u{a0}аб界e\u{301} xy xy")
+    let line = try #require(PromptMouseLine(screen, agent: .claude))
+    #expect(line.caretOffset(row: 1, column: 0.3) == 0)
+    #expect(line.caretOffset(row: 1, column: 2.4) == 0)
+    #expect(line.caretOffset(row: 1, column: 2.6) == 1)
+    // the wide character takes columns 4 and 5
+    #expect(line.caretOffset(row: 1, column: 4.9) == 2)
+    #expect(line.caretOffset(row: 1, column: 5.1) == 3)
+    #expect(line.caretOffset(row: 1, column: 12.7) == 10)
+    #expect(line.caretOffset(row: 1, column: 40) == 10)
+    #expect(line.caretOffset(row: 0, column: 3) == nil)
 }
 
 @MainActor @Test func promptMouseEditingWorksOnTheContinuationRowsOfALongPrompt() throws {
@@ -120,6 +150,27 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
     #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) != nil)
 }
 
+@MainActor @Test func deleteErasesTheInputPartOfAHighlightThatStartsInTheOutput() throws {
+    let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m first row\r\n  second")
+    defer { codex.close() }
+    try codex.drag(from: (3, 0), to: (7, 1), release: (7, 1))
+    #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) == nil)
+    #expect(!codex.view.selectionActive)
+}
+
+@MainActor @Test func commandAHighlightsTheInputTextAndDeleteErasesIt() throws {
+    let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m first row\r\n  second")
+    defer { codex.close() }
+    #expect(AppTerminalView.handleTerminalKey(try codex.key("a", modifiers: .command)) == nil)
+    #expect(codex.view.getSelection() == "first row\n  second")
+    #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) == nil)
+    #expect(!codex.view.selectionActive)
+    // out of the input ⌘A goes on to select the whole terminal
+    let empty = try CodexPrompt("answer text")
+    defer { empty.close() }
+    #expect(AppTerminalView.handleTerminalKey(try empty.key("a", modifiers: .command)) != nil)
+}
+
 @MainActor private struct CodexPrompt {
     let tab: TerminalTab
     let window: NSWindow
@@ -153,6 +204,12 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
         view.mouseDown(with: try mouse(.leftMouseDown, start, clicks: 1))
         view.mouseDragged(with: try mouse(.leftMouseDragged, end, clicks: 0))
         view.mouseUp(with: try mouse(.leftMouseUp, release, clicks: 0))
+    }
+
+    func key(_ character: String, modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                                      windowNumber: window.windowNumber, context: nil, characters: character,
+                                      charactersIgnoringModifiers: character, isARepeat: false, keyCode: 0))
     }
 
     func delete(_ key: Int) throws -> NSEvent {
