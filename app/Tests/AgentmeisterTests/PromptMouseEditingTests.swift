@@ -186,14 +186,22 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
     let screen = try promptScreen("──────────────\r\n❯ alpha, beta_2\r\n  gamma")
     let line = try #require(PromptMouseLine(screen, agent: .claude))
     #expect(line.length == 19)
-    #expect(line.step(from: 19, forward: false, word: false) == 18)
-    #expect(line.step(from: 19, forward: false, word: true) == 14)
-    #expect(line.step(from: 14, forward: false, word: true) == 7)
-    #expect(line.step(from: 7, forward: false, word: true) == 0)
-    #expect(line.step(from: 0, forward: true, word: true) == 5)
-    #expect(line.step(from: 5, forward: true, word: true) == 13)
-    #expect(line.step(from: 0, forward: false, word: false) == 0)
-    #expect(line.step(from: 40, forward: true, word: true) == 19)
+    #expect(line.step(from: 19, forward: false, unit: .character) == 18)
+    #expect(line.step(from: 19, forward: false, unit: .word) == 14)
+    #expect(line.step(from: 14, forward: false, unit: .word) == 7)
+    #expect(line.step(from: 7, forward: false, unit: .word) == 0)
+    #expect(line.step(from: 0, forward: true, unit: .word) == 5)
+    #expect(line.step(from: 5, forward: true, unit: .word) == 13)
+    #expect(line.step(from: 0, forward: false, unit: .character) == 0)
+    #expect(line.step(from: 40, forward: true, unit: .word) == 19)
+    // ⌘⇧ to the row edges, a second press goes one row further
+    #expect(line.step(from: 9, forward: false, unit: .line) == 0)
+    #expect(line.step(from: 9, forward: true, unit: .line) == 13)
+    #expect(line.step(from: 13, forward: true, unit: .line) == 19)
+    #expect(line.step(from: 14, forward: false, unit: .line) == 0)
+    #expect(line.step(from: 16, forward: false, unit: .line) == 14)
+    #expect(line.step(from: 9, forward: false, unit: .all) == 0)
+    #expect(line.step(from: 9, forward: true, unit: .all) == 19)
 }
 
 @MainActor @Test func shiftArrowsHighlightThePromptAndDeleteErasesIt() throws {
@@ -206,16 +214,29 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
     // the screen does not move the cursor here, the view keeps where the arrows took it
     #expect(AppTerminalView.handleTerminalKey(try codex.arrow(123, [.shift, .option])) == nil)
     #expect(codex.view.getSelection() == "gamma")
-    #expect(AppTerminalView.handleTerminalKey(try codex.arrow(123, [.shift, .command])) == nil)
+    #expect(AppTerminalView.handleTerminalKey(try codex.arrow(123, [.shift, .control])) == nil)
     #expect(codex.view.getSelection() == "beta gamma")
     // from the start of "beta" a word forward goes to its end, as ⌥⇧→ in a macOS field
-    #expect(AppTerminalView.handleTerminalKey(try codex.arrow(124, [.shift, .control])) == nil)
+    #expect(AppTerminalView.handleTerminalKey(try codex.arrow(124, [.shift, .option])) == nil)
     #expect(codex.view.getSelection() == " gamma")
+    // ⌘⇧← takes the row to its start
+    #expect(AppTerminalView.handleTerminalKey(try codex.arrow(123, [.shift, .command])) == nil)
+    #expect(codex.view.getSelection() == "alpha beta gamma")
     #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) == nil)
     #expect(!codex.view.selectionActive)
     // a plain arrow ends the highlight and goes on to the agent
     #expect(AppTerminalView.handleTerminalKey(try codex.arrow(123, [.shift])) == nil)
     #expect(AppTerminalView.handleTerminalKey(try codex.arrow(123, [])) != nil)
+    #expect(!codex.view.selectionActive)
+}
+
+@MainActor @Test func commandAThenDeleteErasesAMultiLineInputAtOnce() throws {
+    let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m first row\r\n  second row\r\n  third")
+    defer { codex.close() }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    #expect(AppTerminalView.handleTerminalKey(try codex.key("a", ignoringModifiers: "ф", modifiers: .command)) == nil)
+    #expect(codex.view.getSelection() == "first row\n  second row\n  third")
+    #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) == nil)
     #expect(!codex.view.selectionActive)
 }
 

@@ -225,20 +225,40 @@ struct PromptMouseLine: Equatable {
         characters == other.characters && rows == other.rows && columns == other.columns
     }
 
-    /// Следующая граница при выделении стрелками: на символ или на слово, как ⌥← и ⌥→ в полях macOS. Слово это
-    /// буквы, цифры и _, перевод строки его разделяет.
-    func step(from offset: Int, forward: Bool, word: Bool) -> Int {
+    enum StepUnit { case character, word, line, all }
+
+    /// Следующая граница при выделении стрелками, как в полях macOS: символ (⇧), слово (⌥⇧ или ⌃⇧, слово это
+    /// буквы, цифры и _), строка (⌘⇧←→: до ее начала или конца, повторное нажатие тянет на строку дальше) или весь
+    /// ввод (⌘⇧↑↓). Строка это ряд ввода на экране, перенос тоже ее заканчивает.
+    func step(from offset: Int, forward: Bool, unit: StepUnit) -> Int {
         let offset = min(max(offset, 0), characters.count)
-        guard word else { return min(max(offset + (forward ? 1 : -1), 0), characters.count) }
-        let inWord: (Character) -> Bool = { $0.isLetter || $0.isNumber || $0 == "_" }
-        var i = offset
-        if forward {
-            while i < characters.count, !inWord(characters[i]) { i += 1 }
-            while i < characters.count, inWord(characters[i]) { i += 1 }
-        } else {
-            while i > 0, !inWord(characters[i - 1]) { i -= 1 }
-            while i > 0, inWord(characters[i - 1]) { i -= 1 }
+        switch unit {
+        case .character:
+            return min(max(offset + (forward ? 1 : -1), 0), characters.count)
+        case .all:
+            return forward ? characters.count : 0
+        case .line:
+            if forward {
+                var i = offset
+                if i < characters.count, characters[i] == "\n" { i += 1 }
+                while i < characters.count, characters[i] != "\n" { i += 1 }
+                return i
+            }
+            var i = offset
+            if i > 0, characters[i - 1] == "\n" { i -= 1 }
+            while i > 0, characters[i - 1] != "\n" { i -= 1 }
+            return i
+        case .word:
+            let inWord: (Character) -> Bool = { $0.isLetter || $0.isNumber || $0 == "_" }
+            var i = offset
+            if forward {
+                while i < characters.count, !inWord(characters[i]) { i += 1 }
+                while i < characters.count, inWord(characters[i]) { i += 1 }
+            } else {
+                while i > 0, !inWord(characters[i - 1]) { i -= 1 }
+                while i > 0, inWord(characters[i - 1]) { i -= 1 }
+            }
+            return i
         }
-        return i
     }
 }
