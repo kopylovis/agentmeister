@@ -95,6 +95,18 @@ final class InputEditorModel: ObservableObject {
     @Published var translating = false
     /// Почему перевод не вышел, пару секунд на месте кнопки.
     @Published var translateFailure: String?
+    /// Подсветка поля и ее режим: язык текста выбирают в ряду инструментов.
+    let highlight = InputHighlight.Delegate()
+    @Published var mode: InputHighlight.Mode = .auto {
+        didSet {
+            highlight.mode = mode
+            if let storage = textView?.textStorage { InputHighlight.apply(to: storage, mode: mode) }
+        }
+    }
+    /// Превью Markdown справа от текста, выбор помнится между окнами.
+    @Published var preview = UserDefaults.standard.bool(forKey: "inputEditorPreview") {
+        didSet { UserDefaults.standard.set(preview, forKey: "inputEditorPreview") }
+    }
     /// Номера строк слева от текста, выбор помнится между окнами.
     @Published var lineNumbers = UserDefaults.standard.bool(forKey: "inputEditorLineNumbers") {
         didSet { UserDefaults.standard.set(lineNumbers, forKey: "inputEditorLineNumbers") }
@@ -270,7 +282,14 @@ struct InputEditorView: View {
             }
             toolbar
             Divider()
-            InputTextView(text: $model.text, model: model) { model.cancel() }
+            HStack(spacing: 0) {
+                InputTextView(text: $model.text, model: model) { model.cancel() }
+                    .frame(maxWidth: .infinity)
+                if model.preview {
+                    Divider()
+                    MarkdownPreview(text: model.text, l: l).frame(maxWidth: .infinity)
+                }
+            }
             Divider()
             HStack(spacing: 8) {
                 let s = InputEditorModel.stats(model.text)
@@ -353,6 +372,41 @@ struct InputEditorView: View {
             .buttonStyle(.hoverCapsule(.overlay))
             .help(model.lineNumbers ? l.t("Скрыть номера строк", "Hide line numbers") : l.t("Показать номера строк", "Show line numbers"))
             .accessibilityLabel(l.t("Номера строк", "Line numbers"))
+            Menu {
+                Picker(l.t("Подсветка", "Highlighting"), selection: $model.mode) {
+                    ForEach(InputHighlight.Mode.allCases) { Text($0.title(l)).tag($0) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "paintbrush.pointed")
+                    Text(model.mode.title(l))
+                }
+                .font(.system(size: 12))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.hoverCapsule(.overlay))
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background(Capsule().fill(Ink.chip))
+            .foregroundStyle(Ink.text2)
+            .fixedSize()
+            .help(l.t("Язык текста для подсветки", "The text's language for highlighting"))
+            Button { model.preview.toggle() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "eye")
+                    Text(l.t("Превью", "Preview"))
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(model.preview ? Ink.teal : Ink.text2)
+                .padding(.horizontal, 11)
+                .frame(height: 26)
+                .background(Capsule().fill(model.preview ? Ink.tealChip : Ink.chip))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.hoverCapsule(.overlay))
+            .fixedSize()
+            .help(l.t("Превью Markdown справа от текста", "A Markdown preview next to the text"))
             Spacer(minLength: 12)
             Text(model.notice?.text ?? l.t("Вставки раскрыты целиком, агент работает дальше", "Pastes are shown in full, the agent keeps working"))
                 .font(.system(size: 11))
@@ -438,7 +492,7 @@ struct InputTextView: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         // подсветка до текста: первая же запись в поле его раскрасит
-        view.textStorage?.delegate = context.coordinator.highlight
+        view.textStorage?.delegate = model.highlight
         view.textStorage?.setAttributedString(InputImages.attributed(text, attributes: InputEditorModel.textAttributes,
                                                                      file: model.imageFile))
         view.typingAttributes = InputEditorModel.textAttributes
@@ -464,7 +518,6 @@ struct InputTextView: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         let parent: InputTextView
-        let highlight = InputHighlight.Delegate()
         init(_ parent: InputTextView) { self.parent = parent }
 
         func textDidChange(_ notification: Notification) {
