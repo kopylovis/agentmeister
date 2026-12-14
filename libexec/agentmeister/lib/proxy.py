@@ -1876,6 +1876,30 @@ def unix_socket_params(dirs):
     return [a for i, d in enumerate(dirs) for a in ("-D", f"UNIX_DIR{i}={os.path.realpath(d)}")]
 
 
+# Секреты, закрытые для вкладки Ori Code: у Ori свои инструменты read/edit/write, и guard их не видит. Список узкий:
+# песочница запрещает чтение всей вкладке, сборкам и dev-серверам тоже, поэтому .env, keystore Android и ключи SSH
+# здесь не закрыты (их читают Vite, debug-сборка и git по ssh). Связку ключей тоже не трогаем: ее файлы зашифрованы
+# паролем, а читать их может сам Security.framework в процессе Ori.
+ORI_SECRET_FILES = (".claude/.credentials.json", ".codex/auth.json")
+ORI_SECRET_DIRS = (".aws", ".gnupg", ".config/gh")
+ORI_SECRET_SUFFIXES = ("p8", "p12", "pfx", "mobileprovision")
+
+
+def sbpl_regex(text):
+    """Строка как литерал регулярного выражения профиля песочницы."""
+    return "".join("\\" + c if c in ".^$*+?()[]{}|\\/\"" else c for c in text)
+
+
+def ori_secret_lines():
+    """Запрет чтения секретов во вкладке Ori Code: файлы и папки в домашней папке и ключи подписи по расширению."""
+    home = os.path.realpath(HOME)
+    files = " ".join(f'(literal "{os.path.join(home, f)}")' for f in ORI_SECRET_FILES)
+    dirs = " ".join(f'(subpath "{os.path.join(home, d)}")' for d in ORI_SECRET_DIRS)
+    suffixes = "|".join(ORI_SECRET_SUFFIXES)
+    return [f"(deny file-read* {files} {dirs})",
+            f'(deny file-read* (regex #"^{sbpl_regex(home)}/.*\\.({suffixes})$"))']
+
+
 def ori_paths():
     """Ключ OpenRouter, который сохранил ori login, и сокеты серверов Ori Code. Ключ лежит в credentials.json и
     хранилище ~/.ori/auth, а ключ шифрования к нему рядом, в простом файле: кто читает папку, тот тратит кредиты.
@@ -1929,7 +1953,8 @@ def session_command(p, cmd, *, claude=False, strict=False, unix_dirs=()):
                 *cmd]
     # список команд host-run исполнитель выполняет вне песочницы с прямой сетью: менять его нельзя и здесь
     profile = SESSION_PROFILE.format(port=p) + "\n".join(host_run.sandbox_profile_lines()) + "\n" + \
-        "".join(line + "\n" for line in unix_socket_lines(unix_dirs))
+        "".join(line + "\n" for line in unix_socket_lines(unix_dirs)) + \
+        "".join(line + "\n" for line in (ori_secret_lines() if unix_dirs else []))
     params = host_run.sandbox_params() + sandbox_params() + unix_socket_params(unix_dirs) + ori_params
     agent = os.environ.get("SSH_AUTH_SOCK", "")
     if os.path.isabs(agent):

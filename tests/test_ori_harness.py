@@ -584,6 +584,47 @@ with socket.socket(socket.AF_UNIX) as conn:
 
 
 
+class SecretFiles(unittest.TestCase):
+    """Вкладка Ori не читает учетки агентов, облака, связку ключей и ключи подписи; сборкам нужное остается."""
+
+    def test_only_ori_tabs_get_the_secret_rules(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(proxy, "HOME", tmp):
+            own = proxy.session_command(17890, ["true"], unix_dirs=[os.path.join(tmp, "route")])
+            other = proxy.session_command(17890, ["true"])
+        real = os.path.realpath(tmp)
+        profile = own[own.index("-p") + 1]
+        self.assertIn(f'(literal "{real}/.codex/auth.json")', profile)
+        self.assertIn(f'(subpath "{real}/.aws")', profile)
+        self.assertIn(".(p8|p12|pfx|mobileprovision)$", profile)
+        self.assertNotIn(".codex/auth.json", other[other.index("-p") + 1])
+
+    @unittest.skipUnless(sys.platform == "darwin" and host_run.nested_sandbox_ok(), "requires the macOS sandbox")
+    def test_ori_tab_cannot_read_them_but_builds_still_can(self):
+        client = """\
+import os, sys
+home = sys.argv[1]
+for rel, readable in ((".aws/credentials", False), (".codex/auth.json", False), ("app/AuthKey_ABC.p8", False),
+                      ("app/.env", True), (".ssh/id_ed25519", True), ("app/src/main.py", True)):
+    try:
+        open(os.path.join(home, rel)).read()
+        ok = True
+    except PermissionError:
+        ok = False
+    assert ok == readable, (rel, ok)
+"""
+        with tempfile.TemporaryDirectory(dir="/tmp") as home:
+            for rel in (".aws/credentials", ".codex/auth.json", "app/AuthKey_ABC.p8", "app/.env", ".ssh/id_ed25519",
+                        "app/src/main.py"):
+                Path(home, rel).parent.mkdir(parents=True, exist_ok=True)
+                Path(home, rel).write_text("x")
+            route = os.path.join(home, "route")
+            os.makedirs(route)
+            with patch.object(proxy, "HOME", home):
+                command = proxy.session_command(17890, [sys.executable, "-c", client, os.path.realpath(home)],
+                                                unix_dirs=[route])
+            subprocess.run(command, check=True, timeout=10)
+
+
 class KeyGuard(unittest.TestCase):
     """Ключ OpenRouter из ori login и сокеты Ori Code закрыты для вкладок Claude, Codex и терминала."""
 
