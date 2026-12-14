@@ -606,6 +606,35 @@ class PhoneApprovals(unittest.TestCase):
         with mock.patch.object(remote_approve, "request", request), mock.patch.object(ta, "WAIT", 0):
             self.assertIsNone(self.hook())
 
+    def codex_hook(self, away, p=None):
+        out = io.StringIO()
+        with mock.patch.object(ta.telegram, "away", away):
+            self.assertEqual(ta.hook(io.StringIO(json.dumps(p or payload(turn_id="t1"))), out, codex=True), 0)
+        return json.loads(out.getvalue()) if out.getvalue() else None
+
+    def test_codex_at_the_mac_keeps_its_own_dialog(self):
+        # Codex ждет хук до своего диалога: пока ты за Mac, запрос на телефон не уходит
+        with self.app_answers("allow"):
+            self.assertIsNone(self.codex_hook(lambda: False))
+        self.assertFalse(os.path.exists(self.req) and os.listdir(self.req))
+
+    def test_codex_away_takes_the_phone_answer(self):
+        with self.app_answers("allow"):
+            d = self.codex_hook(lambda: True)
+        self.assertEqual(d["hookSpecificOutput"]["decision"]["behavior"], "allow")
+        self.assertEqual(os.listdir(self.req), [])
+
+    def test_codex_gives_way_when_you_come_back(self):
+        seen = iter([True, False])
+        with mock.patch.object(ta, "WAIT", 60):
+            self.assertIsNone(self.codex_hook(lambda: next(seen, False)))
+        self.assertEqual(os.listdir(self.req), [])  # запрос снят с телефона
+
+    def test_codex_patch_shows_the_patch(self):
+        patch = "*** Begin Patch\n*** Update File: a.py\n-x\n+y\n*** End Patch"
+        self.assertEqual(ta.render("apply_patch", {"command": patch})[0], patch)
+        self.assertIn("Codex", ta.message(payload(), codex=True))
+
     def test_no_phone_no_request(self):
         for state in ({"on": False, "phones": 1}, {"on": True, "phones": 0}, {"on": True, "phones": 1, "at": 1}):
             with self.subTest(state=state):

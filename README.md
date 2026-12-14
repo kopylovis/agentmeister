@@ -1253,6 +1253,11 @@ message's buttons carry a random id that is valid for that one request. When the
 with buttons, the regular "permission needed" message isn't sent there a second time.
 `agentmeister notify telegram approve off` turns it off.
 
+Codex CLI gets the same hook in `~/.codex/hooks.json` (`agentmeister --harness codex setup`, then trust it in
+`/hooks`). Codex runs it before showing its own dialog and waits for it, so Codex requests go to Telegram and to the
+Agentmeister phone app only while you're away from the Mac. The moment you're back, the hook exits without a decision
+and Codex asks in the terminal as usual. While it waits, Codex shows "Agentmeister approvals".
+
 The trade-off: anyone who can open your Telegram (an unlocked phone, a logged-in Telegram Desktop or web session)
 can allow a command on your Mac, and so can anyone holding the bot token, which sits in the Keychain. The message
 shows at most 600 characters of the command and hides values that look like passwords and tokens, so a long or
