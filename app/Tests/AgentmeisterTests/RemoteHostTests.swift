@@ -270,6 +270,24 @@ private final class FakeTabs: RemoteTabSource {
                               subscription: via, exit: "KZ", strict: false, readOnly: false))
         return .success("new")
     }
+    func remoteSessions(project: String, agent: String?) -> Result<[RemoteSession], RemoteRefusal> {
+        guard project == RemoteProject.id("/Users/x/ledger") else { return .failure(.noProject) }
+        let all = [RemoteSession(id: "s1", title: "тесты", agent: "claude", at: 200, branch: "main", tab: "a"),
+                   RemoteSession(id: "s2", title: "ревью", agent: "codex", at: 100, elsewhere: true)]
+        return .success(agent.map { a in all.filter { $0.agent == a } } ?? all)
+    }
+    var resumed: [(String, String?)] = []
+    func remoteResume(project: String, agent: String, session: String, via: String?) -> Result<String, RemoteRefusal> {
+        guard project == RemoteProject.id("/Users/x/ledger") else { return .failure(.noProject) }
+        switch session {
+        case "s1": return .success("a")
+        case "s2": return .failure(.live)
+        case "s3":
+            resumed.append((session, via))
+            return .success("r3")
+        default: return .failure(.gone)
+        }
+    }
     var setCalls: [(String, Bool?, Bool?)] = []
     func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal? {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .noTab }
@@ -586,6 +604,52 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "commands", "id": 15, "tab": "t"])["error"] as? String == "read-only")
     let notes = try #require(try ask(["t": "notes", "id": 13])["items"] as? [[String: Any]])
     #expect(notes.first?["headline"] as? String == "Фикс по догадке" && notes.first?["tab"] as? String == "a")
+}
+
+@MainActor
+@Test func remotePhoneListsAndResumesSavedSessions() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let tabs = FakeTabs()
+    rig.host.source = tabs
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(1, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+    let pid = RemoteProject.id("/Users/x/ledger")
+    let all = try ask(["t": "sessions", "id": 1, "project": pid])
+    #expect(all["t"] as? String == "sessions" && all["project"] as? String == pid)
+    let items = try #require(all["items"] as? [[String: Any]])
+    #expect(items.map { $0["id"] as? String } == ["s1", "s2"])
+    #expect(items[0]["tab"] as? String == "a" && items[0]["branch"] as? String == "main" && items[0]["elsewhere"] == nil)
+    #expect(items[1]["elsewhere"] as? Bool == true && items[1]["tab"] == nil && items[1]["branch"] == nil)
+    #expect((try ask(["t": "sessions", "id": 2, "project": pid, "agent": "codex"])["items"] as? [[String: Any]])?.count == 1)
+    #expect(try ask(["t": "sessions", "id": 3, "project": "nope"])["error"] as? String == "no-project")
+    // открытая сессия: ее вкладка; идущая в другом окне: live; новая: запуск с выбранным маршрутом
+    #expect(try ask(["t": "new", "id": 4, "project": pid, "agent": "claude", "resume": "s1"])["tab"] as? String == "a")
+    #expect(try ask(["t": "new", "id": 5, "project": pid, "agent": "codex", "resume": "s2"])["error"] as? String == "live")
+    #expect(try ask(["t": "new", "id": 6, "project": pid, "agent": "claude", "resume": "s3", "via": ""])["tab"] as? String == "r3")
+    #expect(tabs.resumed.first?.0 == "s3" && tabs.resumed.first?.1 == "")
+    #expect(try ask(["t": "new", "id": 7, "project": pid, "agent": "claude", "resume": "zz"])["error"] as? String == "gone")
+    // запрос вместе с продолжением не принимается, а без resume new открывает новую сессию как раньше
+    #expect(try ask(["t": "new", "id": 8, "project": pid, "agent": "claude", "resume": "s3", "text": "привет"])["error"] as? String == "bad-request")
+    #expect(try ask(["t": "new", "id": 9, "project": pid, "agent": "claude", "resume": ""])["error"] as? String == "bad-request")
+    #expect(tabs.resumed.count == 1)
+}
+
+@Test func remoteSessionsNewestFirstWithTabAndElsewhere() {
+    func s(_ id: String, _ title: String, _ mtime: Double, agent: String? = nil, branch: String = "") -> AppState.Session {
+        AppState.Session(id: id, cwd: "/p", title: title, branch: branch, mtime: mtime, size: 1, running: false, cwdExists: true, agent: agent)
+    }
+    let list = RemoteSession.list([s("a", "старая", 10), s("b", "  две\nстроки ", 30, agent: "codex", branch: "dev"), s("c", "", 20)],
+                                  tabs: ["c": "T1"], elsewhere: ["b", "c"], limit: 2)
+    #expect(list.map(\.id) == ["b", "c"])
+    #expect(list[0].title == "две строки" && list[0].agent == "codex" && list[0].branch == "dev" && list[0].elsewhere && list[0].at == 30)
+    // открытая во вкладке, видной телефону, не считается идущей где-то еще
+    #expect(list[1].tab == "T1" && !list[1].elsewhere && list[1].branch == nil && list[1].agent == "claude")
 }
 
 @Test func remoteHistoryIsThisProjectNewestFirst() {

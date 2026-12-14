@@ -387,6 +387,25 @@ final class RemoteHost {
             var out: [String: Any] = ["t": "projects", "projects": source.remoteProjects().map(\.json)]
             if let routes = source.remoteRoutes() { out["routes"] = routes.json }
             answer(out)
+        case "sessions":
+            // последние сессии проекта для «Продолжить» в листе новой сессии
+            guard let source else { return refuse("unsupported") }
+            let project = msg["project"] as? String ?? ""
+            switch source.remoteSessions(project: project, agent: msg["agent"] as? String) {
+            case .success(let items): answer(["t": "sessions", "project": project, "items": items.map(\.json)])
+            case .failure(let r): refuse(r.rawValue)
+            }
+        case "new" where msg["resume"] != nil:
+            guard let source else { return refuse("unsupported") }
+            // продолжение без запроса: у codex resume его не передать, а открытая вкладка его бы потеряла
+            guard let session = msg["resume"] as? String, !session.isEmpty, session.count <= 64, msg["text"] == nil else {
+                return refuse("bad-request")
+            }
+            switch source.remoteResume(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
+                                       session: session, via: msg["via"] as? String) {
+            case .success(let id): answer(["t": "opened", "tab": id])
+            case .failure(let r): refuse(r.rawValue)
+            }
         case "new":
             guard let source else { return refuse("unsupported") }
             switch source.remoteOpen(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
