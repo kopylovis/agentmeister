@@ -145,6 +145,7 @@ agentmeister --harness agy setup        install hooks, MCP and the status line i
 agentmeister --harness ori . -x          launch Ori Code (OpenRouter's agent) in the current folder
 agentmeister --harness ori install      install ori with the OpenRouter installer
 agentmeister --harness ori setup        add the agentmeister MCP to Ori Code
+agentmeister --harness ori logout       sign out of OpenRouter (ori logout outside the proxy sandbox)
 agentmeister --harness ori models       OpenRouter models that can run Ori Code, with prices (JSON, cached for a day)
 agentmeister --harness codex kcalm        choose a session in a project
 agentmeister --harness codex install     install Codex CLI with Homebrew

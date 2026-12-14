@@ -350,6 +350,72 @@ def check_agy():
     return rows
 
 
+ORI_SETUP = "agentmeister --harness ori setup"
+# вторая строка обертки, которую пишет ori alias вместо claude, codex и других агентов
+ORI_ALIAS_MARK = b"# managed by ori alias"
+
+
+def ori_alias_of(name):
+    """Путь к обертке ori alias, если команда name в PATH это она, иначе None."""
+    import shutil
+    path = shutil.which(name)
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+    except OSError:
+        return None
+    return path if head.startswith(b"#!") and ORI_ALIAS_MARK in head else None
+
+
+def check_ori():
+    """Ori Code: версия, вход в OpenRouter, MCP agentmeister и подмена агентов через ori alias."""
+    import agent_update
+    import app_state
+    import ori_harness
+    rows = []
+    # ori alias подменяет claude и codex и без самого Ori в PATH: тогда обычные вкладки идут через OpenRouter
+    for name in ("claude", "codex", "agy"):
+        alias = ori_alias_of(name)
+        if alias:
+            rows.append(("bad", tr(f"{name} в PATH это обертка ori alias ({tilde(alias)}): вкладки {name} идут через "
+                                   f"OpenRouter, а не по подписке. Убери ее: ori unalias",
+                                   f"{name} on PATH is an ori alias wrapper ({tilde(alias)}): {name} tabs go through "
+                                   f"OpenRouter, not your subscription. Remove it: ori unalias")))
+    ori = ori_harness.executable()
+    if not ori:
+        return rows + [("ok", tr("ori отсутствует в PATH, проверка Ori Code пропущена",
+                                 "ori isn't in PATH, Ori Code check skipped"))]
+    version = agent_update.version(ori, "ori")
+    if not version:
+        return rows + [("bad", tr("ori не ответил на version --semver", "ori didn't answer version --semver"))]
+    rows.append(("ok", "Ori " + version))
+    rows.append(("ok", tr("Вход в OpenRouter выполнен", "Signed in to OpenRouter")) if app_state.signed_in("ori")["signedIn"]
+                else ("warn", tr("В OpenRouter не выполнен вход: ori login или Настройки → Агенты → Ori Code → Войти",
+                                 "Not signed in to OpenRouter: ori login or Settings → Agents → Ori Code → Sign in")))
+    try:
+        servers = ori_harness.read_json(ori_harness.MCP_FILE).get("mcpServers") or {}
+    except (OSError, ValueError):
+        servers = {}
+    if servers.get(ori_harness.MCP) != {"command": CM, "args": ori_harness.MCP_ARGS}:
+        rows.append(("warn", tr(f"MCP agentmeister в Ori Code не подключен. Запусти {ORI_SETUP}",
+                                f"The agentmeister MCP isn't connected in Ori Code. Run {ORI_SETUP}")))
+    else:
+        req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
+        code, out = run([CM, *ori_harness.MCP_ARGS], timeout=5, stdin=req)
+        try:
+            tools = json.loads(out.splitlines()[0])["result"]["tools"]
+            ok = code == 0 and isinstance(tools, list) and tools
+        except (IndexError, ValueError, KeyError, TypeError):
+            ok = False
+        rows.append(("ok", tr(f"MCP agentmeister в Ori Code отвечает, инструментов {len(tools)}",
+                              f"The agentmeister MCP in Ori Code responds, {len(tools)} tools")) if ok
+                    else ("bad", tr("MCP agentmeister в Ori Code не ответил на tools/list.",
+                                    "The agentmeister MCP in Ori Code didn't answer tools/list.")))
+    return rows
+
+
 def check_notify():
     import notify
     if not notify.enabled():
@@ -402,7 +468,8 @@ def check_modes():
 
 
 
-CHECKS = [check_install, check_commands, check_settings, check_iterm, check_mcp, check_codex, check_agy, check_zsh, check_notify, check_proxy,
+CHECKS = [check_install, check_commands, check_settings, check_iterm, check_mcp, check_codex, check_agy, check_ori, check_zsh,
+          check_notify, check_proxy,
           check_lid, check_modes]
 
 

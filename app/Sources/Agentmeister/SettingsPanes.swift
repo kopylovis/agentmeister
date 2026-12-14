@@ -1592,7 +1592,7 @@ struct DoctorPane: View {
 
     var l: L { L(settings.state.lang) }
 
-    fileprivate enum CheckGroup: Int, CaseIterable { case claude, codex, agy, network, mac }
+    fileprivate enum CheckGroup: Int, CaseIterable { case claude, codex, agy, ori, network, mac }
 
     /// Что делает "Исправить". Команды без вопросов идут в фоне прямо в строке. Крышке пароль нужен от
     /// системного окна macOS (lid setup --gui), proxy настраивается в своем разделе, исполнитель host-run
@@ -1620,6 +1620,7 @@ struct DoctorPane: View {
         switch check {
         case "codex": return .codex
         case "agy": return .agy
+        case "ori": return .ori
         case "proxy", "hostrun": return .network
         case "notify", "lid", "modes": return .mac
         default: return .claude
@@ -1631,6 +1632,7 @@ struct DoctorPane: View {
         case .claude: return "Claude Code"
         case .codex: return "Codex"
         case .agy: return "Antigravity"
+        case .ori: return "Ori Code"
         case .network: return l.t("Сеть и песочница", "Network and sandbox")
         case .mac: return "Mac"
         }
@@ -1644,6 +1646,8 @@ struct DoctorPane: View {
             return .run(["--harness", "codex", "setup"])
         case "agy":
             return row.text.contains("--harness agy setup") ? .run(["--harness", "agy", "setup"]) : nil
+        case "ori":
+            return row.text.contains("--harness ori setup") ? .run(["--harness", "ori", "setup"]) : nil
         case "proxy": return .proxy
         case "lid": return .run(["lid", "setup", "--gui"])
         case "hostrun": return .runner
