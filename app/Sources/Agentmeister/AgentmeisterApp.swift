@@ -355,6 +355,8 @@ struct AppCommands: Commands {
                 .disabled(!workspace.hasClaudeTab)
             // на экране проекта и в листах с полем запроса переводит поле, иначе строку ввода вкладки
             Button(l.t("Перевести ввод на английский", "Translate the input to English")) {
+                // впереди окно правки ввода (⌘E): переводит текст в нем
+                if InputEditorWindow.translateInKeyWindow() { return }
                 if ui.composerShown { ui.translateComposer += 1 } else { workspace.current?.translateInput() }
             }
             .shortcut(.translateInput)
