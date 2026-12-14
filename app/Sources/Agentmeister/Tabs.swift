@@ -2184,14 +2184,14 @@ final class AppTerminalView: LocalProcessTerminalView {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if let view = event.window?.firstResponder as? AppTerminalView,
            view.handlePromptDelete(event, modifiers: modifiers) { return nil }
-        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "a",
+        if modifiers == .command, event.shortcutLetter == "a",
            let view = event.window?.firstResponder as? AppTerminalView, view.selectPromptText() { return nil }
         // картинка в поле первого запроса, там вставка только по ⌘V
-        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "v", PromptPaste.handle(event) {
+        if modifiers == .command, event.shortcutLetter == "v", PromptPaste.handle(event) {
             return nil
         }
         guard modifiers == .control || modifiers == .command,
-              event.characters == "\u{16}" || event.charactersIgnoringModifiers?.lowercased() == "v",
+              event.characters == "\u{16}" || event.shortcutLetter == "v",
               let view = event.window?.firstResponder as? AppTerminalView,
               view.pasteImage() else { return event }
         return nil
@@ -2388,11 +2388,11 @@ final class AppTerminalView: LocalProcessTerminalView {
     /// The last drag started or ended in the prompt: on its rows or under them, not in the output above.
     private var promptTouched = false
 
-    private func promptLine() -> (line: PromptMouseLine, top: Int, cell: CGSize)? {
+    private func promptLine(tokens: Bool = false) -> (line: PromptMouseLine, top: Int, cell: CGSize)? {
         guard let tab, tab.running, !tab.inputBusy, !hasMarkedText(),
               tab.spec.claudeSession || tab.spec.codexSession,
               let screen = terminalContentSnapshot(region: .viewport),
-              let line = PromptMouseLine(screen, agent: tab.spec.agent) else { return nil }
+              let line = PromptMouseLine(screen, agent: tab.spec.agent, tokens: tokens) else { return nil }
         // the caret covers the character under it, two columns wide over a wide one
         let cells = screen.rows.first { $0.absoluteRow == screen.cursorRow }?.cells ?? []
         let span = screen.cursorColumn < cells.count ? max(1, cells[screen.cursorColumn].width) : 1
@@ -2428,7 +2428,7 @@ final class AppTerminalView: LocalProcessTerminalView {
     /// SwiftTerm's own, made by a drag from the input start to its end, so ⌘C copies it too. False when the cursor is
     /// not in the input or the input is empty: then ⌘A selects the whole terminal as before.
     func selectPromptText() -> Bool {
-        guard let (line, top, cell) = promptLine(), line.length > 0, cell.width > 0, cell.height > 0,
+        guard let (line, top, cell) = promptLine(tokens: true), line.length > 0, cell.width > 0, cell.height > 0,
               let window, let first = line.position(of: 0), var last = line.position(of: line.length) else {
             return false
         }
@@ -2489,7 +2489,8 @@ final class AppTerminalView: LocalProcessTerminalView {
         guard let edit = promptSelection else { return promptTouched }
         defer { promptSelection = nil }
         // the screen changed since the drag: the highlight no longer matches the input
-        guard getSelection() == edit.text, promptLine()?.line == edit.line else { return true }
+        let whole = edit.range == 0..<edit.line.length
+        guard getSelection() == edit.text, promptLine(tokens: whole)?.line == edit.line else { return true }
         selectNone()
         let move = edit.line.movement(to: edit.range.lowerBound)
         let erase = String(repeating: "\u{1b}[3~", count: edit.range.count)

@@ -165,10 +165,21 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
     #expect(codex.view.getSelection() == "first row\n  second")
     #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) == nil)
     #expect(!codex.view.selectionActive)
+    // with a Russian layout the key gives "ф" without ⌘ and "a" with it
+    #expect(AppTerminalView.handleTerminalKey(try codex.key("a", ignoringModifiers: "ф", modifiers: .command)) == nil)
     // out of the input ⌘A goes on to select the whole terminal
     let empty = try CodexPrompt("answer text")
     defer { empty.close() }
     #expect(AppTerminalView.handleTerminalKey(try empty.key("a", modifiers: .command)) != nil)
+}
+
+@MainActor @Test func commandAHighlightsAnInputWithAPastedImageAndDeleteErasesIt() throws {
+    let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m look at [Image #1] here")
+    defer { codex.close() }
+    #expect(AppTerminalView.handleTerminalKey(try codex.key("a", ignoringModifiers: "ф", modifiers: .command)) == nil)
+    #expect(codex.view.getSelection() == "look at [Image #1] here")
+    #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) == nil)
+    #expect(!codex.view.selectionActive)
 }
 
 @MainActor private struct CodexPrompt {
@@ -206,10 +217,11 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
         view.mouseUp(with: try mouse(.leftMouseUp, release, clicks: 0))
     }
 
-    func key(_ character: String, modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+    func key(_ character: String, ignoringModifiers: String? = nil, modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
         try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
                                       windowNumber: window.windowNumber, context: nil, characters: character,
-                                      charactersIgnoringModifiers: character, isARepeat: false, keyCode: 0))
+                                      charactersIgnoringModifiers: ignoringModifiers ?? character, isARepeat: false,
+                                      keyCode: 0))
     }
 
     func delete(_ key: Int) throws -> NSEvent {

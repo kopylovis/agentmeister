@@ -130,7 +130,7 @@ struct KeyCombo: Codable, Hashable {
     ]
 
     /// Клавиши US-раскладки: так macOS сопоставляет ⌘-сочетания, когда включена русская или другая не латинская.
-    private static let us: [Int: String] = [
+    static let us: [Int: String] = [
         kVK_ANSI_A: "a", kVK_ANSI_B: "b", kVK_ANSI_C: "c", kVK_ANSI_D: "d", kVK_ANSI_E: "e", kVK_ANSI_F: "f", kVK_ANSI_G: "g",
         kVK_ANSI_H: "h", kVK_ANSI_I: "i", kVK_ANSI_J: "j", kVK_ANSI_K: "k", kVK_ANSI_L: "l", kVK_ANSI_M: "m", kVK_ANSI_N: "n",
         kVK_ANSI_O: "o", kVK_ANSI_P: "p", kVK_ANSI_Q: "q", kVK_ANSI_R: "r", kVK_ANSI_S: "s", kVK_ANSI_T: "t", kVK_ANSI_U: "u",
@@ -152,6 +152,19 @@ struct KeyCombo: Codable, Hashable {
             return KeyCombo(chars, flags, code: code)
         }
         return us[code].map { KeyCombo($0, flags, code: code) }
+    }
+}
+
+extension NSEvent {
+    /// Латинская буква сочетания с ⌘ или Ctrl, как ее видит меню. На русской раскладке charactersIgnoringModifiers
+    /// дает "ф" вместо "a": он переводит клавишу без модификаторов. characters с ⌘ уже латиница, а без нее берем букву
+    /// по коду клавиши, как в US.
+    var shortcutLetter: String? {
+        for chars in [charactersIgnoringModifiers, characters] {
+            if let c = chars?.lowercased(), c.count == 1, let scalar = c.unicodeScalars.first, scalar.isASCII,
+               scalar.value > 0x20, scalar.value < 0x7F { return c }
+        }
+        return KeyCombo.us[Int(keyCode)]
     }
 }
 
