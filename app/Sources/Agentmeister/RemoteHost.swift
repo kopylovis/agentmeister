@@ -301,6 +301,8 @@ final class RemoteHost {
             if source?.remoteCanTranslate() == true { out["translate"] = true }
             // кнопка перезапуска Agentmeister на главной телефона
             if source != nil { out["restart"] = true }
+            // плашка «В очереди» с правкой сообщения на телефоне
+            if source != nil { out["queueEdit"] = true }
             answer(out)
         case "tabs":
             guard let source else { return refuse("unsupported") }
@@ -410,6 +412,17 @@ final class RemoteHost {
                 var out: [String: Any] = ["t": "translated"]
                 if let english { out["text"] = english } else { out["reason"] = String((reason ?? "").prefix(500)) }
                 answer(out)
+            }) { refuse(r.rawValue) }
+        case "queue-edit":
+            // сообщения из очереди Claude Code в поле ввода телефона: несколько секунд, пока экран перерисуется
+            guard let source else { return refuse("unsupported") }
+            let sid = ch.sid
+            if let r = source.remoteQueueEdit(tab, done: { [weak self, weak ch] result in
+                guard let self, let ch, self.channels[sid] === ch else { return }
+                switch result {
+                case .success(let text): answer(["t": "queue-text", "text": text])
+                case .failure(let r): refuse(r.rawValue)
+                }
             }) { refuse(r.rawValue) }
         case "sessions":
             // последние сессии проекта для «Продолжить» в листе новой сессии

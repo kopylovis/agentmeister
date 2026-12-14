@@ -82,6 +82,8 @@ enum RemoteRefusal: String, Error {
     case live
     /// Перевести запрос нечем: на Mac нет ключа OpenRouter или Google AI Studio.
     case noKey = "no-key"
+    /// В поле ввода Claude Code на Mac уже есть текст: сообщение из очереди встало бы к нему, а очистка стерла бы его.
+    case draft
 }
 
 /// Сохраненная сессия проекта для «Продолжить» в листе новой сессии на телефоне (`sessions`), как последние
@@ -212,6 +214,9 @@ protocol RemoteTabSource: AnyObject {
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal>
     /// «Не спать» и строгий режим вкладки, как в ее меню на Mac. Строгий режим перезапускает ту же сессию.
     func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal?
+    /// Сообщения из очереди Claude Code на правку, как ↑ в пустом поле на Mac: они уходят из очереди, поле на Mac
+    /// очищается, а [done] получает их текст для поля ввода телефона. Отказ сразу или nil, а потом [done].
+    func remoteQueueEdit(_ id: String, done: @escaping @MainActor (Result<String, RemoteRefusal>) -> Void) -> RemoteRefusal?
 }
 
 extension RemoteTabSource {
@@ -219,6 +224,7 @@ extension RemoteTabSource {
     func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal? { .noKey }
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> { .failure(.noTab) }
     func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal? { .noTab }
+    func remoteQueueEdit(_ id: String, done: @escaping @MainActor (Result<String, RemoteRefusal>) -> Void) -> RemoteRefusal? { .noTab }
 }
 
 /// Карточка заметки плагина you-should-know на экране Claude Code: тег, заголовок, пояснение (после Learn more) и
@@ -344,6 +350,26 @@ struct RemoteScreen: Equatable {
     }
 }
 
+/// Очередь Claude Code на экране. Запрос, отправленный, пока агент занят, ждет в очереди: под ним тусклая строка
+/// "⎿  Queued · ctrl+x ctrl+s to send now" (в узком окне без "Queued"), а в пустом поле подсказка "Press up to edit
+/// queued messages". ↑ забирает сообщения в поле. В новом Claude Code ↑ сперва выделяет одно, и подсказка просит
+/// Enter, чтобы его открыть.
+enum RemoteQueue {
+    /// На экране есть сообщение в очереди.
+    static func queued(_ lines: [String]) -> Bool {
+        lines.contains { line in
+            let t = line.trimmingCharacters(in: .whitespaces)
+            return t.contains("Press up to edit queued") || t.contains("Press up to select a queued message")
+                || ((t.hasPrefix("⎿") || t.hasPrefix("Queued")) && t.hasSuffix("to send now"))
+        }
+    }
+
+    /// ↑ выделил сообщение очереди, Enter откроет его для правки.
+    static func selecting(_ lines: [String]) -> Bool {
+        lines.contains { $0.contains("Press Enter to edit the selected message") }
+    }
+}
+
 enum RemoteInput {
     /// Клавиши, которые телефон может нажать во вкладке агента.
     /// y, n и цифры отвечают на диалоги Codex и Antigravity, у которых нет хука разрешений.
@@ -355,6 +381,8 @@ enum RemoteInput {
     /// начала, а все сообщение должно влезть в 64 КБ Noise вместе с экраном.
     static let promptLimit = 100
     static let promptText = 80
+    /// Ctrl+L: chat:clearInput у Claude Code. Очищает поле и не прерывает агента, в отличие от Ctrl+C.
+    static let clearInput = "\u{0c}"
     /// Ctrl+X, Ctrl+S: «отправить сразу» в Claude Code.
     static let sendNowChord = ["\u{18}", "\u{13}"]
     /// Сколько строк истории над экраном телефон может попросить.
@@ -1051,5 +1079,43 @@ extension Workspace: RemoteTabSource {
             t.view.send(txt: seq)
             return nil
         }
+    }
+
+    func remoteQueueEdit(_ id: String, done: @escaping @MainActor (Result<String, RemoteRefusal>) -> Void) -> RemoteRefusal? {
+        let t: TerminalTab
+        switch agentTab(id) {
+        case .failure(let r): return r
+        case .success(let tab): t = tab
+        }
+        guard RouteTarget(t.spec.agent).rawValue == "claude" else { return .badAgent }
+        guard let screen = remoteScreen(id, from: nil, to: nil) else { return .noTab }
+        if screen.draft != nil { return .draft }
+        guard RemoteQueue.queued(screen.lines) else { return .gone }
+        t.view.send(txt: RemoteInput.keys["up"] ?? "")
+        var opened = false
+        var text: String?
+        // экран Claude Code перерисовывается не сразу: смотрим каждые 0,1 с, до 2,5 с на сообщение и 1,5 с на очистку
+        func step(_ n: Int) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak t] in
+                guard let self, let t, t.running else { return done(.failure(.exited)) }
+                let now = self.remoteScreen(id, from: nil, to: nil)
+                if let taken = text {
+                    if now?.draft == nil || n >= 15 { return done(.success(taken)) }
+                } else if let draft = now?.draft {
+                    text = draft
+                    t.view.send(txt: RemoteInput.clearInput)
+                    return step(0)
+                } else if !opened, let now, RemoteQueue.selecting(now.lines) {
+                    // Enter только при этой подсказке: в пустом поле без выделения он отправил бы очередь сразу
+                    opened = true
+                    t.view.send(txt: "\r")
+                } else if n >= 25 {
+                    return done(.failure(.gone))
+                }
+                step(n + 1)
+            }
+        }
+        step(0)
+        return nil
     }
 }
