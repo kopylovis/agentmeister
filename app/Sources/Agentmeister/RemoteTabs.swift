@@ -29,6 +29,9 @@ struct RemoteTab: Equatable {
     var awake: Bool = false
     /// Строгий режим можно включить: Claude Code через proxy (у остальных его нет).
     var canStrict: Bool = false
+    /// Подзадачи в работе: фоновые агенты, которые еще не закончили, идущие фоновые команды и занятые вкладки
+    /// параллельных задач. Телефон подсвечивает вкладку в списке, даже когда сама она свободна.
+    var working: Int = 0
 
     var json: [String: Any] {
         var out: [String: Any] = ["id": id, "title": title, "project": project, "agent": agent, "status": status,
@@ -41,6 +44,7 @@ struct RemoteTab: Equatable {
         // всегда, и false тоже: по отсутствию поля телефон узнает Mac старее 1.64, который tab-set не понимает
         out["awake"] = awake
         if canStrict { out["canStrict"] = true }
+        if working > 0 { out["working"] = working }
         return out
     }
 }
@@ -684,8 +688,12 @@ extension Workspace: RemoteTabSource {
     func remoteTabs() -> [RemoteTab] {
         let proxy = Backend.main?.state.proxy
         let hidden = RemoteBridge.shared.hiddenTabs
-        return tabs.filter { !hidden.contains($0.id.uuidString) }.map { t in
+        let visible = tabs.filter { !hidden.contains($0.id.uuidString) }
+        return visible.map { t in
             let s = t.spec
+            // как ряд подзадач под вкладкой на Mac: агенты и команды сессии и вкладки параллельных задач
+            let children = visible.filter { $0.spec.parent == t.id && $0.running && ["busy", "waiting"].contains($0.status ?? "") }.count
+            let working = t.agents.filter { !$0.finished }.count + t.shells.filter { $0.status == nil }.count + children
             let readOnly = s.terminal || s.utility != nil
             let status: String
             if !t.running { status = "exited" } else if readOnly { status = "idle" } else {
@@ -704,7 +712,8 @@ extension Workspace: RemoteTabSource {
                              direct: !s.proxied, subscription: sub, exit: exit, strict: s.strictSandbox, readOnly: readOnly,
                              icon: RemoteIcons.id(forProject: s.projectPath),
                              parent: s.parent.map { $0.uuidString }, cascade: s.proxied && s.subscription == nil,
-                             awake: s.awake, canStrict: s.proxied && s.agent == .claude && !s.terminal && s.utility == nil)
+                             awake: s.awake, canStrict: s.proxied && s.agent == .claude && !s.terminal && s.utility == nil,
+                             working: working)
         }
     }
 
