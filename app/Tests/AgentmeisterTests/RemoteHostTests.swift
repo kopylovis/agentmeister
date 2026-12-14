@@ -262,9 +262,15 @@ private final class FakeTabs: RemoteTabSource {
                      defaults: ["claude": .init(mode: "proxy", via: "work"), "codex": .init(mode: "proxy"), "agy": .init(mode: "ask"), "browser": .init(mode: "proxy")])
     }
     var openedVia: String??
-    func remoteOpen(project: String, agent: String, prompt: String?, via: String?) -> Result<String, RemoteRefusal> {
+    var oriModel: String? = nil
+    func remoteAgents() -> [String] { ["claude", "codex", "agy", "ori"] }
+    func remoteOriModel() -> String? { oriModel }
+    var openedModel: String?
+    func remoteOpen(project: String, agent: String, prompt: String?, via: String?, model: String?) -> Result<String, RemoteRefusal> {
         guard project == RemoteProject.id("/Users/x/ledger") else { return .failure(.noProject) }
-        guard ["claude", "codex", "agy"].contains(agent) else { return .failure(.badAgent) }
+        guard ["claude", "codex", "agy", "ori"].contains(agent) else { return .failure(.badAgent) }
+        if agent == "ori" && model == nil && oriModel == nil { return .failure(.noModel) }
+        openedModel = model
         if directDefault && via == nil { return .failure(.route) }
         openedVia = .some(via)
         tabs.append(RemoteTab(id: "new", title: prompt ?? "", project: "ledger", agent: agent, status: "busy", direct: false,
@@ -602,6 +608,18 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "new", "id": 2, "project": pid, "agent": "codex", "text": "тесты"])["tab"] as? String == "new")
     #expect(try ask(["t": "new", "id": 3, "project": pid, "agent": "bash"])["error"] as? String == "bad-agent")
     #expect(try ask(["t": "new", "id": 4, "project": "nope", "agent": "claude"])["error"] as? String == "no-project")
+    // Ori: Mac говорит, какие агенты у него есть и какая модель Ori по умолчанию; без модели Ori не открывается
+    let hello = try ask(["t": "hello", "id": 50])
+    #expect(hello["agents"] as? [String] == ["claude", "codex", "agy", "ori"] && hello["oriModel"] == nil)
+    #expect(try ask(["t": "new", "id": 51, "project": pid, "agent": "ori"])["error"] as? String == "no-model")
+    tabs.tabs.removeAll { $0.id == "new" }
+    #expect(try ask(["t": "new", "id": 52, "project": pid, "agent": "ori", "model": "nvidia/nemotron-3-ultra-550b-a55b:free"])["tab"] as? String == "new")
+    #expect(tabs.openedModel == "nvidia/nemotron-3-ultra-550b-a55b:free")
+    tabs.tabs.removeAll { $0.id == "new" }
+    tabs.oriModel = "google/gemini-3.8-flash"
+    #expect(try ask(["t": "hello", "id": 53])["oriModel"] as? String == "google/gemini-3.8-flash")
+    #expect(try ask(["t": "new", "id": 54, "project": pid, "agent": "ori"])["tab"] as? String == "new")
+    tabs.tabs.removeAll { $0.id == "new" }
     // маршруты для выбора на телефоне: подписки и умолчания агентов и браузера
     let routes = try #require(try ask(["t": "projects", "id": 20])["routes"] as? [String: Any])
     #expect((routes["subs"] as? [[String: Any]])?.map { $0["name"] as? String } == ["main", "work"])

@@ -28,3 +28,11 @@ extension OriDefaults {
     let session = try JSONDecoder().decode(AppState.Session.self, from: Data(json.utf8))
     #expect(session.kind == .ori)
 }
+
+@Test func phoneOriModelIdsAreChecked() {
+    #expect(Workspace.validOriModel("nvidia/nemotron-3-ultra-550b-a55b:free"))
+    #expect(Workspace.validOriModel("~anthropic/claude-fable-latest"))
+    #expect(!Workspace.validOriModel("x/y --theme ayu"))
+    #expect(!Workspace.validOriModel("--model"))
+    #expect(!Workspace.validOriModel(""))
+}

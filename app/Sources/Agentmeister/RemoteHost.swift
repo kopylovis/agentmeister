@@ -303,6 +303,9 @@ final class RemoteHost {
             if source != nil { out["restart"] = true }
             // плашка «В очереди» с правкой сообщения на телефоне
             if source != nil { out["queueEdit"] = true }
+            // агенты на Mac: телефон показывает в новой сессии только их, а Ori только Mac, который его знает
+            if let agents = source?.remoteAgents(), !agents.isEmpty { out["agents"] = agents }
+            if let model = source?.remoteOriModel() { out["oriModel"] = model }
             answer(out)
         case "tabs":
             guard let source else { return refuse("unsupported") }
@@ -446,7 +449,8 @@ final class RemoteHost {
         case "new":
             guard let source else { return refuse("unsupported") }
             switch source.remoteOpen(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
-                                     prompt: msg["text"] as? String, via: msg["via"] as? String) {
+                                     prompt: msg["text"] as? String, via: msg["via"] as? String,
+                                     model: msg["model"] as? String) {
             case .success(let id): answer(["t": "opened", "tab": id])
             case .failure(let r): refuse(r.rawValue)
             }
