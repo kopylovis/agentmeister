@@ -319,7 +319,7 @@ def build(out):
                   {"n": 3, "text": t("Move ledger checks to the nightly job", "Перенести проверки ledger в ночную задачу"), "done": True}],
         "parallel": [{"branch": "rate-limit-headers", "task": t("Return Retry-After on 429", "Отдавать Retry-After при 429"), "ahead": "2",
                       "dirty": 0, "running": True, "path": D + "/ledger-api/.worktrees/rate-limit-headers"}],
-        "tools": {"releaseSince": "v2.4.0", "gradle": False}}
+        "tools": {"releaseSince": "v2.4.0"}}
     notes = [(NOW - 8 * 60, "ledger-api", "Heads up", 1,
               t("The new retry test waits for real seconds between tries, so the suite gets slower with every retry case.",
                 "Новый тест повторов ждет настоящие секунды между попытками, и с каждым таким случаем набор тестов идет дольше.")),

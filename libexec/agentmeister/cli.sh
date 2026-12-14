@@ -109,7 +109,6 @@ Project tools (Claude also calls them on its own)
   agentmeister ask <proj> <…>      ask a separate Claude about another project (/ask)
   agentmeister release-notes       material for "What's New" in a release (/release-notes)
   agentmeister shot                screenshot of an app window (/shot)
-  agentmeister deps                outdated Gradle dependencies in gradle/libs.versions.toml
 
 Install
   agentmeister --harness codex install    install Codex CLI with Homebrew
@@ -187,7 +186,6 @@ EOF
   agentmeister ask <пр> <…>        спросить отдельный Claude про другой проект (/ask)
   agentmeister release-notes       материал для "Что нового" к релизу (/release-notes)
   agentmeister shot                снимок окна приложения (/shot)
-  agentmeister deps                устаревшие зависимости Gradle в gradle/libs.versions.toml
 
 Установка
   agentmeister --harness codex install    установить Codex CLI через Homebrew

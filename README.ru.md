@@ -187,7 +187,6 @@ agentmeister parallel       задача в своем worktree, во второ
 agentmeister ask            спросить отдельный Claude про другой проект
 agentmeister release-notes  материал для "Что нового" к релизу
 agentmeister shot [прил.]   снимок окна приложения
-agentmeister deps           устаревшие зависимости Gradle
 
 # Установка
 agentmeister setup          команды, хуки, MCP-сервер, хук zsh, promptsill
@@ -241,7 +240,7 @@ agentmeister
 Если знаешь ID сессии, допиши после проекта `-- resume <id>`.
 
 `agentmeister --harness codex setup` подключает хуки humanize, translate, guard, notify и buildlog, устанавливает навык
-`$agentmeister` и регистрирует инструменты MCP для бэклога, заметок к релизу и проверки зависимостей Gradle.
+`$agentmeister` и регистрирует инструменты MCP для бэклога и заметок к релизу.
 
 Подтверди новые хуки через `/hooks` в Codex. Команда `agentmeister humanize` показывает состояние режима
 и хуков Codex. Команды `agentmeister humanize on` и `off` меняют настройку для обоих агентов. Если режим включен,
@@ -348,8 +347,8 @@ notify-app, proxy, promptsill), остальные не трогает. Тот �
 Еще одну папку добавляет `agentmeister projects-dir add <папка>`, убирает `remove`, список показывает `projects-dir`.
 Он же хранится в `~/.config/agentmeister/config` строкой `projects=<папка>[:<папка>...]`, `AGENTMEISTER_PROJECTS` его перекрывает.
 Одноименные проекты из разных папок видны оба, с папкой в имени, например `backend · Work`. Десктопное
-приложение спрашивает папки при первом запуске. Читающие MCP-инструменты (`session_search`, `session_read`, `usage_report`,
-`deps_outdated` и другие) setup разрешает сразу в `permissions.allow` в `~/.claude/settings.json`.
+приложение спрашивает папки при первом запуске. Читающие MCP-инструменты (`session_search`, `session_read`, `usage_report`
+и другие) setup разрешает сразу в `permissions.allow` в `~/.claude/settings.json`.
 
 ### Из исходников, для разработки
 
@@ -824,16 +823,6 @@ N дней (по умолчанию 7, считая сегодня; `--days 0` �
 считается заново. Итоги переживают переписки, которые удалил Claude Code, удаленные сессии и
 **Перезапустить → Очистить кэш**. Стирают их только `agentmeister usage reset -y`, кнопка
 **Сбросить статистику…** внизу раздела «Статистика» и `/forget` для своей сессии.
-
-## Устаревшие зависимости: `agentmeister deps`
-
-Разбирает `gradle/libs.versions.toml` (версии, библиотеки, плагины), сверяет с Google Maven,
-Maven Central и Gradle Plugin Portal и показывает, что обновилось, насколько (мажорная,
-минорная, патч) и какие библиотеки на этой версии. Ещё — версию Gradle wrapper и что
-обновлять вместе: Kotlin и KSP, AGP и Gradle, Compose Multiplatform и Kotlin. Варианты
-вроде `-jre`/`-android` сравниваются только между собой, alpha/beta/rc — с `--pre`.
-`agentmeister deps status` (и `agentmeister deps` без терминала) — текущий проект, а если в нём нет каталога, все проекты. Ответы
-репозиториев кешируются на 6 часов. Для Claude то же самое — инструмент `deps_outdated`.
 
 ## Команды в Claude Code
 

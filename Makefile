@@ -54,12 +54,10 @@ test:
 	@./bin/agentmeister --version | grep -qx "$$(cat VERSION)"
 	@./bin/agentmeister help | grep -q 'agentmeister setup'
 	@printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./bin/agentmeister mcp | grep -q open_claude
-	@./bin/agentmeister deps status -h >/dev/null
 	@swiftc -typecheck -swift-version 5 share/agentmeister/notify/main.swift
 	@swiftc -typecheck -swift-version 5 share/agentmeister/confirm/main.swift
 	@./bin/agentmeister host-run -h | grep -q "host-run add"
 	@./bin/agentmeister notify -h | grep -q telegram
-	@./bin/agentmeister deps -h >/dev/null
 	@./bin/agentmeister notify -h | grep -q "notify tossling"
 	@./bin/agentmeister proxy -h | grep -q mihomo
 	@./bin/agentmeister -h | grep -q -- '-x | -d'
@@ -108,7 +106,6 @@ test:
 	@echo '{}' | ./bin/agentmeister statusline >/dev/null
 	@echo '{}' | MNRH_PROMPTSILL=/nonexistent ./bin/agentmeister statusline | grep -q promptsill
 	@MNRH_PROMPTSILL=/nonexistent ./bin/agentmeister statusline -h | grep -q 'brew install kopylovis/tap/promptsill'
-	@printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./bin/agentmeister mcp | grep -q '"deps_outdated"'
 	@./bin/agentmeister notify >/dev/null
 	@echo junk | ./bin/agentmeister notify-hook | wc -c | grep -q '^ *0$$'
 	@echo junk | ./bin/agentmeister approve-hook | wc -c | grep -q '^ *0$$'
@@ -136,9 +133,8 @@ test:
 	@printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./bin/agentmeister mcp | grep -q '"slim"'
 	@! MNRH_CLAUDE_HOME=/nonexistent-cm ./bin/agentmeister sessions slim no-such-session >/dev/null 2>&1
 	@! MNRH_CLAUDE_HOME=/nonexistent-cm ./bin/agentmeister sessions show no-such-session >/dev/null
-	@if command -v mnrh >/dev/null; then printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./bin/agentmeister mcp | grep '"session_search"' | grep '"session_read"' | grep '"mac_status"' | grep '"free_memory"' | grep -q '"free_disk"'; fi
+	@if command -v mnrh >/dev/null; then printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./bin/agentmeister mcp | grep '"session_search"' | grep -q '"session_read"'; fi
 	@printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | ./bin/agentmeister mcp | grep -q "\"version\": \"$$(cat VERSION)\""
-	@if command -v mnrh >/dev/null; then printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mac_status","arguments":{"parts":["ports"]}}}' | ./bin/agentmeister mcp | grep -q '"isError": false'; fi
 	@./bin/agentmeister restart -h >/dev/null
 	@./bin/agentmeister forget -h >/dev/null
 	@echo junk | ./bin/agentmeister notice | wc -c | grep -q '^ *0$$'
@@ -150,7 +146,6 @@ test:
 	@test -f share/agentmeister/icon.png
 	@./bin/agentmeister </dev/null >/dev/null 2>&1; test $$? -eq 2
 	@./bin/agentmeister open </dev/null >/dev/null 2>&1; test $$? -eq 2
-	@! printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | PATH=/usr/bin:/bin ./bin/agentmeister mcp | grep -q '"mac_status"'
 	@printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | ./bin/agentmeister mcp | grep -q '"name": "agentmeister"'
 	@find libexec -name __pycache__ -type d -exec rm -rf {} +
 	@echo "все проверки пройдены"

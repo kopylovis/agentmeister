@@ -9,15 +9,13 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CM, HOME, MNRH, lang, tilde, tr  # noqa: E402
+from mnrhlib import CM, HOME, lang, tilde, tr  # noqa: E402
 from claude_proc import RestartError, current_sid  # noqa: E402
 from claude_restart import restart, slim_current  # noqa: E402
-import mac_status  # noqa: E402
 import claude_open  # noqa: E402
 import claude_search  # noqa: E402
 import codex_context  # noqa: E402
 import claude_usage  # noqa: E402
-import gradle_deps  # noqa: E402
 import claude_ask  # noqa: E402
 import claude_parallel  # noqa: E402
 import mnrh_todo  # noqa: E402
@@ -208,10 +206,6 @@ HANDLERS = {
     "usage_report": claude_usage.handle,
     "codex_context": codex_context.handle,
     # без полного mnrh этих инструментов нет и в tools/list
-    **({"mac_status": lambda a: mac_status.handle("mac_status", a, MNRH),
-        "free_memory": lambda a: mac_status.handle("free_memory", a, MNRH),
-        "free_disk": lambda a: mac_status.handle("free_disk", a, MNRH)} if MNRH else {}),
-    "deps_outdated": lambda a: gradle_deps.handle(a),
     "todo_list": lambda a: mnrh_todo.handle("todo_list", a, os.getcwd()),
     "todo_add": lambda a: mnrh_todo.handle("todo_add", a, os.getcwd()),
     "todo_done": lambda a: mnrh_todo.handle("todo_done", a, os.getcwd()),
@@ -224,8 +218,7 @@ HANDLERS = {
     "open_browser": browse.handle,
     "ask_project": lambda a: claude_ask.ask(a.get("project"), a.get("question"), a.get("model")),
 }
-# mac_status, free_memory и free_disk запускают команды mnrh, поэтому они есть, только когда стоит полный mnrh
-EXTRA_TOOLS = (claude_search.TOOLS + [claude_usage.TOOL, codex_context.TOOL] + (mac_status.TOOLS if MNRH else []) + [gradle_deps.TOOL] + mnrh_todo.TOOLS + release_notes.TOOLS
+EXTRA_TOOLS = (claude_search.TOOLS + [claude_usage.TOOL, codex_context.TOOL] + mnrh_todo.TOOLS + release_notes.TOOLS
                + claude_parallel.TOOLS + [window_shot.TOOL, browse.TOOL, claude_ask.TOOL])
 READ_ONLY = [t["name"] for t in EXTRA_TOOLS if (t.get("annotations") or {}).get("readOnlyHint")] + \
     ["todo_add", "todo_done"]
@@ -233,7 +226,7 @@ READ_ONLY = [t["name"] for t in EXTRA_TOOLS if (t.get("annotations") or {}).get(
 
 def tools():
     if os.environ.get("MNRH_MCP_HARNESS") in ("codex", "agy"):
-        found = [gradle_deps.TOOL] + mnrh_todo.TOOLS + release_notes.TOOLS
+        found = mnrh_todo.TOOLS + release_notes.TOOLS
     else:
         found = [TOOL, FORGET_TOOL, FRESH_TOOL, SLIM_TOOL, claude_open.TOOL] + EXTRA_TOOLS
     if lang() == "en":

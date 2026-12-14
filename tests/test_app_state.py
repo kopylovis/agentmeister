@@ -513,7 +513,7 @@ class Project(unittest.TestCase):
         self.assertEqual(out["git"]["commits"][0]["subject"], "first")
         self.assertEqual(out["todos"], [{"n": 1, "text": "write the screen", "done": False}])
         self.assertEqual(out["parallel"], [])
-        self.assertFalse(out["tools"]["gradle"])
+        self.assertNotIn("gradle", out["tools"])
 
 
 if __name__ == "__main__":

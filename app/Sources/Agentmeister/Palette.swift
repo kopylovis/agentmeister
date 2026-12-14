@@ -252,16 +252,6 @@ struct PaletteView: View {
         out.append(slash("t-shot", l.t("Снимок окна", "Window screenshot"), "Simulator, Chrome, …", "/shot ", key: keys.label(.shot)))
         out.append(slash("t-release", l.t("Заметки к релизу", "Release notes"),
                          l.t("\"Что нового\" для fastlane", "\"What's new\" for fastlane"), "/release-notes"))
-        out.append(PaletteItem(id: "t-deps", group: .tools, title: l.t("Устаревшие зависимости", "Outdated dependencies"), detail: "Gradle", remember: true) {
-            let args = ["deps"] + (workspace.current.map { [$0.spec.projectPath] } ?? [])
-            let title = l.t("Устаревшие зависимости", "Outdated dependencies")
-            afterClose { CommandRuns.shared.start(args, title: title, icon: "shippingbox", host: .main, sheet: true) }
-        })
-        out.append(slash("t-mac", l.t("Состояние Mac", "Mac status"), l.t("память, swap, диск", "memory, swap, disk"),
-                         l.t("Покажи состояние Mac: память, swap, диск (mac_status)", "Show the Mac status: memory, swap, disk (mac_status)")))
-        out.append(slash("t-free", l.t("Освободить память", "Free up memory"),
-                         l.t("закрыть лишнее, сжать открытые сессии", "close extras, slim open sessions"),
-                         l.t("Освободи память (free_memory)", "Free up memory (free_memory)"), remember: false))
         out.append(PaletteItem(id: "t-usage", group: .tools, title: l.t("Статистика", "Usage"),
                                detail: l.t("токены и время", "tokens and time"), shortcut: keys.label(.usage), remember: true) {
             UsageOpener.open(openSettings)

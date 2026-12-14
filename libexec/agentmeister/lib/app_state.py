@@ -1017,8 +1017,7 @@ def project(path):
     def tools():
         import release_notes
         since = release_notes.since_point(root)[0] if is_git else None
-        return {"releaseSince": since if since and not since.startswith("@") else None,
-                "gradle": os.path.exists(os.path.join(root, "gradle", "libs.versions.toml"))}
+        return {"releaseSince": since if since and not since.startswith("@") else None}
 
     for name, fn, empty in (("last", last, None), ("todos", todos, []), ("parallel", parallel, []), ("tools", tools, {})):
         try:
