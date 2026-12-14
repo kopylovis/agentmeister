@@ -324,7 +324,7 @@ extension TerminalTab {
             return
         }
         // во время перевода по ⌘⇧T Claude Code в редакторе и экран пуст: закрепленная строка остается прежней
-        if inputTranslation != nil { return }
+        if inputBusy { return }
         let ref = TerminalRef(view: view)
         let index = prompts.index
         let sid = sessionId

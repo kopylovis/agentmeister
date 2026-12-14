@@ -1139,6 +1139,9 @@ struct DetailView: View {
                         if let tab = workspace.current { InputTranslationOverlay(tab: tab).clipShape(.windowCard) }
                     }
                     .overlay {
+                        if let tab = workspace.current { InputEditingOverlay(tab: tab).clipShape(.windowCard) }
+                    }
+                    .overlay {
                         if let tab = workspace.current { TranslateKeyCard(tab: tab).clipShape(.windowCard) }
                     }
             }
@@ -2484,6 +2487,40 @@ struct AgentUpdateOverlay: View {
 
 /// Перевод строки ввода по ⌘⇧T: карточка над снимком терминала (под снимком Claude Code или Codex в редакторе стер экран). Пока ждем, по тексту строки пробегают случайные буквы, когда перевод пришел, текст слева
 /// направо складывается в английский. Ввод в это время не идет, Esc отменяет.
+/// Строка ввода открыта в окне правки (⌘E): поверх снимка терминала карточка, которая возвращает к окну.
+struct InputEditingOverlay: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject var tab: TerminalTab
+
+    var body: some View {
+        if let editing = tab.inputEditing, editing.text != nil, !editing.answered {
+            let l = L(backend.state.lang)
+            ZStack {
+                Color.clear.contentShape(Rectangle()).onTapGesture { tab.editInput() }
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        Circle().fill(Ink.teal).frame(width: 7, height: 7).shadow(color: Ink.teal.opacity(0.8), radius: 4)
+                        Text(l.t("Ввод открыт в отдельном окне", "The input is open in its own window"))
+                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.strong)
+                    }
+                    Text(l.t("Агент ждет, пока правка не закончится: Готово вернет текст в ввод, Отмена оставит как было.",
+                             "The agent waits until you finish: Done puts the text back into the input, Cancel keeps it as it was."))
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Spacer()
+                        PillButton(title: l.t("Отмена", "Cancel"), small: true) { tab.answerInputEditing(nil) }
+                        PillButton(title: l.t("Показать окно", "Show the window"), prominent: true, small: true) { tab.editInput() }
+                    }
+                }
+                .frame(width: 360, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .glassEffect(.regular, in: .rect(cornerRadius: 18))
+            }
+        }
+    }
+}
+
 struct InputTranslationOverlay: View {
     @EnvironmentObject var backend: Backend
     @ObservedObject var tab: TerminalTab

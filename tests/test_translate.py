@@ -210,6 +210,61 @@ class Editor(unittest.TestCase):
         self.assertIn("секрет", status["error"])
 
 
+class EditWindow(Editor):
+    def path(self, suffix):
+        return os.path.join(self.dir, f"edit-{self.TAB}{suffix}")
+
+    def run_window(self, text, answer, args=()):
+        with open(self.file, "w") as f:
+            f.write(text)
+        with open(self.path(".json"), "w") as f:
+            json.dump({"mode": "window"}, f)
+        seen = {}
+
+        def app():
+            # приложение ждет текст в статусе, потом отвечает результатом или отменой
+            for _ in range(200):
+                try:
+                    with open(self.path(".status.json")) as f:
+                        status = json.load(f)
+                    if status.get("state") == "editing":
+                        seen.update(status)
+                        break
+                except (OSError, ValueError):
+                    pass
+                time.sleep(0.01)
+            if answer is None:
+                open(self.path(".cancel"), "w").close()
+            else:
+                with open(self.path(".result"), "w") as f:
+                    f.write(answer)
+
+        thread = threading.Thread(target=app)
+        thread.start()
+        t.editor_main([*args, self.file])
+        thread.join()
+        with open(self.file) as f:
+            out = f.read()
+        with open(self.path(".status.json")) as f:
+            return out, seen, json.load(f)
+
+    def test_window_gets_the_text_and_writes_the_answer_back(self):
+        out, seen, status = self.run_window("Посмотри лог\n\nERROR one\nERROR two\n", "Посмотри лог\n\nERROR two\n",
+                                            args=("+3",))
+        self.assertEqual((seen["mode"], seen["text"], seen["line"]), ("window", "Посмотри лог\n\nERROR one\nERROR two\n", 3))
+        self.assertEqual(out, "Посмотри лог\n\nERROR two\n")
+        self.assertEqual((status["state"], status["ok"]), ("done", True))
+        self.assertEqual(self.execs, [])
+        self.assertFalse(os.path.exists(self.path(".result")))
+
+    def test_window_cancel_keeps_the_text(self):
+        out, seen, status = self.run_window("Привет\n", None)
+        self.assertEqual(out, "Привет\n")
+        self.assertIsNone(seen["line"])
+        self.assertTrue(status["cancelled"])
+        self.assertFalse(os.path.exists(self.path(".cancel")))
+
+
 class Text(unittest.TestCase):
     def run_text(self, text, result):
         out = io.StringIO()

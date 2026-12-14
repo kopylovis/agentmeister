@@ -921,6 +921,12 @@ provider. In Settings the hook itself is now called "Add a translation to messag
 field on the project screen and in the new session and parallel task sheets has a Translate button at the top
 right, and ⌘⇧T works there too.
 
+The same route opens the input in a window: ⌘E in a Claude Code or Codex tab (the key can be changed in Settings)
+shows the input line in a plain macOS text editor instead of vim, with the mouse, ⌘A, ⌘Z and ⌘F. Claude Code
+expands `[Pasted text #N]` pastes in the file it gives the editor and folds them back afterwards, so a long paste
+can be read and edited in full there. Done (⌘↩) puts the text back into the input, Cancel (Esc) keeps it as it was.
+"Use Selection for Find" moved to ⌥⌘E.
+
 ## Where we left off
 
 When a new session starts, the `SessionStart` hook gives Claude a brief about the project as background (it
