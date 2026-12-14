@@ -60,6 +60,9 @@ struct LaunchSpec: Hashable {
             case .ori: return "Ori Code"
             }
         }
+
+        /// Имя в переключателях, где мало места: Ori без Code.
+        var shortName: String { self == .ori ? "Ori" : name }
     }
 
     var projectName: String

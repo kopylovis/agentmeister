@@ -11,7 +11,7 @@
     "id": "a1b2c3d4",
     "name": "Рабочий телефон",
     "device": "Pixel 10 Pro",
-    "added": 1796313970.652993
+    "added": 1796485162.03313
    }
   ]
  },
@@ -66,7 +66,7 @@
    "encrypted": true,
    "public": true,
    "error": {
-    "at": 1797089170,
+    "at": 1797260362,
     "text": "HTTP 400, the server doesn't know this device key. Copy the key again in the Bark app"
    }
   },
@@ -104,10 +104,10 @@
  "guard": {
   "on": true,
   "log": [
-   "11.12 18:06  ask   force-push     git push --force origin main",
-   "12.12 17:06  hold  rm-root        rm -rf ../build-cache"
+   "13.12 17:39  ask   force-push     git push --force origin main",
+   "14.12 16:39  hold  rm-root        rm -rf ../build-cache"
   ],
-  "lastHit": 1797080770,
+  "lastHit": 1797251962,
   "logPath": "/Users/demo/Library/Logs/mnrh-guard.log",
   "secrets": [
    "*.tfvars",
@@ -172,10 +172,10 @@
   "translateProvider": "google",
   "translateFallback": "openrouter",
   "translateLog": [
-   "2026-12-12 19:16:10 3f9c2a1e 240 зн 5910 мс Google AI Studio не ответил вовремя, перевел OpenRouter",
-   "2026-12-12 19:35:10 3f9c2a1e 182 зн 640 мс переведен",
-   "2026-12-12 19:54:10 3f9c2a1e 96 зн пропущен, похоже на секрет (ключ API)",
-   "2026-12-12 20:02:10 3f9c2a1e 131 зн 1380 мс переведен"
+   "2026-12-14 18:49:22 3f9c2a1e 240 зн 5910 мс Google AI Studio не ответил вовремя, перевел OpenRouter",
+   "2026-12-14 19:08:22 3f9c2a1e 182 зн 640 мс переведен",
+   "2026-12-14 19:27:22 3f9c2a1e 96 зн пропущен, похоже на секрет (ключ API)",
+   "2026-12-14 19:35:22 3f9c2a1e 131 зн 1380 мс переведен"
   ],
   "translateMedianMs": 1380,
   "translateLogPath": "/Users/demo/Library/Logs/mnrh-translate.log"
@@ -233,7 +233,7 @@
   ],
   "country": "KZ",
   "strictCheck": {
-   "time": 1797090070,
+   "time": 1797261262,
    "ok": true,
    "failed": []
   }
@@ -276,5 +276,15 @@
   "signedIn": true,
   "email": "dev@example.com",
   "plan": "Google"
+ },
+ "ori": {
+  "installed": true,
+  "path": "/Users/demo/.local/bin/ori",
+  "version": "0.18.5",
+  "installedVia": "installer",
+  "model": null,
+  "signedIn": true,
+  "email": null,
+  "plan": "OpenRouter"
  }
 }
