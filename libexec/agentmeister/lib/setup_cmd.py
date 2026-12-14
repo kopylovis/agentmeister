@@ -118,6 +118,8 @@ def notice_hook(install, rename_rules=()):
     allow_rules = [f"mcp__{MCP_NAME}__{name}" for name in READ_ONLY]
     # разрешения старого MCP-сервера mnrh тоже убираем: инструменты теперь у agentmeister
     old_rules = {f"mcp__{server}__{name}" for server in rename_rules for name in READ_ONLY + ["mac_status", "free_memory"]}
+    # инструменты, которые ушли в mnrh (mnrh deps, mnrh ram, mnrh disk): их разрешения больше не нужны
+    old_rules |= {f"mcp__{MCP_NAME}__{name}" for name in ("mac_status", "free_memory", "free_disk", "deps_outdated")}
     perms = settings.setdefault("permissions", {})
     if rename_rules:
         for key in ("allow", "ask", "deny"):

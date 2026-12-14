@@ -37,7 +37,7 @@ LOCAL_CLI = os.path.join(ROOT, "bin", "agentmeister")
 # Команда agentmeister для хуков, MCP и перезапуска. Сначала из PATH: путь /opt/homebrew/bin/agentmeister
 # переживает brew upgrade, а путь в Cellar нет.
 CM = shutil.which("agentmeister") or LOCAL_CLI
-# Полный mnrh, если стоит: на нем mac_status, free_memory и сон с закрытой крышкой (mnrh sleep lid).
+# Полный mnrh, если стоит: на нем сон с закрытой крышкой (mnrh sleep lid).
 MNRH = shutil.which("mnrh")
 
 

@@ -76,35 +76,6 @@ EN = {
                      {"days": "how many recent days including today; 7 by default, 0 for all time",
                       "project": "only this project: folder name or its beginning, \"~\" for the home folder",
                       "top": "how many heaviest sessions to show, 5 by default"}),
-    "mac_status": ("State of this Mac for development: what uses memory (split by apps, Gradle and Kotlin daemons, "
-                   "simulators and the emulator), Gradle versions and the size of caches and build/ in projects, "
-                   "running iOS simulators, who listens on ports, and on request what can be cleaned on disk (disk, "
-                   "slow, up to a couple of minutes). Call it when a build is slow or runs out of memory, the Mac is "
-                   "slow, a port is taken, or disk space runs out. Arrows \"-> mnrh …\" in the output are commands for "
-                   "the user; free_memory frees memory, free_disk cleans safe caches on disk, suggest other cleanups to "
-                   "the user yourself.",
-                   {"parts": "what to show; ram, gradle, sim and ports by default"}),
-    "free_memory": ("Free memory: stop idle Gradle and Kotlin daemons and shut down iOS simulators (their data is "
-                    "kept), optionally the Android emulator too (its state goes to Quick Boot). Doesn't quit apps. "
-                    "Daemons busy with a build are skipped unless force. Shows how much memory came back. Call it only "
-                    "with the user's consent, whatever is stopped will have to start again.",
-                    {"what": "what to stop; daemons and simulators by default, emulator in addition",
-                     "force": "also stop daemons that are building right now"}),
-    "free_disk": ("Clean the disk of what rebuilds itself: Gradle, npm, pip, SwiftPM, CocoaPods, Go, clang and Homebrew "
-                  "caches, Xcode DerivedData and build/ of projects untouched for a while, Gradle and Kotlin/Native "
-                  "versions no project needs, Instruments temp files, old IDE caches, simulators without a runtime. "
-                  "Deletes only what mnrh disk marks as safe, skips caches of open apps. Shows how much space came "
-                  "back. Takes up to a few minutes. Call it only with the user's consent and not during a build: the "
-                  "next build will be slower while caches download and rebuild. mac_status with parts=[\"disk\"] "
-                  "shows beforehand what would be deleted.", {}),
-    "deps_outdated": ("Which Gradle dependencies are outdated: reads the project's gradle/libs.versions.toml (Android, "
-                      "KMP, Ktor), checks versions against Google Maven, Maven Central and the Gradle Plugin Portal, and "
-                      "the Gradle wrapper version. Shows what got newer and by how much (major, minor, patch), which "
-                      "libraries share a version and what has to be updated together (Kotlin and KSP, AGP and Gradle, "
-                      "Compose Multiplatform and Kotlin). Without project, the current session's project, and if it has "
-                      "no catalog, all projects. Changes nothing.",
-                      {"project": "project folder name or path; current by default",
-                       "prerelease": "also show alpha/beta/rc"}),
     "release_notes_context": ("Material for release notes (\"What's new\"): the app version, commits since the last "
                               "release (last tag, fastlane run or previous notes, whichever is newer), Claude sessions "
                               "for that period, store languages and limits. Then write the text in each language, show "

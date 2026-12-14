@@ -11,9 +11,9 @@ private func ids(_ query: String, _ items: [PaletteItem], recent: [String] = [])
 }
 
 @Test func everyQueryWordHasToMatch() {
-    let rows = [item("a", .tools, "Outdated dependencies", "Gradle"), item("b", .tools, "Usage", "tokens and time")]
-    #expect(ids("outdated gradle", rows) == ["a"])
-    #expect(ids("outdated tokens", rows).isEmpty)
+    let rows = [item("a", .tools, "Release notes", "fastlane"), item("b", .tools, "Usage", "tokens and time")]
+    #expect(ids("release fastlane", rows) == ["a"])
+    #expect(ids("release tokens", rows).isEmpty)
 }
 
 @Test func titleStartBeatsAWordStartAndTheMiddle() {

@@ -63,7 +63,6 @@
   }
  ],
  "tools": {
-  "releaseSince": "v2.4.0",
-  "gradle": false
+  "releaseSince": "v2.4.0"
  }
 }

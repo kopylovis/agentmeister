@@ -186,7 +186,6 @@ agentmeister parallel       a task in its own worktree, with a second Claude
 agentmeister ask            ask a read-only Claude about another project
 agentmeister release-notes  material for "What's new" in a release
 agentmeister shot [app]     screenshot of an app window
-agentmeister deps           outdated Gradle dependencies
 
 # Install
 agentmeister setup          commands, hooks, MCP server, zsh hook, promptsill
@@ -241,7 +240,7 @@ in the selected folder before starting Codex. From the shell, use `agentmeister 
 To resume a known session, pass `-- resume <id>` after the project.
 
 `agentmeister --harness codex setup` installs the humanize, translate, guard and buildlog hooks and the `$agentmeister` skill. It also
-installs notification hooks and registers MCP tools for the project backlog, release notes and Gradle dependencies.
+installs notification hooks and registers MCP tools for the project backlog and release notes.
 
 Trust the new hooks in Codex with `/hooks`. The `agentmeister humanize` command shows the current setting and
 whether the Codex hooks are configured. Use `agentmeister humanize on` or `off` to change the setting for both
@@ -347,7 +346,7 @@ Projects live in folders of projects, `~/Developer` by default. Each subfolder o
 list sits in `~/.config/agentmeister/config` as `projects=<folder>[:<folder>...]`, and `AGENTMEISTER_PROJECTS` overrides it. Projects
 with the same name in two folders show with their folder, like `backend · Work`. The desktop app asks for the folders
 on first run. setup puts the read-only MCP tools (`session_search`,
-`session_read`, `usage_report`, `deps_outdated` and others) into `permissions.allow` in `~/.claude/settings.json`, so Claude
+`session_read`, `usage_report` and others) into `permissions.allow` in `~/.claude/settings.json`, so Claude
 doesn't ask before using them.
 
 ### From source, for development
@@ -811,16 +810,6 @@ search index, only new lines are read. The first run over all sessions takes abo
 the totals are also refreshed in the background when a session starts. A rewritten session (`slim`) is counted
 again from scratch. Totals outlive the transcripts Claude Code deletes, deleted sessions and **Restart → Clear the cache**.
 They go only with `agentmeister usage reset -y`, **Reset Usage…** at the bottom of the Usage section, or `/forget` for its own session.
-
-## Outdated dependencies: `agentmeister deps`
-
-Parses `gradle/libs.versions.toml` (versions, libraries, plugins), checks Google Maven, Maven Central and the
-Gradle Plugin Portal, and shows what has a newer version, how big the jump is (major, minor, patch) and which
-libraries use that version. It also shows the Gradle wrapper version and what has to move together: Kotlin and
-KSP, AGP and Gradle, Compose Multiplatform and Kotlin. Variants such as `-jre`/`-android` are only compared with
-each other, and alpha/beta/rc only with `--pre`. `agentmeister deps status` (and `agentmeister deps` outside a
-terminal) checks the current project, or all projects if the current one has no catalog. Repository answers are
-cached for 6 hours. Claude gets the same through the `deps_outdated` tool.
 
 ## Commands in Claude Code
 

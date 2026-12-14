@@ -72,7 +72,7 @@ class Argv(unittest.TestCase):
 
 class LightImports(unittest.TestCase):
     """Хуки notify-hook и humanize-hook берут отсюда find_claude и тексты команд и не должны тянуть MCP-сервер."""
-    HEAVY = {"mcp_server", "claude_restart", "gradle_deps", "claude_search", "claude_open", "claude_parallel",
+    HEAVY = {"mcp_server", "claude_restart", "claude_search", "claude_open", "claude_parallel",
              "window_shot", "http.client", "urllib.request"}
 
     def loaded(self, modules):
