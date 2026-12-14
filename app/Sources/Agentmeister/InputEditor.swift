@@ -347,18 +347,21 @@ struct InputEditorView: View {
                 Button(l.t("Обернуть в блок кода ```", "Wrap in a ``` code block")) { model.format(.fence) }
                     .keyboardShortcut("k", modifiers: [.command, .shift])
             } label: {
+                // отступы и фон внутри ярлыка: тогда нажимается и подсвечивается вся капсула, а не только надпись
                 HStack(spacing: 5) {
                     Image(systemName: "curlybraces")
                     Text(l.t("Формат", "Format"))
                 }
                 .font(.system(size: 12))
+                .foregroundStyle(Ink.text2)
+                .padding(.horizontal, 11)
+                .frame(height: 26)
+                .background(Capsule().fill(Ink.chip))
+                .contentShape(Capsule())
             }
             .menuStyle(.button)
+            .menuIndicator(.hidden)
             .buttonStyle(.hoverCapsule(.overlay))
-            .padding(.horizontal, 11)
-            .frame(height: 26)
-            .background(Capsule().fill(Ink.chip))
-            .foregroundStyle(Ink.text2)
             .fixedSize()
             .help(l.t("Выделенное, а без выделения блок у курсора", "The selection, or the block at the cursor without one"))
             Button { model.lineNumbers.toggle() } label: {
@@ -378,18 +381,21 @@ struct InputEditorView: View {
                 }
                 .pickerStyle(.inline)
             } label: {
+                // отступы и фон внутри ярлыка: тогда нажимается и подсвечивается вся капсула, а не только надпись
                 HStack(spacing: 5) {
                     Image(systemName: "paintbrush.pointed")
                     Text(model.mode.title(l))
                 }
                 .font(.system(size: 12))
+                .foregroundStyle(Ink.text2)
+                .padding(.horizontal, 11)
+                .frame(height: 26)
+                .background(Capsule().fill(Ink.chip))
+                .contentShape(Capsule())
             }
             .menuStyle(.button)
+            .menuIndicator(.hidden)
             .buttonStyle(.hoverCapsule(.overlay))
-            .padding(.horizontal, 11)
-            .frame(height: 26)
-            .background(Capsule().fill(Ink.chip))
-            .foregroundStyle(Ink.text2)
             .fixedSize()
             .help(l.t("Язык текста для подсветки", "The text's language for highlighting"))
             Button { model.preview.toggle() } label: {
