@@ -494,7 +494,11 @@ guard works in Ori tabs only for shell commands. Ori Code has no hooks, but it r
 the chat or as the `ask_user` answer, lets exactly that command through once. Your own `ZDOTDIR` and `.zshenv` still
 load. Ori's own `read`, `edit` and `write` tools don't go through the shell, so guard doesn't see them: the
 secrets rules (`.env`, keys) barely apply to Ori, and the model can read such a file and send it to the model
-provider. Keep secrets out of projects where Ori works. Sign in with `ori login` or the Sign in button in Settings →
+provider. Keep secrets out of projects where Ori works. Through the proxy, an Ori
+tab can't read the agents' sign-ins (`~/.claude/.credentials.json`, `~/.codex/auth.json`), `~/.aws`, `~/.gnupg`,
+`~/.config/gh`, or signing keys in your home folder (`*.p8`, `*.p12`, `*.pfx`, `*.mobileprovision`). The sandbox
+closes them for the whole tab, builds included, so the list stays narrow: `.env`, Android keystores and SSH keys
+stay readable because dev servers, debug builds and git over ssh need them. Sign in with `ori login` or the Sign in button in Settings →
 Agents, which opens it in a direct terminal tab: the login waits for the browser on 127.0.0.1.
 
 The restriction takes effect at launch. To apply it to an open session, exit and resume through
