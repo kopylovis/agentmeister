@@ -52,7 +52,9 @@ CATALOG_TTL = 24 * 3600
 ENV = {"ORI_TELEMETRY": "0", "ORI_NO_UPDATE_CHECK": "1", "ORI_NO_ENVIRONMENT_DAEMON": "true"}
 # предел длины пути unix-сокета в macOS, длиннее ori не принимает
 SOCKET_LIMIT = 103
-SERVER_WAIT = 30
+# первый запуск сервера ждет сеть: обертка ori code serve ходит в OpenRouter до старта сервера, и через медленный
+# proxy это бывало и дольше 30 с
+SERVER_WAIT = 120
 SESSION_WAIT = 15
 BUSY = ("in_progress", "requires_action")
 
@@ -200,15 +202,43 @@ def ensure_server(ori, route):
     if alive(route.sock):
         return
     with open(route.log, "ab") as log:
-        subprocess.Popen([ori, "code", "serve", "--until-idle", "--store", route.store, "--socket", route.sock],
-                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=ori_env(), start_new_session=True)
-    deadline = time.monotonic() + SERVER_WAIT
-    while time.monotonic() < deadline:
+        start = log.tell()
+        server = subprocess.Popen([ori, "code", "serve", "--until-idle", "--store", route.store, "--socket", route.sock],
+                                  stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=ori_env(),
+                                  start_new_session=True)
+    began = time.monotonic()
+    told = False
+    while time.monotonic() - began < SERVER_WAIT:
         if alive(route.sock):
+            if told:
+                print(tr("сервер готов", "the server is ready"), file=sys.stderr, flush=True)
             return
+        if server.poll() is not None:
+            # другой сервер мог занять это хранилище раньше нас: тогда наш выходит, а сокет отвечает
+            if alive(route.sock):
+                return
+            raise ValueError(tr(f"Сервер Ori Code завершился с кодом {server.returncode}: {log_tail(route.log, start)}",
+                                f"The Ori Code server exited with code {server.returncode}: {log_tail(route.log, start)}"))
+        if not told and time.monotonic() - began > 3:
+            print(tr("Ori Code: запускаю сервер маршрута, первый запуск ждет сеть...",
+                     "Ori Code: starting the route server, the first start waits for the network..."),
+                  file=sys.stderr, flush=True)
+            told = True
         time.sleep(0.2)
     raise ValueError(tr(f"Сервер Ori Code не ответил за {SERVER_WAIT} с, подробности в {route.log}",
                         f"The Ori Code server didn't answer in {SERVER_WAIT} s, see {route.log}"))
+
+
+def log_tail(path, start, lines=5):
+    """Последние строки лога этого запуска сервера, для сообщения об ошибке."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            text = f.read().decode(errors="replace")
+    except OSError:
+        return path
+    tail = [line for line in text.splitlines() if line.strip()][-lines:]
+    return "\n".join(tail) or path
 
 
 def send_prompt(ori, route, sid, cwd, prompt, model_flags):

@@ -246,6 +246,38 @@ class FakeOri:
         self.tmp.cleanup()
 
 
+class ServerStart(unittest.TestCase):
+    """Сервер маршрута: ждем его, пока он жив, а упавший сразу показываем с его логом."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.route = ori_harness.Route(self.tmp)
+
+    def fake_ori(self, script):
+        path = os.path.join(self.tmp, "ori")
+        Path(path).write_text("#!/bin/sh\n" + script)
+        os.chmod(path, 0o755)
+        return path
+
+    def test_crashed_server_is_reported_with_its_log(self):
+        ori = self.fake_ori('echo "ori: no OpenRouter API key" >&2; exit 3\n')
+        with self.assertRaisesRegex(ValueError, "(кодом|code) 3: ori: no OpenRouter API key"):
+            ori_harness.ensure_server(ori, self.route)
+
+    def test_slow_server_is_waited_for(self):
+        answers = iter([False, False, False, True])
+        with patch.object(ori_harness, "alive", lambda sock: next(answers)), patch.object(ori_harness.time, "sleep"), \
+                patch.object(ori_harness.subprocess, "Popen") as run, patch("sys.stderr"):
+            run.return_value.poll.return_value = None  # сервер еще запускается
+            ori_harness.ensure_server("/opt/ori", self.route)
+        self.assertEqual(run.call_args.args[0][1:4], ["code", "serve", "--until-idle"])
+
+    def test_running_server_is_reused(self):
+        with patch.object(ori_harness, "alive", return_value=True), patch.object(ori_harness.subprocess, "Popen") as run:
+            ori_harness.ensure_server("/opt/ori", self.route)
+        run.assert_not_called()
+
+
 class Watcher(unittest.TestCase):
     """Хуков у Ori нет: наблюдатель превращает смены статуса сессии в события уведомлений."""
 
