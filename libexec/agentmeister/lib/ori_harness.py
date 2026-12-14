@@ -4,6 +4,7 @@ agentmeister --harness ori [проект] [-x [подписка] | -d] [-- фл�
 agentmeister --harness ori install                                            поставить ori установщиком OpenRouter
 agentmeister --harness ori setup [--remove]                                   MCP agentmeister в Ori Code
 agentmeister --harness ori logout                                             выйти из OpenRouter (ori logout)
+agentmeister --harness ori usage                                              расход ключа OpenRouter за день, неделю и месяц, JSON
 agentmeister --harness ori models [--refresh]                                 каталог моделей OpenRouter для выбора, JSON
 agentmeister --harness ori mcp                                                то, что вызывает сам Ori Code
 
@@ -535,6 +536,29 @@ def models(argv):
     return 0
 
 
+def usage():
+    """Расход ключа OpenRouter: его отдает сам сервер Ori (/v1/server/openrouter-key), ключ agentmeister не нужен.
+    Сервер нужен любой запущенный, у всех маршрутов ключ один. Без сервера {"available": false}."""
+    try:
+        names = sorted(os.listdir(ROUTES_DIR))
+    except OSError:
+        names = []
+    for name in names:
+        route = Route(os.path.join(ROUTES_DIR, name))
+        if not alive(route.sock):
+            continue
+        try:
+            code, data = request(route.sock, "GET", "/v1/server/openrouter-key")
+        except OSError:
+            continue
+        if code == 200 and isinstance(data, dict):
+            keys = ("usage", "usage_daily", "usage_weekly", "usage_monthly", "limit", "limit_remaining", "is_free_tier")
+            print(json.dumps(dict({k: data.get(k) for k in keys}, available=True)))
+            return 0
+    print(json.dumps({"available": False}))
+    return 0
+
+
 def install(argv):
     argparse.ArgumentParser(prog="agentmeister --harness ori install",
                             description=tr("Установить ori установщиком OpenRouter.",
@@ -612,6 +636,8 @@ def main(argv):
     try:
         if argv[:1] == ["install"]:
             return install(argv[1:])
+        if argv == ["usage"]:
+            return usage()
         if argv == ["logout"]:
             # не через песочницу proxy: файлы входа ori закрыты для сессий
             ori = executable()

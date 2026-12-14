@@ -55,3 +55,17 @@ import Testing
     #expect(found?.status == "in_progress")
     #expect(OriStatus.lookup("ses_other", known: nil, in: routes) == nil)
 }
+
+@Test func oriSessionCarriesModelAndCost() {
+    let body = Data(#"{"session":{"status":"idle","active_model":"google/gemini-3.8-flash","usage_totals":{"cost":0.0123}}}"#.utf8)
+    #expect(OriStatus.session(from: body) == OriStatus.Session(status: "idle", model: "google/gemini-3.8-flash", cost: 0.0123))
+    #expect(OriStatus.session(from: Data(#"{"error":{}}"#.utf8)) == nil)
+}
+
+@Test func oriKeyUsageSummary() {
+    let l = L("en")
+    let usage = OriUsage(available: true, usage: 3.05, usage_daily: 0.12, usage_weekly: 1.4, usage_monthly: 3.05,
+                         limit: 10, limit_remaining: 6.95)
+    #expect(usage.summary(l) == "today $0.12 · week $1.40 · month $3.05 · $6.95 of $10.00 left")
+    #expect(OriUsage(available: true, usage_daily: 0.0013).summary(l) == "today $0.0013")
+}

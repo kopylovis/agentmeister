@@ -146,6 +146,7 @@ agentmeister --harness ori . -x          launch Ori Code (OpenRouter's agent) in
 agentmeister --harness ori install      install ori with the OpenRouter installer
 agentmeister --harness ori setup        add the agentmeister MCP to Ori Code
 agentmeister --harness ori logout       sign out of OpenRouter (ori logout outside the proxy sandbox)
+agentmeister --harness ori usage        OpenRouter spend of Ori's key today, this week and month (JSON)
 agentmeister --harness ori models       OpenRouter models that can run Ori Code, with prices (JSON, cached for a day)
 agentmeister --harness codex kcalm        choose a session in a project
 agentmeister --harness codex install     install Codex CLI with Homebrew
@@ -470,7 +471,9 @@ own session store and server in `~/.ori/agent/am/<route>/`, started inside that 
 strict profile opens Unix sockets only in that folder. The tab sets the session id itself (`--session`), so a
 restart continues the same session. Ori Code has no hooks, so the app asks the route's server for that session every
 2 seconds: the tab's status dot, the question sound and the Dock count work as with Claude Code, and a question the
-agent asks (`ask_user`) shows as waiting. Notifications work too: while the tab's TUI runs, a small watcher turns the
+agent asks (`ask_user`) shows as waiting. The tab's bar shows the session's model and what it has cost so far, and
+Settings → Agents → Ori Code shows what the key spent today, this week and this month. The route server reports both,
+so the app never needs the key. Notifications work too: while the tab's TUI runs, a small watcher turns the
 session's status changes into the same events the Codex hooks send, so the Mac banner and the phone channels get
 "Answer needed" with the question and its options, and "Done in …" with the last reply when a turn took longer than
 the notify threshold. Continuing a session on another route moves it into that route's store. "Continue the last one" in the New session

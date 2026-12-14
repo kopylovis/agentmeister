@@ -236,6 +236,8 @@ struct AgentDetail: View {
     @State private var choosingSteps = false
     /// Модель Ori Code по умолчанию: ее берут новые вкладки Ori без своей, лист New session ставит ее первой.
     @AppStorage(OriModels.defaultKey) private var oriModel = ""
+    /// Расход ключа OpenRouter с сервера Ori (agentmeister --harness ori usage). Nil, пока не загружен.
+    @State private var oriUsage: OriUsage?
 
     private var proxied: Bool { settings.state.proxy?.configured == true }
     private var check: UpdateCheck? { checks.result(agent) }
@@ -433,6 +435,18 @@ struct AgentDetail: View {
                 }
                 .help(l.t("Модель новых вкладок Ori Code. Без нее приложение не откроет вкладку на openrouter/auto, а спросит модель.",
                           "The model of new Ori Code tabs. Without one the app asks for a model instead of opening a tab on openrouter/auto."))
+                Divider()
+                row(l.t("Расход", "Spend")) {
+                    if let u = oriUsage, u.available {
+                        value(u.summary(l))
+                    } else {
+                        value(oriUsage == nil ? "…" : l.t("появится с первой вкладкой Ori Code", "shows up with the first Ori Code tab"),
+                              color: Ink.text2)
+                    }
+                }
+                .help(l.t("Сколько потрачено кредитов OpenRouter по ключу Ori. Отдает сам сервер Ori, ключ приложению не нужен.",
+                          "OpenRouter credits spent on Ori's key. Ori's own server reports it, the app doesn't need the key."))
+                .task { oriUsage = await OriUsage.load() }
             }
             Divider()
             row(l.t("Хуки и MCP", "Hooks and MCP")) {

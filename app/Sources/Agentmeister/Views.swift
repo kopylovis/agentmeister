@@ -2167,7 +2167,8 @@ struct InfoBar: View {
                 context = SessionContext.Usage(used: 62_000, size: 200_000)
                 return
             }
-            guard let sid = tab.sessionId, tab.spec.utility == nil else { return }
+            // у Ori контекста в файлах нет: модель и стоимость приходят с его сервера (Workspace.trackOri)
+            guard let sid = tab.sessionId, tab.spec.utility == nil, tab.spec.agent != .ori else { return }
             let codex = tab.spec.agent == .codex
             while !Task.isCancelled {
                 let now = await Task.detached(priority: .utility) { codex ? SessionContext.codex(sid) : SessionContext.claude(sid) }.value
@@ -2247,6 +2248,9 @@ extension InfoBar {
             if tab.spec.utility == nil, let usage = context {
                 contextChip(usage)
             }
+            if tab.spec.agent == .ori, tab.spec.utility == nil, let session = tab.oriSession {
+                oriChip(session)
+            }
             // перезапуск той же сессии тем же маршрутом. Напрямую уходят только из меню вкладки, с вопросом:
             // кнопка рядом с перезапуском снимала бы proxy одним случайным нажатием
             Button { tab.restartPreferred(note: l.updating) } label: { Label(l.restart, systemImage: "arrow.clockwise") }
@@ -2294,6 +2298,19 @@ extension InfoBar {
         let update = TerminalTab.restartUpdates && tab.spec.agent == .claude
             ? l.t(". Сначала claude update", ". Runs claude update first") : ""
         return l.restart + ". " + what + route + update
+    }
+
+    /// Модель сессии Ori и сколько она уже стоила: Ori платит кредитами OpenRouter, а не подпиской.
+    func oriChip(_ session: OriStatus.Session) -> some View {
+        let model = session.model.map { $0.split(separator: "/").last.map(String.init) ?? $0 }
+        let cost = session.cost.map { $0 == 0 ? l.t("бесплатно", "free") : $0 < 0.01 ? String(format: "$%.4f", $0) : String(format: "$%.2f", $0) }
+        return Chip(foreground: Ink.text2, mono: true) {
+            Text([model, cost].compactMap { $0 }.joined(separator: " · ")).monospacedDigit().lineLimit(1)
+        }
+        .help(l.t("Модель сессии Ori Code и сколько сессия уже стоила в кредитах OpenRouter",
+                  "The Ori Code session's model and what the session has cost so far in OpenRouter credits")
+              + (session.model.map { ": " + $0 } ?? ""))
+        .accessibilityLabel(l.t("Ori Code: ", "Ori Code: ") + [session.model, cost].compactMap { $0 }.joined(separator: ", "))
     }
 
     func contextChip(_ usage: SessionContext.Usage) -> some View {

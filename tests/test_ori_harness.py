@@ -478,6 +478,28 @@ class Doctor(unittest.TestCase):
         self.assertIn("agentmeister --harness ori setup", rows[2][1])
 
 
+class KeyUsage(unittest.TestCase):
+    def test_usage_comes_from_any_running_route_server(self):
+        key = {"label": "sk-or-v1-abc...3c0", "usage": 1.5, "usage_daily": 0.2, "usage_weekly": 0.9,
+               "usage_monthly": 1.5, "limit": 10, "limit_remaining": 8.5, "is_free_tier": False}
+        with tempfile.TemporaryDirectory() as tmp, routes(tmp), FakeOri({"/v1/server/openrouter-key": key}) as server:
+            for name in ("direct", "proxy-kz"):
+                os.makedirs(os.path.join(ori_harness.ROUTES_DIR, name))
+            os.symlink(server.sock, os.path.join(ori_harness.ROUTES_DIR, "proxy-kz", "ori.sock"))
+            out = io.StringIO()
+            with redirect_stdout(out):
+                ori_harness.usage()
+            data = json.loads(out.getvalue())
+            self.assertTrue(data["available"])
+            self.assertEqual((data["usage_daily"], data["limit_remaining"]), (0.2, 8.5))
+            self.assertNotIn("label", data)  # даже маскированный ключ приложению не нужен
+        with tempfile.TemporaryDirectory() as tmp, routes(tmp):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                ori_harness.usage()
+            self.assertEqual(json.loads(out.getvalue()), {"available": False})
+
+
 class Mcp(unittest.TestCase):
     def test_setup_adds_and_removes_only_its_server(self):
         with tempfile.TemporaryDirectory() as tmp, routes(tmp):
