@@ -185,6 +185,8 @@ protocol RemoteTabSource: AnyObject {
     /// now: отправить сразу, как Ctrl+Enter в Claude Code (пока агент занят, Enter ставит запрос в очередь).
     func remoteSend(_ id: String, text: String, now: Bool) -> RemoteRefusal?
     func remoteKey(_ id: String, key: String) -> RemoteRefusal?
+    /// Ответ кнопкой на вопрос с вариантами (choice). У Ori Code ответ уходит его серверу, у остальных клавишей.
+    func remoteChoiceAnswer(_ id: String, key: String) -> RemoteRefusal?
     func remoteProjects() -> [RemoteProject]
     /// Подписки и маршруты по умолчанию для выбора на телефоне. nil: proxy не настроен.
     func remoteRoutes() -> RemoteRoutes?
@@ -827,6 +829,13 @@ extension Workspace: RemoteTabSource {
         // вопрос с вариантами, на который телефон ответит кнопкой: диалог на месте поля ввода (когда его нет в листе
         // разрешений) или оценка сессии над полем ввода
         let viaSheet = RemoteBridge.shared.approvals.remoteApprovals().contains(where: { $0.tab == id })
+        // вопрос Ori Code (ask_user) приходит с его сервера, а не с экрана: на экране он в TUI Ori
+        if agent == "ori", let question = t.oriPendingQuestion, question.options.count >= 2 {
+            screen.choice = RemoteChoice(kind: "dialog", title: question.header ?? "Ori Code", question: question.text,
+                                         options: question.options.prefix(9).enumerated().map {
+                                             RemoteCard.Option(key: String($0.offset + 1), label: $0.element)
+                                         })
+        }
         if agent == "claude" {
             if composer == screen.lines.count, !viaSheet { screen.choice = RemoteInput.dialogChoice(screen.lines) }
             else if composer < screen.lines.count { screen.choice = RemoteInput.surveyChoice(Array(screen.lines.prefix(composer))) }
@@ -1096,6 +1105,22 @@ extension Workspace: RemoteTabSource {
         guard let t = tab(id) else { return .noTab }
         if t.spec.terminal || t.spec.utility != nil { return .readOnly }
         close(t.id)
+        return nil
+    }
+
+    func remoteChoiceAnswer(_ id: String, key: String) -> RemoteRefusal? {
+        guard case .success(let t) = agentTab(id), t.spec.agent == .ori else { return remoteKey(id, key: key) }
+        guard let wait = t.oriWait, let question = t.oriPendingQuestion, let n = Int(key), n >= 1,
+              n <= min(question.options.count, 9) else { return .gone }
+        t.oriAnswers[question.id] = question.options[n - 1]
+        // у вопроса несколько частей: следующую телефон увидит на экране, ответ уйдет, когда будут все
+        guard t.oriPendingQuestion == nil, let socket = t.oriSocket, let sid = t.sessionId else { return nil }
+        let answers = t.oriAnswers
+        Task.detached(priority: .userInitiated) {
+            let ok = OriStatus.answer(socket, sid: sid, wait: wait, answers: answers)
+            // сервер не принял ответ: вопрос вернется на телефон, его можно ответить снова
+            if !ok { await MainActor.run { if t.oriWait?.token == wait.token { t.oriAnswers = [:] } } }
+        }
         return nil
     }
 

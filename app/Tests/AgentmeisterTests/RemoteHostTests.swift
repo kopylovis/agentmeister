@@ -262,6 +262,7 @@ private final class FakeTabs: RemoteTabSource {
                      defaults: ["claude": .init(mode: "proxy", via: "work"), "codex": .init(mode: "proxy"), "agy": .init(mode: "ask"), "browser": .init(mode: "proxy")])
     }
     var openedVia: String??
+    func remoteChoiceAnswer(_ id: String, key: String) -> RemoteRefusal? { remoteKey(id, key: key) }
     var oriModel: String? = nil
     func remoteAgents() -> [String] { ["claude", "codex", "agy", "ori"] }
     func remoteOriModel() -> String? { oriModel }

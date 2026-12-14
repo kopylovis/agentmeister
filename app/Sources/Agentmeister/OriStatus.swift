@@ -73,8 +73,100 @@ enum OriStatus {
         return response[split.upperBound...]
     }
 
-    /// GET по unix-сокету с таймаутом. Тело ответа 200, иначе nil: сервера нет, сессии нет или ответ не тот.
-    static func get(_ socketPath: String, _ path: String, timeout: Int = 2) -> Data? {
+    /// Вопрос, которого ждет сессия (ask_user): токен ожидания, тред и вопросы с вариантами.
+    struct Wait: Equatable {
+        struct Question: Equatable {
+            let id: String
+            let text: String
+            let header: String?
+            let options: [String]
+        }
+        let token: String
+        let thread: String
+        let questions: [Question]
+    }
+
+    /// Вопрос сессии из снимка ее потока событий: документ core.run, поле waits. Только там он и есть.
+    static func wait(_ socketPath: String, _ sid: String) -> Wait? {
+        guard let line = firstEvent(socketPath, "/v1/agents/sessions/\(sid)/events") else { return nil }
+        return wait(fromSnapshot: line)
+    }
+
+    static func wait(fromSnapshot data: Data) -> Wait? {
+        guard let snap = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let docs = snap["documents"] as? [[String: Any]] else { return nil }
+        for doc in docs where doc["kind"] as? String == "core.run" {
+            let thread = (doc["scope"] as? [String: Any])?["thread_id"] as? String
+            for w in (doc["value"] as? [String: Any])?["waits"] as? [[String: Any]] ?? [] {
+                guard let token = w["wait_token"] as? String, let thread,
+                      let prompt = w["prompt"] as? [String: Any], prompt["type"] as? String == "ask_user" else { continue }
+                let questions = (prompt["questions"] as? [[String: Any]] ?? []).compactMap { q -> Wait.Question? in
+                    guard let id = q["id"] as? String, let text = q["question"] as? String else { return nil }
+                    let options = (q["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
+                    return Wait.Question(id: id, text: text, header: q["header"] as? String, options: options)
+                }
+                if !questions.isEmpty { return Wait(token: token, thread: thread, questions: questions) }
+            }
+        }
+        return nil
+    }
+
+    /// Ответ на вопрос сессии: по варианту на каждый вопрос. true, если сервер принял ответ.
+    static func answer(_ socketPath: String, sid: String, wait: Wait, answers: [String: String]) -> Bool {
+        let body: [String: Any] = ["payload": ["type": "answered",
+                                               "answers": answers.mapValues { ["selected": [$0]] }]]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return false }
+        return request(socketPath, method: "POST", "/v1/agents/sessions/\(sid)/threads/\(wait.thread)/waits/\(wait.token)/resolve",
+                       body: data) != nil
+    }
+
+    /// Данные первого события потока (строка data: …): поток идет кусками (chunked) и не кончается, поэтому
+    /// читаем, пока не соберется первое событие, и закрываем соединение.
+    static func firstEvent(_ socketPath: String, _ path: String, timeout: Int = 3) -> Data? {
+        guard let fd = connect(socketPath, timeout: timeout) else { return nil }
+        defer { close(fd) }
+        let request = Array("GET \(path) HTTP/1.1\r\nHost: ori\r\nAccept: text/event-stream\r\n\r\n".utf8)
+        guard request.withUnsafeBytes({ write(fd, $0.baseAddress, request.count) }) == request.count else { return nil }
+        var raw = Data()
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        while raw.count < 8_000_000 {
+            let n = read(fd, &buffer, buffer.count)
+            if n <= 0 { break }
+            raw.append(buffer, count: n)
+            if let event = firstEvent(fromRaw: raw) { return event }
+        }
+        return nil
+    }
+
+    /// Первое событие из сырого ответа: статус 200, тело при chunked собирается из кусков. nil, пока его нет целиком.
+    static func firstEvent(fromRaw raw: Data) -> Data? {
+        guard let split = raw.range(of: Data("\r\n\r\n".utf8)),
+              let head = String(data: raw[..<split.lowerBound], encoding: .utf8),
+              head.hasPrefix("HTTP/1.1 200") || head.hasPrefix("HTTP/1.0 200") else { return nil }
+        var body = Data()
+        if head.lowercased().contains("transfer-encoding: chunked") {
+            var i = split.upperBound
+            while let lineEnd = raw[i...].range(of: Data("\r\n".utf8)) {
+                guard let size = Int(String(decoding: raw[i..<lineEnd.lowerBound], as: UTF8.self)
+                    .split(separator: ";").first ?? "", radix: 16) else { return nil }
+                if size == 0 { break }
+                let start = lineEnd.upperBound
+                guard raw.count >= start + size + 2 else { break }  // кусок еще не дочитан
+                body.append(raw[start..<start + size])
+                i = start + size + 2
+            }
+        } else {
+            body = raw[split.upperBound...]
+        }
+        let text = String(decoding: body, as: UTF8.self)
+        guard let event = text.range(of: "\n\n") else { return nil }
+        for line in text[..<event.lowerBound].split(separator: "\n") where line.hasPrefix("data:") {
+            return Data(line.dropFirst(5).drop(while: { $0 == " " }).utf8)
+        }
+        return nil
+    }
+
+    private static func connect(_ socketPath: String, timeout: Int) -> Int32? {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(socketPath.utf8)
@@ -85,7 +177,6 @@ enum OriStatus {
         }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
-        defer { close(fd) }
         var limit = timeval(tv_sec: timeout, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
@@ -93,11 +184,25 @@ enum OriStatus {
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size))
         let connected = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        guard connected == 0 else { return nil }
-        let request = Array("GET \(path) HTTP/1.1\r\nHost: ori\r\nConnection: close\r\n\r\n".utf8)
+        guard connected == 0 else { close(fd); return nil }
+        return fd
+    }
+
+    /// GET по unix-сокету с таймаутом. Тело ответа 200, иначе nil: сервера нет, сессии нет или ответ не тот.
+    static func get(_ socketPath: String, _ path: String, timeout: Int = 2) -> Data? {
+        request(socketPath, method: "GET", path, timeout: timeout)
+    }
+
+    /// Запрос по unix-сокету с таймаутом. Тело ответа 200, иначе nil.
+    static func request(_ socketPath: String, method: String, _ path: String, body: Data? = nil, timeout: Int = 2) -> Data? {
+        guard let fd = connect(socketPath, timeout: timeout) else { return nil }
+        defer { close(fd) }
+        var head = "\(method) \(path) HTTP/1.1\r\nHost: ori\r\nConnection: close\r\n"
+        if let body { head += "Content-Type: application/json\r\nContent-Length: \(body.count)\r\n" }
+        let request = Array((head + "\r\n").utf8) + Array(body ?? Data())
         guard request.withUnsafeBytes({ write(fd, $0.baseAddress, request.count) }) == request.count else { return nil }
         var response = Data()
         var buffer = [UInt8](repeating: 0, count: 16384)
@@ -106,7 +211,7 @@ enum OriStatus {
             if n <= 0 { break }
             response.append(buffer, count: n)
         }
-        return body(of: response)
+        return Self.body(of: response)
     }
 }
 

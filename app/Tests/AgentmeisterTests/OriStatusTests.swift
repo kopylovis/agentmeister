@@ -69,3 +69,85 @@ import Testing
     #expect(usage.summary(l) == "today $0.12 · week $1.40 · month $3.05 · $6.95 of $10.00 left")
     #expect(OriUsage(available: true, usage_daily: 0.0013).summary(l) == "today $0.0013")
 }
+
+/// Снимок сессии Ori в том виде, как его отдает сервер: документ core.run с ожиданием ask_user.
+private let oriSnapshot = #"{"stream_id":"s","seq":0,"session":{"id":"ses_am1","status":"requires_action"},"documents":[{"scope":{"type":"thread","thread_id":"thr_1"},"kind":"core.usage","value":{}},{"scope":{"type":"thread","thread_id":"thr_1"},"kind":"core.run","value":{"waits":[{"wait_token":"wkt_1","nested_key":"call_1","prompt":{"type":"ask_user","v":1,"questions":[{"id":"q1","header":"Migration","question":"Proceed with migration?","options":[{"label":"Yes"},{"label":"No"}]},{"id":"q2","question":"Back up first?","options":[{"label":"Yes"},{"label":"No"}]}]}}]}}]}"#
+
+@Test func oriQuestionFromTheSnapshot() throws {
+    let wait = try #require(OriStatus.wait(fromSnapshot: Data(oriSnapshot.utf8)))
+    #expect(wait.token == "wkt_1" && wait.thread == "thr_1")
+    #expect(wait.questions.map(\.id) == ["q1", "q2"])
+    #expect(wait.questions[0] == .init(id: "q1", text: "Proceed with migration?", header: "Migration", options: ["Yes", "No"]))
+    #expect(OriStatus.wait(fromSnapshot: Data(#"{"documents":[]}"#.utf8)) == nil)
+}
+
+@Test func firstEventIsAssembledFromChunks() {
+    let event = "event: session.snapshot\ndata: " + oriSnapshot + "\n\n"
+    let bytes = Array(event.utf8)
+    // событие разрезано на три куска посреди JSON
+    let parts = [bytes[0..<40], bytes[40..<300], bytes[300...]].map { Array($0) }
+    var raw = Data("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n".utf8)
+    for (i, part) in parts.enumerated() {
+        raw.append(Data((String(part.count, radix: 16) + "\r\n").utf8))
+        raw.append(Data(part))
+        raw.append(Data("\r\n".utf8))
+        if i == 1 { #expect(OriStatus.firstEvent(fromRaw: raw) == nil) }  // событие еще не целиком
+    }
+    #expect(OriStatus.firstEvent(fromRaw: raw) == Data(oriSnapshot.utf8))
+    #expect(OriStatus.firstEvent(fromRaw: Data("HTTP/1.1 404 Not Found\r\n\r\n".utf8)) == nil)
+}
+
+/// Настоящий обмен по unix-сокету: поток событий кусками и ответ на вопрос, сервер на Python пишет тело ответа в файл.
+@Test func oriQuestionIsReadAndAnsweredOverTheSocket() throws {
+    let root = "/tmp/am-oriq-\(UUID().uuidString.prefix(8))"
+    try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let socket = root + "/ori.sock", posted = root + "/posted.json"
+    try Data(oriSnapshot.utf8).write(to: URL(fileURLWithPath: root + "/snapshot.json"))
+    let server = Process()
+    server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    server.arguments = ["-c", """
+        import http.server, socketserver, sys, time
+        root = sys.argv[1]
+        class H(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def do_GET(self):
+                event = ("event: session.snapshot\\ndata: " + open(root + "/snapshot.json").read() + "\\n\\n").encode()
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("transfer-encoding", "chunked")
+                self.end_headers()
+                for i in range(0, len(event), 100):
+                    part = event[i:i + 100]
+                    self.wfile.write(b"%x\\r\\n" % len(part) + part + b"\\r\\n")
+                    self.wfile.flush()
+                time.sleep(5)  # поток не кончается: клиент сам закрывает соединение
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["content-length"]))
+                open(root + "/posted.json", "wb").write(self.path.encode() + b"\\n" + body)
+                self.send_response(200)
+                self.send_header("content-length", "2")
+                self.send_header("connection", "close")
+                self.end_headers()
+                self.wfile.write(b"{}")
+            def log_message(self, *a): pass
+        class S(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+            daemon_threads = True
+            def get_request(self):
+                r, _ = super().get_request()
+                return r, ("local", 0)
+        S(root + "/ori.sock", H).serve_forever()
+        """, root]
+    try server.run()
+    defer { server.terminate() }
+    for _ in 0..<50 where !FileManager.default.fileExists(atPath: socket) { usleep(100_000) }
+    let wait = try #require(OriStatus.wait(socket, "ses_am1"))
+    #expect(wait.questions.count == 2)
+    #expect(OriStatus.answer(socket, sid: "ses_am1", wait: wait, answers: ["q1": "Yes", "q2": "No"]))
+    let sent = try String(contentsOfFile: posted, encoding: .utf8).split(separator: "\n", maxSplits: 1)
+    #expect(sent[0] == "/v1/agents/sessions/ses_am1/threads/thr_1/waits/wkt_1/resolve")
+    let body = try #require(try JSONSerialization.jsonObject(with: Data(sent[1].utf8)) as? [String: Any])
+    let payload = try #require(body["payload"] as? [String: Any])
+    #expect(payload["type"] as? String == "answered")
+    #expect((payload["answers"] as? [String: [String: [String]]]) == ["q1": ["selected": ["Yes"]], "q2": ["selected": ["No"]]])
+}
