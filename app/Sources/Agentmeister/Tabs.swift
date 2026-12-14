@@ -83,6 +83,8 @@ struct LaunchSpec: Hashable {
     /// id новой сессии Ori Code. Его задает сама вкладка (ori code --session создает сессию с этим id), поэтому
     /// вкладка знает свою сессию сразу и перезапуск продолжает ее.
     var oriSession: String?
+    /// Модель новой сессии Ori Code из листа New session. Nil: модель по умолчанию (OriModels.defaultModel).
+    var oriModel: String?
     var firstPrompt = ""
     /// Картинки к первому запросу новой сессии, пути к файлам. Claude Code получает их в тексте запроса,
     /// Codex флагом --image. Нужны один раз, как и firstPrompt.
@@ -153,6 +155,10 @@ struct LaunchSpec: Hashable {
         if agent == .ori {
             // --session и --prompt разбирает agentmeister --harness ori, остальное уходит в ori code
             if resumeId == nil { args.append("--new") }
+            // продолжение без --model: у сессии своя модель, и Ori ее помнит. Флаг из настроек сильнее выбора
+            if resumeId == nil, OriModels.flagModel(agentArgs) == nil, let model = oriModel ?? OriModels.defaultModel {
+                agentArgs = ["--model", model] + agentArgs
+            }
             if let id = resumeId ?? oriSession { agentArgs += ["--session", id] }
             var prompt = firstPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             if resumeId == nil && !images.isEmpty {
@@ -193,6 +199,13 @@ struct LaunchSpec: Hashable {
 }
 
 extension LaunchSpec {
+    /// Новая вкладка Ori Code, у которой нет модели: ни своей, ни по умолчанию, ни --model во флагах. Такую не
+    /// открываем, иначе Ori возьмет openrouter/auto, а вместо нее открываем лист New session с выбором модели.
+    var needsOriModel: Bool {
+        agent == .ori && utility == nil && !terminal && resumeId == nil && oriModel == nil && OriModels.defaultModel == nil
+            && OriModels.flagModel(AgentPrefs.flags(.ori) + extraFlags) == nil
+    }
+
     /// id новой сессии Ori Code: ses_am и 20 шестнадцатеричных знаков, как у agentmeister --harness ori.
     static func newOriSession() -> String {
         "ses_am" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(20)

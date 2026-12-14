@@ -145,6 +145,7 @@ agentmeister --harness agy setup        install hooks, MCP and the status line i
 agentmeister --harness ori . -x          launch Ori Code (OpenRouter's agent) in the current folder
 agentmeister --harness ori install      install ori with the OpenRouter installer
 agentmeister --harness ori setup        add the agentmeister MCP to Ori Code
+agentmeister --harness ori models       OpenRouter models that can run Ori Code, with prices (JSON, cached for a day)
 agentmeister --harness codex kcalm        choose a session in a project
 agentmeister --harness codex install     install Codex CLI with Homebrew
 agentmeister --harness codex setup       install hooks, the skill and MCP
@@ -469,7 +470,12 @@ strict profile opens Unix sockets only in that folder. The tab sets the session 
 restart continues the same session. Ori Code has no hooks, so the app asks the route's server for that session every
 2 seconds: the tab's status dot, the question sound and the Dock count work as with Claude Code, and a question the
 agent asks (`ask_user`) shows as waiting. Continuing a session on another route moves it into that route's store.
-Sessions of `ori code` started in a plain terminal (`~/.ori/agent/state.db`) are never read or changed. Every `ori`
+Sessions of `ori code` started in a plain terminal (`~/.ori/agent/state.db`) are never read or changed. Without a model Ori uses
+`openrouter/auto`, where OpenRouter picks a model for every request, so the app never opens an Ori tab that way. The
+New session sheet has a Model row: search the 300-odd OpenRouter models that can call tools, with the price per
+million tokens, the context and an estimate for one Ori turn (about 11K prompt tokens). The pick becomes the default
+model in Settings → Agents → Ori Code, which one-click launches use; a launch with no model opens the sheet instead,
+and `--model` in the launch flags wins over both. Every `ori`
 call agentmeister makes sets `ORI_TELEMETRY=0`. The OpenRouter key that `ori login` saves
 (`~/.ori/credentials.json`, `~/.ori/auth`, with its decryption key in a plain file next to it) and the Ori Code
 sockets in `~/.ori/agent` are closed to Claude Code, Codex and terminal tabs that go through the proxy: such a tab

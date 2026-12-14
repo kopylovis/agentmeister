@@ -23,6 +23,9 @@ final class UIState: ObservableObject {
         didSet { UserDefaults.standard.set(sidebarCollapsed, forKey: "layout.sidebarCollapsed") }
     }
     @Published var newSessionProject: String?
+    /// Агент, с которым откроется лист New session, вместо агента по умолчанию: Ori Code, когда запуск в один
+    /// клик пришел без модели. Лист сбрасывает его, когда открылся.
+    @Published var newSessionAgent: LaunchSpec.Agent?
     /// Лист ⌘T: агент и маршрут новой вкладки в проекте текущей.
     @Published var showNewTab = false
     /// Запуск в один клик, для которого лист ⌘T спрашивает маршрут (режим "спрашивать каждый раз").
@@ -3308,6 +3311,8 @@ struct NewSessionSheet: View {
     @State private var mode: StartMode = .new
     @State private var fork = false
     @State private var remoteControl = true
+    /// Модель Ori Code. Сначала модель по умолчанию (последняя выбранная), пусто, если ее еще нет.
+    @State private var oriModel = OriModels.defaultModel ?? ""
     @State private var prompt = ""
     @State private var images: [URL] = []
     @FocusState private var promptFocused: Bool
@@ -3369,6 +3374,12 @@ struct NewSessionSheet: View {
                             SubscriptionPicker(selection: $subscription, subscriptions: subs)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                    }
+                }
+                if !terminal && agent == .ori && mode != .resume && oriFlagModel == nil {
+                    GridRow {
+                        Text(l.t("Модель", "Model")).foregroundStyle(Ink.muted)
+                        OriModelField(model: $oriModel, l: l, proxied: backend.state.proxy?.configured == true)
                     }
                 }
                 if !terminal {
@@ -3456,7 +3467,8 @@ struct NewSessionSheet: View {
                     open(project: project, last: last)
                 }
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(project == nil || busy || backend.state.askRoute(routeTarget) && asked == nil || (!terminal && ((mode == .resume && last == nil)
+                .disabled(project == nil || busy || backend.state.askRoute(routeTarget) && asked == nil || needsModel
+                          || (!terminal && ((mode == .resume && last == nil)
                           || (mode == .parallel && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))))
             }
         }
@@ -3467,8 +3479,10 @@ struct NewSessionSheet: View {
             let projects = backend.state.projects
             projectPath = initialProject.flatMap { p in backend.state.project(containing: p)?.path }
                 ?? (projects.first { !$0.isHome } ?? projects.first)?.path ?? ""
-            // агент по умолчанию удалили: первый из установленных, а без агентов терминал
-            agent = backend.state.preferredAgent
+            // агент по умолчанию удалили: первый из установленных, а без агентов терминал. Запуск Ori без модели
+            // открывает лист сразу с Ori
+            agent = ui.newSessionAgent.flatMap { backend.state.hasAgent($0) ? $0 : nil } ?? backend.state.preferredAgent
+            ui.newSessionAgent = nil
             if !backend.state.hasAgent(agent) { terminal = true }
             defaultRoute()
             remoteControl = backend.state.remoteControlDefault
@@ -3488,6 +3502,10 @@ struct NewSessionSheet: View {
     }
 
     private var routeTarget: RouteTarget { terminal ? .terminal : RouteTarget(agent) }
+    /// --model во флагах запуска Ori в настройках: он сильнее выбора, строки модели тогда нет.
+    private var oriFlagModel: String? { OriModels.flagModel(AgentPrefs.flags(.ori)) }
+    /// Новая сессия Ori без модели не открывается: иначе Ori взял бы openrouter/auto.
+    private var needsModel: Bool { !terminal && agent == .ori && mode != .resume && oriFlagModel == nil && oriModel.isEmpty }
 
     private func defaultRoute() {
         direct = backend.state.routeDirect(routeTarget)
@@ -3512,6 +3530,10 @@ struct NewSessionSheet: View {
                               subscription: direct ? nil : subscription)
         spec.remoteControl = remoteControl && agent == .claude
         if mode != .resume { spec.images = images.map(\.path) }
+        if agent == .ori && mode != .resume && oriFlagModel == nil && !oriModel.isEmpty {
+            spec.oriModel = oriModel
+            OriModels.remember(oriModel)
+        }
         switch mode {
         case .new:
             spec.firstPrompt = prompt
@@ -3773,10 +3795,18 @@ extension Workspace {
     /// "спрашивать каждый раз" вместо вкладки открывается лист ⌘T для этого запуска, маршрут выбирают там.
     /// Сессию, уже открытую во вкладке или в другом окне, open просто покажет, спрашивать там нечего.
     func launch(_ spec: LaunchSpec, state: AppState, ui: UIState) {
+        if spec.needsOriModel { return askOriModel(project: spec.projectPath, ui: ui) }
         let alreadyOpen = spec.resumeId.map { sid in liveElsewhere.contains(sid) || tabs.contains { $0.sessionId == sid && $0.running } } ?? false
         guard state.askRoute(spec.routeTarget), !alreadyOpen else { return open(spec) }
         ui.pendingLaunch = spec
         ui.showNewTab = true
+    }
+
+    /// Ori Code без модели: вместо вкладки на openrouter/auto лист New session с Ori и выбором модели.
+    func askOriModel(project: String, ui: UIState) {
+        ui.newSessionProject = project
+        ui.newSessionAgent = .ori
+        ui.showNewSession = true
     }
 
     /// Терминал в один клик с маршрутом по умолчанию, как launch.

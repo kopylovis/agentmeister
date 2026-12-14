@@ -3,6 +3,7 @@
 agentmeister --harness ori [проект] [-x [подписка] | -d] [-- флаги ori code]   запустить Ori Code
 agentmeister --harness ori install                                            поставить ori установщиком OpenRouter
 agentmeister --harness ori setup [--remove]                                   MCP agentmeister в Ori Code
+agentmeister --harness ori models [--refresh]                                 каталог моделей OpenRouter для выбора, JSON
 agentmeister --harness ori mcp                                                то, что вызывает сам Ori Code
 
 Ori Code работает как клиент и сервер: TUI подключается к серверу хранилища сессий, и этот сервер выполняет
@@ -33,7 +34,7 @@ import time
 import uuid
 
 from harness_launch import exec_session, launch_args, project_directory
-from mnrhlib import CM, HOME, tr, write_json
+from mnrhlib import CACHE_HOME, CM, HOME, app_dir, tr, write_json
 
 ORI_HOME = os.environ.get("AGENTMEISTER_ORI_DIR") or os.path.join(HOME, ".ori")
 AGENT_DIR = os.path.join(ORI_HOME, "agent")
@@ -42,6 +43,10 @@ MCP_FILE = os.path.join(AGENT_DIR, "mcp.json")
 MCP = "agentmeister"
 MCP_ARGS = ["--harness", "ori", "mcp"]
 INSTALL_URL = "https://openrouter.ai/labs/ori/install.sh"
+# публичный каталог OpenRouter: без ключа, с ценами. У сервера Ori свой /v1/models, но без цен и постранично
+CATALOG_URL = "https://openrouter.ai/api/v1/models"
+CATALOG_CACHE = os.path.join(app_dir(CACHE_HOME), "ori-models.json")
+CATALOG_TTL = 24 * 3600
 # телеметрию ori без спроса не шлем; ORI_NO_ENVIRONMENT_DAEMON: инструменты внутри сервера маршрута, а не в
 # общем для всей машины демоне окружения (он тоже пережил бы вкладку). Значения только true и false, 1 ori не берет
 ENV = {"ORI_TELEMETRY": "0", "ORI_NO_UPDATE_CHECK": "1", "ORI_NO_ENVIRONMENT_DAEMON": "true"}
@@ -295,6 +300,72 @@ def launch(argv):
     exec_session(step, cwd, args.mode, net, unix_dirs=[route.dir])
 
 
+def catalog_entry(model):
+    """Модель для выбора в приложении: только те, что умеют вызывать инструменты (без них агент не работает).
+    :batch и псевдонимы ~…-latest не нужны: первые для пакетных запросов, вторые дублируют настоящие модели.
+    Цена в долларах за миллион токенов, у openrouter/auto ее нет (None)."""
+    mid = model.get("id")
+    if not isinstance(mid, str) or mid.endswith(":batch") or mid.startswith("~"):
+        return None
+    if mid != "openrouter/auto" and "tools" not in (model.get("supported_parameters") or []):
+        return None
+    pricing = model.get("pricing") or {}
+
+    def per_million(key):
+        try:
+            value = float(pricing.get(key))
+        except (TypeError, ValueError):
+            return None
+        return None if value < 0 else round(value * 1_000_000, 6)
+    price_in, price_out = per_million("prompt"), per_million("completion")
+    return {"id": mid, "name": model.get("name") or mid, "input": price_in, "output": price_out,
+            "context": model.get("context_length") if isinstance(model.get("context_length"), int) else None,
+            "free": mid.endswith(":free") or (price_in == 0 and price_out == 0)}
+
+
+def fetch_catalog():
+    import urllib.request
+    # urllib берет HTTPS_PROXY из окружения: под proxy run запрос идет через mihomo
+    request = urllib.request.Request(CATALOG_URL, headers={"Accept": "application/json", "User-Agent": "agentmeister"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        data = json.loads(response.read(20_000_000))
+    models = [m for m in (catalog_entry(x) for x in data.get("data") or [] if isinstance(x, dict)) if m]
+    models.sort(key=lambda m: (m["id"] != "openrouter/auto", m["id"]))
+    return models
+
+
+def models(argv):
+    """Каталог моделей JSON: {"models": [...], "fetchedAt": время, "stale": true, если сеть не ответила и отдан
+    старый кеш}. Кеш на сутки, --refresh берет заново."""
+    parser = argparse.ArgumentParser(prog="agentmeister --harness ori models",
+                                     description=tr("Каталог моделей OpenRouter для выбора модели Ori Code, JSON.",
+                                                    "The OpenRouter model catalog for picking an Ori Code model, JSON."))
+    parser.add_argument("--refresh", action="store_true")
+    refresh = parser.parse_args(argv).refresh
+    cached = None
+    try:
+        with open(CATALOG_CACHE) as f:
+            cached = json.load(f)
+    except (OSError, ValueError):
+        pass
+    fresh = isinstance(cached, dict) and time.time() - cached.get("fetchedAt", 0) < CATALOG_TTL
+    if fresh and not refresh:
+        print(json.dumps(dict(cached, stale=False)))
+        return 0
+    try:
+        out = {"models": fetch_catalog(), "fetchedAt": time.time()}
+    except (OSError, ValueError, AttributeError) as error:
+        if isinstance(cached, dict) and cached.get("models"):
+            print(json.dumps(dict(cached, stale=True)))
+            return 0
+        raise ValueError(tr(f"Каталог моделей OpenRouter недоступен: {error}",
+                            f"The OpenRouter model catalog is unavailable: {error}"))
+    os.makedirs(os.path.dirname(CATALOG_CACHE), exist_ok=True)
+    write_json(CATALOG_CACHE, out)
+    print(json.dumps(dict(out, stale=False)))
+    return 0
+
+
 def install(argv):
     argparse.ArgumentParser(prog="agentmeister --harness ori install",
                             description=tr("Установить ori установщиком OpenRouter.",
@@ -376,6 +447,8 @@ def main(argv):
             return setup(argv[1:])
         if argv[:1] == ["session"]:
             return session_step(argv[1:])
+        if argv[:1] == ["models"]:
+            return models(argv[1:])
         if argv == ["mcp"]:
             # инструменты как у Codex и agy: без перезапуска и /slim, которые умеет только Claude Code
             os.environ["MNRH_MCP_HARNESS"] = "ori"
