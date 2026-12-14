@@ -1,3 +1,4 @@
+import AppKit
 import Testing
 @testable import Agentmeister
 
@@ -27,4 +28,9 @@ import Testing
 @Test func oriHasItsOwnRoute() {
     #expect(RouteTarget(.ori) == .ori)
     #expect(LaunchSpec.Agent(rawValue: "ori")?.name == "Ori Code")
+}
+
+@MainActor @Test func oriHasAnIconLikeTheOtherAgents() {
+    #expect(AgentLogos.image(AgentLogos.ori)?.size == NSSize(width: 128, height: 128))
+    #expect(AgentIcons.icon(.ori)?.size == NSSize(width: 128, height: 128))
 }
