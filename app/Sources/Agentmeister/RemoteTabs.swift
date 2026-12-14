@@ -32,6 +32,14 @@ struct RemoteTab: Equatable {
     /// Подзадачи в работе: фоновые агенты, которые еще не закончили, идущие фоновые команды и занятые вкладки
     /// параллельных задач. Телефон подсвечивает вкладку в списке, даже когда сама она свободна.
     var working: Int = 0
+    /// Подзадачи для кольца вокруг точки, как у вкладки на Mac (SubtaskBatch): id и running, done или failed.
+    /// Пачку и ее задержку после конца телефон собирает сам по тем же правилам.
+    var ring: [RingItem] = []
+
+    struct RingItem: Equatable {
+        var id: String
+        var state: String
+    }
 
     var json: [String: Any] {
         var out: [String: Any] = ["id": id, "title": title, "project": project, "agent": agent, "status": status,
@@ -45,6 +53,7 @@ struct RemoteTab: Equatable {
         out["awake"] = awake
         if canStrict { out["canStrict"] = true }
         if working > 0 { out["working"] = working }
+        if !ring.isEmpty { out["ring"] = ring.map { ["id": $0.id, "state": $0.state] } }
         return out
     }
 }
@@ -694,6 +703,10 @@ extension Workspace: RemoteTabSource {
             // как ряд подзадач под вкладкой на Mac: агенты и команды сессии и вкладки параллельных задач
             let children = visible.filter { $0.spec.parent == t.id && $0.running && ["busy", "waiting"].contains($0.status ?? "") }.count
             let working = t.agents.filter { !$0.finished }.count + t.shells.filter { $0.status == nil }.count + children
+            // те же подзадачи и в том же порядке, что кольцо вкладки на Mac (live в TabChip)
+            let ring = visible.filter { $0.spec.parent == t.id }.map { RemoteTab.RingItem(id: $0.id.uuidString, state: $0.running && $0.status != "idle" ? "running" : "done") }
+                + t.agents.map { RemoteTab.RingItem(id: "agent-" + $0.id, state: $0.finished ? "done" : "running") }
+                + t.shells.map { RemoteTab.RingItem(id: "shell-" + $0.id, state: $0.status == nil ? "running" : $0.failed ? "failed" : "done") }
             let readOnly = s.terminal || s.utility != nil
             let status: String
             if !t.running { status = "exited" } else if readOnly { status = "idle" } else {
@@ -713,7 +726,7 @@ extension Workspace: RemoteTabSource {
                              icon: RemoteIcons.id(forProject: s.projectPath),
                              parent: s.parent.map { $0.uuidString }, cascade: s.proxied && s.subscription == nil,
                              awake: s.awake, canStrict: s.proxied && s.agent == .claude && !s.terminal && s.utility == nil,
-                             working: working)
+                             working: working, ring: Array(ring.prefix(40)))
         }
     }
 

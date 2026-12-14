@@ -223,7 +223,8 @@ private func sha(_ token: String) -> String { Data(SHA256.hash(data: Data(token.
 private final class FakeTabs: RemoteTabSource {
     var tabs = [
         RemoteTab(id: "a", title: "Вебхуки", project: "ledger", agent: "claude", status: "waiting", direct: false,
-                  subscription: "main", exit: "KZ", strict: true, readOnly: false, working: 2),
+                  subscription: "main", exit: "KZ", strict: true, readOnly: false, working: 2,
+                  ring: [.init(id: "agent-1", state: "running"), .init(id: "shell-2", state: "failed")]),
         RemoteTab(id: "t", title: "zsh", project: "infra", agent: "terminal", status: "idle", direct: true,
                   subscription: nil, exit: nil, strict: false, readOnly: true),
     ]
@@ -345,6 +346,8 @@ private final class FakeTabs: RemoteTabSource {
     // подзадачи в работе: число у вкладки, у которой они есть, и нет поля у остальных
     let all = try #require(list["tabs"] as? [[String: Any]])
     #expect(first["working"] as? Int == 2 && all.last?["working"] == nil)
+    let ring = try #require(first["ring"] as? [[String: Any]])
+    #expect(ring.map { $0["state"] as? String } == ["running", "failed"] && ring.first?["id"] as? String == "agent-1" && all.last?["ring"] == nil)
 
     let screen = try ask(["t": "screen", "id": 2, "tab": "a"])
     let lines = try #require(screen["lines"] as? [String])
