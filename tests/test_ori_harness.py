@@ -106,6 +106,14 @@ class Launch(unittest.TestCase):
         self.assertEqual(cmd, ["/opt/ori", "code", "--model", "x/y", "--session", "ses_am1",
                                "--socket", route.sock, "--theme", "ayu"])
         self.assertEqual((env["ORI_TELEMETRY"], env["ORI_NO_ENVIRONMENT_DAEMON"]), ("0", "true"))
+        self.assertEqual(env["ORI_NOTIFY_COMMAND"], "/usr/bin/true")
+
+    def test_tui_keeps_the_users_own_notify_command(self):
+        with patch.dict(os.environ, {"ORI_NOTIFY_COMMAND": "say done"}):
+            self.assertEqual(ori_harness.tui_env()["ORI_NOTIFY_COMMAND"], "say done")
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ORI_NOTIFY_COMMAND", None)
+            self.assertNotIn("ORI_NOTIFY_COMMAND", ori_harness.ori_env())
 
 
 class Adopt(unittest.TestCase):

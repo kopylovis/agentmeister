@@ -54,6 +54,8 @@ CATALOG_TTL = 24 * 3600
 ENV = {"ORI_TELEMETRY": "0", "ORI_NO_UPDATE_CHECK": "1", "ORI_NO_ENVIRONMENT_DAEMON": "true"}
 # предел длины пути unix-сокета в macOS, длиннее ori не принимает
 SOCKET_LIMIT = 103
+# команда уведомления Ori Code о конце хода вместо его звука
+QUIET_NOTIFY = "/usr/bin/true"
 # первый запуск сервера ждет сеть: обертка ori code serve ходит в OpenRouter до старта сервера, и через медленный
 # proxy это бывало и дольше 30 с
 SERVER_WAIT = 120
@@ -155,6 +157,15 @@ def ori_env(route=None):
         env["ZDOTDIR"] = GUARD_ZDOTDIR
         env["AGENTMEISTER_ORI_GUARD"] = GUARD_CHECK
         env["AGENTMEISTER_ORI_SOCKET"] = route.sock
+    return env
+
+
+def tui_env():
+    """Окружение TUI во вкладке. В конце хода Ori Code сам крякает через afplay, а вкладка уже звучит и шлет
+    уведомление через agentmeister (watch), поэтому вместо кряка пустая ORI_NOTIFY_COMMAND. Свою команду
+    пользователя не трогаем."""
+    env = ori_env()
+    env.setdefault("ORI_NOTIFY_COMMAND", QUIET_NOTIFY)
     return env
 
 
@@ -444,7 +455,7 @@ def session_step(argv):
     if args.prompt:
         send_prompt(args.ori, route, args.session, args.cwd, args.prompt, model_flags)
     cmd = [args.ori, "code", *model_flags, "--session", args.session, "--socket", route.sock, *passthrough]
-    os.execvpe(cmd[0], cmd, ori_env())
+    os.execvpe(cmd[0], cmd, tui_env())
 
 
 def launch(argv):
