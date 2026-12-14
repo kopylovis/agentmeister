@@ -411,6 +411,8 @@ struct InputTextView: NSViewRepresentable {
         view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
         view.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        // подсветка до текста: первая же запись в поле его раскрасит
+        view.textStorage?.delegate = context.coordinator.highlight
         view.string = text
         view.delegate = context.coordinator
         model.textView = view
@@ -429,6 +431,7 @@ struct InputTextView: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         let parent: InputTextView
+        let highlight = InputHighlight.Delegate()
         init(_ parent: InputTextView) { self.parent = parent }
 
         func textDidChange(_ notification: Notification) {
