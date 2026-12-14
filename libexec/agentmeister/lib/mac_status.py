@@ -44,6 +44,11 @@ def free(exe, what, force):
     return f"$ mnrh {' '.join(args)}\n" + mnrh(exe, args, 180), False
 
 
+def free_disk(exe):
+    args = ["disk", "clean", "-y"]
+    return f"$ mnrh {' '.join(args)}\n" + mnrh(exe, args, 900), False
+
+
 STATUS_TOOL = {
     "name": "mac_status",
     "description": (
@@ -52,7 +57,7 @@ STATUS_TOOL = {
         "кто слушает порты, а по запросу — что можно почистить на диске (disk, это долго, до пары минут). "
         "Вызывай, когда сборка тормозит или падает по памяти, Mac тормозит, порт занят, кончается место. "
         "Стрелки «-> mnrh …» в выводе — команды для пользователя; память освобождает free_memory, "
-        "остальные чистки предложи пользователю сам."),
+        "безопасные кеши на диске чистит free_disk, остальные чистки предложи пользователю сам."),
     "annotations": {"readOnlyHint": True},
     "inputSchema": {
         "type": "object",
@@ -81,10 +86,26 @@ FREE_TOOL = {
     },
 }
 
-TOOLS = [STATUS_TOOL, FREE_TOOL]
+DISK_TOOL = {
+    "name": "free_disk",
+    "description": (
+        "Почистить диск от того, что пересоздается само: кеши Gradle, npm, pip, SwiftPM, CocoaPods, Go, clang, "
+        "Homebrew, Xcode DerivedData и build/ давно не тронутых проектов, версии Gradle и Kotlin/Native, которые "
+        "не нужны ни одному проекту, временные файлы Instruments, старые кеши IDE, симуляторы без runtime. "
+        "Удаляет только то, что mnrh disk отмечает безопасным; кеши открытых приложений пропускает. "
+        "Показывает, сколько места вернулось. Это до нескольких минут. Вызывай только с согласия пользователя "
+        "и не во время сборки: следующая сборка будет дольше, кеши скачаются и соберутся заново. "
+        "Что удалится, заранее показывает mac_status с parts=[\"disk\"]."),
+    "annotations": {"destructiveHint": True},
+    "inputSchema": {"type": "object", "properties": {}},
+}
+
+TOOLS = [STATUS_TOOL, FREE_TOOL, DISK_TOOL]
 
 
 def handle(name, a, exe):
     if name == "mac_status":
         return status(exe, a.get("parts"))
+    if name == "free_disk":
+        return free_disk(exe)
     return free(exe, a.get("what"), bool(a.get("force")))

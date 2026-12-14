@@ -209,7 +209,8 @@ HANDLERS = {
     "codex_context": codex_context.handle,
     # без полного mnrh этих инструментов нет и в tools/list
     **({"mac_status": lambda a: mac_status.handle("mac_status", a, MNRH),
-        "free_memory": lambda a: mac_status.handle("free_memory", a, MNRH)} if MNRH else {}),
+        "free_memory": lambda a: mac_status.handle("free_memory", a, MNRH),
+        "free_disk": lambda a: mac_status.handle("free_disk", a, MNRH)} if MNRH else {}),
     "deps_outdated": lambda a: gradle_deps.handle(a),
     "todo_list": lambda a: mnrh_todo.handle("todo_list", a, os.getcwd()),
     "todo_add": lambda a: mnrh_todo.handle("todo_add", a, os.getcwd()),
@@ -223,7 +224,7 @@ HANDLERS = {
     "open_browser": browse.handle,
     "ask_project": lambda a: claude_ask.ask(a.get("project"), a.get("question"), a.get("model")),
 }
-# mac_status и free_memory запускают команды mnrh, поэтому они есть, только когда стоит полный mnrh
+# mac_status, free_memory и free_disk запускают команды mnrh, поэтому они есть, только когда стоит полный mnrh
 EXTRA_TOOLS = (claude_search.TOOLS + [claude_usage.TOOL, codex_context.TOOL] + (mac_status.TOOLS if MNRH else []) + [gradle_deps.TOOL] + mnrh_todo.TOOLS + release_notes.TOOLS
                + claude_parallel.TOOLS + [window_shot.TOOL, browse.TOOL, claude_ask.TOOL])
 READ_ONLY = [t["name"] for t in EXTRA_TOOLS if (t.get("annotations") or {}).get("readOnlyHint")] + \
