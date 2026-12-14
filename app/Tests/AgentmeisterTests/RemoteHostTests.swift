@@ -897,8 +897,8 @@ private final class FakeApprovals: RemoteApprovalSource {
     // /usage из ~/.claude.json: пять часов уже сбросились, неделя еще идет
     try Data(#"{"cachedUsageUtilization":{"fetchedAtMs":1797100000000,"utilization":{"five_hour":{"utilization":24,"resets_at":"2026-12-10T12:59:59.909211+00:00"},"seven_day":{"utilization":35,"resets_at":"2026-12-17T15:59:59.909232+00:00"}}}}"#.utf8).write(to: config)
     var limits = RemoteMeter.claudeLimits(cache: dir.path, claudeConfig: config.path, now: now)
-    #expect(limits.map(\.kind) == ["seven_day"])
-    #expect(limits.first?.used == 35)
+    // сбросившиеся пять часов не пропадают, а стоят пустыми без времени сброса
+    #expect(limits == [.init(kind: "five_hour", used: 0, resets: 0), .init(kind: "seven_day", used: 35, resets: 1_797_523_199)])
     // строка состояния новее: берем ее
     try Data(#"{"five_hour":{"used_percentage":16,"resets_at":1797160800},"seven_day":{"used_percentage":40,"resets_at":1797440400},"updated_at":1797149000}"#.utf8)
         .write(to: dir.appendingPathComponent("promptsill/limits.json"))
@@ -908,6 +908,11 @@ private final class FakeApprovals: RemoteApprovalSource {
     let json = meter.json
     #expect((json["context"] as? [String: Any])?["size"] as? Int == 1_000_000)
     #expect((json["limits"] as? [[String: Any]])?.first?["resets"] as? Int == 1_797_160_800)
+    // после сброса Claude Code присылает только неделю: пять часов берутся из /usage, там они уже сбросились
+    try Data(#"{"seven_day":{"used_percentage":59,"resets_at":1797523200},"updated_at":1797149000}"#.utf8)
+        .write(to: dir.appendingPathComponent("promptsill/limits.json"))
+    limits = RemoteMeter.claudeLimits(cache: dir.path, claudeConfig: config.path, now: now)
+    #expect(limits == [.init(kind: "five_hour", used: 0, resets: 0), .init(kind: "seven_day", used: 59, resets: 1_797_523_200)])
 }
 
 @Test func remoteMeterReadsCodexWindowsByLength() {

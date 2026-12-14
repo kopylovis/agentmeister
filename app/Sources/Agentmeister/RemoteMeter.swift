@@ -44,7 +44,9 @@ struct RemoteMeter: Equatable {
         windows.compactMap { key in
             guard let w = dict[key] as? [String: Any], let used = number(w["used_percentage"]), (0...100).contains(used) else { return nil }
             let resets = number(w["resets_at"]).map { Int($0) } ?? 0
-            if resets > 0, Double(resets) <= now.timeIntervalSince1970 { return nil }
+            // окно уже сбросилось, а нового Claude Code еще не сообщил: новое окно пустое, полоска на телефоне не
+            // пропадает, а стоит на нуле без времени сброса
+            if resets > 0, Double(resets) <= now.timeIntervalSince1970 { return Limit(kind: key, used: 0, resets: 0) }
             return Limit(kind: key, used: used, resets: resets)
         }
     }
@@ -67,8 +69,12 @@ struct RemoteMeter: Equatable {
                 usage[key] = row
             }
         }
-        if let live, liveAt >= usageAt { return parse(live, now: now) }
-        return parse(usage, now: now)
+        // свежий источник главный, а окно, которого в нем нет (после сброса Claude Code его не присылает), берем из
+        // другого: старое окно там уже сбросилось и покажется пустым
+        let (main, other) = live.map { liveAt >= usageAt ? ($0, usage) : (usage, $0) } ?? (usage, [:])
+        var merged = other
+        for (key, value) in main where windows.contains(key) { merged[key] = value }
+        return parse(merged, now: now)
     }
 
     /// Лимиты Codex из rollout треда: последнее событие token_count с rate_limits. Окно узнаем по длине: 300 минут
