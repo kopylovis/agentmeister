@@ -296,7 +296,10 @@ final class RemoteHost {
         switch msg["t"] as? String {
         case "hello":
             // имя Mac: телефон ставит его вместо имени по умолчанию, если свое ему не давали
-            answer(["t": "hello", "v": 1, "name": Self.macName])
+            var out: [String: Any] = ["t": "hello", "v": 1, "name": Self.macName]
+            // кнопка перевода в строке ввода телефона: только если на Mac есть чем переводить
+            if source?.remoteCanTranslate() == true { out["translate"] = true }
+            answer(out)
         case "tabs":
             guard let source else { return refuse("unsupported") }
             ch.watching = true
@@ -387,6 +390,19 @@ final class RemoteHost {
             var out: [String: Any] = ["t": "projects", "projects": source.remoteProjects().map(\.json)]
             if let routes = source.remoteRoutes() { out["routes"] = routes.json }
             answer(out)
+        case "translate":
+            // перевод запроса на английский ключом Mac: телефон ставит его в свою строку ввода, человек проверяет и шлет
+            guard let source else { return refuse("unsupported") }
+            guard let text = msg["text"] as? String, text.count <= 20_000,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return refuse("bad-text") }
+            let sid = ch.sid
+            if let r = source.remoteTranslate(text, done: { [weak self, weak ch] english, reason in
+                // перевод идет секунды: за это время канал мог закрыться или смениться
+                guard let self, let ch, self.channels[sid] === ch else { return }
+                var out: [String: Any] = ["t": "translated"]
+                if let english { out["text"] = english } else { out["reason"] = String((reason ?? "").prefix(500)) }
+                answer(out)
+            }) { refuse(r.rawValue) }
         case "sessions":
             // последние сессии проекта для «Продолжить» в листе новой сессии
             guard let source else { return refuse("unsupported") }
