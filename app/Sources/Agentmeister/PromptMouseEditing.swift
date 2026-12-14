@@ -138,8 +138,21 @@ struct PromptMouseLine: Equatable {
         return line.start + index
     }
 
+    /// Character offset nearest to a fractional column of a composer row, as a click in a text field puts the caret:
+    /// a click on the right half of a character goes after it.
+    func caretOffset(row: Int, column: Double) -> Int? {
+        guard column >= 0, column < Double(columns), let line = rows.first(where: { $0.row == row }) else { return nil }
+        let x = max(column, 2)
+        guard var index = line.stops.lastIndex(where: { Double($0) <= x }) else { return nil }
+        if index + 1 < line.stops.count,
+           x - Double(line.stops[index]) > Double(line.stops[index + 1] - line.stops[index]) / 2 { index += 1 }
+        return line.start + index
+    }
+
     /// Characters a drag or a double click highlighted. The highlight may also cover the prompt mark, the indent of
-    /// the rows, blanks after the text and blank rows next to it; those parts are not in the input.
+    /// the rows, blanks after the text and blank rows next to it; those parts are not in the input. A highlight that
+    /// takes the input from its start may begin above it, in the output or on the rule over the composer, and one that
+    /// takes it to its end may go on below, over the border and the hints: only the input part of it is the selection.
     func selection(from start: Int, to end: Int, word: Bool, selected: String) -> Range<Int>? {
         guard !selected.isEmpty else { return nil }
         if word {
@@ -153,11 +166,17 @@ struct PromptMouseLine: Equatable {
         }
         let range = min(start, end)..<max(start, end)
         let text = Self.parts(String(characters[range])[...])
-        // Claude Code draws a border right under the input
-        var parts = Self.parts(selected[...]).filter { !$0.allSatisfy { $0 == "─" } }
-        guard !text.isEmpty, !parts.isEmpty else { return nil }
-        if range.lowerBound == 0 { parts[0] = Self.trimmed(parts[0], mark: true) }
-        return parts == text ? range : nil
+        let parts = Self.parts(selected[...])
+        guard !text.isEmpty, parts.count >= text.count else { return nil }
+        let fromStart = range.lowerBound == 0, toEnd = range.upperBound == characters.count
+        for before in 0...(parts.count - text.count) {
+            if before > 0, !fromStart { break }
+            if parts.count - before - text.count > 0, !toEnd { continue }
+            var slice = Array(parts[before..<(before + text.count)])
+            if fromStart { slice[0] = Self.trimmed(slice[0], mark: true) }
+            if slice == text { return range }
+        }
+        return nil
     }
 
     /// Rows of a text with blanks around them trimmed, empty rows left out.
