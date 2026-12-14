@@ -142,6 +142,9 @@ agentmeister                menu: sessions, mode switches, proxy, install
 agentmeister --harness agy . -d          launch Antigravity CLI in the current folder
 agentmeister --harness agy install      install Antigravity CLI with Homebrew
 agentmeister --harness agy setup        install hooks, MCP and the status line in agy
+agentmeister --harness ori . -x          launch Ori Code (OpenRouter's agent) in the current folder
+agentmeister --harness ori install      install ori with the OpenRouter installer
+agentmeister --harness ori setup        add the agentmeister MCP to Ori Code
 agentmeister --harness codex kcalm        choose a session in a project
 agentmeister --harness codex install     install Codex CLI with Homebrew
 agentmeister --harness codex setup       install hooks, the skill and MCP
@@ -458,6 +461,15 @@ terminal sandbox, and macOS doesn't allow one inside another. The proxy variable
 runs through mihomo. Its sandboxed commands write only to the project, temporary folders and build caches and
 have no network. A command agy runs outside its sandbox reaches mihomo only if it reads the proxy variables,
 so a program that ignores them, or `curl --noproxy '*'`, goes out directly.
+
+Ori Code (`agentmeister --harness ori -x`) runs in the strict profile like Codex. Ori Code is a client and a
+server: the server makes the model calls and runs the tools, and it outlives the tab. Each route therefore gets its
+own session store and server in `~/.ori/agent/am/<route>/`, started inside that route's proxy and sandbox, and the
+strict profile opens Unix sockets only in that folder. The tab sets the session id itself (`--session`), so a
+restart continues the same session. Continuing a session on another route moves it into that route's store.
+Sessions of `ori code` started in a plain terminal (`~/.ori/agent/state.db`) are never read or changed. Every `ori`
+call agentmeister makes sets `ORI_TELEMETRY=0`. Sign in with `ori login` or the Sign in button in Settings →
+Agents, which opens it in a direct terminal tab: the login waits for the browser on 127.0.0.1.
 
 The restriction takes effect at launch. To apply it to an open session, exit and resume through
 the proxy. Other Mac applications keep their own network settings. Use `-d` for a direct session.

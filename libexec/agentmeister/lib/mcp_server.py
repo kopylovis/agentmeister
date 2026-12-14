@@ -225,7 +225,7 @@ READ_ONLY = [t["name"] for t in EXTRA_TOOLS if (t.get("annotations") or {}).get(
 
 
 def tools():
-    if os.environ.get("MNRH_MCP_HARNESS") in ("codex", "agy"):
+    if os.environ.get("MNRH_MCP_HARNESS") in ("codex", "agy", "ori"):
         found = mnrh_todo.TOOLS + release_notes.TOOLS
     else:
         found = [TOOL, FORGET_TOOL, FRESH_TOOL, SLIM_TOOL, claude_open.TOOL] + EXTRA_TOOLS

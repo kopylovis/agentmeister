@@ -1218,7 +1218,7 @@ private struct ProjectLaunchActions: View {
             if let icon = AgentIcons.menuIcon(agent) {
                 Image(nsImage: icon)
             } else {
-                Image(systemName: agent == nil ? "terminal" : agent == .codex ? "hexagon" : agent == .agy ? "airplane" : "sparkle")
+                Image(systemName: agent == nil ? "terminal" : agent == .codex ? "hexagon" : agent == .agy ? "airplane" : agent == .ori ? "circle.hexagongrid" : "sparkle")
             }
         }
     }

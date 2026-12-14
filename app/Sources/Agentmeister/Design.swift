@@ -94,7 +94,8 @@ enum Ink {
     static let terminalBg = Color(light: .white, dark: NSColor(hex: 0x08090B))
 }
 
-/// Значок агента: иконка его приложения, а без приложения буква на круге (C Claude Code, X Codex, A Antigravity).
+/// Значок агента: иконка его приложения, а без приложения буква на круге (C Claude Code, X Codex, A Antigravity,
+/// O Ori Code).
 /// Для терминала и служебной вкладки иконка Terminal.app.
 struct AgentBadge: View {
     let agent: LaunchSpec.Agent?
@@ -115,9 +116,9 @@ struct AgentBadge: View {
     private var letter: some View {
         Group {
             if let agent {
-                Text(agent == .codex ? "X" : agent == .agy ? "A" : "C")
+                Text(agent == .codex ? "X" : agent == .agy ? "A" : agent == .ori ? "O" : "C")
                     .font(.system(size: size * 0.55, weight: .bold, design: .monospaced))
-                    .foregroundStyle(agent == .agy ? Ink.text2 : agent == .codex ? Ink.codexBadge : Ink.claudeBadge)
+                    .foregroundStyle(agent == .agy || agent == .ori ? Ink.text2 : agent == .codex ? Ink.codexBadge : Ink.claudeBadge)
             } else {
                 Image(systemName: "terminal")
                     .font(.system(size: size * 0.5, weight: .bold))
@@ -125,7 +126,8 @@ struct AgentBadge: View {
             }
         }
         .frame(width: size, height: size)
-        .background(Circle().fill(agent == nil || agent == .agy ? Ink.chip : agent == .codex ? Ink.codexBadgeBg : Ink.claudeBadgeBg))
+        .background(Circle().fill(agent == nil || agent == .agy || agent == .ori ? Ink.chip
+                                  : agent == .codex ? Ink.codexBadgeBg : Ink.claudeBadgeBg))
     }
 }
 
@@ -142,6 +144,8 @@ enum AgentIcons {
         case .claude: image = AgentLogos.image(AgentLogos.claude)
         case .codex: image = AgentLogos.image(AgentLogos.codex)
         case .agy: image = AgentLogos.image(AgentLogos.antigravity).map(tile)
+        // своего логотипа у Ori Code в приложении пока нет: буква O на круге
+        case .ori: image = nil
         }
         cache[agent] = image
         return image

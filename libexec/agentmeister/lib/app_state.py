@@ -20,6 +20,8 @@ import mnrhlib  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 SESSION_LIMIT = 300
+# агенты, которых показывает приложение: их бинарники, вход и модель
+AGENTS = ("claude", "codex", "agy", "ori")
 
 
 def version():
@@ -468,12 +470,12 @@ def collect():
              "generatedAt": time.time(), "errors": {}}
     for name, part, empty in (("projects", projects, []), ("sessions", sessions, []), ("live", live, []),
                               ("proxy", proxy_state, None), ("modes", modes, {}), ("hostRun", host_run_summary, None),
-                              ("signedIn", lambda: {b: signed_in(b)["signedIn"] for b in ("claude", "codex", "agy")}, None),
+                              ("signedIn", lambda: {b: signed_in(b)["signedIn"] for b in AGENTS}, None),
                               # какие агенты стоят: неустановленных нет в выборе агента. Только поиск в PATH, без запуска
                               ("installed", installed_agents, None),
                               ("retentionDays", retention_days, None),
                               # модель из настроек агентов для панели сессии: два маленьких файла, без запуска бинарников
-                              ("models", lambda: {b: agent_model(b) for b in ("claude", "codex", "agy")}, None)):
+                              ("models", lambda: {b: agent_model(b) for b in AGENTS}, None)):
         try:
             state[name] = part()
         except Exception as e:  # одна сломанная часть не должна оставить окно пустым
@@ -613,23 +615,18 @@ def usage(days=7):
 
 def installed_agents():
     import agent_update
-    return {b: bool(agent_update.binary_path(b)) for b in ("claude", "codex", "agy")}
+    return {b: bool(agent_update.binary_path(b)) for b in AGENTS}
 
 
 def agent_info(binary):
     """Путь и версия агента. Версию спрашиваем у самого бинарника, как agentmeister doctor."""
     import shutil
-    import subprocess
     import agent_update
     # обертку вроде codex от promptsill пропускаем: путь, версия и способ установки у самого агента
     path = agent_update.binary_path(binary) if binary in agent_update.AGENTS else shutil.which(binary)
     if not path:
         return {"installed": False, "path": None, "version": None}
-    try:
-        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10).stdout.split()
-    except (OSError, subprocess.TimeoutExpired):
-        out = []
-    version = next((w for w in out if w[:1].isdigit()), None)
+    version = agent_update.version(path, binary)
     via = agent_update.installed_via(binary, path)
     account = signed_in(binary)
     if binary == "agy" and account.get("plan") == "Google":
@@ -729,6 +726,18 @@ def signed_in(binary):
             email, plan = codex_claims(auth) if mode == "chatgpt" else (None, None)
             return {"signedIn": bool(auth.get("tokens") or auth.get("OPENAI_API_KEY")), "email": email,
                     "plan": plan or {"chatgpt": "ChatGPT", "apikey": "API key"}.get(mode, mode)}
+        if binary == "ori":
+            # credentials.json ori: только ссылка на запись в его зашифрованном хранилище, сам ключ не читаем.
+            # Почты OpenRouter у ori на диске нет
+            with_key = bool(os.environ.get("OPENROUTER_API_KEY"))
+            try:
+                with open(os.path.join(os.environ.get("AGENTMEISTER_ORI_DIR") or os.path.join(home, ".ori"),
+                                       "credentials.json")) as f:
+                    found = bool(json.load(f).get("credentialId"))
+            except FileNotFoundError:
+                found = False
+            return {"signedIn": found or with_key, "email": None,
+                    "plan": "OpenRouter" if found else "API key" if with_key else None}
         if binary == "agy":
             # токен agy лежит в Keychain (gemini / antigravity): проверяем, что запись есть, сам секрет не читаем.
             # Почту agy с собой не хранит, он берет ее с сервера
@@ -882,6 +891,7 @@ def settings():
     part("claude", lambda: agent_info("claude"))
     part("codex", lambda: agent_info("codex"))
     part("agy", lambda: agent_info("agy"))
+    part("ori", lambda: agent_info("ori"))
     return out
 
 

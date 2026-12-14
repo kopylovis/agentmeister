@@ -1,10 +1,10 @@
-"""Обновить Claude Code, Codex или Antigravity CLI (agy) тем способом, каким агент установлен.
+"""Обновить Claude Code, Codex, Antigravity CLI (agy) или ori (Ori Code) тем способом, каким агент установлен.
 
 Из Homebrew агент обновляет brew upgrade (claude update и codex update там ничего не ставят, а только
 советуют brew). Из официального установщика, npm и других способов агент обновляет себя сам.
 Способ определяется по настоящему пути бинарника, как в app-state.
 
-agentmeister agent-update claude|codex|agy   обновить и сказать, с какой версии на какую
+agentmeister agent-update claude|codex|agy|ori   обновить и сказать, с какой версии на какую
 agentmeister agent-update --print claude  только показать команду
 agentmeister agent-update --check claude  JSON с текущей и последней версией, ничего не ставит
 """
@@ -25,7 +25,9 @@ from mnrhlib import CACHE_HOME, app_dir, tr  # noqa: E402
 # который скачивает Homebrew, и показывает прогресс. Вывод команды оно получает только в конце.
 STATUS_DIR = os.path.join(app_dir(CACHE_HOME), "app", "agent-update")
 
-AGENTS = ("claude", "codex", "agy")
+AGENTS = ("claude", "codex", "agy", "ori")
+# ori без спроса не шлет телеметрию и не проверяет обновления сам: это делает agentmeister
+ORI_ENV = {"ORI_TELEMETRY": "0", "ORI_NO_UPDATE_CHECK": "1"}
 # откуда брать последнюю версию у установки не из Homebrew
 NPM = {"claude": "@anthropic-ai/claude-code", "codex": "@openai/codex"}
 BREW_PATHS = ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")
@@ -64,7 +66,7 @@ def binary_path(agent):
 
 
 # пакеты Homebrew самих агентов; mise или volta из Homebrew, через которые агент поставлен, агентом не считаются
-BREW_TOKENS = {"claude": ("claude-code",), "codex": ("codex",), "agy": ("antigravity-cli",)}
+BREW_TOKENS = {"claude": ("claude-code",), "codex": ("codex",), "agy": ("antigravity-cli",), "ori": ("ori",)}
 
 
 def brew_package(real, agent=None):
@@ -82,13 +84,13 @@ def brew_package(real, agent=None):
 
 
 def installed_via(agent, path):
-    """homebrew, installer (официальный установщик Claude Code или agy в ~/.local), npm или other."""
+    """homebrew, installer (официальный установщик Claude Code, agy или ori в ~/.local), npm или other."""
     real = os.path.realpath(path)
     if brew_package(real, agent):
         return "homebrew"
     if "node_modules" in real.split(os.sep):
         return "npm"
-    if agent in ("claude", "agy") and "/.local/" in real:
+    if agent in ("claude", "agy", "ori") and "/.local/" in real:
         return "installer"
     return "other"
 
@@ -156,9 +158,13 @@ def cask_download(name):
     return path, size
 
 
-def version(path):
+def version(path, agent=None):
+    """Версия бинарника. ori на --version отвечает JSON, а только номер печатает ori version --semver."""
+    argv, env = [path, "--version"], None
+    if agent == "ori" or (agent is None and os.path.basename(path) == "ori"):
+        argv, env = [path, "version", "--semver"], dict(os.environ, **ORI_ENV)
     try:
-        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=20).stdout.split()
+        out = subprocess.run(argv, capture_output=True, text=True, timeout=20, env=env).stdout.split()
     except (OSError, subprocess.SubprocessError):
         return None
     return next((w for w in out if w[:1].isdigit()), None)
@@ -179,7 +185,7 @@ def update(agent):
                  f"{agent}: brew upgrade can't run inside a proxied session's sandbox. Update from outside: ⌘R in an "
                  f"Agentmeister tab or {command} in a regular terminal"), file=sys.stderr)
         return 1
-    before = version(path)
+    before = version(path, agent)
     started = time.time()
     command = " ".join([os.path.basename(argv[0])] + argv[1:])
     download = total = None
@@ -189,12 +195,12 @@ def update(agent):
     write_status(agent, phase="running", started=started, command=command, download=download, total=total)
     print("$ " + " ".join(argv), flush=True)
     try:
-        code = subprocess.run(argv).returncode
+        code = subprocess.run(argv, env=dict(os.environ, ORI_TELEMETRY="0") if agent == "ori" else None).returncode
     except OSError as e:
         print(tr(f"не запустил {argv[0]}: {e}", f"couldn't start {argv[0]}: {e}"), file=sys.stderr)
         write_status(agent, phase="failed", started=started, command=command, code=127)
         return 127
-    after = version(binary_path(agent) or path)
+    after = version(binary_path(agent) or path, agent)
     if code != 0:
         line = tr(f"{agent}: обновление не прошло (код {code}), осталась {before or '?'}",
                   f"{agent}: update failed (exit {code}), still {before or '?'}")
@@ -242,10 +248,21 @@ def latest_version(agent, path):
         if cask:
             return str(fetch_json(f"https://formulae.brew.sh/api/cask/{name}.json")["version"]).split(",")[0]
         return str(fetch_json(f"https://formulae.brew.sh/api/formula/{name}.json")["versions"]["stable"])
+    if agent == "ori":
+        return ori_latest(path)
     if agent == "agy":
         # у agy нет пакета npm: его установщик и cask Homebrew выходят одними версиями
         return str(fetch_json("https://formulae.brew.sh/api/cask/antigravity-cli.json")["version"]).split(",")[0]
     return str(fetch_json(f"https://registry.npmjs.org/{NPM[agent]}/{npm_channel(agent)}")["version"])
+
+
+def ori_latest(path):
+    """Последняя версия ori на его канале: ori update --check спрашивает сервер выпусков OpenRouter сам."""
+    out = subprocess.run([path, "update", "--check", "--json"], capture_output=True, text=True, timeout=30,
+                         env=dict(os.environ, **{"ORI_TELEMETRY": "0"})).stdout
+    release = json.loads(out)["data"]["release"]
+    # номер сборки после + не версия: 0.18.5+eeae653
+    return str(release["latestVersion"]).split("+")[0]
 
 
 def npm_channel(agent):
@@ -265,7 +282,7 @@ def check(agent):
     path = binary_path(agent)
     out = {"agent": agent, "installed": bool(path), "current": None, "latest": None, "update": False, "error": None}
     if path:
-        out["current"] = version(path)
+        out["current"] = version(path, agent)
         out["via"] = installed_via(agent, path)
         try:
             out["latest"] = latest_version(agent, path)
@@ -283,12 +300,12 @@ def main(argv):
     if "--check" in argv:
         rest = [a for a in argv if a != "--check"]
         if len(rest) != 1 or rest[0] not in AGENTS:
-            print("agentmeister agent-update --check claude|codex|agy", file=sys.stderr)
+            print("agentmeister agent-update --check claude|codex|agy|ori", file=sys.stderr)
             return 2
         return check(rest[0])
     args = [a for a in argv if a != "--print"]
     if len(args) != 1 or args[0] not in AGENTS:
-        print("agentmeister agent-update [--print] claude|codex|agy", file=sys.stderr)
+        print("agentmeister agent-update [--print] claude|codex|agy|ori", file=sys.stderr)
         return 2
     if show:
         command = update_argv(args[0])

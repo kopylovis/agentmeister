@@ -1,0 +1,393 @@
+"""Ori Code (агент OpenRouter, команда ori) в agentmeister: запуск в папке проекта, установка и MCP.
+
+agentmeister --harness ori [проект] [-x [подписка] | -d] [-- флаги ori code]   запустить Ori Code
+agentmeister --harness ori install                                            поставить ori установщиком OpenRouter
+agentmeister --harness ori setup [--remove]                                   MCP agentmeister в Ori Code
+agentmeister --harness ori mcp                                                то, что вызывает сам Ori Code
+
+Ori Code работает как клиент и сервер: TUI подключается к серверу хранилища сессий, и этот сервер выполняет
+вызовы модели и инструменты. Сервер живет дольше вкладки, и вторая вкладка того же хранилища подключается
+к нему же. Поэтому у каждого маршрута agentmeister свои хранилище и сервер (~/.ori/agent/am/<маршрут>/):
+вкладка напрямую не должна идти через proxy и песочницу соседней вкладки. Сервер маршрута поднимает
+внутренний шаг session уже внутри proxy run, так что он получает proxy и песочницу этого маршрута.
+Сессию с другого маршрута session переносит в хранилище своего маршрута: копия ori copy-sessions, затем
+удаление из прежнего хранилища, так что у сессии всегда одна живая копия. Переезжают только сессии между
+хранилищами маршрутов agentmeister: общее хранилище ori code из обычного терминала (~/.ori/agent/state.db)
+agentmeister не читает и не меняет.
+
+Флаги после -- уходят в ori code, кроме двух своих: --prompt <текст> (первый запрос, его отправляет
+ori code prompt до открытия TUI) и --session <id> (id новой сессии или той, что продолжить).
+"""
+
+import argparse
+import hashlib
+import http.client
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import uuid
+
+from harness_launch import exec_session, launch_args, project_directory
+from mnrhlib import CM, HOME, tr, write_json
+
+ORI_HOME = os.environ.get("AGENTMEISTER_ORI_DIR") or os.path.join(HOME, ".ori")
+AGENT_DIR = os.path.join(ORI_HOME, "agent")
+ROUTES_DIR = os.path.join(AGENT_DIR, "am")
+MCP_FILE = os.path.join(AGENT_DIR, "mcp.json")
+MCP = "agentmeister"
+MCP_ARGS = ["--harness", "ori", "mcp"]
+INSTALL_URL = "https://openrouter.ai/labs/ori/install.sh"
+# телеметрию ori без спроса не шлем; ORI_NO_ENVIRONMENT_DAEMON: инструменты внутри сервера маршрута, а не в
+# общем для всей машины демоне окружения (он тоже пережил бы вкладку). Значения только true и false, 1 ori не берет
+ENV = {"ORI_TELEMETRY": "0", "ORI_NO_UPDATE_CHECK": "1", "ORI_NO_ENVIRONMENT_DAEMON": "true"}
+# предел длины пути unix-сокета в macOS, длиннее ori не принимает
+SOCKET_LIMIT = 103
+SERVER_WAIT = 30
+SESSION_WAIT = 15
+BUSY = ("in_progress", "requires_action")
+
+
+def executable():
+    found = shutil.which("ori")
+    if found:
+        return found
+    local = os.path.join(HOME, ".local", "bin", "ori")
+    return local if os.access(local, os.X_OK) else None
+
+
+def new_session_id():
+    return "ses_am" + uuid.uuid4().hex[:20]
+
+
+def route_slug(net):
+    """Имя папки маршрута: direct, proxy (по очереди) или proxy-<подписка>. Непечатное имя подписки
+    превращается в хеш, чтобы путь сокета оставался коротким и без странных символов."""
+    if not net or net == "direct":
+        return "direct"
+    sub = net[4:] if net.startswith("vps:") else ""
+    if not sub:
+        return "proxy"
+    safe = re.sub(r"[^a-z0-9-]+", "-", sub.lower()).strip("-")
+    if not safe or len(safe) > 24 or safe != sub.lower():
+        safe = hashlib.sha256(sub.encode()).hexdigest()[:12]
+    return "proxy-" + safe
+
+
+class Route:
+    def __init__(self, folder):
+        self.dir = folder
+        self.db = os.path.join(folder, "state.db")
+        self.store = "sqlite:" + self.db
+        self.sock = os.path.join(folder, "ori.sock")
+        self.log = os.path.join(folder, "serve.log")
+
+    @classmethod
+    def of(cls, net):
+        return cls(os.path.join(ROUTES_DIR, route_slug(net)))
+
+
+class UnixHTTP(http.client.HTTPConnection):
+    def __init__(self, path, timeout=5):
+        super().__init__("ori", timeout=timeout)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
+
+
+def request(sock, method, path, timeout=5):
+    """(код, JSON или None) запроса к серверу Ori через его сокет. Без сервера OSError."""
+    conn = UnixHTTP(sock, timeout)
+    try:
+        conn.request(method, path)
+        response = conn.getresponse()
+        body = response.read()
+    finally:
+        conn.close()
+    try:
+        return response.status, json.loads(body) if body else None
+    except ValueError:
+        return response.status, None
+
+
+def alive(sock):
+    try:
+        request(sock, "GET", "/v1/server/discover", timeout=2)
+        return True
+    except OSError:
+        return False
+
+
+def session_status(sock, sid):
+    """Статус сессии на сервере: idle, in_progress, requires_action. None, если такой сессии там нет."""
+    try:
+        code, data = request(sock, "GET", f"/v1/agents/sessions/{sid}")
+    except OSError:
+        return None
+    if code != 200 or not isinstance(data, dict):
+        return None
+    data = data.get("session", data)
+    return data.get("status") if isinstance(data, dict) else None
+
+
+def ori_env():
+    env = dict(os.environ)
+    env.update(ENV)
+    return env
+
+
+def ori_code(ori, *args, check=True):
+    """ori code <args> без TUI: управление хранилищами. stdout строкой."""
+    result = subprocess.run([ori, "code", *args], capture_output=True, text=True, env=ori_env(), timeout=60)
+    if check and result.returncode:
+        raise ValueError((result.stderr or result.stdout).strip() or f"ori code {args[0]}: {result.returncode}")
+    return result.stdout
+
+
+def target(ori, route):
+    """Как обратиться к хранилищу маршрута: через его сервер, если он запущен, иначе к файлу напрямую."""
+    return ["--socket", route.sock] if alive(route.sock) else ["--store", route.store]
+
+
+def listed(ori, where):
+    """id сессий хранилища: первая колонка ori code sessions."""
+    out = ori_code(ori, "sessions", "--include-archived", *where, check=False)
+    return {line.split("\t", 1)[0] for line in out.splitlines() if line.startswith("ses_")}
+
+
+def other_stores(route):
+    """Хранилища других маршрутов agentmeister. Общее хранилище ori code из терминала сюда не входит."""
+    found = []
+    try:
+        names = sorted(os.listdir(ROUTES_DIR))
+    except OSError:
+        names = []
+    for name in names:
+        other = Route(os.path.join(ROUTES_DIR, name))
+        if other.dir != route.dir and os.path.exists(other.db):
+            found.append(other)
+    return found
+
+
+def adopt(ori, route, sid):
+    """Перенести сессию sid в хранилище маршрута route, если она лежит в другом. Идущую сессию не трогаем:
+    ее держит вкладка другого маршрута, и копия разошлась бы с ней."""
+    if os.path.exists(route.db) and sid in listed(ori, target(ori, route)):
+        return False
+    for other in other_stores(route):
+        where = target(ori, other)
+        if sid not in listed(ori, where):
+            continue
+        if where[0] == "--socket" and session_status(other.sock, sid) in BUSY:
+            raise ValueError(tr(f"Сессия {sid} сейчас идет в другой вкладке. Продолжить ее на другом маршруте можно, "
+                                "когда она остановится.",
+                                f"Session {sid} is running in another tab. Continue it on another route once it stops."))
+        ori_code(ori, "copy-sessions", "--from", other.store, "--to", route.store, sid)
+        ori_code(ori, "debug", "delete-session", *where, sid)
+        return True
+    return False
+
+
+def ensure_server(ori, route):
+    """Сервер маршрута: уже запущенный или новый. Новый живет, пока к нему подключены вкладки
+    (--until-idle), и наследует proxy и песочницу этого запуска."""
+    if alive(route.sock):
+        return
+    with open(route.log, "ab") as log:
+        subprocess.Popen([ori, "code", "serve", "--until-idle", "--store", route.store, "--socket", route.sock],
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=ori_env(), start_new_session=True)
+    deadline = time.monotonic() + SERVER_WAIT
+    while time.monotonic() < deadline:
+        if alive(route.sock):
+            return
+        time.sleep(0.2)
+    raise ValueError(tr(f"Сервер Ori Code не ответил за {SERVER_WAIT} с, подробности в {route.log}",
+                        f"The Ori Code server didn't answer in {SERVER_WAIT} s, see {route.log}"))
+
+
+def send_prompt(ori, route, sid, cwd, prompt, model_flags):
+    """Первый запрос: TUI Ori Code не берет его аргументом, поэтому его отправляет ori code prompt в фоне,
+    а TUI подключается к уже идущей сессии и показывает ответ."""
+    with open(os.path.join(route.dir, "prompt.log"), "ab") as log:
+        subprocess.Popen([ori, "code", *model_flags, "prompt", "--socket", route.sock, "--session", sid, "--cwd", cwd, prompt],
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=ori_env(), start_new_session=True)
+    deadline = time.monotonic() + SESSION_WAIT
+    while time.monotonic() < deadline:
+        if session_status(route.sock, sid):
+            return
+        time.sleep(0.2)
+
+
+def split_flags(flags):
+    """(свои флаги: prompt, session; флаги ori code: --model и --reasoning-effort первыми, остальное за ними).
+    ori code понимает свои флаги только до первого чужого, дальше все уходит в сам Ori Code."""
+    prompt = session = None
+    first, rest = [], []
+    i = 0
+    while i < len(flags):
+        flag = flags[i]
+        value = flags[i + 1] if i + 1 < len(flags) else None
+        name, eq, inline = flag.partition("=")
+        if name in ("--prompt", "--session", "--model", "--reasoning-effort") and (eq or value is not None):
+            val = inline if eq else value
+            if name == "--prompt":
+                prompt = val
+            elif name == "--session":
+                session = val
+            else:
+                first += [name, val]
+            i += 1 if eq else 2
+            continue
+        rest.append(flag)
+        i += 1
+    return prompt, session, first, rest
+
+
+def session_step(argv):
+    """Внутренний шаг вкладки, уже внутри proxy run: папка маршрута, перенос сессии, сервер, запрос, TUI."""
+    parser = argparse.ArgumentParser(prog="ori_harness.py session")
+    parser.add_argument("--ori", required=True)
+    parser.add_argument("--dir", required=True)
+    parser.add_argument("--cwd", required=True)
+    parser.add_argument("--session", required=True)
+    parser.add_argument("--prompt")
+    args, rest = parser.parse_known_args(argv)
+    if rest[:1] == ["--"]:
+        rest = rest[1:]
+    _, _, model_flags, passthrough = split_flags(rest)
+    route = Route(args.dir)
+    os.makedirs(route.dir, mode=0o700, exist_ok=True)
+    adopt(args.ori, route, args.session)
+    ensure_server(args.ori, route)
+    if args.prompt:
+        send_prompt(args.ori, route, args.session, args.cwd, args.prompt, model_flags)
+    cmd = [args.ori, "code", *model_flags, "--session", args.session, "--socket", route.sock, *passthrough]
+    os.execvpe(cmd[0], cmd, ori_env())
+
+
+def launch(argv):
+    args, forwarded = launch_args(argv, harness="ori",
+                                  description=tr("Запуск Ori Code в папке проекта.", "Launch Ori Code in a project folder."))
+    ori = executable()
+    if not ori:
+        raise ValueError(tr("Команда ori не найдена. Установи ее: agentmeister --harness ori install.",
+                            "The ori command is missing. Install it: agentmeister --harness ori install."))
+    cwd = project_directory(args.project) if args.project else os.getcwd()
+    net = args.net or "direct"
+    prompt, session, model_flags, passthrough = split_flags(forwarded)
+    route = Route.of(net)
+    if len(route.sock.encode()) > SOCKET_LIMIT:
+        raise ValueError(tr(f"Путь сокета Ori длиннее {SOCKET_LIMIT} байт: {route.sock}",
+                            f"The Ori socket path is longer than {SOCKET_LIMIT} bytes: {route.sock}"))
+    os.makedirs(route.dir, mode=0o700, exist_ok=True)
+    step = [sys.executable, os.path.abspath(__file__), "session", "--ori", ori, "--dir", route.dir, "--cwd", cwd,
+            "--session", session or new_session_id()]
+    if prompt:
+        step += ["--prompt", prompt]
+    step += ["--", *model_flags, *passthrough]
+    exec_session(step, cwd, args.mode, net, unix_dirs=[route.dir])
+
+
+def install(argv):
+    argparse.ArgumentParser(prog="agentmeister --harness ori install",
+                            description=tr("Установить ori установщиком OpenRouter.",
+                                           "Install ori with the OpenRouter installer.")).parse_args(argv)
+    ori = executable()
+    if not ori:
+        print(tr("Ставлю ori установщиком OpenRouter...", "Installing ori with the OpenRouter installer..."), flush=True)
+        # телеметрию установки ori без спроса не шлем
+        env = dict(os.environ, ORI_TELEMETRY="0")
+        result = subprocess.run(["/bin/bash", "-c", f"curl -fsSL --proto '=https' {INSTALL_URL} | bash"], env=env)
+        if result.returncode:
+            return result.returncode
+        ori = executable()
+        if not ori:
+            print(tr("После установки команда ori не найдена.", "ori was installed but the ori command is missing."),
+                  file=sys.stderr)
+            return 1
+    return subprocess.run([ori, "version", "--semver"], env=ori_env()).returncode
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            text = f.read()
+    except FileNotFoundError:
+        return {}
+    if not text.strip():
+        return {}
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError(tr(f"{path}: ожидался объект JSON", f"{path}: expected a JSON object"))
+    return data
+
+
+def configure_mcp(remove):
+    data = read_json(MCP_FILE)
+    servers = data.get("mcpServers")
+    if servers is None:
+        servers = data["mcpServers"] = {}
+    if not isinstance(servers, dict):
+        raise ValueError(tr(f"{MCP_FILE}: mcpServers должен быть объектом", f"{MCP_FILE}: mcpServers must be an object"))
+    current = servers.get(MCP)
+    if current is not None and not (isinstance(current, dict) and current.get("args") == MCP_ARGS):
+        print(tr(f"В {MCP_FILE} уже есть чужой сервер {MCP}, оставил его.",
+                 f"{MCP_FILE} already has a foreign server {MCP}, kept it."), file=sys.stderr)
+        return False
+    if remove:
+        if current is None:
+            return False
+        del servers[MCP]
+    else:
+        entry = {"command": CM, "args": MCP_ARGS}
+        if current == entry:
+            return False
+        servers[MCP] = entry
+    os.makedirs(AGENT_DIR, mode=0o700, exist_ok=True)
+    write_json(MCP_FILE, data, mode=0o600, newline=True, indent=2, ensure_ascii=False)
+    return True
+
+
+def setup(argv):
+    parser = argparse.ArgumentParser(prog="agentmeister --harness ori setup",
+                                     description=tr("MCP agentmeister в Ori Code.", "The agentmeister MCP in Ori Code."))
+    parser.add_argument("--remove", action="store_true")
+    remove = parser.parse_args(argv).remove
+    configure_mcp(remove)
+    print(tr("MCP agentmeister убран из Ori Code." if remove else
+             "В Ori Code стоит MCP agentmeister. Новые серверы Ori Code подхватят его сами.",
+             "The agentmeister MCP is removed from Ori Code." if remove else
+             "Ori Code has the agentmeister MCP. New Ori Code servers pick it up."))
+    return 0
+
+
+def main(argv):
+    try:
+        if argv[:1] == ["install"]:
+            return install(argv[1:])
+        if argv[:1] == ["setup"]:
+            return setup(argv[1:])
+        if argv[:1] == ["session"]:
+            return session_step(argv[1:])
+        if argv == ["mcp"]:
+            # инструменты как у Codex и agy: без перезапуска и /slim, которые умеет только Claude Code
+            os.environ["MNRH_MCP_HARNESS"] = "ori"
+            from mcp_server import mcp
+            mcp()
+            return 0
+        launch(argv)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

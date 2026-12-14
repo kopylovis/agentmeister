@@ -101,6 +101,7 @@ struct AgentsPane: View {
         case .claude: return data?.claude
         case .codex: return data?.codex
         case .agy: return data?.agy
+        case .ori: return data?.ori
         }
     }
 
@@ -110,7 +111,8 @@ struct AgentsPane: View {
             SettingsRow(l.t("Агент для новых сессий", "Agent for new sessions")) {
                 // неустановленный агент в выборе не нужен, кроме уже выбранного: его выбор виден, пока его не сменят
                 SegmentedCapsule(selection: $defaultAgent,
-                                 options: [("claude", "Claude Code", nil), ("codex", "Codex", nil), ("agy", "Antigravity", nil)]
+                                 options: [("claude", "Claude Code", nil), ("codex", "Codex", nil), ("agy", "Antigravity", nil),
+                                           ("ori", "Ori Code", nil)]
                                     .filter { id, _, _ in
                                         id == defaultAgent || LaunchSpec.Agent(rawValue: id).map { info($0)?.installed != false } != false
                                     } + [("ask", l.t("Спрашивать", "Ask each time"), nil)],
@@ -364,6 +366,7 @@ struct AgentDetail: View {
         if let email = info.email, !email.isEmpty { return email }
         switch info.plan {
         case "Google": return l.t("аккаунт Google", "Google account")
+        case "OpenRouter": return l.t("аккаунт OpenRouter", "OpenRouter account")
         case "API key": return l.t("ключ API", "API key")
         default: return agent == .codex ? l.t("аккаунт ChatGPT", "ChatGPT account") : ""
         }
@@ -371,7 +374,7 @@ struct AgentDetail: View {
 
     /// Тариф: Max 5x, Pro, Plus. У agy и при старом входе Codex без id_token его нет, тогда nil.
     private func plan(_ info: SettingsData.Agent) -> String? {
-        guard info.signedIn == true, let plan = info.plan, !["Google", "ChatGPT", "API key"].contains(plan) else { return nil }
+        guard info.signedIn == true, let plan = info.plan, !["Google", "ChatGPT", "API key", "OpenRouter"].contains(plan) else { return nil }
         return plan
     }
 
@@ -381,10 +384,12 @@ struct AgentDetail: View {
                 value(info.signedIn != true ? l.t("вход не выполнен", "not signed in") : account(info),
                       color: info.signedIn != true ? Ink.amber : Ink.text)
                 PillButton(title: info.signedIn == true ? l.t("Сменить", "Switch") : l.t("Войти", "Sign in"), small: true) {
-                    if agent == .agy { signInAgy() } else { signingIn = agent }
+                    if agent == .agy { signInAgy() } else if agent == .ori { signInOri() } else { signingIn = agent }
                 }
                 .help(agent == .agy ? l.t("Откроет agy во вкладке: вход в нем самом, сменить аккаунт можно через /logout и /login",
-                                          "Opens agy in a tab: sign in there, switch accounts with /logout and /login") : "")
+                                          "Opens agy in a tab: sign in there, switch accounts with /logout and /login")
+                      : agent == .ori ? l.t("Откроет ori login во вкладке терминала: вход через браузер в аккаунт OpenRouter",
+                                            "Opens ori login in a terminal tab: sign in to OpenRouter in the browser") : "")
             }
             Divider()
             row(l.t("Установлен", "Installed with")) {
@@ -406,7 +411,8 @@ struct AgentDetail: View {
             }
             Divider()
             row(l.t("Флаги запуска", "Launch flags")) {
-                TextField(agent == .claude ? "--model opus" : agent == .agy ? "--mode accept-edits" : "--model gpt-5", text: $flags)
+                TextField(agent == .claude ? "--model opus" : agent == .agy ? "--mode accept-edits"
+                          : agent == .ori ? "--model openrouter/auto" : "--model gpt-5", text: $flags)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
                     .onSubmit { UserDefaults.standard.set(flags, forKey: AgentPrefs.flagsKey(agent)) }
@@ -432,7 +438,10 @@ struct AgentDetail: View {
     private func via(_ info: SettingsData.Agent) -> String {
         switch info.installedVia {
         case "homebrew": return "Homebrew ·"
-        case "installer": return (agent == .agy ? l.t("установщик Google", "Google installer") : l.t("установщик Anthropic", "Anthropic installer")) + " ·"
+        case "installer":
+            return (agent == .agy ? l.t("установщик Google", "Google installer")
+                    : agent == .ori ? l.t("установщик OpenRouter", "OpenRouter installer")
+                    : l.t("установщик Anthropic", "Anthropic installer")) + " ·"
         case "npm": return "npm ·"
         default: return l.t("свой путь ·", "custom path ·")
         }
@@ -503,6 +512,15 @@ struct AgentDetail: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+
+    /// Вход в Ori: ori login во вкладке терминала напрямую. Вход ждет ответа браузера на 127.0.0.1, а строгая
+    /// песочница proxy слушать порт не дает.
+    private func signInOri() {
+        let home = NSHomeDirectory()
+        workspace.open(LaunchSpec.terminal(name: (home as NSString).lastPathComponent, path: home, direct: true,
+                                           command: "ORI_TELEMETRY=0 ori login"))
+        Workspace.bringMainWindowForward()
     }
 
     /// Вход в agy есть только в его собственном окне: вкладка agy в домашней папке маршрутом по умолчанию.

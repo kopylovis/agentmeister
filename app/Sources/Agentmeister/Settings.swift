@@ -242,6 +242,7 @@ struct SettingsData: Decodable {
     let claude: Agent?
     let codex: Agent?
     let agy: Agent?
+    var ori: Agent? = nil
     let errors: [String: String]?
 }
 
@@ -2314,6 +2315,7 @@ private struct TargetRoutes: View {
         case .claude: AgentBadge(agent: .claude, size: 30)
         case .codex: AgentBadge(agent: .codex, size: 30)
         case .agy: AgentBadge(agent: .agy, size: 30)
+        case .ori: AgentBadge(agent: .ori, size: 30)
         case .terminal, .browser:
             Image(systemName: target == .terminal ? "terminal" : "globe")
                 .font(.system(size: 14, weight: .medium))

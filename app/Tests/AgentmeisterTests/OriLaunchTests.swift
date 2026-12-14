@@ -1,0 +1,30 @@
+import Testing
+@testable import Agentmeister
+
+@Test func oriTabStartsItsOwnSessionWithTheFirstPrompt() {
+    var spec = LaunchSpec(projectName: "sample", projectPath: "/tmp/My Project", agent: .ori,
+                          subscription: "work", firstPrompt: "Show the project structure")
+    spec.oriSession = "ses_am0123456789abcdef0123"
+    #expect(spec.arguments.prefix(5) == ["--harness", "ori", "/tmp/My Project", "-n", "--proxy=work"])
+    #expect(spec.arguments.contains("--new"))
+    #expect(spec.arguments.suffix(5) == ["--", "--session", "ses_am0123456789abcdef0123",
+                                         "--prompt", "Show the project structure"])
+}
+
+@Test func oriRestartContinuesTheSameSessionWithoutTheFirstPrompt() {
+    let spec = LaunchSpec(projectName: "sample", projectPath: "/tmp/app", agent: .ori, direct: true,
+                          resumeId: "ses_am0123456789abcdef0123")
+    #expect(spec.arguments == ["--harness", "ori", "/tmp/app", "-n", "-d", "--", "--session", "ses_am0123456789abcdef0123"])
+}
+
+@Test func oriSessionIdLooksLikeOris() {
+    let id = LaunchSpec.newOriSession()
+    #expect(id.hasPrefix("ses_am") && id.count == 26)
+    #expect(id.dropFirst(6).allSatisfy { $0.isHexDigit })
+    #expect(LaunchSpec.newOriSession() != id)
+}
+
+@Test func oriHasItsOwnRoute() {
+    #expect(RouteTarget(.ori) == .ori)
+    #expect(LaunchSpec.Agent(rawValue: "ori")?.name == "Ori Code")
+}
