@@ -1876,10 +1876,43 @@ def unix_socket_params(dirs):
     return [a for i, d in enumerate(dirs) for a in ("-D", f"UNIX_DIR{i}={os.path.realpath(d)}")]
 
 
+def ori_paths():
+    """Ключ OpenRouter, который сохранил ori login, и сокеты серверов Ori Code. Ключ лежит в credentials.json и
+    хранилище ~/.ori/auth, а ключ шифрования к нему рядом, в простом файле: кто читает папку, тот тратит кредиты.
+    control.key подписывает токены управления Ori Code, http.token пускает к его серверу по HTTP. Через сокет
+    сервер без пароля создает сессии и выполняет команды с правами того, кто его запустил."""
+    home = os.environ.get("AGENTMEISTER_ORI_DIR") or os.path.join(HOME, ".ori")
+    agent = os.path.join(home, "agent")
+    files = [f for path in (os.path.join(home, "credentials.json"), os.path.join(agent, "credentials.toml"),
+                            os.path.join(agent, "control.key"), os.path.join(agent, "run", "http.token"))
+             for f in both_forms(path)]
+    return {"FILE": files, "AUTH": both_forms(os.path.join(home, "auth")), "AGENT": both_forms(agent)}
+
+
+def ori_guard(own):
+    """(строки профиля, параметры): ключ и сокеты Ori закрыты для сессии. own: это вкладка самого Ori Code, ей ключ
+    нужен, а сокеты строгий профиль и так открывает только в папке ее маршрута."""
+    if own:
+        return [], []
+    paths = ori_paths()
+
+    def refs(kind, kind_filter):
+        return " ".join(f'({kind_filter} (param "ORI_{kind}{i}"))' for i in range(len(paths[kind])))
+
+    lines = [f"(deny file-read* file-write* file-link {refs('FILE', 'literal')} {refs('AUTH', 'subpath')})",
+             f"(deny network-outbound {refs('AGENT', 'subpath')})",
+             "(deny network-outbound " + " ".join(f'(remote unix-socket (subpath (param "ORI_AGENT{i}")))'
+                                                   for i in range(len(paths["AGENT"]))) + ")"]
+    params = [a for kind, found in paths.items() for i, path in enumerate(found) for a in ("-D", f"ORI_{kind}{i}={path}")]
+    return lines, params
+
+
 def session_command(p, cmd, *, claude=False, strict=False, unix_dirs=()):
     if not 1 <= p <= 65535:
         raise ValueError(tr(f"Недопустимый порт proxy: {p}", f"Invalid proxy port: {p}"))
-    guard = "\n".join(sandbox_profile_lines()) + "\n"
+    ori_lines, ori_params = ori_guard(bool(unix_dirs))
+    # запреты mihomo последними: в профиле побеждает последнее подходящее правило
+    guard = "\n".join(ori_lines + sandbox_profile_lines()) + "\n"
     if claude:
         # Список команд host-run и его сокет сессия видит, но поменять не может. mihomo ей не подвластен.
         # Чужие порты mihomo закрыты: сессия идет только через свою подписку или свой каскад.
@@ -1892,11 +1925,12 @@ def session_command(p, cmd, *, claude=False, strict=False, unix_dirs=()):
                 STRICT_LOCALHOST + ports
         else:
             profile = CLAUDE_PROFILE + "\n".join(host_run.sandbox_profile_lines()) + "\n" + ports + guard
-        return ["/usr/bin/sandbox-exec", *host_run.sandbox_params(), *sandbox_params(), "-p", profile, "--", *cmd]
+        return ["/usr/bin/sandbox-exec", *host_run.sandbox_params(), *sandbox_params(), *ori_params, "-p", profile, "--",
+                *cmd]
     # список команд host-run исполнитель выполняет вне песочницы с прямой сетью: менять его нельзя и здесь
     profile = SESSION_PROFILE.format(port=p) + "\n".join(host_run.sandbox_profile_lines()) + "\n" + \
         "".join(line + "\n" for line in unix_socket_lines(unix_dirs))
-    params = host_run.sandbox_params() + sandbox_params() + unix_socket_params(unix_dirs)
+    params = host_run.sandbox_params() + sandbox_params() + unix_socket_params(unix_dirs) + ori_params
     agent = os.environ.get("SSH_AUTH_SOCK", "")
     if os.path.isabs(agent):
         path = os.path.realpath(agent)
