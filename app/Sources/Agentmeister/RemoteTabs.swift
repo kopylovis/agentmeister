@@ -781,9 +781,16 @@ extension Workspace: RemoteTabSource {
         return RemoteNote.fit(store.entries.map { e in RemoteNote.from(e, tab: e.session.flatMap { bySession[$0] }) })
     }
 
-    /// Последний ответ агента вкладки для push: у Claude Code и Codex, у которых есть переписка.
+    /// Последний ответ агента вкладки для push: у Claude Code и Codex из переписки. У Ori, пока он ждет ответа,
+    /// это его вопрос, а после хода последний ответ с его сервера (Workspace.trackOri).
     func remoteLastReply(_ id: String) -> String? {
         guard let t = tab(id), let sid = t.sessionId, t.spec.utility == nil, !t.spec.terminal else { return nil }
+        if t.spec.agent == .ori {
+            if let question = t.oriPendingQuestion {
+                return question.text + (question.options.isEmpty ? "" : " (" + question.options.joined(separator: " / ") + ")")
+            }
+            return t.status == "waiting" ? nil : t.oriLastReply
+        }
         let agent = RouteTarget(t.spec.agent).rawValue
         guard agent == "claude" || agent == "codex" else { return nil }
         return SessionContext.lastReply(agent: agent, sessionId: sid)

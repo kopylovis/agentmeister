@@ -151,3 +151,11 @@ private let oriSnapshot = #"{"stream_id":"s","seq":0,"session":{"id":"ses_am1","
     #expect(payload["type"] as? String == "answered")
     #expect((payload["answers"] as? [String: [String: [String]]]) == ["q1": ["selected": ["Yes"]], "q2": ["selected": ["No"]]])
 }
+
+@Test func oriLastReplyIsTheNewestAssistantMessage() {
+    let items = #"{"data":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Migrated 3 tables."}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"go"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"older"}]}]}"#
+    #expect(OriStatus.lastReply(fromItems: Data(items.utf8)) == "Migrated 3 tables.")
+    #expect(OriStatus.lastReply(fromItems: Data(#"{"data":[{"type":"reasoning"}]}"#.utf8)) == nil)
+    let body = Data(#"{"session":{"status":"idle","default_thread_id":"thr_9"}}"#.utf8)
+    #expect(OriStatus.session(from: body)?.thread == "thr_9")
+}

@@ -34,6 +34,8 @@ enum OriStatus {
         let status: String
         var model: String? = nil
         var cost: Double? = nil
+        /// Основной тред сессии: в нем переписка и последний ответ.
+        var thread: String? = nil
     }
 
     /// (сокет, сессия) sid: сначала сокет, где она нашлась в прошлый раз, потом остальные маршруты.
@@ -52,7 +54,26 @@ enum OriStatus {
         let s = object["session"] as? [String: Any] ?? object
         guard let status = s["status"] as? String else { return nil }
         let totals = s["usage_totals"] as? [String: Any]
-        return Session(status: status, model: s["active_model"] as? String, cost: (totals?["cost"] as? NSNumber)?.doubleValue)
+        return Session(status: status, model: s["active_model"] as? String, cost: (totals?["cost"] as? NSNumber)?.doubleValue,
+                       thread: s["default_thread_id"] as? String)
+    }
+
+    /// Последний ответ ассистента в треде, для push о готовом ходе. nil, если ответа нет.
+    static func lastReply(_ socketPath: String, sid: String, thread: String) -> String? {
+        guard let body = get(socketPath, "/v1/agents/sessions/\(sid)/threads/\(thread)/items?limit=10&order=desc") else { return nil }
+        return lastReply(fromItems: body)
+    }
+
+    static func lastReply(fromItems body: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+        for item in object["data"] as? [[String: Any]] ?? []
+        where item["type"] as? String == "message" && item["role"] as? String == "assistant" {
+            let text = (item["content"] as? [[String: Any]] ?? [])
+                .filter { $0["type"] as? String == "output_text" }.compactMap { $0["text"] as? String }.joined()
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        return nil
     }
 
     /// Поле status сессии: ответ бывает {"session": {...}} или сама сессия.

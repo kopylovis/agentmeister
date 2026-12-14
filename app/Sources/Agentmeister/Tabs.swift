@@ -319,6 +319,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     /// Вопрос, которого ждет сессия Ori (ask_user), и ответы на его части, уже данные с телефона.
     var oriWait: OriStatus.Wait?
     var oriAnswers: [String: String] = [:]
+    /// Последний ответ Ori после хода: текст push о готовом ходе на телефон.
+    var oriLastReply: String?
     /// Часть вопроса Ori, на которую еще не ответили: ее телефон показывает выбором с кнопками.
     var oriPendingQuestion: OriStatus.Wait.Question? { oriWait?.questions.first { oriAnswers[$0.id] == nil } }
     @Published var status: String?
@@ -1541,16 +1543,21 @@ final class Workspace: ObservableObject {
         guard !tabs.isEmpty, !oriPolling, Date().timeIntervalSince(oriPollAt) >= 2 else { return }
         oriPollAt = Date()
         oriPolling = true
-        let asks = tabs.map { (id: $0.id, sid: $0.sessionId ?? "", socket: $0.oriSocket) }
+        let asks = tabs.map { (id: $0.id, sid: $0.sessionId ?? "", socket: $0.oriSocket, was: $0.status) }
         Task.detached(priority: .utility) {
             let found = asks.map { OriStatus.lookup($0.sid, known: $0.socket) }
             // вопрос агента есть только в снимке потока событий: берем его, пока сессия ждет ответа
             let waits = zip(asks, found).map { ask, result in
                 result.flatMap { $0.status == "requires_action" ? OriStatus.wait($0.socket, ask.sid) : nil }
             }
+            // ход кончился: последний ответ для push берем один раз, на переходе в idle
+            let replies = zip(asks, found).map { ask, result -> String? in
+                guard let result, result.status == "idle", ask.was != "idle", let thread = result.session.thread else { return nil }
+                return OriStatus.lastReply(result.socket, sid: ask.sid, thread: thread)
+            }
             await MainActor.run {
                 self.oriPolling = false
-                for ((ask, result), wait) in zip(zip(asks, found), waits) {
+                for (((ask, result), wait), reply) in zip(zip(zip(asks, found), waits), replies) {
                     guard let tab = self.tabs.first(where: { $0.id == ask.id }), tab.running,
                           tab.sessionId == ask.sid else { continue }
                     if let result {
@@ -1561,6 +1568,7 @@ final class Workspace: ObservableObject {
                         tab.oriWait = wait
                         tab.oriAnswers = [:]
                     }
+                    if let reply { tab.oriLastReply = reply }
                     // сервер еще не поднялся или сессия только создается: статус пока неизвестен
                     let status = OriStatus.tabStatus(result?.status)
                     guard tab.status != status else { continue }
