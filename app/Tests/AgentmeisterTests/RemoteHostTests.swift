@@ -278,6 +278,15 @@ private final class FakeTabs: RemoteTabSource {
         return .success(agent.map { a in all.filter { $0.agent == a } } ?? all)
     }
     var translateKey = true
+    /// Что лежит в очереди вкладки "a": nil, очереди нет.
+    var queue: String? = "fix the flaky test"
+    func remoteQueueEdit(_ id: String, done: @escaping @MainActor (Result<String, RemoteRefusal>) -> Void) -> RemoteRefusal? {
+        guard id == "a" else { return .noTab }
+        guard let text = queue else { return .gone }
+        queue = nil
+        done(.success(text))
+        return nil
+    }
     var restarts = 0
     func remoteRestart() { restarts += 1 }
     func remoteCanTranslate() -> Bool { translateKey }
@@ -684,6 +693,36 @@ private final class FakeApprovals: RemoteApprovalSource {
     tabs.translateKey = false
     #expect(try ask(["t": "hello", "id": 5])["translate"] == nil)
     #expect(try ask(["t": "translate", "id": 6, "text": "привет"])["error"] as? String == "no-key")
+}
+
+@MainActor
+@Test func remotePhoneTakesQueuedMessageBack() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let tabs = FakeTabs()
+    rig.host.source = tabs
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(1, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+    #expect(try ask(["t": "hello", "id": 1])["queueEdit"] as? Bool == true)
+    let taken = try ask(["t": "queue-edit", "id": 2, "tab": "a"])
+    #expect(taken["t"] as? String == "queue-text" && taken["text"] as? String == "fix the flaky test")
+    #expect(try ask(["t": "queue-edit", "id": 3, "tab": "a"])["error"] as? String == "gone")
+    #expect(try ask(["t": "queue-edit", "id": 4, "tab": "zz"])["error"] as? String == "no-tab")
+}
+
+@Test func remoteQueueSeenOnClaudeScreen() {
+    let rule = String(repeating: "─", count: 40)
+    #expect(RemoteQueue.queued(["❯ fix the flaky test", "  ⎿  Queued · ctrl+x ctrl+s to send now", rule, "❯ ", rule]))
+    #expect(RemoteQueue.queued(["❯ fix it", "  ⎿  click to send now"]))
+    #expect(RemoteQueue.queued([rule, "❯ Press up to edit queued messages", rule]))
+    #expect(!RemoteQueue.queued(["⏺ Queued work is done", "❯ send now", rule]))
+    #expect(RemoteQueue.selecting(["❯ Press Enter to edit the selected message, or up again for an older one"]))
+    #expect(!RemoteQueue.selecting(["❯ Press up to select a queued message to edit, or Enter to send them now"]))
 }
 
 @Test func remoteSessionsNewestFirstWithTabAndElsewhere() {
