@@ -551,7 +551,7 @@ final class RemoteHost {
             let key = msg["key"] as? String ?? ""
             guard let question = msg["question"] as? String, let choice = source.remoteScreen(tab, from: nil, to: nil)?.choice,
                   RemoteCard.same(choice.question, question), choice.options.contains(where: { $0.key == key }) else { return refuse("gone") }
-            if let r = source.remoteKey(tab, key: key) { return refuse(r.rawValue) }
+            if let r = source.remoteChoiceAnswer(tab, key: key) { return refuse(r.rawValue) }
             answer(["t": "ok"])
         case "key":
             guard let source else { return refuse("unsupported") }

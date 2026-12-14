@@ -316,6 +316,11 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     var oriSocket: String?
     /// Модель и стоимость сессии Ori Code с ее сервера, для чипа в панели вкладки.
     @Published var oriSession: OriStatus.Session?
+    /// Вопрос, которого ждет сессия Ori (ask_user), и ответы на его части, уже данные с телефона.
+    var oriWait: OriStatus.Wait?
+    var oriAnswers: [String: String] = [:]
+    /// Часть вопроса Ori, на которую еще не ответили: ее телефон показывает выбором с кнопками.
+    var oriPendingQuestion: OriStatus.Wait.Question? { oriWait?.questions.first { oriAnswers[$0.id] == nil } }
     @Published var status: String?
     /// Агент свободен. Claude Code пишет shell вместо idle, если ход кончился, а фоновая команда еще идет.
     var idle: Bool { status == "idle" || status == "shell" }
@@ -1539,14 +1544,22 @@ final class Workspace: ObservableObject {
         let asks = tabs.map { (id: $0.id, sid: $0.sessionId ?? "", socket: $0.oriSocket) }
         Task.detached(priority: .utility) {
             let found = asks.map { OriStatus.lookup($0.sid, known: $0.socket) }
+            // вопрос агента есть только в снимке потока событий: берем его, пока сессия ждет ответа
+            let waits = zip(asks, found).map { ask, result in
+                result.flatMap { $0.status == "requires_action" ? OriStatus.wait($0.socket, ask.sid) : nil }
+            }
             await MainActor.run {
                 self.oriPolling = false
-                for (ask, result) in zip(asks, found) {
+                for ((ask, result), wait) in zip(zip(asks, found), waits) {
                     guard let tab = self.tabs.first(where: { $0.id == ask.id }), tab.running,
                           tab.sessionId == ask.sid else { continue }
                     if let result {
                         tab.oriSocket = result.socket
                         if tab.oriSession != result.session { tab.oriSession = result.session }
+                    }
+                    if wait?.token != tab.oriWait?.token {
+                        tab.oriWait = wait
+                        tab.oriAnswers = [:]
                     }
                     // сервер еще не поднялся или сессия только создается: статус пока неизвестен
                     let status = OriStatus.tabStatus(result?.status)
