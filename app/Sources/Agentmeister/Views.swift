@@ -3373,7 +3373,9 @@ struct NewSessionSheet: View {
                     SegmentedCapsule(selection: Binding(get: { terminal ? "terminal" : agent.rawValue }, set: { value in
                         terminal = value == "terminal"
                         if let picked = LaunchSpec.Agent(rawValue: value) { agent = picked }
-                    }), options: backend.state.availableAgents.map { ($0.rawValue, $0.name, nil) } + [("terminal", l.t("Терминал", "Terminal"), nil)])
+                    }), options: backend.state.availableAgents.map { ($0.rawValue, $0.shortName, nil) } + [("terminal", l.t("Терминал", "Terminal"), nil)],
+                    compact: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if backend.state.askRoute(routeTarget) {
                     // "спрашивать каждый раз": маршрут не выбран, пока не нажмешь
@@ -3494,7 +3496,7 @@ struct NewSessionSheet: View {
             }
         }
         .padding(24)
-        .frame(width: 560)
+        .frame(width: 620)
         .onAppear {
             // путь вкладки может быть worktree или подпапкой: берем проект, в котором он лежит
             let projects = backend.state.projects

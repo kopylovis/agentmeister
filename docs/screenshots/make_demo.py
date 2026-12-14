@@ -247,7 +247,8 @@ def build(out):
                                        agent="codex", running=True), created=NOW - 3000)],
         "live": [], "proxy": proxy, "modes": modes,
         "hostRun": {"running": True, "commands": 4, "log": H + "/.local/state/mnrh/host-run/host-run.log"},
-        "signedIn": {"claude": True, "codex": True}, "retentionDays": 30, "models": {"claude": "opus", "codex": "gpt-5.5"}}
+        "signedIn": {"claude": True, "codex": True, "agy": True, "ori": True}, "retentionDays": 30,
+        "models": {"claude": "opus", "codex": "gpt-5.5"}}
     settings = {
         "errors": {},
         "remote": {"relay": "https://relay.example.com", "page": "https://phone.example.com", "enabled": True, "token": True,
@@ -295,7 +296,9 @@ def build(out):
         "codex": {"installed": True, "path": "/opt/homebrew/bin/codex", "version": "0.98.0", "installedVia": "brew",
                   "model": "gpt-5.5", "signedIn": True, "email": "dev@example.com", "plan": "Pro"},
         "agy": {"installed": True, "path": "/opt/homebrew/bin/agy", "version": "1.5.20", "installedVia": "homebrew",
-                "model": None, "signedIn": True, "email": "dev@example.com", "plan": "Google"}}
+                "model": None, "signedIn": True, "email": "dev@example.com", "plan": "Google"},
+        "ori": {"installed": True, "path": H + "/.local/bin/ori", "version": "0.18.5", "installedVia": "installer",
+                "model": None, "signedIn": True, "email": None, "plan": "OpenRouter"}}
     tabs = [
         {"project": "ledger-api", "path": D + "/ledger-api", "agent": "claude", "screen": "claude.txt", "selected": True,
          "session": session(1, "", "", "", 0, 0)["id"]},
@@ -368,6 +371,9 @@ def build(out):
             ("agy", "ok", t("Signed in to Antigravity", "Вход в Antigravity выполнен")),
             ("agy", "ok", t("Antigravity humanize, hook installed", "Antigravity humanize, хук стоит")),
             ("agy", "ok", t("The agentmeister MCP in Antigravity responds, 6 tools", "MCP agentmeister в Antigravity отвечает, инструментов 6")),
+            ("ori", "ok", "Ori 0.18.5"),
+            ("ori", "ok", t("Signed in to OpenRouter", "Вход в OpenRouter выполнен")),
+            ("ori", "ok", t("The agentmeister MCP in Ori Code responds, 6 tools", "MCP agentmeister в Ori Code отвечает, инструментов 6")),
             ("proxy", "ok", t("proxy configured (test the exit: agentmeister proxy test)", "прокси настроен (проверить выход: agentmeister proxy test)")),
             ("notify", "ok", t("notifications: ~/Library/Application Support/Agentmeister/agentmeister Notify.app",
                                "уведомления: ~/Library/Application Support/Agentmeister/agentmeister Notify.app")),

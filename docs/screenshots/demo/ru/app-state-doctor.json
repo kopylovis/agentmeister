@@ -86,6 +86,21 @@
    "text": "MCP agentmeister в Antigravity отвечает, инструментов 6"
   },
   {
+   "check": "ori",
+   "level": "ok",
+   "text": "Ori 0.18.5"
+  },
+  {
+   "check": "ori",
+   "level": "ok",
+   "text": "Вход в OpenRouter выполнен"
+  },
+  {
+   "check": "ori",
+   "level": "ok",
+   "text": "MCP agentmeister в Ori Code отвечает, инструментов 6"
+  },
+  {
    "check": "proxy",
    "level": "ok",
    "text": "прокси настроен (проверить выход: agentmeister proxy test)"
