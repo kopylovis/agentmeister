@@ -930,7 +930,11 @@ window is open. Done (⌘↩) puts the text back into the input, unless the inpu
 asks), Cancel (Esc) keeps it as it was.
 "Use Selection for Find" moved to ⌥⌘E. Translate at the top of the window (or ⌘⇧T while it is in front) translates
 the selection, or the whole text without one, and ⌘Z undoes it. The bottom line counts lines, characters and
-tokens (an estimate: about two characters per token for Cyrillic, four for Latin).
+tokens (an estimate: about two characters per token for Cyrillic, four for Latin). Format formats JSON or XML
+(⇧⌘F), puts JSON on one line (⌥⇧⌘F) or wraps text in a ``` block with its language (⇧⌘K): the selection, or the
+block at the cursor without one. JSON keeps its key order and numbers, XML fragments from a manifest or layout work
+without their `xmlns`. Claude Code folds back only pastes it finds unchanged, so a formatted paste returns to the
+input as text rather than `[Pasted text #N]`.
 
 The input line in the tab itself works like a text field too: a click puts the cursor at the nearest character
 boundary, a drag, ⌘A, ⇧← and ⇧→ (by words with ⌥, ⌘ or Ctrl) highlight text, and Delete erases the
