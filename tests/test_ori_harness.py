@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -371,6 +372,77 @@ class OriSessions(unittest.TestCase):
                 self.assertEqual(calls, [("sessions", "--store", direct.store)])
                 app_state.ori_sessions(cache)
                 self.assertEqual(len(calls), 1)
+
+
+class OriGuard(unittest.TestCase):
+    """guard для Ori: .zshenv проверяет команду до zsh -l -c, а «да» пользователя пропускает тот же вызов."""
+    PRELUDE = '__ori_p="${PATH:+:$PATH}:"; unset __ori_p __ori_d; '
+    RISKY = "git -C /nonexistent-guard-test push --force origin main"  # безвредна, даже если выполнится
+
+    def test_prelude_is_not_part_of_the_command(self):
+        import claude_guard
+        self.assertEqual(claude_guard.ori_command(self.PRELUDE + "echo hi"), "echo hi")
+        self.assertEqual(claude_guard.ori_command("echo hi"), "echo hi")
+
+    def test_route_server_gets_the_guard_environment(self):
+        route = ori_harness.Route("/r/am/direct")
+        with patch.dict(os.environ, {"ZDOTDIR": "/Users/me/.zsh"}):
+            env = ori_harness.ori_env(route)
+        self.assertEqual(env["ZDOTDIR"], ori_harness.GUARD_ZDOTDIR)
+        self.assertEqual(env["AGENTMEISTER_ORI_ZDOTDIR"], "/Users/me/.zsh")
+        self.assertEqual(env["AGENTMEISTER_ORI_SOCKET"], "/r/am/direct/ori.sock")
+        self.assertTrue(env["AGENTMEISTER_ORI_GUARD"].endswith("claude_guard.py"))
+        self.assertNotIn("AGENTMEISTER_ORI_GUARD", ori_harness.ori_env())
+
+    def test_zshenv_blocks_a_risky_command_and_keeps_the_users_zshenv(self):
+        with tempfile.TemporaryDirectory() as home:
+            Path(home, ".zshenv").write_text("print -r -- USER-ZSHENV\n")
+            env = {"HOME": home, "PATH": "/usr/bin:/bin", "ZDOTDIR": ori_harness.GUARD_ZDOTDIR,
+                   "AGENTMEISTER_ORI_ZDOTDIR": "", "AGENTMEISTER_ORI_GUARD": ori_harness.GUARD_CHECK,
+                   "AGENTMEISTER_LANG": "en"}
+            safe = subprocess.run(["/bin/zsh", "-l", "-c", self.PRELUDE + "echo SAFE"], env=env, cwd=home,
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual((safe.returncode, safe.stdout), (0, "USER-ZSHENV\nSAFE\n"))
+            risky = subprocess.run(["/bin/zsh", "-l", "-c", self.PRELUDE + self.RISKY + "; echo RAN"], env=env,
+                                   cwd=home, capture_output=True, text=True, timeout=30)
+            self.assertEqual(risky.returncode, 126)
+            self.assertNotIn("RAN", risky.stdout)
+            self.assertIn("agentmeister guard", risky.stderr)
+            # guard выключен в настройках: команда идет как есть
+            Path(home, ".config", "agentmeister").mkdir(parents=True)
+            Path(home, ".config", "agentmeister", "config").write_text("guard=off\n")
+            off = subprocess.run(["/bin/zsh", "-l", "-c", self.PRELUDE + "echo OFF"], env=env, cwd=home,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(off.stdout.strip().splitlines()[-1], "OFF")
+
+    def test_yes_from_the_user_lets_the_same_command_through(self):
+        import claude_guard
+        sid, thread = "ses_amguard1", "thr_1"
+        call = {"type": "function_call", "name": "shell", "arguments": json.dumps({"command": self.RISKY}),
+                "created_at_ms": 1000}
+        items = {"data": [call]}
+        routes = {"/v1/agents/sessions": {"data": [{"id": sid, "status": "in_progress", "default_thread_id": thread},
+                                                   {"id": "ses_amidle", "status": "idle", "default_thread_id": "t2"}]},
+                  f"/v1/agents/sessions/{sid}/threads/{thread}/items": items}
+        with tempfile.TemporaryDirectory() as state, FakeOri(routes) as ori, \
+                patch.object(claude_guard, "GUARD_STATE", state), patch.object(claude_guard, "enabled", return_value=True), \
+                patch.object(claude_guard, "log"), patch.object(claude_guard, "hold_badge") as badge, \
+                patch.dict(os.environ, {"AGENTMEISTER_ORI_SOCKET": ori.sock}), patch("sys.stderr", new_callable=io.StringIO) as err:
+            argv = ["/tmp", self.PRELUDE + self.RISKY]
+            self.assertEqual(claude_guard.ori_guard(argv), 1)
+            self.assertIn("ask_user", err.getvalue())
+            self.assertEqual(badge.call_args.args[0], sid)
+            # ответ «No» на ask_user: команда так и стоит
+            answered = time.time() * 1000 + 5000
+            items["data"].insert(0, {"type": "function_call_output", "name": "ask_user", "status": "completed",
+                                     "created_at_ms": answered,
+                                     "output": [{"type": "input_text", "text": 'Your questions have been answered: "Run it?"="No".'}]})
+            self.assertEqual(claude_guard.ori_guard(argv), 1)
+            # «Yes» после новой остановки пропускает ровно эту команду один раз
+            items["data"][0] = dict(items["data"][0], created_at_ms=time.time() * 1000 + 10000,
+                                    output=[{"type": "input_text", "text": 'Your questions have been answered: "Run it?"="Yes".'}])
+            self.assertEqual(claude_guard.ori_guard(argv), 0)
+            self.assertEqual(claude_guard.ori_guard(["/tmp", "echo fine"]), 0)
 
 
 class Mcp(unittest.TestCase):

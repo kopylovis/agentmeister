@@ -34,7 +34,7 @@ import time
 import uuid
 
 from harness_launch import exec_session, launch_args, project_directory
-from mnrhlib import CACHE_HOME, CM, HOME, app_dir, tr, write_json
+from mnrhlib import CACHE_HOME, CM, HOME, ROOT, app_dir, tr, write_json
 
 ORI_HOME = os.environ.get("AGENTMEISTER_ORI_DIR") or os.path.join(HOME, ".ori")
 AGENT_DIR = os.path.join(ORI_HOME, "agent")
@@ -138,9 +138,21 @@ def session_status(sock, sid):
     return info.get("status") if info else None
 
 
-def ori_env():
+# .zshenv guard: Ori выполняет команды через zsh -l -c, и zsh читает его до команды
+GUARD_ZDOTDIR = os.path.join(ROOT, "share", "agentmeister", "ori-zdot")
+GUARD_CHECK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_guard.py")
+
+
+def ori_env(route=None):
+    """Окружение ori. С route это окружение сервера маршрута: его наследуют команды Ori, и через ZDOTDIR каждую
+    проверяет guard agentmeister (включен ли он, решает сама проверка, так что выключение действует сразу)."""
     env = dict(os.environ)
     env.update(ENV)
+    if route is not None and os.path.isfile(os.path.join(GUARD_ZDOTDIR, ".zshenv")):
+        env["AGENTMEISTER_ORI_ZDOTDIR"] = os.environ.get("ZDOTDIR", "")
+        env["ZDOTDIR"] = GUARD_ZDOTDIR
+        env["AGENTMEISTER_ORI_GUARD"] = GUARD_CHECK
+        env["AGENTMEISTER_ORI_SOCKET"] = route.sock
     return env
 
 
@@ -204,7 +216,7 @@ def ensure_server(ori, route):
     with open(route.log, "ab") as log:
         start = log.tell()
         server = subprocess.Popen([ori, "code", "serve", "--until-idle", "--store", route.store, "--socket", route.sock],
-                                  stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=ori_env(),
+                                  stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=ori_env(route),
                                   start_new_session=True)
     began = time.monotonic()
     told = False

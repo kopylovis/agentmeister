@@ -865,6 +865,117 @@ def decide(payload, codex=False):
         "workaround.")}
 
 
+# Ori перед командой ставит свой PATH: эта часть ZSH_EXECUTION_STRING не команда модели
+ORI_PRELUDE = "unset __ori_p __ori_d; "
+
+
+def ori_command(text):
+    """Команда модели из ZSH_EXECUTION_STRING Ori Code, без пролога Ori с PATH."""
+    head, sep, tail = text.rpartition(ORI_PRELUDE)
+    return tail if sep and "__ori_p=" in head else text
+
+
+def ori_session(sock, command):
+    """Сессия Ori, которая сейчас выполняет эту команду: идущая сессия на сервере маршрута, а если их несколько,
+    та, у которой последний вызов shell с этим текстом. Переменные окружения сессию не выдают: сервер общий."""
+    import ori_harness
+    try:
+        code, data = ori_harness.request(sock, "GET", "/v1/agents/sessions?limit=50")
+    except OSError:
+        return None, None
+    running = [s for s in (data or {}).get("data") or [] if code == 200 and isinstance(s, dict)
+               and s.get("status") == "in_progress"]
+    for s in running:
+        thread = s.get("default_thread_id")
+        try:
+            code, items = ori_harness.request(sock, "GET", f"/v1/agents/sessions/{s.get('id')}/threads/{thread}/items"
+                                                           "?limit=10&order=desc")
+        except OSError:
+            continue
+        for item in (items or {}).get("data") or [] if code == 200 and isinstance(items, dict) else []:
+            if isinstance(item, dict) and item.get("type") == "function_call" and command.strip() in str(item.get("arguments")):
+                return s.get("id"), thread
+    if len(running) == 1:
+        return running[0].get("id"), running[0].get("default_thread_id")
+    return None, None
+
+
+ANSWERED = re.compile(r'"[^"]*"="([^"]*)"')
+
+
+def ori_answer(sock, sid, thread):
+    """(текст, когда) последнего ответа пользователя в сессии Ori: сообщение в чате или ответ на ask_user."""
+    import ori_harness
+    try:
+        code, items = ori_harness.request(sock, "GET", f"/v1/agents/sessions/{sid}/threads/{thread}/items"
+                                                       "?limit=30&order=desc")
+    except OSError:
+        return "", 0
+    for item in (items or {}).get("data") or [] if code == 200 and isinstance(items, dict) else []:
+        if not isinstance(item, dict):
+            continue
+        texts = [c.get("text", "") for c in item.get("content") or item.get("output") or [] if isinstance(c, dict)]
+        when = (item.get("created_at_ms") or 0) / 1000
+        if item.get("type") == "message" and item.get("role") == "user" and not item.get("steered"):
+            return " ".join(texts), when
+        if item.get("type") == "function_call_output" and item.get("name") == "ask_user" and item.get("status") == "completed":
+            # "Your questions have been answered: "<вопрос>"="Yes"": решает выбранный ответ
+            return " ".join(ANSWERED.findall(" ".join(texts))), when
+    return "", 0
+
+
+def ori_guard(argv):
+    """Проверка команды Ori Code из .zshenv (share/agentmeister/ori-zdot). 0 пропускает команду, 1 отклоняет:
+    причина и что делать идут в stderr, их видит модель. Как у Codex: опасная команда ждет ответа «да» от
+    пользователя, и тот же вызов после него проходит."""
+    if len(argv) != 2 or not enabled():
+        return 0
+    cwd, command = argv[0], ori_command(argv[1])
+    try:
+        found = check_bash(command, cwd, skipped())
+    except Exception as e:  # noqa: BLE001 — сломанная проверка не должна запирать все команды
+        log(f"error ori {e!r}")
+        return 0
+    if not found:
+        return 0
+    rule, why = found
+    what = command[:200].replace("\n", " ")
+    sock = os.environ.get("AGENTMEISTER_ORI_SOCKET") or ""
+    sid, thread = ori_session(sock, command) if sock else (None, None)
+    key = hashlib.sha256(json.dumps([sid, cwd, command]).encode()).hexdigest()[:16]
+    state_id = "ori-" + (sid or "unknown")
+    now = time.time()
+    os.makedirs(GUARD_STATE, mode=0o700, exist_ok=True)
+    with open(os.path.join(GUARD_STATE, "ori.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pending = {k: v for k, v in load_pending(state_id).items() if now - v < 3600}
+        if sid and key in pending:
+            answer, when = ori_answer(sock, sid, thread)
+            if when > pending[key] and YES.search(answer.strip()):
+                del pending[key]
+                save_pending(state_id, pending)
+                log(f"allow {rule:<14} Ori {what}")
+                return 0
+        pending[key] = now
+        save_pending(state_id, pending)
+    log(f"hold  {rule:<14} Ori {what}")
+    if sid:
+        hold_badge(sid, rule)
+        print(f"agentmeister guard: {why}. " + tr(
+            "Это не отказ: спроси пользователя через ask_user, выполнить ли ровно эту команду (Да / Нет), и объясни "
+            "зачем. Если он ответит «Да», повтори ее без изменений, и она пройдет. Если «Нет», не выполняй ее и не ищи "
+            "обходной путь.",
+            "This isn't a refusal: ask the user with ask_user whether to run exactly this command (Yes / No), and "
+            "explain why. If they answer Yes, repeat it unchanged and it will go through. If No, don't run it and "
+            "don't look for a workaround."), file=sys.stderr)
+    else:
+        print(f"agentmeister guard: {why}. " + tr(
+            "Сессию этой команды найти не удалось, поэтому разрешить ее нельзя: попроси пользователя выполнить ее самого.",
+            "The session of this command wasn't found, so it can't be allowed: ask the user to run it themselves."),
+              file=sys.stderr)
+    return 1
+
+
 def hook():
     try:
         payload = json.load(sys.stdin)
@@ -922,6 +1033,8 @@ def main():
     args = sys.argv[1:]
     if args[:1] == ["guard-hook"]:
         return hook()
+    if args[:1] == ["ori-guard"]:
+        return ori_guard(args[1:])
     rest = args[1:]
     if not rest:
         status()
