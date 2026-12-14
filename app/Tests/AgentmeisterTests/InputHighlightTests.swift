@@ -29,3 +29,33 @@ import Testing
     #expect(kind("2") == nil)
     #expect(kind("\".Main\"") == nil)
 }
+
+@Test func highlightModesPickTheirOwnRules() {
+    func kinds(_ text: String, _ mode: InputHighlight.Mode) -> [String: InputHighlight.Kind] {
+        let ns = text as NSString
+        return Dictionary(InputHighlight.tokens(in: text, mode: mode).map { (ns.substring(with: $0.0), $0.1) },
+                          uniquingKeysWith: { a, _ in a })
+    }
+    let md = kinds("# Заголовок\n- пункт **важно**\n> цитата\n[ссылка](http://x)", .markdown)
+    #expect(md["# Заголовок"] == .heading)
+    #expect(md["-"] == .list)
+    #expect(md["**важно**"] == .emphasis)
+    #expect(md["> цитата"] == .comment)
+    #expect(md["[ссылка](http://x)"] == .key)
+    let yaml = kinds("name: app # comment\nenabled: true\nitems:\n  - one", .yaml)
+    #expect(yaml["name"] == .key)
+    #expect(yaml["# comment"] == .comment)
+    #expect(yaml["true"] == .literal)
+    let sql = kinds("SELECT id FROM users WHERE name = 'a' -- note", .sql)
+    #expect(sql["SELECT"] == .keyword)
+    #expect(sql["'a'"] == .string)
+    #expect(sql["-- note"] == .comment)
+    #expect(InputHighlight.tokens(in: "{\"a\": 1}", mode: .plain).isEmpty)
+}
+
+@Test func markdownPreviewSplitsHeadingsListsCodeAndQuotes() {
+    let blocks = MarkdownPreview.blocks("# Title\n\nText with **bold**.\n\n1. first\n2. second\n\n- dot\n\n> quote\n\n```\ncode\n```")
+    #expect(blocks.map(\.kind) == [.heading(1), .paragraph, .item(1, depth: 0), .item(2, depth: 0), .item(nil, depth: 0), .quote, .code])
+    #expect(String(blocks[1].content.characters) == "Text with bold.")
+    #expect(String(blocks[6].content.characters) == "code")
+}
