@@ -50,13 +50,14 @@ struct LaunchSpec: Hashable {
     }
 
     enum Agent: String, CaseIterable {
-        case claude, codex, agy
+        case claude, codex, agy, ori
 
         var name: String {
             switch self {
             case .claude: return "Claude Code"
             case .codex: return "Codex"
             case .agy: return "Antigravity"
+            case .ori: return "Ori Code"
             }
         }
     }
@@ -79,6 +80,9 @@ struct LaunchSpec: Hashable {
     var strictSandbox: Bool { strict && !direct && agent == .claude && utility == nil && !terminal }
     /// id сессии Claude Code или треда Codex, который продолжить. nil значит новая сессия.
     var resumeId: String?
+    /// id новой сессии Ori Code. Его задает сама вкладка (ori code --session создает сессию с этим id), поэтому
+    /// вкладка знает свою сессию сразу и перезапуск продолжает ее.
+    var oriSession: String?
     var firstPrompt = ""
     /// Картинки к первому запросу новой сессии, пути к файлам. Claude Code получает их в тексте запроса,
     /// Codex флагом --image. Нужны один раз, как и firstPrompt.
@@ -146,7 +150,18 @@ struct LaunchSpec: Hashable {
             agentArgs.insert("--no-alt-screen", at: 0)
         }
         if codexSession { agentArgs = Self.codexQuestionFlags + agentArgs }
-        if let id = resumeId, agent == .claude {
+        if agent == .ori {
+            // --session и --prompt разбирает agentmeister --harness ori, остальное уходит в ori code
+            if resumeId == nil { args.append("--new") }
+            if let id = resumeId ?? oriSession { agentArgs += ["--session", id] }
+            var prompt = firstPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            if resumeId == nil && !images.isEmpty {
+                let list = (["Attached image paths:"] + images).joined(separator: "\n")
+                prompt = prompt.isEmpty ? list : prompt + "\n\n" + list
+            }
+            if !prompt.isEmpty { agentArgs += ["--prompt", prompt] }
+            if !agentArgs.isEmpty { args += ["--"] + agentArgs }
+        } else if let id = resumeId, agent == .claude {
             // запрос после продолжения: перезапуск после /slim так сразу выполняет /compact
             let prompt = firstPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             args += ["--", "--resume", id] + agentArgs + (prompt.isEmpty ? [] : [prompt])
@@ -178,6 +193,11 @@ struct LaunchSpec: Hashable {
 }
 
 extension LaunchSpec {
+    /// id новой сессии Ori Code: ses_am и 20 шестнадцатеричных знаков, как у agentmeister --harness ori.
+    static func newOriSession() -> String {
+        "ses_am" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(20)
+    }
+
     /// Модель из флагов запуска (--model opus, у Codex еще -m). Флаг сильнее настроек агента.
     var modelFlag: String? {
         let flags = AgentPrefs.flags(agent) + extraFlags
@@ -314,11 +334,15 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     let view: AppTerminalView
 
     init(spec: LaunchSpec, id: UUID? = nil) {
+        var spec = spec
+        if spec.agent == .ori && spec.utility == nil && !spec.terminal && spec.resumeId == nil && spec.oriSession == nil {
+            spec.oriSession = LaunchSpec.newOriSession()
+        }
         self.id = id ?? UUID()
         self.spec = spec
         self.title = spec.terminal ? (LaunchSpec.loginShell as NSString).lastPathComponent
             : spec.utility.map { (spec.bare ? "" : "agentmeister ") + $0.joined(separator: " ") } ?? spec.projectName
-        self.sessionId = spec.resumeId
+        self.sessionId = spec.resumeId ?? spec.oriSession
         view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 960, height: 640))
         super.init()
         let event = "com.agentmeister.tab.complete." + self.id.uuidString.lowercased()
@@ -1182,7 +1206,8 @@ final class Workspace: ObservableObject {
             spec.remoteControl = item.remoteControl ?? false
             spec.strict = item.strict ?? false
             spec.parent = item.parent.flatMap(UUID.init(uuidString:))
-            if let sid = item.sessionId, resumable.contains(sid) { spec.resumeId = sid }
+            // сессию Ori Code ori code --session продолжит сам, если она есть, и создаст, если ее нет
+            if let sid = item.sessionId, resumable.contains(sid) || agent == .ori { spec.resumeId = sid }
             specs.append((spec, item.selected, item.id.flatMap(UUID.init(uuidString:))))
         }
         let modified = (try? FileManager.default.attributesOfItem(atPath: Self.savedTabsURL.path)[.modificationDate]) as? Date

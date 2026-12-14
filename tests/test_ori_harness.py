@@ -1,0 +1,297 @@
+import http.server
+import json
+import os
+from pathlib import Path
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libexec/agentmeister/lib"))
+import harness_launch
+import host_run
+import ori_harness
+import proxy
+
+
+def routes(tmp):
+    """Папки ori_harness во временной папке вместо ~/.ori."""
+    agent = os.path.join(tmp, "agent")
+    return patch.multiple(ori_harness, AGENT_DIR=agent, ROUTES_DIR=os.path.join(agent, "am"),
+                          MCP_FILE=os.path.join(agent, "mcp.json"))
+
+
+class RouteFolders(unittest.TestCase):
+    def test_each_route_has_its_own_folder(self):
+        self.assertEqual(ori_harness.route_slug("direct"), "direct")
+        self.assertEqual(ori_harness.route_slug(None), "direct")
+        self.assertEqual(ori_harness.route_slug("vps"), "proxy")
+        self.assertEqual(ori_harness.route_slug("vps:kz"), "proxy-kz")
+        # имя подписки с пробелами, слешами или кириллицей превращается в хеш: путь сокета короткий и без сюрпризов
+        odd = ori_harness.route_slug("vps:Дом / main")
+        self.assertRegex(odd, r"^proxy-[0-9a-f]{12}$")
+        self.assertNotEqual(odd, ori_harness.route_slug("vps:Дом / backup"))
+
+    def test_own_flags_are_taken_out_and_model_goes_first(self):
+        prompt, session, first, rest = ori_harness.split_flags(
+            ["--theme", "ayu", "--model", "openai/gpt-6", "--prompt", "fix the bug", "--session=ses_am1",
+             "--reasoning-effort", "high"])
+        self.assertEqual((prompt, session), ("fix the bug", "ses_am1"))
+        self.assertEqual(first, ["--model", "openai/gpt-6", "--reasoning-effort", "high"])
+        self.assertEqual(rest, ["--theme", "ayu"])
+
+
+class Launch(unittest.TestCase):
+    def test_tab_runs_the_session_step_inside_the_route(self):
+        with tempfile.TemporaryDirectory() as tmp, routes(tmp), \
+                patch.object(ori_harness, "executable", return_value="/opt/ori"), \
+                patch.object(ori_harness, "exec_session") as run:
+            ori_harness.launch([tmp, "-n", "--via=kz", "--new", "--",
+                                "--model", "x/y", "--session", "ses_amtab", "--prompt", "hello", "--theme", "ayu"])
+        step, cwd, mode, net = run.call_args.args
+        folder = os.path.join(tmp, "agent", "am", "proxy-kz")
+        self.assertEqual((cwd, mode, net), (os.path.realpath(tmp), "normal", "vps:kz"))
+        self.assertEqual(run.call_args.kwargs, {"unix_dirs": [folder]})
+        self.assertEqual(step[1], os.path.abspath(ori_harness.__file__))
+        self.assertEqual(step[2:], ["session", "--ori", "/opt/ori", "--dir", folder, "--cwd", os.path.realpath(tmp),
+                                    "--session", "ses_amtab", "--prompt", "hello", "--", "--model", "x/y",
+                                    "--theme", "ayu"])
+
+    def test_without_a_session_id_a_new_one_is_made(self):
+        with tempfile.TemporaryDirectory() as tmp, routes(tmp), \
+                patch.object(ori_harness, "executable", return_value="/opt/ori"), \
+                patch.object(ori_harness, "exec_session") as run:
+            ori_harness.launch([tmp, "-d"])
+        step = run.call_args.args[0]
+        self.assertRegex(step[step.index("--session") + 1], r"^ses_am[0-9a-f]{20}$")
+        self.assertEqual(run.call_args.args[3], "direct")
+
+    def test_missing_ori_is_reported(self):
+        with patch.object(ori_harness, "executable", return_value=None), \
+                patch("sys.stderr") as err:
+            self.assertEqual(ori_harness.main([".", "-d"]), 1)
+        self.assertIn("ori install", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_proxy_run_gets_the_socket_folder(self):
+        calls = []
+        with patch.object(harness_launch.os, "execvpe", lambda *a: calls.append(a)), \
+                patch.object(harness_launch.os, "chdir"):
+            harness_launch.exec_session(["ori"], "/tmp", None, "vps:kz", unix_dirs=["/r/am/proxy-kz"])
+        cmd = calls[0][1]
+        self.assertEqual(cmd[2:], ["run", "--via", "kz", "--unix-dir", "/r/am/proxy-kz", "--", "ori"])
+
+    def test_session_step_starts_the_tui_on_the_route_server(self):
+        with tempfile.TemporaryDirectory() as tmp, routes(tmp), \
+                patch.object(ori_harness, "adopt") as adopt, patch.object(ori_harness, "ensure_server") as server, \
+                patch.object(ori_harness, "send_prompt") as prompt, \
+                patch.object(ori_harness.os, "execvpe") as run:
+            folder = os.path.join(tmp, "agent", "am", "direct")
+            ori_harness.session_step(["--ori", "/opt/ori", "--dir", folder, "--cwd", tmp, "--session", "ses_am1",
+                                      "--prompt", "hi", "--", "--model", "x/y", "--theme", "ayu"])
+            self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
+        route = server.call_args.args[1]
+        self.assertEqual(route.sock, os.path.join(folder, "ori.sock"))
+        self.assertEqual(adopt.call_args.args[2], "ses_am1")
+        self.assertEqual(prompt.call_args.args[2:], ("ses_am1", tmp, "hi", ["--model", "x/y"]))
+        cmd, env = run.call_args.args[1], run.call_args.args[2]
+        self.assertEqual(cmd, ["/opt/ori", "code", "--model", "x/y", "--session", "ses_am1",
+                               "--socket", route.sock, "--theme", "ayu"])
+        self.assertEqual((env["ORI_TELEMETRY"], env["ORI_NO_ENVIRONMENT_DAEMON"]), ("0", "true"))
+
+
+class Adopt(unittest.TestCase):
+    """Сессию с другого маршрута вкладка забирает себе: копия в свое хранилище и удаление из прежнего."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.patch = routes(self.tmp)
+        self.patch.start()
+        self.here = ori_harness.Route.of("direct")
+        self.there = ori_harness.Route.of("vps:kz")
+        for route in (self.here, self.there):
+            os.makedirs(route.dir)
+            Path(route.db).touch()
+        self.calls = []
+
+    def tearDown(self):
+        self.patch.stop()
+
+    def fake(self, stores, *, alive=(), status=None):
+        def listed(ori, where):
+            return stores.get(where[1], set())
+
+        def ori_code(ori, *args, check=True):
+            self.calls.append(args)
+            return ""
+        return patch.multiple(ori_harness, listed=listed, ori_code=ori_code,
+                              alive=lambda sock: sock in alive, session_status=lambda sock, sid: status)
+
+    def test_session_from_another_route_moves_here(self):
+        with self.fake({self.there.store: {"ses_am1"}}):
+            self.assertTrue(ori_harness.adopt("ori", self.here, "ses_am1"))
+        self.assertEqual(self.calls, [("copy-sessions", "--from", self.there.store, "--to", self.here.store, "ses_am1"),
+                                      ("debug", "delete-session", "--store", self.there.store, "ses_am1")])
+
+    def test_running_server_deletes_through_its_socket(self):
+        with self.fake({self.there.sock: {"ses_am1"}}, alive={self.there.sock}, status="idle"):
+            ori_harness.adopt("ori", self.here, "ses_am1")
+        self.assertEqual(self.calls[-1], ("debug", "delete-session", "--socket", self.there.sock, "ses_am1"))
+
+    def test_running_session_is_not_taken(self):
+        with self.fake({self.there.sock: {"ses_am1"}}, alive={self.there.sock}, status="in_progress"), \
+                self.assertRaisesRegex(ValueError, "другой вкладке|another tab"):
+            ori_harness.adopt("ori", self.here, "ses_am1")
+        self.assertEqual(self.calls, [])
+
+    def test_session_already_here_stays(self):
+        with self.fake({self.here.store: {"ses_am1"}, self.there.store: {"ses_am1"}}):
+            self.assertFalse(ori_harness.adopt("ori", self.here, "ses_am1"))
+        self.assertEqual(self.calls, [])
+
+    def test_sessions_of_ori_in_a_plain_terminal_are_left_alone(self):
+        terminal = os.path.join(ori_harness.AGENT_DIR, "state.db")
+        Path(terminal).touch()
+        seen = []
+        with self.fake({"sqlite:" + terminal: {"ses_terminal"}}), \
+                patch.object(ori_harness, "listed", side_effect=lambda ori, where: seen.append(where) or set()):
+            self.assertFalse(ori_harness.adopt("ori", self.here, "ses_terminal"))
+        self.assertEqual(self.calls, [])
+        self.assertNotIn(["--store", "sqlite:" + terminal], seen)
+
+    def test_unknown_session_starts_new(self):
+        with self.fake({}):
+            self.assertFalse(ori_harness.adopt("ori", self.here, "ses_new"))
+        self.assertEqual(self.calls, [])
+
+
+class Server(unittest.TestCase):
+    """Статус сессии и живость сервера по его unix-сокету, как у настоящего ori."""
+
+    def test_alive_and_session_status(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = {"/v1/server/discover": {"server_info": {}},
+                        "/v1/agents/sessions/ses_am1": {"id": "ses_am1", "status": "requires_action"}}.get(self.path)
+                self.send_response(200 if body else 404)
+                self.end_headers()
+                self.wfile.write(json.dumps(body or {"error": {}}).encode())
+
+            def log_message(self, *args):
+                pass
+
+        class Server(socketserver.UnixStreamServer):
+            def get_request(self):
+                request, _ = super().get_request()
+                return request, ("local", 0)
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            sock = os.path.join(tmp, "ori.sock")
+            self.assertFalse(ori_harness.alive(sock))
+            server = Server(sock, Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                self.assertTrue(ori_harness.alive(sock))
+                self.assertEqual(ori_harness.session_status(sock, "ses_am1"), "requires_action")
+                self.assertIsNone(ori_harness.session_status(sock, "ses_other"))
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
+class Mcp(unittest.TestCase):
+    def test_setup_adds_and_removes_only_its_server(self):
+        with tempfile.TemporaryDirectory() as tmp, routes(tmp):
+            os.makedirs(ori_harness.AGENT_DIR)
+            Path(ori_harness.MCP_FILE).write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "keep": 1}))
+            self.assertTrue(ori_harness.configure_mcp(False))
+            data = json.loads(Path(ori_harness.MCP_FILE).read_text())
+            self.assertEqual(data["mcpServers"]["agentmeister"]["args"], ["--harness", "ori", "mcp"])
+            self.assertEqual((data["mcpServers"]["other"], data["keep"]), ({"command": "x"}, 1))
+            self.assertFalse(ori_harness.configure_mcp(False))
+            self.assertTrue(ori_harness.configure_mcp(True))
+            self.assertEqual(json.loads(Path(ori_harness.MCP_FILE).read_text())["mcpServers"], {"other": {"command": "x"}})
+
+    def test_foreign_server_with_our_name_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp, routes(tmp), patch("sys.stderr"):
+            os.makedirs(ori_harness.AGENT_DIR)
+            foreign = {"mcpServers": {"agentmeister": {"command": "/somewhere/else"}}}
+            Path(ori_harness.MCP_FILE).write_text(json.dumps(foreign))
+            self.assertFalse(ori_harness.configure_mcp(False))
+            self.assertEqual(json.loads(Path(ori_harness.MCP_FILE).read_text()), foreign)
+
+
+class VersionAndSignIn(unittest.TestCase):
+    def test_version_comes_from_semver_without_telemetry(self):
+        import agent_update
+        result = subprocess.CompletedProcess([], 0, stdout="0.18.5\n")
+        with patch.object(agent_update.subprocess, "run", return_value=result) as run:
+            self.assertEqual(agent_update.version("/x/bin/ori", "ori"), "0.18.5")
+        self.assertEqual(run.call_args.args[0], ["/x/bin/ori", "version", "--semver"])
+        self.assertEqual(run.call_args.kwargs["env"]["ORI_TELEMETRY"], "0")
+
+    def test_latest_version_drops_the_build_number(self):
+        import agent_update
+        out = json.dumps({"ok": True, "data": {"release": {"currentVersion": "0.18.5+eeae653",
+                                                           "latestVersion": "0.18.6+abc1234"}}})
+        with patch.object(agent_update.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=out)):
+            self.assertEqual(agent_update.latest_version("ori", "/home/u/.local/bin/ori"), "0.18.6")
+        self.assertEqual(agent_update.installed_via("ori", "/home/u/.local/bin/ori"), "installer")
+
+    def test_signed_in_by_the_saved_login_only(self):
+        import app_state
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"AGENTMEISTER_ORI_DIR": tmp}), \
+                patch.dict(os.environ, {}, clear=False) as env:
+            env.pop("OPENROUTER_API_KEY", None)
+            self.assertEqual(app_state.signed_in("ori")["signedIn"], False)
+            Path(tmp, "credentials.json").write_text(json.dumps({"version": 1, "storage": "encrypted",
+                                                                 "credentialId": "c1"}))
+            self.assertEqual(app_state.signed_in("ori"), {"signedIn": True, "email": None, "plan": "OpenRouter"})
+
+
+class SocketSandbox(unittest.TestCase):
+    """Строгий профиль закрывает всю сеть; Ori Code получает unix-сокеты только в папке своего маршрута."""
+
+    def test_profile_opens_only_the_route_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            command = proxy.session_command(17890, ["true"], unix_dirs=[tmp])
+        self.assertIn(f"UNIX_DIR0={os.path.realpath(tmp)}", command)
+        profile = command[command.index("-p") + 1]
+        self.assertIn('(allow network-bind (local unix-socket (subpath (param "UNIX_DIR0"))))', profile)
+        self.assertIn('(allow network-outbound (remote unix-socket (subpath (param "UNIX_DIR0"))))', profile)
+        self.assertNotIn("UNIX_DIR", " ".join(proxy.session_command(17890, ["true"])))
+
+    @unittest.skipUnless(sys.platform == "darwin" and host_run.nested_sandbox_ok(), "requires the macOS sandbox")
+    def test_server_and_client_work_in_the_folder_and_nowhere_else(self):
+        client = """\
+import errno, os, socket, sys
+
+allowed, other = sys.argv[1:]
+with socket.socket(socket.AF_UNIX) as server:
+    server.bind(os.path.join(allowed, "ori.sock"))
+    server.listen()
+    with socket.socket(socket.AF_UNIX) as conn:
+        assert conn.connect_ex(os.path.join(allowed, "ori.sock")) == 0
+with socket.socket(socket.AF_UNIX) as server:
+    try:
+        server.bind(os.path.join(other, "ori.sock"))
+    except PermissionError:
+        pass
+    else:
+        sys.exit("bound a socket outside the route folder")
+with socket.socket(socket.AF_UNIX) as conn:
+    assert conn.connect_ex(os.path.join(other, "outside.sock")) == errno.EPERM
+"""
+        with tempfile.TemporaryDirectory(dir="/tmp") as allowed, tempfile.TemporaryDirectory(dir="/tmp") as other, \
+                socket.socket(socket.AF_UNIX) as outside:
+            outside.bind(os.path.join(other, "outside.sock"))
+            outside.listen()
+            command = proxy.session_command(17890, [sys.executable, "-c", client, allowed, other], unix_dirs=[allowed])
+            subprocess.run(command, check=True, timeout=10)
+
+
+if __name__ == "__main__":
+    unittest.main()

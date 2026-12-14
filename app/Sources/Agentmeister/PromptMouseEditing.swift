@@ -98,7 +98,7 @@ struct PromptMouseLine: Equatable {
                         && prefix.attribute.fg != .ansi256(code: 1)
                     return opens ? row.absoluteRow : nil
                 }
-            case .agy: return nil
+            case .agy, .ori: return nil
             }
             guard blank(prefix), let above = screen.rows.first(where: { $0.absoluteRow == row.absoluteRow - 1 }) else {
                 return nil

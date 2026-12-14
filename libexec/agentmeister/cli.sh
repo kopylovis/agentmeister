@@ -61,6 +61,8 @@ Start
   agentmeister <name>              open a project right away (the start of the name is enough) or a folder by path
   agentmeister --harness agy [project]   launch Antigravity CLI in the project folder
   agentmeister --harness agy setup       hooks, MCP and the status line in Antigravity CLI
+  agentmeister --harness ori [project]   launch Ori Code (OpenRouter) in the project folder
+  agentmeister --harness ori setup       the agentmeister MCP in Ori Code
   agentmeister --harness codex     run Codex or set it up with setup
   agentmeister --harness claude status   Claude Code version and open sessions
   agentmeister --harness codex statusline   Codex limits and context through promptsill
@@ -82,7 +84,7 @@ Start
 
 From inside Claude Code (same as /restart, /forget, /fresh, /slim)
   agentmeister restart             close and reopen this session, updating Claude Code
-  agentmeister agent-update claude|codex  update the agent the same way it was installed
+  agentmeister agent-update claude|codex|agy|ori  update the agent the same way it was installed
   agentmeister forget              delete this session without a trace and open a clean one
   agentmeister fresh               new untitled session, this one stays in /resume
   agentmeister slim                compact this session and open it again
@@ -138,6 +140,8 @@ EOF
   agentmeister <имя>               сразу в проекте (начала имени хватит) или в папке по пути
   agentmeister --harness agy [проект]    запустить Antigravity CLI в папке проекта
   agentmeister --harness agy setup       хуки, MCP и строка состояния в Antigravity CLI
+  agentmeister --harness ori [проект]    запустить Ori Code (OpenRouter) в папке проекта
+  agentmeister --harness ori setup       MCP agentmeister в Ori Code
   agentmeister --harness codex     запустить Codex или настроить его через setup
   agentmeister --harness claude status   версия и открытые сессии Claude Code
   agentmeister --harness codex statusline   лимиты и контекст Codex через promptsill
@@ -159,7 +163,7 @@ EOF
 
 Изнутри Claude Code (они же /restart, /forget, /fresh, /slim)
   agentmeister restart             закрыть и открыть эту же сессию, с обновлением Claude Code
-  agentmeister agent-update claude|codex  обновить агента тем способом, каким он установлен
+  agentmeister agent-update claude|codex|agy|ori  обновить агента тем способом, каким он установлен
   agentmeister forget              удалить эту сессию без следа и открыть чистую
   agentmeister fresh               новая сессия без названия, эта остается в /resume
   agentmeister slim                сжать эту сессию и открыть снова

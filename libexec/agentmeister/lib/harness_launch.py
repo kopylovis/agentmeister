@@ -60,9 +60,10 @@ def project_directory(project):
     return cwd
 
 
-def exec_session(cmd, cwd, mode, net, *, sandbox=True):
+def exec_session(cmd, cwd, mode, net, *, sandbox=True, unix_dirs=()):
     """sandbox=False: через proxy без sandbox-exec agentmeister, только переменные proxy. Для агента со своей
-    песочницей (agy): вложенную песочницу macOS не дает, и его команды падали бы с кодом 71."""
+    песочницей (agy): вложенную песочницу macOS не дает, и его команды падали бы с кодом 71.
+    unix_dirs: папки, где строгий профиль разрешает свои unix-сокеты (сервер Ori Code маршрута)."""
     proxied = bool(net) and net.split(":")[0] == "vps"
     via = net[4:] if proxied and net.startswith("vps:") else None
     if mode == "caffeinate":
@@ -71,7 +72,8 @@ def exec_session(cmd, cwd, mode, net, *, sandbox=True):
         cmd = ["caffeinate", "-is"] + cmd
     if proxied:
         cmd = [sys.executable, str(Path(__file__).with_name("proxy.py")), "run"] + \
-            (["--no-sandbox"] if not sandbox else []) + (["--via", via] if via else []) + ["--"] + cmd
+            (["--no-sandbox"] if not sandbox else []) + (["--via", via] if via else []) + \
+            [a for d in unix_dirs for a in ("--unix-dir", d)] + ["--"] + cmd
     if cwd:
         os.chdir(cwd)
     env = dict(os.environ)

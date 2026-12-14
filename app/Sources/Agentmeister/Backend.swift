@@ -487,8 +487,9 @@ struct AppState: Decodable, Equatable {
     /// Какие агенты стоят на этом Mac. Nil в старом ответе: тогда показываются все.
     var installed: [String: Bool]? = nil
 
-    /// Агент есть на Mac. Неустановленного нет в выборе агента: вкладка с ним сразу завершилась бы.
-    func hasAgent(_ agent: LaunchSpec.Agent) -> Bool { installed?[agent.rawValue] ?? true }
+    /// Агент есть на Mac. Неустановленного нет в выборе агента: вкладка с ним сразу завершилась бы. Агента,
+    /// о котором CLI не знает (CLI старше приложения), тоже нет.
+    func hasAgent(_ agent: LaunchSpec.Agent) -> Bool { installed.map { $0[agent.rawValue] ?? false } ?? true }
 
     /// Агенты для выбора: установленные, в обычном порядке.
     var availableAgents: [LaunchSpec.Agent] { LaunchSpec.Agent.allCases.filter(hasAgent) }
@@ -995,7 +996,7 @@ final class Backend: ObservableObject {
 
 /// Для кого маршрут по умолчанию: агенты, терминал и браузер приложения. Значения как у proxy remember --agent.
 enum RouteTarget: String, CaseIterable, Identifiable {
-    case claude, codex, agy, terminal, browser
+    case claude, codex, agy, ori, terminal, browser
     var id: String { rawValue }
 
     init(_ agent: LaunchSpec.Agent) {
@@ -1003,6 +1004,7 @@ enum RouteTarget: String, CaseIterable, Identifiable {
         case .claude: self = .claude
         case .codex: self = .codex
         case .agy: self = .agy
+        case .ori: self = .ori
         }
     }
 
@@ -1011,6 +1013,7 @@ enum RouteTarget: String, CaseIterable, Identifiable {
         case .claude: return "Claude Code"
         case .codex: return "Codex"
         case .agy: return "Antigravity"
+        case .ori: return "Ori Code"
         case .terminal: return l.t("Терминал", "Terminal")
         case .browser: return l.t("Браузер", "Browser")
         }

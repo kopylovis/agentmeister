@@ -211,7 +211,10 @@ struct AgentUpdatesSheet: View {
         switch item.via {
         case "homebrew": return "Homebrew"
         case "npm": return "npm"
-        case "installer": return item.agent == .agy ? l.t("установщик Google", "Google installer") : l.t("установщик Anthropic", "Anthropic installer")
+        case "installer":
+            return item.agent == .agy ? l.t("установщик Google", "Google installer")
+                : item.agent == .ori ? l.t("установщик OpenRouter", "OpenRouter installer")
+                : l.t("установщик Anthropic", "Anthropic installer")
         default: return l.t("свой путь", "custom path")
         }
     }

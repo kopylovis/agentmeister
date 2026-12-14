@@ -143,6 +143,9 @@ agentmeister                меню: сессии, переключатели �
 agentmeister --harness agy . -d          запустить Antigravity CLI в текущей папке
 agentmeister --harness agy install      установить Antigravity CLI через Homebrew
 agentmeister --harness agy setup        установить хуки, MCP и строку состояния в agy
+agentmeister --harness ori . -x          запустить Ori Code (агент OpenRouter) в текущей папке
+agentmeister --harness ori install      установить ori установщиком OpenRouter
+agentmeister --harness ori setup        добавить MCP agentmeister в Ori Code
 agentmeister --harness codex kcalm        выбрать сессию проекта
 agentmeister --harness codex install     установить Codex CLI через Homebrew
 agentmeister --harness codex setup       установить хуки, навык и MCP
@@ -459,6 +462,15 @@ Antigravity CLI (`agentmeister --harness agy -x`) идет без песочни
 и его команды. Команды в его песочнице пишут только в проект, временные папки и кэши сборки, сети у них нет.
 Команда, которую agy запускает вне своей песочницы, идет через mihomo, только если читает переменные proxy.
 Программа, которая их не читает, или `curl --noproxy '*'` выходит напрямую.
+
+Ori Code (`agentmeister --harness ori -x`) идет в строгом профиле, как Codex. Ori Code устроен как клиент и сервер:
+сервер вызывает модель и выполняет инструменты, и он живет дольше вкладки. Поэтому у каждого маршрута свои
+хранилище сессий и сервер в `~/.ori/agent/am/<маршрут>/`. Сервер запускается внутри proxy и песочницы этого
+маршрута, а строгий профиль разрешает unix-сокеты только в этой папке. id сессии задает сама вкладка (`--session`),
+поэтому перезапуск продолжает ту же сессию. Если продолжить сессию на другом маршруте, она переедет в хранилище
+этого маршрута. Сессии `ori code` из обычного терминала (`~/.ori/agent/state.db`) agentmeister не читает и не
+меняет. Каждый вызов `ori` из agentmeister идет с `ORI_TELEMETRY=0`. Вход: `ori login` или кнопка «Войти» в
+Настройки → Агенты, она открывает его во вкладке терминала напрямую, потому что вход ждет браузер на 127.0.0.1.
 
 Ограничение действует с запуска. Чтобы применить его к открытой сессии, выйди и продолжи ее через proxy.
 У других приложений на Mac свои сетевые настройки. `-d` запускает сессию напрямую.

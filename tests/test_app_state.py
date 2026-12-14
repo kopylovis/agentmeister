@@ -60,7 +60,7 @@ class AppState(unittest.TestCase):
     def test_installed_agents_come_from_path_only(self):
         import agent_update
         with patch.object(agent_update, "binary_path", side_effect=lambda b: "/bin/x" if b != "agy" else None):
-            self.assertEqual(app_state.installed_agents(), {"claude": True, "codex": True, "agy": False})
+            self.assertEqual(app_state.installed_agents(), {"claude": True, "codex": True, "agy": False, "ori": True})
 
     def test_sessions_skip_unanswered_and_links(self):
         import session_store
@@ -328,7 +328,7 @@ class Models(unittest.TestCase):
                  patch.object(app_state, "modes", return_value={}), \
                  patch.object(app_state, "host_run_summary", return_value=None):
                 state = app_state.collect()
-                self.assertEqual(state["models"], {"claude": "opus high", "codex": "gpt-5.5 high", "agy": None})
+                self.assertEqual(state["models"], {"claude": "opus high", "codex": "gpt-5.5 high", "agy": None, "ori": None})
                 os.remove(os.path.join(codex, "config.toml"))
                 self.assertEqual(app_state.collect()["models"]["codex"], None)
 

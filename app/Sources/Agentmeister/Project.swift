@@ -290,8 +290,8 @@ struct ProjectView: View {
                 chip(l.t("Терминал", "Terminal"), fg: Ink.text2, bg: Ink.chip)
             } else {
                 chip(agent.name,
-                     fg: agent == .agy ? Ink.text2 : agent == .codex ? Ink.codexBadge : Ink.claudeBadge,
-                     bg: agent == .agy ? Ink.chip : agent == .codex ? Ink.codexBadgeBg : Ink.claudeBadgeBg)
+                     fg: agent == .agy || agent == .ori ? Ink.text2 : agent == .codex ? Ink.codexBadge : Ink.claudeBadge,
+                     bg: agent == .agy || agent == .ori ? Ink.chip : agent == .codex ? Ink.codexBadgeBg : Ink.claudeBadgeBg)
             }
         }
         .menuStyle(.button)

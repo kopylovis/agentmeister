@@ -53,7 +53,7 @@ LOG = os.path.join(STATE, "mihomo.log")
 LAST = os.path.join(STATE, "last")
 # свой маршрут по умолчанию у агента, терминала или браузера приложения: {"codex": "vps:kz", "browser": "ask"}
 ROUTES = os.path.join(STATE, "routes.json")
-ROUTE_TARGETS = ("claude", "codex", "agy", "terminal", "browser")
+ROUTE_TARGETS = ("claude", "codex", "agy", "ori", "terminal", "browser")
 EXIT = os.path.join(STATE, "exit.json")
 # через сокет mnrh спрашивает mihomo, какой сервер из подписки сейчас выбран и по какому протоколу
 SOCK = os.path.join(STATE, "mihomo.sock")
@@ -1859,7 +1859,24 @@ def sandbox_params():
             for a in ("-D", f"MIHOMO_{kind}{i}={path}")]
 
 
-def session_command(p, cmd, *, claude=False, strict=False):
+def unix_socket_lines(dirs):
+    """Строгий профиль закрывает всю сеть, unix-сокеты тоже. Сервер Ori Code держит свой сокет в папке маршрута:
+    там сессии можно создать сокет, слушать его и подключаться к нему, и больше нигде."""
+    lines = []
+    for i, _ in enumerate(dirs):
+        ref = f'(subpath (param "UNIX_DIR{i}"))'
+        lines += [f"(allow network-bind (local unix-socket {ref}))",
+                  f"(allow network-inbound (local unix-socket {ref}))",
+                  f"(allow network-outbound (remote unix-socket {ref}))",
+                  f"(allow network-outbound {ref})"]
+    return lines
+
+
+def unix_socket_params(dirs):
+    return [a for i, d in enumerate(dirs) for a in ("-D", f"UNIX_DIR{i}={os.path.realpath(d)}")]
+
+
+def session_command(p, cmd, *, claude=False, strict=False, unix_dirs=()):
     if not 1 <= p <= 65535:
         raise ValueError(tr(f"Недопустимый порт proxy: {p}", f"Invalid proxy port: {p}"))
     guard = "\n".join(sandbox_profile_lines()) + "\n"
@@ -1877,8 +1894,9 @@ def session_command(p, cmd, *, claude=False, strict=False):
             profile = CLAUDE_PROFILE + "\n".join(host_run.sandbox_profile_lines()) + "\n" + ports + guard
         return ["/usr/bin/sandbox-exec", *host_run.sandbox_params(), *sandbox_params(), "-p", profile, "--", *cmd]
     # список команд host-run исполнитель выполняет вне песочницы с прямой сетью: менять его нельзя и здесь
-    profile = SESSION_PROFILE.format(port=p) + "\n".join(host_run.sandbox_profile_lines()) + "\n"
-    params = host_run.sandbox_params() + sandbox_params()
+    profile = SESSION_PROFILE.format(port=p) + "\n".join(host_run.sandbox_profile_lines()) + "\n" + \
+        "".join(line + "\n" for line in unix_socket_lines(unix_dirs))
+    params = host_run.sandbox_params() + sandbox_params() + unix_socket_params(unix_dirs)
     agent = os.environ.get("SSH_AUTH_SOCK", "")
     if os.path.isabs(agent):
         path = os.path.realpath(agent)
@@ -2144,7 +2162,7 @@ def session_strict(claude, sandbox, strict):
     return claude and sandbox and (strict_setting() if strict is None else strict)
 
 
-def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False):
+def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False, unix_dirs=()):
     """sandbox=False (proxy run --no-sandbox): mihomo и переменные proxy без sandbox-exec. Для обновления
     агентов: brew upgrade распаковывает в своей песочнице macOS, а вложенную песочницу macOS не дает.
     sub (proxy run --via <имя>): только через эту подписку, без него каскад по всем.
@@ -2206,7 +2224,8 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False):
                                     f"the strict sandbox doesn't close the network ({problem}). Not starting the session, "
                                     "details: agentmeister proxy test --strict"))
         metered = env.pop("AGENTMEISTER_METER_AGENT", None) == "1"
-        child = subprocess.Popen(session_command(p, cmd, claude=claude, strict=strict) if sandbox else cmd, env=env)
+        child = subprocess.Popen(session_command(p, cmd, claude=claude, strict=strict, unix_dirs=unix_dirs)
+                                 if sandbox else cmd, env=env)
         if metered:
             poller = start_traffic_poller("proxy:" + sub if sub else "proxy")
     except (OSError, ValueError, ProxyError) as e:
@@ -3179,7 +3198,7 @@ def remove():
 
 def remember(choice, target=None):
     """Маршрут новых сессий: direct, vps (по очереди), vps:<имя> или ask (спрашивать при каждом запуске).
-    С target (claude, codex, agy, terminal, browser) это свой маршрут только для него, а default его убирает:
+    С target (claude, codex, agy, ori, terminal, browser) это свой маршрут только для него, а default его убирает:
     дальше он идет по общему."""
     if target is not None and target not in ROUTE_TARGETS:
         return 2
@@ -3711,11 +3730,14 @@ def main(argv):
     if cmd == "hold":
         return hold_cmd(rest)
     if cmd == "run":
-        claude, sandbox, via, strict = False, True, None, None
-        while rest[:1] and rest[0] in ("--claude", "--no-sandbox", "--via", "--strict", "--no-strict") \
+        claude, sandbox, via, strict, unix_dirs = False, True, None, None, []
+        while rest[:1] and rest[0] in ("--claude", "--no-sandbox", "--via", "--strict", "--no-strict", "--unix-dir") \
                 or rest[:1] and rest[0].startswith("--via="):
             flag = rest.pop(0)
-            if flag == "--claude":
+            if flag == "--unix-dir":
+                if rest:
+                    unix_dirs.append(rest.pop(0))
+            elif flag == "--claude":
                 claude = True
             elif flag in ("--strict", "--no-strict"):
                 strict = flag == "--strict"
@@ -3725,7 +3747,8 @@ def main(argv):
                 via = rest.pop(0) if rest else ""
             else:
                 via = flag.partition("=")[2]
-        return run(rest[1:] if rest[:1] == ["--"] else rest, claude=claude, sandbox=sandbox, sub=via, strict=strict)
+        return run(rest[1:] if rest[:1] == ["--"] else rest, claude=claude, sandbox=sandbox, sub=via, strict=strict,
+                   unix_dirs=unix_dirs)
     if cmd == "configured":
         return 0 if configured() and mihomo_bin() else 1
     if cmd == "remember":

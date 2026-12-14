@@ -154,6 +154,7 @@ struct NewTabSheet: View {
         case .claude?: return claudeRemote ? l.t("с Remote Control", "with Remote Control") : l.t("новая сессия", "new session")
         case .codex?: return l.t("новый тред Codex CLI", "new Codex CLI thread")
         case .agy?: return l.t("новая сессия Antigravity CLI", "new Antigravity CLI session")
+        case .ori?: return l.t("новая сессия Ori Code, OpenRouter", "new Ori Code session, OpenRouter")
         case nil:
             let shell = (LaunchSpec.loginShell as NSString).lastPathComponent
             return l.t("\(shell) в папке проекта", "\(shell) in the project folder")
@@ -173,14 +174,16 @@ struct NewTabSheet: View {
         if let exit = proxy?.exitShort(for: routeSubscription) {
             let out = l.t("выход \(exit)", "exit \(exit)")
             switch agent {
-            case .codex?: return l.t("строгий профиль, ", "strict profile, ") + out
+            case .codex?, .ori?: return l.t("строгий профиль, ", "strict profile, ") + out
             case .agy?: return l.t("песочница agy, ", "agy sandbox, ") + out
             case nil: return l.t("Выход \(exit)", "Exit \(exit)")
             default: return "sandbox-exec, " + out
             }
         }
         let port = proxy?.port(for: routeSubscription) ?? proxy?.port ?? 17890
-        if agent == .codex { return l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo") }
+        if agent == .codex || agent == .ori {
+            return l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo")
+        }
         if agent == .agy { return l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)") }
         if agent == nil { return l.t("сеть через 127.0.0.1:\(port)", "network via 127.0.0.1:\(port)") }
         return l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)")
