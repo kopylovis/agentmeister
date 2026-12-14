@@ -469,7 +469,10 @@ own session store and server in `~/.ori/agent/am/<route>/`, started inside that 
 strict profile opens Unix sockets only in that folder. The tab sets the session id itself (`--session`), so a
 restart continues the same session. Ori Code has no hooks, so the app asks the route's server for that session every
 2 seconds: the tab's status dot, the question sound and the Dock count work as with Claude Code, and a question the
-agent asks (`ask_user`) shows as waiting. Continuing a session on another route moves it into that route's store.
+agent asks (`ask_user`) shows as waiting. Notifications work too: while the tab's TUI runs, a small watcher turns the
+session's status changes into the same events the Codex hooks send, so the Mac banner and the phone channels get
+"Answer needed" with the question and its options, and "Done in …" with the last reply when a turn took longer than
+the notify threshold. Continuing a session on another route moves it into that route's store.
 Sessions of `ori code` started in a plain terminal (`~/.ori/agent/state.db`) are never read or changed. Without a model Ori uses
 `openrouter/auto`, where OpenRouter picks a model for every request, so the app never opens an Ori tab that way. The
 New session sheet has a Model row: search the 300-odd OpenRouter models that can call tools, with the price per
