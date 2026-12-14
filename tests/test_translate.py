@@ -210,6 +210,47 @@ class Editor(unittest.TestCase):
         self.assertIn("секрет", status["error"])
 
 
+class EditWindow(unittest.TestCase):
+    TAB = Editor.TAB
+    setUp = Editor.setUp
+    CONTEXT = ("# \u2500\u2500\u2500 Claude's last response (for reference; removed on save) \u2500\u2500\u2500\n# Готово\n"
+               "# \u2500\u2500\u2500 Write your reply below this line " + "\u2500" * 26 + "\n\n")
+
+    def call(self, text, request):
+        with open(self.file, "w") as f:
+            f.write(text)
+        with open(os.path.join(self.dir, f"edit-{self.TAB}.json"), "w") as f:
+            json.dump(request, f)
+        start = time.monotonic()
+        t.editor_main([self.file])
+        # агент ждет редактор, ничего не делая: заход должен быть мгновенным
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(self.execs, [])
+        with open(self.file) as f:
+            out = f.read()
+        with open(os.path.join(self.dir, f"edit-{self.TAB}.status.json")) as f:
+            return out, json.load(f)
+
+    def test_read_gives_the_input_without_the_last_response(self):
+        text = "Посмотри лог\n\nERROR one\nERROR two"
+        out, status = self.call(self.CONTEXT + text, {"mode": "read"})
+        self.assertEqual(out, self.CONTEXT + text)
+        self.assertEqual((status["state"], status["ok"], status["text"]), ("done", True, text))
+
+    def test_write_replaces_an_unchanged_input(self):
+        out, status = self.call(self.CONTEXT + "Привет", {"mode": "write", "original": "Привет", "text": "Привет, мир\n"})
+        self.assertEqual(out, "Привет, мир\n")
+        self.assertTrue(status["ok"])
+
+    def test_write_keeps_an_input_changed_meanwhile_unless_forced(self):
+        request = {"mode": "write", "original": "Привет", "text": "Из окна"}
+        out, status = self.call("Привет и еще", request)
+        self.assertEqual(out, "Привет и еще")
+        self.assertEqual((status["ok"], status["conflict"], status["text"]), (False, True, "Привет и еще"))
+        out, status = self.call("Привет и еще", {**request, "force": True})
+        self.assertEqual((out, status["ok"]), ("Из окна", True))
+
+
 class Text(unittest.TestCase):
     def run_text(self, text, result):
         out = io.StringIO()

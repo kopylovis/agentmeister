@@ -1138,6 +1138,7 @@ struct DetailView: View {
                     .overlay {
                         if let tab = workspace.current { InputTranslationOverlay(tab: tab).clipShape(.windowCard) }
                     }
+
                     .overlay {
                         if let tab = workspace.current { TranslateKeyCard(tab: tab).clipShape(.windowCard) }
                     }

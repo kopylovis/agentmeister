@@ -218,3 +218,4 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
                                       charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: UInt16(key)))
     }
 }
+

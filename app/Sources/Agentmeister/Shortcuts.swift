@@ -158,7 +158,7 @@ struct KeyCombo: Codable, Hashable {
 /// Действия с горячей клавишей, которую можно поменять в Настройки → Горячие клавиши.
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case newSession, newTab, newTerminal, closeTab, previousPrompt, nextPrompt, nextTab, previousTab, waitingTab, restart, parallel
-    case palette, library, usage, ask, shot, translateInput, inspector, sidebar, showApp, browser
+    case palette, library, usage, ask, shot, translateInput, editInput, inspector, sidebar, showApp, browser
 
     var id: String { rawValue }
 
@@ -181,6 +181,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .ask: return KeyCombo("a", [.command, .shift], code: kVK_ANSI_A)
         case .shot: return KeyCombo("s", [.command, .shift], code: kVK_ANSI_S)
         case .translateInput: return KeyCombo("t", [.command, .shift], code: kVK_ANSI_T)
+        case .editInput: return KeyCombo("e", .command, code: kVK_ANSI_E)
         case .inspector: return KeyCombo("i", [.command, .option], code: kVK_ANSI_I)
         case .sidebar: return KeyCombo("s", [.command, .control], code: kVK_ANSI_S)
         // ⌥Space не берем: его занимает ChatGPT
@@ -208,6 +209,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .ask: return l.t("Спросить другой проект", "Ask another project")
         case .shot: return l.t("Снимок окна", "Window screenshot")
         case .translateInput: return l.t("Перевести ввод на английский", "Translate the input to English")
+        case .editInput: return l.t("Править ввод в окне", "Edit the input in a window")
         case .inspector: return l.inspector
         case .sidebar: return l.t("Свернуть или развернуть проекты", "Collapse or expand projects")
         case .showApp: return l.t("Показать Agentmeister из любого приложения", "Show Agentmeister from any app")
@@ -238,7 +240,7 @@ enum ReservedShortcuts {
             (KeyCombo("f", .command, code: kVK_ANSI_F), l.t("Найти в терминале", "Find in the terminal")),
             (KeyCombo("g", .command, code: kVK_ANSI_G), l.t("Найти следующее", "Find next")),
             (KeyCombo("g", [.command, .shift], code: kVK_ANSI_G), l.t("Найти предыдущее", "Find previous")),
-            (KeyCombo("e", .command, code: kVK_ANSI_E), l.t("Искать выделенное", "Use selection for find")),
+            (KeyCombo("e", [.command, .option], code: kVK_ANSI_E), l.t("Искать выделенное", "Use selection for find")),
         ]
         let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
         for (index, code) in digits.enumerated() {

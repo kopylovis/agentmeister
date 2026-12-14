@@ -834,7 +834,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     /// Запрос для редактора editor/agentmeister, снимок терминала и Ctrl+G. Редактор переводит файл со строкой ввода
     /// и пишет ход работы в edit-<вкладка>.status.json.
     func translateInput() {
-        guard canTranslateInput, inputTranslation == nil else {
+        guard canTranslateInput, !inputBusy else {
             NSSound.beep()
             return
         }
@@ -916,6 +916,82 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
             // снимок уходит сразу, без растворения: под ним уже тот же экран, только с переводом
             self?.view.unfreeze()
             self?.inputTranslation = nil
+        }
+    }
+
+    // MARK: Правка строки ввода в окне (⌘E)
+
+    /// Идет короткий заход в редактор агента (Ctrl+G) за текстом ввода или с новым текстом. Claude Code ждет внешний
+    /// редактор, ничего больше не делая (spawnSync): не стримит ответ и не запускает инструменты. Поэтому окно правки
+    /// (InputEditorWindow) агента не держит: текст забираем и отдаем двумя заходами по доле секунды, а в окне его
+    /// правят сколько угодно, пока агент работает. На время захода в терминале снимок экрана, как при переводе.
+    @Published var inputEditorCall = false
+
+    /// Строка ввода сейчас у редактора (перевод или заход окна правки): клавиши и вставка во вкладку не идут.
+    var inputBusy: Bool { inputTranslation != nil || inputEditorCall }
+
+    var canEditInput: Bool { canTranslateInput }
+
+    /// ⌘E: окно правки этой вкладки, а если его нет, текст ввода из агента и новое окно с ним. Claude Code раскрывает
+    /// в файле редактора вставки [Pasted text #N], поэтому в окне виден их полный текст.
+    func editInput() {
+        if InputEditorWindow.raise(self) { return }
+        callInputEditor(["mode": "read"]) { [weak self] status in
+            guard let self, status?["ok"] as? Bool == true, let text = status?["text"] as? String else {
+                NSSound.beep()
+                return
+            }
+            InputEditorWindow.open(self, text: text)
+        }
+    }
+
+    /// Заход в редактор агента с запросом для editor/agentmeister (edit_window). Ответ это его статус, nil, когда
+    /// Ctrl+G редактор не открыл: на экране диалог или меню, идет перевод или агент не запущен.
+    func callInputEditor(_ request: [String: Any], done: @escaping ([String: Any]?) -> Void) {
+        let fm = FileManager.default
+        try? fm.createDirectory(atPath: Workspace.translateDir, withIntermediateDirectories: true)
+        try? fm.removeItem(atPath: editFile(".status.json"))
+        guard canEditInput, !inputBusy, let data = try? JSONSerialization.data(withJSONObject: request),
+              fm.createFile(atPath: editFile(".json"), contents: data) else {
+            done(nil)
+            return
+        }
+        view.freeze()
+        inputEditorCall = true
+        view.send(txt: editorKey ?? "\u{07}")
+        pollInputEditor(since: Date(), done: done)
+    }
+
+    private func pollInputEditor(since start: Date, done: @escaping ([String: Any]?) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+            guard let self else { return }
+            let fm = FileManager.default
+            let elapsed = Date().timeIntervalSince(start)
+            var finished = false
+            var status: [String: Any]?
+            if elapsed > 1.5, fm.fileExists(atPath: self.editFile(".json")) {
+                // запрос так и лежит: Ctrl+G не открыл редактор
+                try? fm.removeItem(atPath: self.editFile(".json"))
+                finished = true
+            } else if let data = fm.contents(atPath: self.editFile(".status.json")),
+                      let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], o["state"] as? String == "done" {
+                status = o
+                finished = true
+            } else if elapsed > 5 || !self.running {
+                finished = true
+            }
+            guard finished else {
+                self.pollInputEditor(since: start, done: done)
+                return
+            }
+            try? fm.removeItem(atPath: self.editFile(".status.json"))
+            // агенту нужно мгновение вернуться из редактора и перерисовать экран, потом снимок убираем
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self else { return }
+                self.view.unfreeze()
+                self.inputEditorCall = false
+                done(status)
+            }
         }
     }
 
@@ -2058,7 +2134,7 @@ final class AppTerminalView: LocalProcessTerminalView {
     }
 
     override func paste(_ sender: Any) {
-        if tab?.inputTranslation != nil { return }
+        if tab?.inputBusy == true { return }
         if !pasteImage() { super.paste(sender) }
     }
 
@@ -2100,7 +2176,7 @@ final class AppTerminalView: LocalProcessTerminalView {
 
     static func handleTerminalKey(_ event: NSEvent) -> NSEvent? {
         // во время перевода строки ввода клавиши во вкладку не идут, Esc отменяет перевод; сочетания с ⌘ работают
-        if let view = event.window?.firstResponder as? AppTerminalView, let tab = view.tab, tab.inputTranslation != nil,
+        if let view = event.window?.firstResponder as? AppTerminalView, let tab = view.tab, tab.inputBusy,
            !event.modifierFlags.contains(.command) {
             if event.keyCode == 53 { tab.cancelInputTranslation() }  // Esc
             return nil
@@ -2313,7 +2389,7 @@ final class AppTerminalView: LocalProcessTerminalView {
     private var promptTouched = false
 
     private func promptLine() -> (line: PromptMouseLine, top: Int, cell: CGSize)? {
-        guard let tab, tab.running, tab.inputTranslation == nil, !hasMarkedText(),
+        guard let tab, tab.running, !tab.inputBusy, !hasMarkedText(),
               tab.spec.claudeSession || tab.spec.codexSession,
               let screen = terminalContentSnapshot(region: .viewport),
               let line = PromptMouseLine(screen, agent: tab.spec.agent) else { return nil }

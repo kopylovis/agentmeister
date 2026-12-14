@@ -359,6 +359,10 @@ struct AppCommands: Commands {
             }
             .shortcut(.translateInput)
             .disabled(!ui.composerShown && !(workspace.current?.canTranslateInput ?? false))
+            // строка ввода Claude Code или Codex в окне с обычным редактором, вставки в нем раскрыты целиком
+            Button(l.t("Править ввод в окне", "Edit the input in a window")) { workspace.current?.editInput() }
+                .shortcut(.editInput)
+                .disabled(ui.composerShown || ui.screenOpen || !(workspace.current?.canEditInput ?? false))
         }
         // поиск по терминалу текущей вкладки: панель поиска SwiftTerm, ⌘G и ⇧⌘G по совпадениям
         CommandGroup(after: .textEditing) {
@@ -374,7 +378,8 @@ struct AppCommands: Commands {
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(!canFind)
             Button(l.t("Искать выделенное", "Use Selection for Find")) { workspace.current?.find(.setSearchString) }
-                .keyboardShortcut("e")
+                // ⌘E правит строку ввода в окне (Править ввод в окне)
+                .keyboardShortcut("e", modifiers: [.command, .option])
                 .disabled(!canFind)
         }
         CommandGroup(after: .windowList) {
