@@ -81,7 +81,8 @@ EN = {
                    "running iOS simulators, who listens on ports, and on request what can be cleaned on disk (disk, "
                    "slow, up to a couple of minutes). Call it when a build is slow or runs out of memory, the Mac is "
                    "slow, a port is taken, or disk space runs out. Arrows \"-> mnrh …\" in the output are commands for "
-                   "the user; free_memory frees memory, suggest other cleanups to the user yourself.",
+                   "the user; free_memory frees memory, free_disk cleans safe caches on disk, suggest other cleanups to "
+                   "the user yourself.",
                    {"parts": "what to show; ram, gradle, sim and ports by default"}),
     "free_memory": ("Free memory: stop idle Gradle and Kotlin daemons and shut down iOS simulators (their data is "
                     "kept), optionally the Android emulator too (its state goes to Quick Boot). Doesn't quit apps. "
@@ -89,6 +90,13 @@ EN = {
                     "with the user's consent, whatever is stopped will have to start again.",
                     {"what": "what to stop; daemons and simulators by default, emulator in addition",
                      "force": "also stop daemons that are building right now"}),
+    "free_disk": ("Clean the disk of what rebuilds itself: Gradle, npm, pip, SwiftPM, CocoaPods, Go, clang and Homebrew "
+                  "caches, Xcode DerivedData and build/ of projects untouched for a while, Gradle and Kotlin/Native "
+                  "versions no project needs, Instruments temp files, old IDE caches, simulators without a runtime. "
+                  "Deletes only what mnrh disk marks as safe, skips caches of open apps. Shows how much space came "
+                  "back. Takes up to a few minutes. Call it only with the user's consent and not during a build: the "
+                  "next build will be slower while caches download and rebuild. mac_status with parts=[\"disk\"] "
+                  "shows beforehand what would be deleted.", {}),
     "deps_outdated": ("Which Gradle dependencies are outdated: reads the project's gradle/libs.versions.toml (Android, "
                       "KMP, Ktor), checks versions against Google Maven, Maven Central and the Gradle Plugin Portal, and "
                       "the Gradle wrapper version. Shows what got newer and by how much (major, minor, patch), which "
