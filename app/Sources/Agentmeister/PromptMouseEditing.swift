@@ -21,7 +21,10 @@ struct PromptMouseLine: Equatable {
         let stops: [Int]
     }
 
-    init?(_ screen: TerminalContentSnapshot, agent: LaunchSpec.Agent) {
+    /// `tokens` пускает ввод со свернутыми вставками и картинками. Агент правит такой токен как один символ, поэтому
+    /// клики и частичное удаление по нему промахнутся, а выделение всего ввода и его удаление нет: лишние стрелки
+    /// упрутся в начало, лишние Delete в конец.
+    init?(_ screen: TerminalContentSnapshot, agent: LaunchSpec.Agent, tokens: Bool = false) {
         guard screen.inputState.mouseMode == .off,
               let line = screen.rows.first(where: { $0.absoluteRow == screen.cursorRow }),
               line.cells.count >= 2, screen.cursorColumn >= 2, screen.cursorColumn <= line.cells.count,
@@ -68,7 +71,7 @@ struct PromptMouseLine: Equatable {
             if ghost { break }
         }
         // Agents edit collapsed pastes and attachments as a unit.
-        guard let cursor, !String(text).contains(#/\[(?i:image|pasted)[^\]]*\]/#) else { return nil }
+        guard let cursor, tokens || !String(text).contains(#/\[(?i:image|pasted)[^\]]*\]/#) else { return nil }
         self.cursor = cursor
         self.top = top
         self.rows = rows
