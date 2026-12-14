@@ -69,7 +69,10 @@ the rest ran on `google/gemini-2.5-flash-lite` for about $0.006 in total.
 - Status goes `idle` → `in_progress` → `idle`. An `ask_user` call sets `requires_action`; the question and its
   options are in the `core.run` document under `waits[].prompt.questions`.
 - `POST /v1/agents/sessions/{id}/threads/{tid}/waits/{wait_token}/resolve` with
-  `{"payload": {"answers": {"<question id>": "<option label>"}}}` answers it, and the turn continues.
+  `{"payload": {"type": "answered", "answers": {"<question id>": {"selected": ["<option label>"]}}}}` answers it.
+  The `ask_user` call then completes with `Your questions have been answered: "<question>"="<label>"`. A payload
+  without `type` (the shape first noted here) also returns 200 and lets the turn go on, but the tool call fails with
+  "invalid ask_user resolution: missing field `type`", so a 200 alone doesn't prove the answer arrived.
 - `POST /v1/server/stop` stops the server.
 - Anyone who can connect to the socket can create sessions, send prompts and answer questions, and the server
   runs tools with the rights of whoever started it. Decision: a separate socket directory per route; the
