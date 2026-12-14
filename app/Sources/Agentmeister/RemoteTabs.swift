@@ -503,6 +503,27 @@ enum RemoteInput {
     /// под ней. Диалог разрешения стоит на месте поля ввода, поэтому его экран не обрезается. Пустые строки внизу
     /// не считаются: когда интерфейс агента становится ниже (например, во время /compact), терминал оставляет под
     /// ним пустые строки, и поле ввода оказывается выше последних 16.
+    /// Верхняя черта поля над строкой "❯" [prompt]. У сессии с именем Claude Code пишет его в черту справа
+    /// ("──── monorax-fixes ─"), а хвост черты, перенесенный терминалом, бывает отдельной строкой из одного-двух "─".
+    static func composerTop(_ lines: [String], prompt i: Int) -> Int? {
+        func top(_ s: String) -> Bool {
+            let t = s.trimmingCharacters(in: .whitespaces)
+            guard t.prefix(8).count == 8, t.prefix(8).allSatisfy({ "─━═".contains($0) }) else { return false }
+            let label = t.filter { !"─━═".contains($0) }.trimmingCharacters(in: .whitespaces)
+            return label.count <= 60 && !label.contains("❯")
+        }
+        guard i > 0 else { return nil }
+        if top(lines[i - 1]) { return i - 1 }
+        let tail = lines[i - 1].trimmingCharacters(in: .whitespaces)
+        if i > 1, !tail.isEmpty, tail.count < 8, tail.allSatisfy({ "─━═".contains($0) }), top(lines[i - 2]) { return i - 2 }
+        return nil
+    }
+
+    /// Строка "❯" поля, которое начинается чертой [composer]: сразу под чертой или под хвостом ее переноса.
+    static func promptLine(_ lines: [String], composer start: Int) -> Int? {
+        (start + 1..<min(start + 3, lines.count)).first { lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("❯") }
+    }
+
     static func composerStart(_ lines: [String], agent: String) -> Int {
         func rule(_ s: String) -> Bool {
             let t = s.trimmingCharacters(in: .whitespaces)
@@ -516,11 +537,13 @@ enum RemoteInput {
             // поэтому ищем глубже, но только поле целиком: черта, "❯", черта снизу и под ней не больше строк,
             // чем у строки состояния.
             guard let i = (max(0, end - 80)..<end).reversed().first(where: { i in
-                guard i > 0, lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("❯"), rule(lines[i - 1]) else { return false }
+                guard lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("❯"), composerTop(lines, prompt: i) != nil else { return false }
                 guard let bottom = ((i + 1)..<end).first(where: { rule(lines[$0]) }) else { return false }
                 return end - bottom <= 12
-            }) else { return lines.count }
-            return i - 1
+            }), var top = composerTop(lines, prompt: i) else { return lines.count }
+            // черты, которые Claude Code оставил прямо над полем при перерисовке, тоже часть поля
+            while top > 0, rule(lines[top - 1]) { top -= 1 }
+            return top
         case "codex":
             guard let i = (max(0, end - 8)..<end).reversed().first(where: {
                 lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("›")
@@ -648,16 +671,16 @@ enum RemoteInput {
     /// Набранный текст идет цветом по умолчанию, поэтому не считается. Первый знак не проверяется: на нем курсор
     /// агента (инверсия). Заготовка пустого поля "Try "…"" подсказкой не считается.
     static func suggestion(_ screen: RemoteScreen, composer start: Int, agent: String) -> String? {
-        guard agent == "claude", start + 1 < screen.lines.count else { return nil }
-        let first = screen.lines[start + 1]
+        guard agent == "claude", let p = promptLine(screen.lines, composer: start) else { return nil }
+        let first = screen.lines[p]
         guard let mark = first.firstIndex(of: "❯") else { return nil }
         var parts: [String] = []
         var chars = 0
-        for i in (start + 1)..<screen.lines.count {
+        for i in (p)..<screen.lines.count {
             let line = screen.lines[i]
             let t = line.trimmingCharacters(in: .whitespaces)
-            if i > start + 1, t.count >= 8, t.allSatisfy({ "─━═".contains($0) }) { break }
-            let from = i == start + 1 ? mark.utf16Offset(in: line) + 1 : 0
+            if i > p, t.count >= 8, t.allSatisfy({ "─━═".contains($0) }) { break }
+            let from = i == p ? mark.utf16Offset(in: line) + 1 : 0
             let u = Array(line.utf16)
             for (k, unit) in u.enumerated() where k >= from {
                 guard let scalar = Unicode.Scalar(unit), !CharacterSet.whitespaces.contains(scalar) else { continue }
@@ -681,17 +704,17 @@ enum RemoteInput {
     /// поля как есть, без "❯" и отступа продолжения. nil: поле пустое или в нем подсказка, заготовка "Try" или
     /// подсказка очереди (они тусклые или серые).
     static func draft(_ screen: RemoteScreen, composer start: Int, agent: String) -> String? {
-        guard agent == "claude", start + 1 < screen.lines.count else { return nil }
-        let first = screen.lines[start + 1]
+        guard agent == "claude", let p = promptLine(screen.lines, composer: start) else { return nil }
+        let first = screen.lines[p]
         guard let mark = first.firstIndex(of: "❯") else { return nil }
         var parts: [String] = []
         var plain = false
         var chars = 0
-        for i in (start + 1)..<screen.lines.count {
+        for i in (p)..<screen.lines.count {
             let line = screen.lines[i]
             let t = line.trimmingCharacters(in: .whitespaces)
-            if i > start + 1, t.count >= 8, t.allSatisfy({ "─━═".contains($0) }) { break }
-            let from = i == start + 1 ? mark.utf16Offset(in: line) + 1 : 0
+            if i > p, t.count >= 8, t.allSatisfy({ "─━═".contains($0) }) { break }
+            let from = i == p ? mark.utf16Offset(in: line) + 1 : 0
             let u = Array(line.utf16)
             for (k, unit) in u.enumerated() where k >= from && !plain {
                 guard let scalar = Unicode.Scalar(unit), !CharacterSet.whitespaces.contains(scalar) else { continue }
@@ -706,7 +729,7 @@ enum RemoteInput {
             var body = String(decoding: u[min(from, u.count)...], as: UTF16.self)
             body = String(body.reversed().drop(while: \.isWhitespace).reversed())
             // продолжение поля Claude Code сдвинуто на два знака под "❯ "
-            if i > start + 1, body.hasPrefix("  ") { body.removeFirst(2) } else if i == start + 1, body.hasPrefix(" ") { body.removeFirst() }
+            if i > p, body.hasPrefix("  ") { body.removeFirst(2) } else if i == p, body.hasPrefix(" ") { body.removeFirst() }
             parts.append(body)
         }
         while parts.last?.isEmpty == true { parts.removeLast() }

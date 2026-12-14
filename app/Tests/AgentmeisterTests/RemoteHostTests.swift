@@ -1089,6 +1089,18 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(list.first?.name == "compact")
 }
 
+@Test func remoteScreenDropsAClaudeComposerWithTheSessionNameInItsRule() {
+    let rule = String(repeating: "─", count: 40)
+    // как на телефоне: имя сессии в верхней черте, хвост черты перенесен отдельной строкой, выше старые черты
+    let lines = ["✳ Imagining… (1m 41s)", "  ⎿  Tip: Use /btw", "", rule, rule, rule + " monorax-fixes", "─", "❯ ", rule,
+                 "  Opus 5.5 high · monorax-fixes", "  ▶▶ auto mode on"]
+    #expect(RemoteInput.composerStart(lines, agent: "claude") == 3)
+    var labeled = ["⏺ Готово", rule + " fixes ─", "❯ draft text", rule, "  Opus 5.5"]
+    #expect(RemoteInput.composerStart(labeled, agent: "claude") == 1)
+    labeled[2] = "❯ "
+    #expect(RemoteInput.promptLine(lines, composer: 5) == 7)
+}
+
 @Test func remoteScreenDropsTheOriComposerAndFooter() {
     let rule = String(repeating: "─", count: 40)
     // как на телефоне во время хода: подсказка в поле на две строки и строка состояния в три
