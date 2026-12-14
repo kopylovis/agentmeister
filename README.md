@@ -939,7 +939,8 @@ input as text rather than `[Pasted text #N]`. The text is highlighted: JSON keys
 (⌘V or a drag) shows as a thumbnail in the text: a click opens it in Quick Look, Delete drops it from the message.
 The agent, Translate, Format and ⌘C get `[Image #N]` back as text. The numbered-list button next to Format shows
 line numbers, and the window remembers the choice. The highlighting menu picks the text's language: Auto, Plain
-text, Markdown, JSON, XML, YAML or SQL. Preview shows the Markdown rendered next to the text.
+text, Markdown, JSON, XML, YAML or SQL. Preview shows the Markdown rendered next to the text; JSON and XML pasted
+without ``` show there as highlighted code blocks.
 
 The input line in the tab itself works like a text field too: a click puts the cursor at the nearest character
 boundary, a drag, ⌘A and Shift with arrows highlight text (⇧←→ by characters, ⌥⇧ or ⌃⇧ by words, ⌘⇧←→ to the

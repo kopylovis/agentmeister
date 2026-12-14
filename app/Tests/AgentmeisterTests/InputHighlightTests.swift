@@ -59,3 +59,14 @@ import Testing
     #expect(String(blocks[1].content.characters) == "Text with bold.")
     #expect(String(blocks[6].content.characters) == "code")
 }
+
+@Test func previewShowsUnfencedJsonAndXmlAsCode() {
+    let json = "{\n  \"id\": 1042,\n  \"roles\": [\"editor\"]\n}"
+    let text = "Вот ответ:\n" + json + "\nи манифест\n<activity android:name=\".Main\"/>\n\n```\n{\"fenced\": true}\n```"
+    let blocks = MarkdownPreview.blocks(text)
+    #expect(blocks.map(\.kind) == [.paragraph, .code, .paragraph, .code, .code])
+    #expect(String(blocks[1].content.characters) == json)
+    #expect(String(blocks[3].content.characters) == "<activity android:name=\".Main\"/>")
+    // the code keeps the field's colors
+    #expect(blocks[1].content.runs.contains { $0.foregroundColor != nil })
+}

@@ -73,7 +73,7 @@ struct MarkdownPreview: View {
     static func blocks(_ text: String) -> [Block] {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
-        guard let parsed = try? AttributedString(markdown: text, options: options) else {
+        guard let parsed = try? AttributedString(markdown: fencingData(text), options: options) else {
             return [Block(kind: .paragraph, content: AttributedString(text))]
         }
         var out: [Block] = []
@@ -89,11 +89,52 @@ struct MarkdownPreview: View {
                 last = identity
             }
         }
-        // у блока кода последний перевод строки дал бы пустую строку внизу
+        // у блока кода последний перевод строки дал бы пустую строку внизу, а цвета те же, что в поле
         for index in out.indices where out[index].kind == .code {
-            while out[index].content.characters.last == "\n" {
-                out[index].content.removeSubrange(out[index].content.index(beforeCharacter: out[index].content.endIndex)...)
+            var code = String(out[index].content.characters)
+            while code.hasSuffix("\n") { code.removeLast() }
+            out[index].content = highlighted(code)
+        }
+        return out
+    }
+
+    /// JSON и XML, вставленные без ```, Markdown склеил бы в абзац: такие блоки превью оборачивает в ``` само.
+    /// Блок начинается строкой с { [ или < и кончается там, где его находит TextFormat.
+    static func fencingData(_ text: String) -> String {
+        let ns = text as NSString
+        var out = ""
+        var index = 0
+        var inFence = false
+        while index < ns.length {
+            let line = ns.lineRange(for: NSRange(location: index, length: 0))
+            let content = ns.substring(with: line)
+            let trimmed = content.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") { inFence.toggle() }
+            let lead = content.utf16.count - content.drop(while: { $0 == " " || $0 == "\t" }).utf16.count
+            let start = line.location + lead
+            if !inFence, let first = trimmed.first, "{[<".contains(first) {
+                let kind: TextFormat.Kind = first == "<" ? .xml : .json
+                if let block = TextFormat.block(text, around: start, kind: kind), block.location == start {
+                    if !out.isEmpty, !out.hasSuffix("\n") { out += "\n" }
+                    out += "```" + (kind == .json ? "json" : "xml") + "\n" + ns.substring(with: block) + "\n```\n"
+                    index = NSMaxRange(block)
+                    // остаток строки после блока, обычно только перевод строки
+                    if index < ns.length, ns.character(at: index) == 0x0A { index += 1 }
+                    continue
+                }
             }
+            out += content
+            index = NSMaxRange(line)
+        }
+        return out
+    }
+
+    /// Код с цветами подсветки поля: ключи, строки, значения, теги.
+    static func highlighted(_ code: String) -> AttributedString {
+        var out = AttributedString(code)
+        for (range, kind) in InputHighlight.tokens(in: code) {
+            guard let r = Range(range, in: out) else { continue }
+            out[r].foregroundColor = Color(nsColor: InputHighlight.color(kind))
         }
         return out
     }
