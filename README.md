@@ -928,7 +928,9 @@ can be read and edited in full there. Claude Code waits for its editor doing not
 not hold it: the text is taken and given back in two quick Ctrl+G rounds, and the agent keeps working while the
 window is open. Done (⌘↩) puts the text back into the input, unless the input changed meanwhile (then the window
 asks), Cancel (Esc) keeps it as it was.
-"Use Selection for Find" moved to ⌥⌘E.
+"Use Selection for Find" moved to ⌥⌘E. Translate at the top of the window (or ⌘⇧T while it is in front) translates
+the selection, or the whole text without one, and ⌘Z undoes it. The bottom line counts lines, characters and
+tokens (an estimate: about two characters per token for Cyrillic, four for Latin).
 
 The input line in the tab itself works like a text field too: a click puts the cursor at the nearest character
 boundary, a drag, ⌘A, ⇧← and ⇧→ (by words with ⌥, ⌘ or Ctrl) highlight text, and Delete erases the

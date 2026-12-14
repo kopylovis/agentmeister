@@ -276,3 +276,17 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
     }
 }
 
+
+@Test func theInputEditorCountsLinesCharactersAndRoughTokens() {
+    let s = InputEditorModel.stats("Привет\n{\"a\": 1}")
+    #expect(s.lines == 2)
+    #expect(s.chars == 15)
+    // 6 Cyrillic letters are about 3 tokens, 9 Latin and code characters about 2
+    #expect(s.tokens == 5)
+    #expect(InputEditorModel.stats("").lines == 1)
+}
+
+@Test func aTranslatedSelectionLosesTheReplyNote() {
+    #expect(InputEditorModel.withoutReplyNote("Fix the padding\n\n(Reply in Russian.)") == "Fix the padding")
+    #expect(InputEditorModel.withoutReplyNote("Fix the padding") == "Fix the padding")
+}
