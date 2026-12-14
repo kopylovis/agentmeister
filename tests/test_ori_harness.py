@@ -445,6 +445,39 @@ class OriGuard(unittest.TestCase):
             self.assertEqual(claude_guard.ori_guard(["/tmp", "echo fine"]), 0)
 
 
+class Doctor(unittest.TestCase):
+    """agentmeister doctor про Ori: подмена агентов через ori alias, вход и MCP."""
+
+    def test_ori_alias_wrapper_in_front_of_claude_is_bad(self):
+        import doctor
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapper = Path(tmp, "claude")
+            wrapper.write_text("#!/bin/sh\n# managed by ori alias --binary\nexec ori claude -- \"$@\"\n")
+            wrapper.chmod(0o755)
+            plain = Path(tmp, "codex")
+            plain.write_text("#!/bin/sh\nexec /opt/codex \"$@\"\n")
+            plain.chmod(0o755)
+            with patch.dict(os.environ, {"PATH": tmp}), patch.object(ori_harness, "executable", return_value=None):
+                rows = doctor.check_ori()
+        self.assertEqual(rows[0][0], "bad")
+        self.assertIn("claude", rows[0][1])
+        self.assertIn("ori unalias", rows[0][1])
+        self.assertEqual([r for r in rows if r[0] == "bad"], rows[:1])
+
+    def test_missing_mcp_points_to_setup(self):
+        import doctor
+        import app_state
+        with tempfile.TemporaryDirectory() as tmp, routes(tmp), patch.dict(os.environ, {"PATH": tmp}), \
+                patch.object(ori_harness, "executable", return_value="/opt/ori"), \
+                patch("agent_update.version", return_value="0.18.5"), \
+                patch.object(app_state, "signed_in", return_value={"signedIn": False}):
+            rows = doctor.check_ori()
+        self.assertEqual(rows[0], ("ok", "Ori 0.18.5"))
+        self.assertEqual(rows[1][0], "warn")
+        self.assertEqual(rows[2][0], "warn")
+        self.assertIn("agentmeister --harness ori setup", rows[2][1])
+
+
 class Mcp(unittest.TestCase):
     def test_setup_adds_and_removes_only_its_server(self):
         with tempfile.TemporaryDirectory() as tmp, routes(tmp):

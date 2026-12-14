@@ -164,8 +164,8 @@ struct OnboardingView: View {
         // \u{2060} не дает перенести путь после "~/"
         case .projects: return l.t("Не папка проекта, а папка уровнем выше, где проекты лежат рядом. По умолчанию это ~/\u{2060}Developer.",
                                    "Not a project folder but the one above it, where your projects sit side by side. It is ~/\u{2060}Developer by default.")
-        case .agents: return l.t("Agentmeister запускает Claude Code, Codex и Antigravity в своих вкладках. Нужен хотя бы один из них.",
-                                 "Agentmeister runs Claude Code, Codex and Antigravity in its own tabs. You need at least one of them.")
+        case .agents: return l.t("Agentmeister запускает Claude Code, Codex, Antigravity и Ori Code в своих вкладках. Нужен хотя бы один из них.",
+                                 "Agentmeister runs Claude Code, Codex, Antigravity and Ori Code in its own tabs. You need at least one of them.")
         case .proxy: return l.t("Сессии через proxy работают в sandbox-exec и ходят в сеть только через mihomo. Вход в агентов на следующем шаге тоже пойдет через него.",
                                 "Proxied sessions run in sandbox-exec and reach the network only through mihomo. Signing in to the agents on the next step goes through it too.")
         case .signIn: return l.t("Каждый агент хранит свой вход. Agentmeister только открывает страницу входа и проверяет, что он прошел.",
@@ -254,6 +254,7 @@ struct OnboardingView: View {
             agentCard(.claude, data?.claude)
             agentCard(.codex, data?.codex)
             agentCard(.agy, data?.agy)
+            agentCard(.ori, data?.ori)
             Note(text: l.t("Агенты ставятся в обычные места, как без Agentmeister. Их можно запускать и из терминала.",
                            "Agents install to their usual places, as they would without Agentmeister. You can still run them from a terminal."))
             Button { Task { await reload() } } label: { Label(l.t("Проверить снова", "Check again"), systemImage: "arrow.clockwise") }
@@ -261,7 +262,7 @@ struct OnboardingView: View {
         }
     }
 
-    /// Агент одной строкой: значок, имя и состояние, справа кнопка установки. Так три агента помещаются в шаг.
+    /// Агент одной строкой: значок, имя и состояние, справа кнопка установки. Так все агенты помещаются в шаг.
     private func agentCard(_ agent: LaunchSpec.Agent, _ info: SettingsData.Agent?) -> some View {
         card {
             HStack(spacing: 12) {
@@ -278,7 +279,7 @@ struct OnboardingView: View {
                 }
                 Spacer(minLength: 8)
                 if data != nil, info?.installed != true {
-                    UtilityButton(title: agent == .claude ? l.t("Установить", "Install") : l.t("Установить через Homebrew", "Install with Homebrew"),
+                    UtilityButton(title: agent == .claude || agent == .ori ? l.t("Установить", "Install") : l.t("Установить через Homebrew", "Install with Homebrew"),
                                   args: ["--harness", agent.rawValue, "install"], prominent: true, small: true, symbol: "arrow.down.circle",
                                   sheetTitle: l.t("Установить ", "Install ") + agent.name,
                                   onFinish: { await reload() })
@@ -380,15 +381,18 @@ struct OnboardingView: View {
             signInCard(.claude, data?.claude, ready: ready)
             signInCard(.codex, data?.codex, ready: ready)
             signInCard(.agy, data?.agy, ready: ready)
-            Note(text: l.t("Claude Code и Antigravity хранят вход в связке ключей macOS, Codex в ~/.codex/auth.json. Сессии через proxy продлевают его через тот же proxy. Antigravity входит в своем окне: кнопка откроет его во вкладке.",
-                           "Claude Code and Antigravity keep their sign-in in the macOS keychain, Codex in ~/.codex/auth.json. Proxied sessions refresh it through the same proxy. Antigravity signs in inside its own window: the button opens it in a tab."))
+            signInCard(.ori, data?.ori, ready: ready)
+            Note(text: l.t("Claude Code и Antigravity хранят вход в связке ключей macOS, Codex в ~/.codex/auth.json, Ori Code в ~/.ori. Сессии через proxy продлевают его через тот же proxy. Antigravity входит в своем окне: кнопка откроет его во вкладке. Ori входит через браузер: кнопка откроет ori login во вкладке терминала. Поставь лимит трат на ключ OpenRouter.",
+                           "Claude Code and Antigravity keep their sign-in in the macOS keychain, Codex in ~/.codex/auth.json, Ori Code in ~/.ori. Proxied sessions refresh it through the same proxy. Antigravity signs in inside its own window: the button opens it in a tab. Ori signs in through the browser: the button opens ori login in a terminal tab. Set a spending limit on the OpenRouter key."))
         }
     }
 
     /// Вход одной строкой, кнопка справа. У agy нет команды входа и выхода снаружи: "Войти" открывает его во вкладке,
     /// а выходят в нем самом через /logout.
     private func signInCard(_ agent: LaunchSpec.Agent, _ info: SettingsData.Agent?, ready: Bool) -> some View {
-        let logout = agent == .claude ? ["claude", "auth", "logout"] : ["codex", "logout"]
+        // ori logout не через песочницу proxy: файлы входа ori закрыты для сессий
+        let logout = agent == .ori ? ["--harness", "ori", "logout"]
+            : ["proxy", "run", "--claude", "--"] + (agent == .claude ? ["claude", "auth", "logout"] : ["codex", "logout"])
         return card {
             HStack(spacing: 12) {
                 AgentBadge(agent: agent, size: 36)
@@ -399,6 +403,7 @@ struct OnboardingView: View {
                     } else if let info, info.installed {
                         if info.signedInValue {
                             let plan = agent == .agy ? (info.plan == "Google" ? l.t("аккаунт Google", "Google account") : info.plan)
+                                : agent == .ori ? (info.plan == "OpenRouter" ? l.t("аккаунт OpenRouter", "OpenRouter account") : info.plan)
                                 : info.plan.map { l.t("подписка ", "") + $0 + l.t("", " plan") }
                             let who = info.email.map { l.t(" как ", " as ") + $0 } ?? ""
                             statusLine(true, l.t("Вошли", "Signed in") + who + (plan.map { " · " + $0 } ?? ""))
@@ -412,14 +417,14 @@ struct OnboardingView: View {
                 Spacer(minLength: 8)
                 if let info, info.installed {
                     if info.signedInValue && agent != .agy {
-                        UtilityButton(title: l.t("Выйти", "Sign out"), args: ["proxy", "run", "--claude", "--"] + logout,
+                        UtilityButton(title: l.t("Выйти", "Sign out"), args: logout,
                                       small: true, symbol: "rectangle.portrait.and.arrow.right", mode: .inline,
                                       busyTitle: l.t("Выхожу", "Signing out"), onFinish: { await reload() })
                             .disabled(!ready)
                             .fixedSize()
                     } else if !info.signedInValue {
                         // способ, маршрут и где открыть вход выбираются в диалоге, по умолчанию через proxy
-                        Button { if agent == .agy { signInAgy() } else { signingIn = agent } } label: {
+                        Button { if agent == .agy { signInAgy() } else if agent == .ori { signInOri() } else { signingIn = agent } } label: {
                             Label(l.t("Войти", "Sign in"), systemImage: "person.crop.circle")
                         }
                         .buttonStyle(PillStyle(prominent: true, small: true))
@@ -428,6 +433,13 @@ struct OnboardingView: View {
                 }
             }
         }
+    }
+
+    /// Вход в Ori: ori login во вкладке терминала напрямую, он ждет ответа браузера на 127.0.0.1.
+    private func signInOri() {
+        let home = NSHomeDirectory()
+        workspace.open(LaunchSpec.terminal(name: (home as NSString).lastPathComponent, path: home, direct: true,
+                                           command: "ORI_TELEMETRY=0 ori login"))
     }
 
     /// Вход в agy есть только в нем самом: вкладка agy в домашней папке маршрутом по умолчанию.

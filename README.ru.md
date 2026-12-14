@@ -146,6 +146,7 @@ agentmeister --harness agy setup        установить хуки, MCP и с
 agentmeister --harness ori . -x          запустить Ori Code (агент OpenRouter) в текущей папке
 agentmeister --harness ori install      установить ori установщиком OpenRouter
 agentmeister --harness ori setup        добавить MCP agentmeister в Ori Code
+agentmeister --harness ori logout       выйти из OpenRouter (ori logout вне песочницы proxy)
 agentmeister --harness ori models       модели OpenRouter, на которых работает Ori Code, с ценами (JSON, кеш на сутки)
 agentmeister --harness codex kcalm        выбрать сессию проекта
 agentmeister --harness codex install     установить Codex CLI через Homebrew

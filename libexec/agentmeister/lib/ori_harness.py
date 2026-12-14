@@ -3,6 +3,7 @@
 agentmeister --harness ori [проект] [-x [подписка] | -d] [-- флаги ori code]   запустить Ori Code
 agentmeister --harness ori install                                            поставить ori установщиком OpenRouter
 agentmeister --harness ori setup [--remove]                                   MCP agentmeister в Ori Code
+agentmeister --harness ori logout                                             выйти из OpenRouter (ori logout)
 agentmeister --harness ori models [--refresh]                                 каталог моделей OpenRouter для выбора, JSON
 agentmeister --harness ori mcp                                                то, что вызывает сам Ori Code
 
@@ -611,6 +612,12 @@ def main(argv):
     try:
         if argv[:1] == ["install"]:
             return install(argv[1:])
+        if argv == ["logout"]:
+            # не через песочницу proxy: файлы входа ori закрыты для сессий
+            ori = executable()
+            if not ori:
+                raise ValueError(tr("Команда ori не найдена.", "The ori command is missing."))
+            return subprocess.run([ori, "logout"], env=ori_env()).returncode
         if argv[:1] == ["setup"]:
             return setup(argv[1:])
         if argv[:1] == ["session"]:
