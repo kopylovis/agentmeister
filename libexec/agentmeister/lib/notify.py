@@ -773,20 +773,26 @@ def signal_tab_done(tab):
         pass
 
 
-def hook(codex=False, agy=False):
+# id сессии Ori Code: ses_ и строчные буквы с цифрами (свои вкладки задают ses_am…)
+ORI_SID = re.compile(r"ses_[a-z0-9]{4,64}")
+
+
+def hook(codex=False, agy=False, ori=False, payload=None):
+    """ori: событие от наблюдателя Ori Code (ori_harness watch), payload он передает сам, а не через stdin."""
     # claude -p, который запускает /ask: он отвечает другому Claude, а не человеку, уведомлять не о чем
     if os.environ.get("MNRH_CHILD") == "1":
         return 0
-    try:
-        payload = json.load(sys.stdin)
-    except ValueError:
-        return 0
+    if payload is None:
+        try:
+            payload = json.load(sys.stdin)
+        except ValueError:
+            return 0
     if not isinstance(payload, dict):
         return 0
     sid = payload.get("session_id") or ""
-    if not isinstance(sid, str) or not UUID_RE.fullmatch(sid):
+    if not isinstance(sid, str) or not (ORI_SID if ori else UUID_RE).fullmatch(sid):
         return 0
-    if not codex and not agy:
+    if not codex and not agy and not ori:
         # заметки Heads up от Claude Code: снять новые, пока помним, чья это сессия (agentmeister headsup)
         try:
             import headsup
@@ -794,7 +800,7 @@ def hook(codex=False, agy=False):
         except Exception:
             pass
     event = payload.get("hook_event_name")
-    if event == "Stop" and not codex and not agy:
+    if event == "Stop" and not codex and not agy:  # и Ori: звонок на его вкладке, как у Claude
         # звонок на вкладке приложения не зависит от баннера: его нет, когда уведомления выключены или ход короткий
         signal_tab_done(app_tab())
     if not enabled():
@@ -814,11 +820,15 @@ def hook(codex=False, agy=False):
     if not what:
         return 0
     tab = app_tab()
-    tty = "app:" + tab if tab else codex_terminal(sid) if codex else agy_terminal() if agy else own_terminal()
+    if ori:
+        # Ori Code из обычного терминала: щелчок по уведомлению ведет в iTerm2, если сессия там
+        tty = "app:" + tab if tab else iterm_session()
+    else:
+        tty = "app:" + tab if tab else codex_terminal(sid) if codex else agy_terminal() if agy else own_terminal()
     transcript = payload.get("transcript_path")
     if not tty and agy:
         return 0
-    if not tty:
+    if not tty and not ori:
         # без tty это может быть codex exec или claude -p: уведомляем только об интерактивной сессии
         from claude_proc import interactive_session
         if not (codex_cli_session(transcript) if codex else interactive_session(sid)):
@@ -830,7 +840,7 @@ def hook(codex=False, agy=False):
         bundle = APP_BUNDLE
     elif tty.startswith("iterm:"):
         bundle = ITERM_BUNDLE
-    elif (codex or agy) and tty and bundle not in TERMINALS:
+    elif (codex or agy or ori) and tty and bundle not in TERMINALS:
         front = front_bundle()
         bundle = front if front in TERMINALS else ""
     native = native_push(payload)
@@ -839,10 +849,10 @@ def hook(codex=False, agy=False):
     if not on_mac and not phone:
         return 0
     head, body = what
-    agent = "Codex" if codex else "Antigravity" if agy else "Claude Code"
+    agent = "Codex" if codex else "Antigravity" if agy else "Ori Code" if ori else "Claude Code"
     cwd = payload.get("cwd") or ""
     project = "~" if cwd.rstrip("/") == HOME else os.path.basename(cwd.rstrip("/")) or agent
-    title = "" if codex or agy else session_title(sid, transcript)
+    title = (payload.get("title") or "") if ori else "" if codex or agy else session_title(sid, transcript)
     sent = False
     if on_mac:
         if ensure_app(background=True):

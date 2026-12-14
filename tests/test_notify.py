@@ -1290,6 +1290,47 @@ class CodexNotify(unittest.TestCase):
             self.assertEqual(telegram_done, ("project", "", done[2]))
 
 
+
+class OriNotify(unittest.TestCase):
+    """События Ori Code приходят от наблюдателя ori_harness, а не через stdin: id сессии вида ses_…"""
+
+    def setUp(self):
+        pin_lang(self, "ru")
+
+    def test_ori_question_and_done_reach_the_mac_and_the_phone(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(notify, "STATE", tmp), \
+                mock.patch.object(notify, "enabled", return_value=True), \
+                mock.patch.object(notify, "after", return_value=0), \
+                mock.patch.object(notify, "app_tab", return_value="0b7c9d3e-1f2a-4b5c-8d6e-7f8091a2b3c4"), \
+                mock.patch.object(notify, "watching", return_value=False), \
+                mock.patch.object(notify, "signal_tab_done") as bell, \
+                mock.patch.object(notify, "launch") as launch, \
+                mock.patch.object(notify, "ensure_app", return_value=True), \
+                mock.patch.object(notify.telegram, "configured", return_value=True), \
+                mock.patch.object(notify.telegram, "mode", return_value="always"), \
+                mock.patch.object(notify.telegram, "send") as send, \
+                mock.patch.object(notify.ntfy_alert, "configured", return_value=False), \
+                mock.patch.object(notify, "post", return_value="ok") as post:
+            base = {"session_id": "ses_am0123456789abcdef0123", "cwd": "/w/app", "title": "migrate db"}
+            for event, extra in (("UserPromptSubmit", {}),
+                                 ("Notification", {"notification_type": "agent_needs_input",
+                                                   "message": "Proceed with migration? (Yes / No)"}),
+                                 ("UserPromptSubmit", {}),
+                                 ("Stop", {"last_assistant_message": "Migrated 3 tables."})):
+                self.assertEqual(notify.hook(ori=True, payload=dict(base, hook_event_name=event, **extra)), 0)
+            ask, done = [call.args for call in post.call_args_list]
+            self.assertEqual(ask[:3], ("app: Нужен ответ", "migrate db", "Proceed with migration? (Yes / No)"))
+            self.assertIn("Готово", done[0])
+            self.assertEqual(done[2], "Migrated 3 tables.")
+            self.assertEqual(len(send.call_args_list), 2)
+            bell.assert_called_once()
+            # ответ на вопрос снял уведомление о нем, если notifier есть на этом Mac
+            self.assertTrue(all(c.args[0][:1] == ["remove"] for c in launch.call_args_list))
+            # чужой id не уведомляет
+            self.assertEqual(notify.hook(ori=True, payload=dict(base, session_id="../x", hook_event_name="Stop")), 0)
+            self.assertEqual(len(post.call_args_list), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
 

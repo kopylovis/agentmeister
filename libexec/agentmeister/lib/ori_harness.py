@@ -132,14 +132,8 @@ def alive(sock):
 
 def session_status(sock, sid):
     """Статус сессии на сервере: idle, in_progress, requires_action. None, если такой сессии там нет."""
-    try:
-        code, data = request(sock, "GET", f"/v1/agents/sessions/{sid}")
-    except OSError:
-        return None
-    if code != 200 or not isinstance(data, dict):
-        return None
-    data = data.get("session", data)
-    return data.get("status") if isinstance(data, dict) else None
+    info = session_info(sock, sid)
+    return info.get("status") if info else None
 
 
 def ori_env():
@@ -230,6 +224,137 @@ def send_prompt(ori, route, sid, cwd, prompt, model_flags):
         time.sleep(0.2)
 
 
+def session_info(sock, sid):
+    """Сводка сессии с сервера: status, title, preview, default_thread_id. None без сессии или сервера."""
+    try:
+        code, data = request(sock, "GET", f"/v1/agents/sessions/{sid}")
+    except OSError:
+        return None
+    if code != 200 or not isinstance(data, dict):
+        return None
+    data = data.get("session", data)
+    return data if isinstance(data, dict) else None
+
+
+def question(sock, sid):
+    """Текст вопроса, которого ждет сессия (ask_user): вопрос и варианты. Он есть только в снимке потока событий
+    (документ core.run, waits), поэтому читаем первое событие потока и закрываем его."""
+    try:
+        conn = UnixHTTP(sock, 3)
+        conn.request("GET", f"/v1/agents/sessions/{sid}/events")
+        response = conn.getresponse()
+        if response.status != 200:
+            return ""
+        for _ in range(200):
+            line = response.fp.readline(4_000_000)
+            if not line:
+                break
+            if line.startswith(b"data:"):
+                snapshot = json.loads(line[5:])
+                break
+        else:
+            return ""
+        conn.close()
+    except (OSError, ValueError):
+        return ""
+    parts = []
+    for doc in snapshot.get("documents") or []:
+        if not isinstance(doc, dict) or doc.get("kind") != "core.run" or not isinstance(doc.get("value"), dict):
+            continue
+        for wait in doc["value"].get("waits") or []:
+            for q in ((wait.get("prompt") or {}).get("questions") or []) if isinstance(wait, dict) else []:
+                text = q.get("question") or ""
+                labels = [o.get("label") for o in q.get("options") or [] if isinstance(o, dict) and o.get("label")]
+                parts.append(text + (" (" + " / ".join(labels) + ")" if labels else ""))
+    return "\n".join(p for p in parts if p)
+
+
+def last_reply(sock, sid, thread):
+    """Последний ответ ассистента в треде: текст для уведомления о готовом ходе."""
+    if not thread:
+        return ""
+    try:
+        code, data = request(sock, "GET", f"/v1/agents/sessions/{sid}/threads/{thread}/items?limit=10&order=desc")
+    except OSError:
+        return ""
+    for item in (data or {}).get("data") or [] if code == 200 and isinstance(data, dict) else []:
+        if isinstance(item, dict) and item.get("type") == "message" and item.get("role") == "assistant":
+            return "".join(c.get("text", "") for c in item.get("content") or []
+                           if isinstance(c, dict) and c.get("type") == "output_text").strip()
+    return ""
+
+
+def events_for(previous, status):
+    """События уведомлений, как у хуков Codex, по смене статуса сессии Ori: ход начался (UserPromptSubmit),
+    агент спрашивает (вопрос) или ход закончился (Stop). Ответ на вопрос снова начинает ход."""
+    if status == previous or status is None:
+        return []
+    if status == "in_progress":
+        return ["UserPromptSubmit"]
+    if status == "requires_action":
+        return ["Question"]
+    if status == "idle" and previous == "in_progress":
+        return ["Stop"]
+    return []
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def notify_event(event, sid, cwd, info, sock):
+    import notify
+    payload = {"session_id": sid, "cwd": cwd, "title": (info or {}).get("title") or (info or {}).get("preview") or ""}
+    if event == "Question":
+        payload.update(hook_event_name="Notification", notification_type="agent_needs_input",
+                       message=question(sock, sid))
+    elif event == "Stop":
+        payload.update(hook_event_name="Stop",
+                       last_assistant_message=last_reply(sock, sid, (info or {}).get("default_thread_id")))
+    else:
+        payload["hook_event_name"] = event
+    notify.hook(ori=True, payload=payload)
+
+
+def watch(argv):
+    """Наблюдатель вкладки: пока жив TUI (pid), раз в секунду смотрит статус сессии на сервере и отдает
+    смены статуса в notify, как хуки других агентов. Хуков у Ori нет, это их замена."""
+    parser = argparse.ArgumentParser(prog="ori_harness.py watch")
+    parser.add_argument("--socket", required=True)
+    parser.add_argument("--session", required=True)
+    parser.add_argument("--pid", type=int, required=True)
+    parser.add_argument("--cwd", required=True)
+    parser.add_argument("--interval", type=float, default=1.0)
+    args = parser.parse_args(argv)
+    previous = None
+    while pid_alive(args.pid):
+        info = session_info(args.socket, args.session)
+        status = info.get("status") if info else None
+        for event in events_for(previous, status):
+            try:
+                notify_event(event, args.session, args.cwd, info, args.socket)
+            except Exception:  # noqa: BLE001 — уведомление не должно ронять наблюдателя
+                pass
+        if status is not None:
+            previous = status
+        time.sleep(args.interval)
+    return 0
+
+
+def start_watcher(route, sid, cwd):
+    """Наблюдатель в фоне, со своим сеансом: TUI займет этот процесс через exec, а наблюдатель следит за его pid."""
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "watch", "--socket", route.sock, "--session", sid,
+                      "--pid", str(os.getpid()), "--cwd", cwd],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+
+
 def split_flags(flags):
     """(свои флаги: prompt, session; флаги ori code: --model и --reasoning-effort первыми, остальное за ними).
     ori code понимает свои флаги только до первого чужого, дальше все уходит в сам Ori Code."""
@@ -271,6 +396,7 @@ def session_step(argv):
     os.makedirs(route.dir, mode=0o700, exist_ok=True)
     adopt(args.ori, route, args.session)
     ensure_server(args.ori, route)
+    start_watcher(route, args.session, args.cwd)
     if args.prompt:
         send_prompt(args.ori, route, args.session, args.cwd, args.prompt, model_flags)
     cmd = [args.ori, "code", *model_flags, "--session", args.session, "--socket", route.sock, *passthrough]
@@ -449,6 +575,8 @@ def main(argv):
             return session_step(argv[1:])
         if argv[:1] == ["models"]:
             return models(argv[1:])
+        if argv[:1] == ["watch"]:
+            return watch(argv[1:])
         if argv == ["mcp"]:
             # инструменты как у Codex и agy: без перезапуска и /slim, которые умеет только Claude Code
             os.environ["MNRH_MCP_HARNESS"] = "ori"

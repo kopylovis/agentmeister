@@ -90,6 +90,7 @@ class Launch(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, routes(tmp), \
                 patch.object(ori_harness, "adopt") as adopt, patch.object(ori_harness, "ensure_server") as server, \
                 patch.object(ori_harness, "send_prompt") as prompt, \
+                patch.object(ori_harness, "start_watcher") as watcher, \
                 patch.object(ori_harness.os, "execvpe") as run:
             folder = os.path.join(tmp, "agent", "am", "direct")
             ori_harness.session_step(["--ori", "/opt/ori", "--dir", folder, "--cwd", tmp, "--session", "ses_am1",
@@ -99,6 +100,7 @@ class Launch(unittest.TestCase):
         self.assertEqual(route.sock, os.path.join(folder, "ori.sock"))
         self.assertEqual(adopt.call_args.args[2], "ses_am1")
         self.assertEqual(prompt.call_args.args[2:], ("ses_am1", tmp, "hi", ["--model", "x/y"]))
+        self.assertEqual(watcher.call_args.args[1:], ("ses_am1", tmp))
         cmd, env = run.call_args.args[1], run.call_args.args[2]
         self.assertEqual(cmd, ["/opt/ori", "code", "--model", "x/y", "--session", "ses_am1",
                                "--socket", route.sock, "--theme", "ayu"])
@@ -202,6 +204,104 @@ class Server(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+
+class FakeOri:
+    """Сервер Ori на unix-сокете для тестов: сессия, ее элементы и снимок потока событий."""
+
+    def __init__(self, routes):
+        self.routes = routes
+
+    def __enter__(self):
+        routes = self.routes
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                path = self.path.split("?")[0]
+                body = routes.get(path)
+                self.send_response(200 if body is not None else 404)
+                self.end_headers()
+                if isinstance(body, str):
+                    self.wfile.write(body.encode())
+                else:
+                    self.wfile.write(json.dumps(body if body is not None else {"error": {}}).encode())
+
+            def log_message(self, *args):
+                pass
+
+        class Server(socketserver.UnixStreamServer):
+            def get_request(self):
+                request, _ = super().get_request()
+                return request, ("local", 0)
+
+        self.tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.sock = os.path.join(self.tmp.name, "ori.sock")
+        self.server = Server(self.sock, Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+
+class Watcher(unittest.TestCase):
+    """Хуков у Ori нет: наблюдатель превращает смены статуса сессии в события уведомлений."""
+
+    def test_status_changes_become_hook_events(self):
+        self.assertEqual(ori_harness.events_for(None, "in_progress"), ["UserPromptSubmit"])
+        self.assertEqual(ori_harness.events_for("in_progress", "requires_action"), ["Question"])
+        self.assertEqual(ori_harness.events_for("requires_action", "in_progress"), ["UserPromptSubmit"])
+        self.assertEqual(ori_harness.events_for("in_progress", "idle"), ["Stop"])
+        # вкладка открылась на свободной сессии или повторный опрос: событий нет
+        self.assertEqual(ori_harness.events_for(None, "idle"), [])
+        self.assertEqual(ori_harness.events_for("idle", "idle"), [])
+        self.assertEqual(ori_harness.events_for("idle", None), [])
+
+    def test_question_and_last_reply_come_from_the_server(self):
+        snapshot = {"session": {"id": "ses_am1"}, "documents": [{"kind": "core.run", "value": {"waits": [{"prompt": {
+            "type": "ask_user", "questions": [{"question": "Proceed with migration?",
+                                               "options": [{"label": "Yes"}, {"label": "No"}]}]}}]}}]}
+        items = {"data": [{"type": "message", "role": "assistant",
+                           "content": [{"type": "output_text", "text": "Migrated 3 tables."}]},
+                          {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]}]}
+        routes = {"/v1/agents/sessions/ses_am1": {"session": {"status": "idle", "default_thread_id": "thr_1",
+                                                               "preview": "migrate db"}},
+                  "/v1/agents/sessions/ses_am1/events": "event: session.snapshot\ndata: " + json.dumps(snapshot) + "\n\n",
+                  "/v1/agents/sessions/ses_am1/threads/thr_1/items": items}
+        with FakeOri(routes) as ori:
+            self.assertEqual(ori_harness.question(ori.sock, "ses_am1"), "Proceed with migration? (Yes / No)")
+            self.assertEqual(ori_harness.last_reply(ori.sock, "ses_am1", "thr_1"), "Migrated 3 tables.")
+            self.assertEqual(ori_harness.session_info(ori.sock, "ses_am1")["preview"], "migrate db")
+            self.assertEqual(ori_harness.question(ori.sock, "ses_other"), "")
+
+    def test_events_reach_notify_as_ori(self):
+        import notify
+        sent = []
+        with patch.object(notify, "hook", side_effect=lambda **kw: sent.append(kw)), \
+                patch.object(ori_harness, "question", return_value="Proceed? (Yes / No)"), \
+                patch.object(ori_harness, "last_reply", return_value="Done."):
+            info = {"title": None, "preview": "migrate db", "default_thread_id": "thr_1"}
+            for event in ("UserPromptSubmit", "Question", "Stop"):
+                ori_harness.notify_event(event, "ses_am1", "/w/app", info, "/s")
+        self.assertTrue(all(kw["ori"] for kw in sent))
+        start, ask, stop = [kw["payload"] for kw in sent]
+        self.assertEqual((start["hook_event_name"], start["title"], start["cwd"]), ("UserPromptSubmit", "migrate db", "/w/app"))
+        self.assertEqual((ask["hook_event_name"], ask["notification_type"], ask["message"]),
+                         ("Notification", "agent_needs_input", "Proceed? (Yes / No)"))
+        self.assertEqual((stop["hook_event_name"], stop["last_assistant_message"]), ("Stop", "Done."))
+
+    def test_watcher_stops_with_the_tui(self):
+        calls = []
+        statuses = iter(["in_progress", "requires_action", "in_progress", "idle"])
+        alive = iter([True, True, True, True, False])
+        with patch.object(ori_harness, "pid_alive", lambda pid: next(alive)), \
+                patch.object(ori_harness, "session_info", lambda sock, sid: {"status": next(statuses)}), \
+                patch.object(ori_harness, "notify_event", lambda event, *a: calls.append(event)), \
+                patch.object(ori_harness.time, "sleep"):
+            ori_harness.watch(["--socket", "/s", "--session", "ses_am1", "--pid", "1", "--cwd", "/w"])
+        self.assertEqual(calls, ["UserPromptSubmit", "Question", "UserPromptSubmit", "Stop"])
 
 
 class Mcp(unittest.TestCase):
