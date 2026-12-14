@@ -94,6 +94,8 @@ final class InputEditorModel: ObservableObject {
     @Published var translating = false
     /// Почему перевод не вышел, пару секунд на месте кнопки.
     @Published var translateFailure: String?
+    /// Подсказка после формата справа в ряду инструментов, warn красит ее как предупреждение.
+    @Published var notice: (text: String, warn: Bool)?
     let l: L
     /// Текст ввода, каким его отдал агент. Его агент сверяет перед заменой.
     private let original: String
@@ -132,10 +134,63 @@ final class InputEditorModel: ObservableObject {
             }
             // просьба отвечать на твоем языке нужна в конце сообщения, а не посреди выделенного куска
             let english = range == whole ? r.text : Self.withoutReplyNote(r.text)
-            guard view.shouldChangeText(in: range, replacementString: english) else { return }
-            view.textStorage?.replaceCharacters(in: range, with: english)
-            view.didChangeText()
-            view.setSelectedRange(NSRange(location: range.location, length: (english as NSString).length))
+            replace(range, with: english, in: view)
+        }
+    }
+
+    /// Правка поля одной операцией: ⌘Z возвращает как было, новый текст остается выделенным.
+    private func replace(_ range: NSRange, with text: String, in view: NSTextView) {
+        guard view.shouldChangeText(in: range, replacementString: text) else { return }
+        view.textStorage?.replaceCharacters(in: range, with: text)
+        view.didChangeText()
+        view.setSelectedRange(NSRange(location: range.location, length: (text as NSString).length))
+        view.scrollRangeToVisible(view.selectedRange())
+    }
+
+    enum FormatAction { case pretty, compact, fence }
+
+    /// Формат выделения, а без него блока у курсора (TextFormat).
+    func format(_ action: FormatAction) {
+        guard let view = textView else { return }
+        let text = view.string, selection = view.selectedRange()
+        let sub = { (r: NSRange) in (text as NSString).substring(with: r) }
+        var result: (NSRange, String)?
+        switch action {
+        case .pretty:
+            if let r = TextFormat.target(text, selection: selection, kind: .json), let out = TextFormat.json(sub(r), pretty: true) {
+                result = (r, out)
+            } else if let r = TextFormat.target(text, selection: selection, kind: .xml), let out = TextFormat.xml(sub(r)) {
+                result = (r, out)
+            }
+        case .compact:
+            if let r = TextFormat.target(text, selection: selection, kind: .json), let out = TextFormat.json(sub(r), pretty: false) {
+                result = (r, out)
+            }
+        case .fence:
+            if let r = TextFormat.fenceTarget(text, selection: selection) { result = (r, TextFormat.fenced(sub(r))) }
+        }
+        guard let (range, out) = result else {
+            show(action == .fence ? l.t("Нечего обернуть: выдели текст", "Nothing to wrap: select some text")
+                 : action == .compact ? l.t("Не нашел JSON: выдели его или поставь курсор внутрь", "No JSON here: select it or put the cursor inside")
+                 : l.t("Не нашел JSON или XML: выдели блок или поставь курсор внутрь", "No JSON or XML here: select it or put the cursor inside"),
+                 warn: true)
+            return
+        }
+        guard out != sub(range) else {
+            show(l.t("Уже в таком виде", "Already like that"), warn: false)
+            return
+        }
+        replace(range, with: out, in: view)
+        // Claude Code сворачивает обратно только вставки, текст которых не менялся
+        show(action == .fence ? l.t("Обернуто в блок кода, ⌘Z отменит", "Wrapped in a code block, ⌘Z undoes it")
+             : l.t("Если это была вставка, она вернется в ввод текстом, а не [Pasted text]",
+                   "If this was a paste, it goes back into the input as text, not [Pasted text]"), warn: false)
+    }
+
+    private func show(_ text: String, warn: Bool) {
+        notice = (text, warn)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            if self?.notice?.text == text { self?.notice = nil }
         }
     }
 
@@ -250,15 +305,49 @@ struct InputEditorView: View {
             .disabled(model.translating)
             .help(model.translateFailure ?? l.t("Перевести на английский выделенное, а без выделения весь текст",
                                                 "Translate the selection to English, or the whole text without one"))
+            Menu {
+                Button(l.t("Форматировать JSON или XML", "Format JSON or XML")) { model.format(.pretty) }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                Button(l.t("JSON в одну строку", "JSON on one line")) { model.format(.compact) }
+                    .keyboardShortcut("f", modifiers: [.command, .shift, .option])
+                Divider()
+                Button(l.t("Обернуть в блок кода ```", "Wrap in a ``` code block")) { model.format(.fence) }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "curlybraces")
+                    Text(l.t("Формат", "Format"))
+                }
+                .font(.system(size: 12))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.hoverCapsule(.overlay))
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background(Capsule().fill(Ink.chip))
+            .foregroundStyle(Ink.text2)
+            .fixedSize()
+            .help(l.t("Выделенное, а без выделения блок у курсора", "The selection, or the block at the cursor without one"))
             Spacer(minLength: 12)
-            Text(l.t("Вставки раскрыты целиком, агент работает дальше", "Pastes are shown in full, the agent keeps working"))
+            Text(model.notice?.text ?? l.t("Вставки раскрыты целиком, агент работает дальше", "Pastes are shown in full, the agent keeps working"))
                 .font(.system(size: 11))
-                .foregroundStyle(Ink.faint)
+                .foregroundStyle(model.notice?.warn == true ? Ink.amber : model.notice != nil ? Ink.muted : Ink.faint)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        // сочетания пунктов меню работают и при закрытом меню
+        .background {
+            Group {
+                Button("") { model.format(.pretty) }.keyboardShortcut("f", modifiers: [.command, .shift])
+                Button("") { model.format(.compact) }.keyboardShortcut("f", modifiers: [.command, .shift, .option])
+                Button("") { model.format(.fence) }.keyboardShortcut("k", modifiers: [.command, .shift])
+            }
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        }
     }
 
     private func banner(_ issue: InputEditorModel.Issue) -> some View {
