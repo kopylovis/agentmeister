@@ -271,6 +271,12 @@ struct NewTabSheet: View {
         var spec = LaunchSpec(projectName: base.projectName, projectPath: base.projectPath, agent: agent,
                               direct: direct, subscription: direct ? nil : subscription)
         spec.remoteControl = agent == .claude && claudeRemote
+        // Ori без модели: лист New session с выбором модели, когда этот лист закроется
+        if spec.needsOriModel {
+            let path = base.projectPath
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { workspace.askOriModel(project: path, ui: ui) }
+            return
+        }
         workspace.open(spec)
     }
 }

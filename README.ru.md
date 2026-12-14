@@ -146,6 +146,7 @@ agentmeister --harness agy setup        установить хуки, MCP и с
 agentmeister --harness ori . -x          запустить Ori Code (агент OpenRouter) в текущей папке
 agentmeister --harness ori install      установить ori установщиком OpenRouter
 agentmeister --harness ori setup        добавить MCP agentmeister в Ori Code
+agentmeister --harness ori models       модели OpenRouter, на которых работает Ori Code, с ценами (JSON, кеш на сутки)
 agentmeister --harness codex kcalm        выбрать сессию проекта
 agentmeister --harness codex install     установить Codex CLI через Homebrew
 agentmeister --harness codex setup       установить хуки, навык и MCP
@@ -471,7 +472,12 @@ Ori Code (`agentmeister --harness ori -x`) идет в строгом профи
 сессию у сервера маршрута: точка состояния вкладки, звук вопроса и счетчик в Dock работают как у Claude Code, а вопрос
 агента (`ask_user`) виден как ожидание ответа. Если продолжить сессию на другом маршруте, она переедет в хранилище
 этого маршрута. Сессии `ori code` из обычного терминала (`~/.ori/agent/state.db`) agentmeister не читает и не
-меняет. Каждый вызов `ori` из agentmeister идет с `ORI_TELEMETRY=0`. Ключ OpenRouter, который
+меняет. Без модели Ori берет `openrouter/auto`, и модель под
+каждый запрос выбирает OpenRouter, поэтому так приложение вкладку Ori не открывает. В листе New session есть строка
+Model: поиск по трем сотням моделей OpenRouter, которые умеют вызывать инструменты, с ценой за миллион токенов,
+контекстом и оценкой цены одного хода Ori (около 11 тысяч токенов промпта). Выбор становится моделью по умолчанию в
+Настройки → Агенты → Ori Code, ее берут запуски в один клик, а запуск без модели открывает лист. `--model` во флагах
+запуска сильнее того и другого. Каждый вызов `ori` из agentmeister идет с `ORI_TELEMETRY=0`. Ключ OpenRouter, который
 сохраняет `ori login` (`~/.ori/credentials.json` и `~/.ori/auth`, ключ расшифровки лежит рядом в простом файле), и
 сокеты Ori Code в `~/.ori/agent` закрыты для вкладок Claude Code, Codex и терминала через proxy: такая вкладка не
 прочитает ключ и не сможет управлять сервером Ori Code, который выполняет команды без пароля. Вкладки напрямую и

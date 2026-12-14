@@ -1,4 +1,6 @@
+from contextlib import redirect_stdout
 import http.server
+import io
 import json
 import os
 from pathlib import Path
@@ -222,6 +224,53 @@ class Mcp(unittest.TestCase):
             Path(ori_harness.MCP_FILE).write_text(json.dumps(foreign))
             self.assertFalse(ori_harness.configure_mcp(False))
             self.assertEqual(json.loads(Path(ori_harness.MCP_FILE).read_text()), foreign)
+
+
+class Catalog(unittest.TestCase):
+    RAW = {"data": [
+        {"id": "openrouter/auto", "name": "Auto Router", "pricing": {"prompt": "-1", "completion": "-1"},
+         "context_length": 2000000, "supported_parameters": []},
+        {"id": "google/gemini-2.5-flash-lite", "name": "Gemini Flash Lite", "context_length": 1048576,
+         "pricing": {"prompt": "0.0000001", "completion": "0.0000004"}, "supported_parameters": ["tools"]},
+        {"id": "nvidia/nemotron-3-ultra-550b-a55b:free", "name": "Nemotron (free)", "context_length": 1000000,
+         "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools", "reasoning"]},
+        {"id": "some/chat-only", "pricing": {"prompt": "0.000001", "completion": "0.000001"}, "supported_parameters": []},
+        {"id": "google/gemini-2.5-flash-lite:batch", "pricing": {}, "supported_parameters": ["tools"]},
+        {"id": "~anthropic/claude-fable-latest", "pricing": {}, "supported_parameters": ["tools"]},
+    ]}
+
+    def test_only_tool_models_with_prices_per_million(self):
+        models = [m for m in map(ori_harness.catalog_entry, self.RAW["data"]) if m]
+        self.assertEqual([m["id"] for m in models],
+                         ["openrouter/auto", "google/gemini-2.5-flash-lite", "nvidia/nemotron-3-ultra-550b-a55b:free"])
+        self.assertEqual((models[0]["input"], models[0]["output"]), (None, None))
+        self.assertEqual((models[1]["input"], models[1]["output"], models[1]["context"]), (0.1, 0.4, 1048576))
+        self.assertTrue(models[2]["free"])
+        self.assertFalse(models[1]["free"])
+
+    def run_models(self, cache, *args, fetch=None):
+        out = io.StringIO()
+        with patch.object(ori_harness, "CATALOG_CACHE", cache), \
+                patch.object(ori_harness, "fetch_catalog", fetch or (lambda: [{"id": "a/b"}])), redirect_stdout(out):
+            code = ori_harness.models(list(args))
+        return code, json.loads(out.getvalue())
+
+    def test_cache_for_a_day_and_stale_cache_when_offline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = os.path.join(tmp, "ori-models.json")
+            code, data = self.run_models(cache)
+            self.assertEqual((code, data["models"], data["stale"]), (0, [{"id": "a/b"}], False))
+            # свежий кеш: сеть не нужна
+            code, data = self.run_models(cache, fetch=lambda: self.fail("fetched with a fresh cache"))
+            self.assertEqual(data["models"], [{"id": "a/b"}])
+
+            def offline():
+                raise OSError("no network")
+            code, data = self.run_models(cache, "--refresh", fetch=offline)
+            self.assertEqual((code, data["stale"]), (0, True))
+            os.remove(cache)
+            with self.assertRaisesRegex(ValueError, "OpenRouter"):
+                self.run_models(cache, fetch=offline)
 
 
 class VersionAndSignIn(unittest.TestCase):
