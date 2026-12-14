@@ -299,6 +299,8 @@ final class RemoteHost {
             var out: [String: Any] = ["t": "hello", "v": 1, "name": Self.macName]
             // кнопка перевода в строке ввода телефона: только если на Mac есть чем переводить
             if source?.remoteCanTranslate() == true { out["translate"] = true }
+            // кнопка перезапуска Agentmeister на главной телефона
+            if source != nil { out["restart"] = true }
             answer(out)
         case "tabs":
             guard let source else { return refuse("unsupported") }
@@ -390,6 +392,12 @@ final class RemoteHost {
             var out: [String: Any] = ["t": "projects", "projects": source.remoteProjects().map(\.json)]
             if let routes = source.remoteRoutes() { out["routes"] = routes.json }
             answer(out)
+        case "app-restart":
+            // перезапуск Agentmeister с телефона: ответ уходит раньше, чем приложение закроется, иначе телефон ждал бы
+            // его до таймаута. После запуска Mac сам вернется к ретранслятору, телефон переподключится
+            guard let source else { return refuse("unsupported") }
+            answer(["t": "ok"])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { source.remoteRestart() }
         case "translate":
             // перевод запроса на английский ключом Mac: телефон ставит его в свою строку ввода, человек проверяет и шлет
             guard let source else { return refuse("unsupported") }
