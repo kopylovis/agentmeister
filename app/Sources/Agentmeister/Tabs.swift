@@ -311,6 +311,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
     @Published var sessionId: String?
     /// Сокет сервера Ori Code, где сессия вкладки нашлась в прошлый раз (OriStatus.lookup).
     var oriSocket: String?
+    /// Модель и стоимость сессии Ori Code с ее сервера, для чипа в панели вкладки.
+    @Published var oriSession: OriStatus.Session?
     @Published var status: String?
     /// Агент свободен. Claude Code пишет shell вместо idle, если ход кончился, а фоновая команда еще идет.
     var idle: Bool { status == "idle" || status == "shell" }
@@ -1539,7 +1541,10 @@ final class Workspace: ObservableObject {
                 for (ask, result) in zip(asks, found) {
                     guard let tab = self.tabs.first(where: { $0.id == ask.id }), tab.running,
                           tab.sessionId == ask.sid else { continue }
-                    if let result { tab.oriSocket = result.socket }
+                    if let result {
+                        tab.oriSocket = result.socket
+                        if tab.oriSession != result.session { tab.oriSession = result.session }
+                    }
                     // сервер еще не поднялся или сессия только создается: статус пока неизвестен
                     let status = OriStatus.tabStatus(result?.status)
                     guard tab.status != status else { continue }

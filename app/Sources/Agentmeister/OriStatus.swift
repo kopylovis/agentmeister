@@ -29,15 +29,30 @@ enum OriStatus {
             .filter { FileManager.default.fileExists(atPath: $0) }
     }
 
-    /// (сокет, статус Ori) сессии sid: сначала сокет, где она нашлась в прошлый раз, потом остальные маршруты.
+    /// Сессия на сервере: статус, текущая модель и сколько она уже стоила в долларах.
+    struct Session: Equatable {
+        let status: String
+        var model: String? = nil
+        var cost: Double? = nil
+    }
+
+    /// (сокет, сессия) sid: сначала сокет, где она нашлась в прошлый раз, потом остальные маршруты.
     /// Сессия переезжает между маршрутами, поэтому найденный сокет только подсказка.
-    static func lookup(_ sid: String, known: String?, in dir: String = routesDir) -> (socket: String, status: String)? {
+    static func lookup(_ sid: String, known: String?, in dir: String = routesDir) -> (socket: String, status: String, session: Session)? {
         let candidates = (known.map { [$0] } ?? []) + sockets(in: dir).filter { $0 != known }
         for socket in candidates {
-            guard let body = get(socket, "/v1/agents/sessions/\(sid)"), let status = status(from: body) else { continue }
-            return (socket, status)
+            guard let body = get(socket, "/v1/agents/sessions/\(sid)"), let session = session(from: body) else { continue }
+            return (socket, session.status, session)
         }
         return nil
+    }
+
+    static func session(from body: Data) -> Session? {
+        guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+        let s = object["session"] as? [String: Any] ?? object
+        guard let status = s["status"] as? String else { return nil }
+        let totals = s["usage_totals"] as? [String: Any]
+        return Session(status: status, model: s["active_model"] as? String, cost: (totals?["cost"] as? NSNumber)?.doubleValue)
     }
 
     /// Поле status сессии: ответ бывает {"session": {...}} или сама сессия.
@@ -92,5 +107,38 @@ enum OriStatus {
             response.append(buffer, count: n)
         }
         return body(of: response)
+    }
+}
+
+/// Расход ключа OpenRouter с сервера Ori: за день, неделю, месяц и лимит, если он стоит на ключе.
+struct OriUsage: Decodable, Equatable {
+    let available: Bool
+    var usage: Double? = nil
+    var usage_daily: Double? = nil
+    var usage_weekly: Double? = nil
+    var usage_monthly: Double? = nil
+    var limit: Double? = nil
+    var limit_remaining: Double? = nil
+
+    static func load() async -> OriUsage {
+        await Task.detached(priority: .utility) {
+            guard case .success(let data) = Backend.run(["--harness", "ori", "usage"]),
+                  let usage = try? JSONDecoder().decode(OriUsage.self, from: data) else { return OriUsage(available: false) }
+            return usage
+        }.value
+    }
+
+    static func money(_ value: Double) -> String { value < 0.01 && value > 0 ? String(format: "$%.4f", value) : String(format: "$%.2f", value) }
+
+    /// "сегодня $0.12 · неделя $1.40 · месяц $3.05 · осталось $6.95 из $10.00"
+    func summary(_ l: L) -> String {
+        var parts: [String] = []
+        if let d = usage_daily { parts.append(l.t("сегодня ", "today ") + Self.money(d)) }
+        if let w = usage_weekly { parts.append(l.t("неделя ", "week ") + Self.money(w)) }
+        if let m = usage_monthly { parts.append(l.t("месяц ", "month ") + Self.money(m)) }
+        if let left = limit_remaining, let limit {
+            parts.append(l.t("осталось \(Self.money(left)) из \(Self.money(limit))", "\(Self.money(left)) of \(Self.money(limit)) left"))
+        }
+        return parts.isEmpty ? l.t("нет данных", "no data") : parts.joined(separator: " · ")
     }
 }
