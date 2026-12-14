@@ -293,5 +293,58 @@ with socket.socket(socket.AF_UNIX) as conn:
             subprocess.run(command, check=True, timeout=10)
 
 
+
+class KeyGuard(unittest.TestCase):
+    """Ключ OpenRouter из ori login и сокеты Ori Code закрыты для вкладок Claude, Codex и терминала."""
+
+    def test_other_sessions_get_the_guard_and_ori_does_not(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"AGENTMEISTER_ORI_DIR": tmp}):
+            real = os.path.realpath(tmp)
+            for claude in (True, False):
+                with self.subTest(claude=claude):
+                    command = proxy.session_command(17890, ["true"], claude=claude)
+                    self.assertIn(f"ORI_AUTH0={tmp}/auth", command)
+                    if real != tmp:  # /var/folders и /private/var/folders: закрыты обе формы пути
+                        self.assertIn(f"ORI_AGENT1={real}/agent", command)
+                    profile = command[command.index("-p") + 1]
+                    self.assertIn('(subpath (param "ORI_AUTH0"))', profile)
+                    self.assertIn('(deny network-outbound (remote unix-socket (subpath (param "ORI_AGENT0")))', profile)
+            own = proxy.session_command(17890, ["true"], unix_dirs=[os.path.join(tmp, "agent", "am", "direct")])
+            self.assertFalse([a for a in own if a.startswith("ORI_")])
+
+    @unittest.skipUnless(sys.platform == "darwin" and host_run.nested_sandbox_ok(), "requires the macOS sandbox")
+    def test_sessions_cannot_read_the_key_or_drive_the_server(self):
+        client = """\
+import errno, os, socket, sys
+
+home, expect = sys.argv[1], sys.argv[2] == "open"
+for path in (os.path.join(home, "credentials.json"), os.path.join(home, "auth", "credentials.key")):
+    try:
+        open(path).read()
+    except PermissionError:
+        assert not expect, path
+    else:
+        assert expect, path
+with socket.socket(socket.AF_UNIX) as conn:
+    result = conn.connect_ex(os.path.join(home, "agent", "am", "direct", "ori.sock"))
+    assert result == (0 if expect else errno.EPERM), result
+"""
+        with tempfile.TemporaryDirectory(dir="/tmp") as home, socket.socket(socket.AF_UNIX) as server, \
+                patch.dict(os.environ, {"AGENTMEISTER_ORI_DIR": home}):
+            route = os.path.join(home, "agent", "am", "direct")
+            os.makedirs(route)
+            os.makedirs(os.path.join(home, "auth"))
+            Path(home, "credentials.json").write_text("{}")
+            Path(home, "auth", "credentials.key").write_text("k")
+            server.bind(os.path.join(route, "ori.sock"))
+            server.listen()
+            for claude in (True, False):
+                with self.subTest(claude=claude):
+                    command = proxy.session_command(17890, [sys.executable, "-c", client, home, "closed"], claude=claude)
+                    subprocess.run(command, check=True, timeout=10, env=dict(os.environ, AGENTMEISTER_ORI_DIR=home))
+            own = proxy.session_command(17890, [sys.executable, "-c", client, home, "open"], unix_dirs=[route])
+            subprocess.run(own, check=True, timeout=10)
+
+
 if __name__ == "__main__":
     unittest.main()

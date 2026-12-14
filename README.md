@@ -468,7 +468,12 @@ own session store and server in `~/.ori/agent/am/<route>/`, started inside that 
 strict profile opens Unix sockets only in that folder. The tab sets the session id itself (`--session`), so a
 restart continues the same session. Continuing a session on another route moves it into that route's store.
 Sessions of `ori code` started in a plain terminal (`~/.ori/agent/state.db`) are never read or changed. Every `ori`
-call agentmeister makes sets `ORI_TELEMETRY=0`. Sign in with `ori login` or the Sign in button in Settings →
+call agentmeister makes sets `ORI_TELEMETRY=0`. The OpenRouter key that `ori login` saves
+(`~/.ori/credentials.json`, `~/.ori/auth`, with its decryption key in a plain file next to it) and the Ori Code
+sockets in `~/.ori/agent` are closed to Claude Code, Codex and terminal tabs that go through the proxy: such a tab
+can't read the key or drive an Ori Code server, which runs commands without a password. Direct and Antigravity
+tabs run without the sandbox, so this doesn't apply to them; a spending limit on the key in OpenRouter covers
+the rest. Sign in with `ori login` or the Sign in button in Settings →
 Agents, which opens it in a direct terminal tab: the login waits for the browser on 127.0.0.1.
 
 The restriction takes effect at launch. To apply it to an open session, exit and resume through
