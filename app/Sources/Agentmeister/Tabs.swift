@@ -2310,6 +2310,19 @@ final class AppTerminalView: LocalProcessTerminalView {
         return found
     }
 
+    /// Файл картинки [Image #N], которую вставили во вкладку через приложение (⌘V или перетаскивание). nil, если
+    /// номер не наш или файла уже нет. Окно правки ввода (⌘E) показывает по нему миниатюру.
+    func pastedImageFile(_ number: Int) -> URL? {
+        guard tab?.spec.claudeSession == true, !pastedImages.isEmpty else { return nil }
+        syncImageSession()
+        guard let url = pastedImages[number] else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            pastedImages[number] = nil
+            return nil
+        }
+        return url
+    }
+
     private func imageUnderPointer(_ event: NSEvent) -> URL? {
         guard tab?.spec.claudeSession == true, !pastedImages.isEmpty,
               let viewport = terminalContentSnapshot(region: .viewport) else { return nil }
