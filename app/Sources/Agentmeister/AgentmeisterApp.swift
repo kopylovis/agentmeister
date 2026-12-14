@@ -82,14 +82,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Вкладки, где агент может быть посреди ответа. У Claude Code это статус busy из реестра. Codex статуса
-    /// не пишет, но пока он отвечает, под выводом стоит "Working (12s • esc to interrupt)". Остальные агенты
-    /// без такого признака считаются занятыми, пока жив их процесс.
+    /// не пишет, но пока он отвечает, под выводом стоит "Working (12s • esc to interrupt)". У Ori Code статус с его
+    /// сервера (Workspace.trackOri). Остальные агенты без такого признака считаются занятыми, пока жив их процесс.
     @MainActor static func busyTabs() -> Int {
         Workspace.main?.tabs.filter { tab in
             guard tab.running, tab.spec.utility == nil else { return false }
             switch tab.spec.agent {
             case .claude: return tab.status == "busy"
             case .codex: return screenShows("to interrupt)", in: tab.view)
+            // статус Ori с его сервера; пока он неизвестен, вкладка считается занятой
+            case .ori: return tab.status == "busy" || tab.status == nil
             default: return true
             }
         }.count ?? 0
