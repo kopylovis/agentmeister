@@ -28,7 +28,7 @@ import Testing
     let u = RemoteUploads()
     u.dir = FileManager.default.temporaryDirectory.appendingPathComponent("am-up-\(UUID().uuidString)").path
     let p = Data(count: RemoteUploads.partSize)
-    #expect(u.receive(req: "a", name: "x", size: RemoteUploads.maxSize + 1, part: 0, parts: 641, data: p) == .refused("bad-file"))
+    #expect(u.receive(req: "a", name: "x", size: RemoteUploads.maxSize + 1, part: 0, parts: (RemoteUploads.maxSize + 1 + RemoteUploads.partSize - 1) / RemoteUploads.partSize, data: p) == .refused("bad-file"))
     #expect(u.receive(req: "a", name: "x", size: 100, part: 0, parts: 2, data: Data(count: 100)) == .refused("bad-file"))  // parts не сходится
     #expect(u.receive(req: "b c", name: "x", size: 10, part: 0, parts: 1, data: Data(count: 10)) == .refused("bad-file"))
     #expect(u.receive(req: "d", name: "x", size: RemoteUploads.partSize + 1, part: 1, parts: 2, data: Data(count: 1)) == .refused("bad-file"))  // не по порядку
