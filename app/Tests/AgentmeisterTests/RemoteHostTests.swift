@@ -277,6 +277,8 @@ private final class FakeTabs: RemoteTabSource {
         return .success(agent.map { a in all.filter { $0.agent == a } } ?? all)
     }
     var translateKey = true
+    var restarts = 0
+    func remoteRestart() { restarts += 1 }
     func remoteCanTranslate() -> Bool { translateKey }
     func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal? {
         guard translateKey else { return .noKey }
@@ -567,7 +569,7 @@ private final class FakeApprovals: RemoteApprovalSource {
 
 
 @MainActor
-@Test func remotePhoneStartsAndClosesSessionsButNeverDirect() throws {
+@Test func remotePhoneStartsAndClosesSessionsButNeverDirect() async throws {
     var phone = Phone()
     let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
     let tabs = FakeTabs()
@@ -602,6 +604,11 @@ private final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "key", "id": 8, "tab": "a", "key": "y"])["t"] as? String == "ok")
     #expect(try ask(["t": "tab-set", "id": 30, "tab": "a", "awake": true])["t"] as? String == "ok")
     #expect(tabs.setCalls.last?.1 == true && tabs.setCalls.last?.2 == nil)
+    // перезапуск: ответ сразу, сам перезапуск чуть позже, когда ответ уже ушел
+    #expect(try ask(["t": "app-restart", "id": 40])["t"] as? String == "ok")
+    #expect(tabs.restarts == 0)
+    try await Task.sleep(for: .milliseconds(800))
+    #expect(tabs.restarts == 1)
     #expect(try ask(["t": "tab-set", "id": 31, "tab": "t", "strict": true])["error"] as? String == "read-only")
     #expect(try ask(["t": "history", "id": 9, "tab": "a"])["items"] as? [String] == ["второй", "первый"])
     #expect(try ask(["t": "history", "id": 10, "tab": "t"])["error"] as? String == "read-only")
@@ -660,7 +667,8 @@ private final class FakeApprovals: RemoteApprovalSource {
         rig.data(1, try phone.seal(obj))
         return try phone.open(try #require(rig.lastData(1)))
     }
-    #expect(try ask(["t": "hello", "id": 1])["translate"] as? Bool == true)
+    let hello = try ask(["t": "hello", "id": 1])
+    #expect(hello["translate"] as? Bool == true && hello["restart"] as? Bool == true)
     let done = try ask(["t": "translate", "id": 2, "text": "проверь тесты"])
     #expect(done["t"] as? String == "translated" && done["text"] as? String == "check the tests" && done["reason"] == nil)
     let skipped = try ask(["t": "translate", "id": 3, "text": "/compact"])

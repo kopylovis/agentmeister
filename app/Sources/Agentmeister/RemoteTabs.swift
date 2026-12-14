@@ -178,6 +178,8 @@ protocol RemoteTabSource: AnyObject {
     /// Продолжить сохраненную сессию проекта маршрутом [via], как у [remoteOpen]. Уже открыта во вкладке, видной
     /// телефону: id этой вкладки без второго запуска. Возвращает id вкладки.
     func remoteResume(project: String, agent: String, session: String, via: String?) -> Result<String, RemoteRefusal>
+    /// Перезапустить Agentmeister, как «Перезапустить…» в меню приложения: вкладки и сессии вернутся сами.
+    func remoteRestart()
     /// На Mac есть ключ перевода: телефон тогда показывает кнопку перевода в строке ввода.
     func remoteCanTranslate() -> Bool
     /// Перевести запрос на английский, как ⌘⇧T в строке ввода Mac. Отказ сразу или nil, а потом [done] с переводом
@@ -943,6 +945,12 @@ extension Workspace: RemoteTabSource {
     }
 
     func remoteCanTranslate() -> Bool { TranslateKey.saved }
+
+    func remoteRestart() {
+        // без вопроса о работающих агентах: телефон уже спросил и показал, сколько их
+        AppDelegate.restarting = true
+        AppDelegate.relaunch()
+    }
 
     func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal? {
         guard TranslateKey.saved else { return .noKey }
