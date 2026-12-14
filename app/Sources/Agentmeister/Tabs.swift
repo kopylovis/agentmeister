@@ -921,126 +921,77 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
 
     // MARK: Правка строки ввода в окне (⌘E)
 
-    /// Строка ввода открыта в окне редактирования (InputEditorWindow). Как и при переводе, агент ждет внешний
-    /// редактор, а в терминале лежит снимок экрана до Ctrl+G. Claude Code раскрывает в файле редактора вставки
-    /// [Pasted text #N] и сворачивает их обратно, поэтому в окне виден и правится их полный текст.
-    struct InputEditing {
-        let started = Date()
-        /// Текст из редактора агента, nil, пока Ctrl+G его не открыл.
-        var text: String?
-        /// Строка курсора в агенте, с 1.
-        var line: Int?
-        /// Ответ отдан редактору: окно закрыто, ждем, пока агент перечитает файл.
-        var answered = false
-    }
-    @Published var inputEditing: InputEditing?
+    /// Идет короткий заход в редактор агента (Ctrl+G) за текстом ввода или с новым текстом. Claude Code ждет внешний
+    /// редактор, ничего больше не делая (spawnSync): не стримит ответ и не запускает инструменты. Поэтому окно правки
+    /// (InputEditorWindow) агента не держит: текст забираем и отдаем двумя заходами по доле секунды, а в окне его
+    /// правят сколько угодно, пока агент работает. На время захода в терминале снимок экрана, как при переводе.
+    @Published var inputEditorCall = false
 
-    /// Строка ввода сейчас у редактора (перевод или окно): клавиши и вставка во вкладку не идут.
-    var inputBusy: Bool { inputTranslation != nil || inputEditing != nil }
+    /// Строка ввода сейчас у редактора (перевод или заход окна правки): клавиши и вставка во вкладку не идут.
+    var inputBusy: Bool { inputTranslation != nil || inputEditorCall }
 
     var canEditInput: Bool { canTranslateInput }
 
+    /// ⌘E: окно правки этой вкладки, а если его нет, текст ввода из агента и новое окно с ним. Claude Code раскрывает
+    /// в файле редактора вставки [Pasted text #N], поэтому в окне виден их полный текст.
     func editInput() {
-        if inputEditing?.text != nil {
-            InputEditorWindow.show(self)
-            return
+        if InputEditorWindow.raise(self) { return }
+        callInputEditor(["mode": "read"]) { [weak self] status in
+            guard let self, status?["ok"] as? Bool == true, let text = status?["text"] as? String else {
+                NSSound.beep()
+                return
+            }
+            InputEditorWindow.open(self, text: text)
         }
-        guard canEditInput, !inputBusy else {
-            NSSound.beep()
-            return
-        }
+    }
+
+    /// Заход в редактор агента с запросом для editor/agentmeister (edit_window). Ответ это его статус, nil, когда
+    /// Ctrl+G редактор не открыл: на экране диалог или меню, идет перевод или агент не запущен.
+    func callInputEditor(_ request: [String: Any], done: @escaping ([String: Any]?) -> Void) {
         let fm = FileManager.default
         try? fm.createDirectory(atPath: Workspace.translateDir, withIntermediateDirectories: true)
-        for suffix in [".status.json", ".cancel", ".result"] { try? fm.removeItem(atPath: editFile(suffix)) }
-        guard fm.createFile(atPath: editFile(".json"), contents: Data(#"{"mode":"window"}"#.utf8)) else {
-            NSSound.beep()
+        try? fm.removeItem(atPath: editFile(".status.json"))
+        guard canEditInput, !inputBusy, let data = try? JSONSerialization.data(withJSONObject: request),
+              fm.createFile(atPath: editFile(".json"), contents: data) else {
+            done(nil)
             return
         }
         view.freeze()
-        inputEditing = InputEditing()
+        inputEditorCall = true
         view.send(txt: editorKey ?? "\u{07}")
-        watchInputEditing(since: Date())
+        pollInputEditor(since: Date(), done: done)
     }
 
-    /// Ждем, пока редактор отдаст текст. Потом окно открыто, и раз в полсекунды проверяем только, жив ли агент.
-    private func watchInputEditing(since start: Date) {
-        let opened = inputEditing?.text != nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + (opened ? 0.5 : 0.05)) { [weak self] in
-            guard let self, let current = self.inputEditing, !current.answered else { return }
-            guard self.running else {
-                self.finishInputEditing()
-                return
-            }
-            if opened {
-                self.watchInputEditing(since: start)
-                return
-            }
+    private func pollInputEditor(since start: Date, done: @escaping ([String: Any]?) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+            guard let self else { return }
             let fm = FileManager.default
             let elapsed = Date().timeIntervalSince(start)
-            // запрос так и лежит: Ctrl+G не открыл редактор, например на экране диалог или меню
+            var finished = false
+            var status: [String: Any]?
             if elapsed > 1.5, fm.fileExists(atPath: self.editFile(".json")) {
+                // запрос так и лежит: Ctrl+G не открыл редактор
                 try? fm.removeItem(atPath: self.editFile(".json"))
-                NSSound.beep()
-                self.finishInputEditing()
+                finished = true
+            } else if let data = fm.contents(atPath: self.editFile(".status.json")),
+                      let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], o["state"] as? String == "done" {
+                status = o
+                finished = true
+            } else if elapsed > 5 || !self.running {
+                finished = true
+            }
+            guard finished else {
+                self.pollInputEditor(since: start, done: done)
                 return
             }
-            if let o = self.editStatus(), o["state"] as? String == "editing", let text = o["text"] as? String {
-                self.inputEditing?.text = text
-                self.inputEditing?.line = o["line"] as? Int
-                InputEditorWindow.show(self)
-            } else if elapsed > 5 {
-                self.finishInputEditing()
-                return
+            try? fm.removeItem(atPath: self.editFile(".status.json"))
+            // агенту нужно мгновение вернуться из редактора и перерисовать экран, потом снимок убираем
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self else { return }
+                self.view.unfreeze()
+                self.inputEditorCall = false
+                done(status)
             }
-            self.watchInputEditing(since: start)
-        }
-    }
-
-    private func editStatus() -> [String: Any]? {
-        guard let data = FileManager.default.contents(atPath: editFile(".status.json")) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    }
-
-    /// Ответ из окна: новый текст или nil при отмене. Редактор кладет его в файл агента и выходит.
-    func answerInputEditing(_ text: String?) {
-        guard inputEditing?.text != nil, inputEditing?.answered == false else { return }
-        inputEditing?.answered = true
-        let fm = FileManager.default
-        if let text {
-            let tmp = editFile(".result.tmp")
-            // редактор не должен прочитать недописанный файл: пишем рядом и переименовываем
-            if !fm.createFile(atPath: tmp, contents: Data(text.utf8)) || Darwin.rename(tmp, editFile(".result")) != 0 {
-                NSSound.beep()
-                fm.createFile(atPath: editFile(".cancel"), contents: nil)
-            }
-        } else {
-            fm.createFile(atPath: editFile(".cancel"), contents: nil)
-        }
-        waitInputEditingDone(since: Date())
-    }
-
-    private func waitInputEditingDone(since start: Date) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self, self.inputEditing != nil else { return }
-            if self.editStatus()?["state"] as? String == "done" || !self.running || Date().timeIntervalSince(start) > 3 {
-                self.finishInputEditing()
-            } else {
-                self.waitInputEditingDone(since: start)
-            }
-        }
-    }
-
-    /// Снимок снимаем чуть позже: агенту нужно время вернуться из редактора и перерисовать экран.
-    private func finishInputEditing() {
-        InputEditorWindow.close(self)
-        for suffix in [".status.json", ".cancel", ".result", ".result.tmp"] {
-            try? FileManager.default.removeItem(atPath: editFile(suffix))
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self else { return }
-            self.view.unfreeze()
-            self.inputEditing = nil
-            self.view.window?.makeFirstResponder(self.view)
         }
     }
 

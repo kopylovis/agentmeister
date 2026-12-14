@@ -354,7 +354,8 @@ def _edit_status(tab, **status):
 
 def _requested(tab):
     """Ctrl+G прислало приложение (⌘⇧T или ⌘E), а не человек: свежий edit-<вкладка>.json. Запрос одноразовый.
-    Его содержимое, {"mode": "window"} у ⌘E, пустой файл или {} у перевода. None, когда запроса нет."""
+    Его содержимое, {"mode": "read"} и {"mode": "write", ...} у ⌘E, пустой файл или {} у перевода. None, когда
+    запроса нет."""
     path = _edit_path(tab, ".json")
     try:
         fresh = time.time() - os.path.getmtime(path) < EDIT_TTL
@@ -372,56 +373,47 @@ def _requested(tab):
     return request if isinstance(request, dict) else {}
 
 
-def _cursor_line(args):
-    """Строка курсора: Claude Code передает ее редактору аргументом +N перед файлом."""
-    for arg in args[:-1]:
-        if arg.startswith("+") and arg[1:].isdigit():
-            return int(arg[1:])
-    return None
+# Claude Code с настройкой "Show last response in external editor" кладет над вводом свой последний ответ строками
+# "# ..." и эту черту, а после редактора срезает все до нее и пустую строку за ней.
+CONTEXT_MARK = re.compile("(?m)^# \u2500\u2500\u2500 Write your reply below this line \u2500*")
 
 
-def edit_in_window(tab, path, args):
-    """⌘E: текст строки ввода правится в окне приложения. Вставки [Pasted text #N] Claude Code уже раскрыл в файле
-    и свернет обратно, когда редактор выйдет. Приложение кладет новый текст в edit-<вкладка>.result или отменяет
-    правку файлом .cancel, до тех пор агент ждет редактор."""
-    result, cancel = _edit_path(tab, ".result"), _edit_path(tab, ".cancel")
-    for leftover in (result, cancel):
-        try:
-            os.remove(leftover)
-        except OSError:
-            pass
+def strip_context(text):
+    m = CONTEXT_MARK.search(text)
+    return text if not m else re.sub(r"^\r?\n(\r?\n)?", "", text[m.end():])
+
+
+def edit_window(tab, path, request):
+    """⌘E. Агент ждет редактор, ничего больше не делая (spawnSync), поэтому окно приложения не держит его: два
+    коротких захода через Ctrl+G. "read" отдает текст ввода в статус и выходит, файл не меняется. "write" кладет
+    в файл текст из окна, если ввод в агенте с тех пор не менялся (или force), иначе возвращает его как conflict.
+    Вставки [Pasted text #N] Claude Code в файле раскрывает и после редактора сворачивает обратно."""
     try:
         with open(path, encoding="utf-8") as f:
-            text = f.read()
+            current = strip_context(f.read())
     except OSError as e:
         _edit_status(tab, state="done", ok=False, error=str(e))
         return 0
-    _edit_status(tab, state="editing", mode="window", text=text, line=_cursor_line(args))
-    parent = os.getppid()
-    while True:
-        if os.path.exists(cancel):
-            os.remove(cancel)
-            _edit_status(tab, state="done", ok=False, cancelled=True)
-            return 0
-        if os.path.exists(result):
-            try:
-                with open(result, encoding="utf-8") as f:
-                    edited = f.read()
-                os.remove(result)
-                tmp = f"{path}.{os.getpid()}.tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    f.write(edited)
-                os.replace(tmp, path)
-            except OSError as e:
-                _edit_status(tab, state="done", ok=False, error=str(e))
-                return 0
-            _edit_status(tab, state="done", ok=True)
-            return 0
-        # агент закрыли, пока окно было открыто: ждать больше некого
-        if os.getppid() != parent:
-            _edit_status(tab, state="done", ok=False, cancelled=True)
-            return 0
-        time.sleep(0.05)
+    if request.get("mode") == "read":
+        _edit_status(tab, state="done", ok=True, mode="read", text=current)
+        return 0
+    text, original = request.get("text"), request.get("original")
+    if not isinstance(text, str):
+        _edit_status(tab, state="done", ok=False, error="нет текста")
+        return 0
+    if not request.get("force") and current != original:
+        _edit_status(tab, state="done", ok=False, conflict=True, text=current)
+        return 0
+    try:
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except OSError as e:
+        _edit_status(tab, state="done", ok=False, error=str(e))
+        return 0
+    _edit_status(tab, state="done", ok=True, mode="write")
+    return 0
 
 
 def own_editor(path):
@@ -437,8 +429,8 @@ def editor_main(args):
     if request is None:
         own_editor(path)
         return 1  # execv не вернулся бы, сюда попадаем, только если запустить редактор не вышло
-    if request.get("mode") == "window":
-        return edit_in_window(tab, path, args)
+    if request.get("mode") in ("read", "write"):
+        return edit_window(tab, path, request)
     cancel = _edit_path(tab, ".cancel")
     try:
         os.remove(cancel)

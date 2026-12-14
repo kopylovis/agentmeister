@@ -219,10 +219,3 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
     }
 }
 
-@Test func theInputEditorPutsTheCaretAtTheStartOfTheAgentsLine() {
-    let text = "первая\nвторая 😀\n\nчетвертая"
-    #expect(InputTextView.offset(ofLine: 1, in: text) == 0)
-    #expect(InputTextView.offset(ofLine: 2, in: text) == 7)
-    #expect(InputTextView.offset(ofLine: 4, in: text) == 18)
-    #expect(InputTextView.offset(ofLine: 9, in: text) == (text as NSString).length)
-}

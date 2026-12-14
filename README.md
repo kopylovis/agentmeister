@@ -924,7 +924,10 @@ right, and ⌘⇧T works there too.
 The same route opens the input in a window: ⌘E in a Claude Code or Codex tab (the key can be changed in Settings)
 shows the input line in a plain macOS text editor instead of vim, with the mouse, ⌘A, ⌘Z and ⌘F. Claude Code
 expands `[Pasted text #N]` pastes in the file it gives the editor and folds them back afterwards, so a long paste
-can be read and edited in full there. Done (⌘↩) puts the text back into the input, Cancel (Esc) keeps it as it was.
+can be read and edited in full there. Claude Code waits for its editor doing nothing else, so the window does
+not hold it: the text is taken and given back in two quick Ctrl+G rounds, and the agent keeps working while the
+window is open. Done (⌘↩) puts the text back into the input, unless the input changed meanwhile (then the window
+asks), Cancel (Esc) keeps it as it was.
 "Use Selection for Find" moved to ⌥⌘E.
 
 ## Where we left off

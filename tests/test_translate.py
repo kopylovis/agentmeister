@@ -210,59 +210,45 @@ class Editor(unittest.TestCase):
         self.assertIn("секрет", status["error"])
 
 
-class EditWindow(Editor):
-    def path(self, suffix):
-        return os.path.join(self.dir, f"edit-{self.TAB}{suffix}")
+class EditWindow(unittest.TestCase):
+    TAB = Editor.TAB
+    setUp = Editor.setUp
+    CONTEXT = ("# \u2500\u2500\u2500 Claude's last response (for reference; removed on save) \u2500\u2500\u2500\n# Готово\n"
+               "# \u2500\u2500\u2500 Write your reply below this line " + "\u2500" * 26 + "\n\n")
 
-    def run_window(self, text, answer, args=()):
+    def call(self, text, request):
         with open(self.file, "w") as f:
             f.write(text)
-        with open(self.path(".json"), "w") as f:
-            json.dump({"mode": "window"}, f)
-        seen = {}
-
-        def app():
-            # приложение ждет текст в статусе, потом отвечает результатом или отменой
-            for _ in range(200):
-                try:
-                    with open(self.path(".status.json")) as f:
-                        status = json.load(f)
-                    if status.get("state") == "editing":
-                        seen.update(status)
-                        break
-                except (OSError, ValueError):
-                    pass
-                time.sleep(0.01)
-            if answer is None:
-                open(self.path(".cancel"), "w").close()
-            else:
-                with open(self.path(".result"), "w") as f:
-                    f.write(answer)
-
-        thread = threading.Thread(target=app)
-        thread.start()
-        t.editor_main([*args, self.file])
-        thread.join()
+        with open(os.path.join(self.dir, f"edit-{self.TAB}.json"), "w") as f:
+            json.dump(request, f)
+        start = time.monotonic()
+        t.editor_main([self.file])
+        # агент ждет редактор, ничего не делая: заход должен быть мгновенным
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(self.execs, [])
         with open(self.file) as f:
             out = f.read()
-        with open(self.path(".status.json")) as f:
-            return out, seen, json.load(f)
+        with open(os.path.join(self.dir, f"edit-{self.TAB}.status.json")) as f:
+            return out, json.load(f)
 
-    def test_window_gets_the_text_and_writes_the_answer_back(self):
-        out, seen, status = self.run_window("Посмотри лог\n\nERROR one\nERROR two\n", "Посмотри лог\n\nERROR two\n",
-                                            args=("+3",))
-        self.assertEqual((seen["mode"], seen["text"], seen["line"]), ("window", "Посмотри лог\n\nERROR one\nERROR two\n", 3))
-        self.assertEqual(out, "Посмотри лог\n\nERROR two\n")
-        self.assertEqual((status["state"], status["ok"]), ("done", True))
-        self.assertEqual(self.execs, [])
-        self.assertFalse(os.path.exists(self.path(".result")))
+    def test_read_gives_the_input_without_the_last_response(self):
+        text = "Посмотри лог\n\nERROR one\nERROR two"
+        out, status = self.call(self.CONTEXT + text, {"mode": "read"})
+        self.assertEqual(out, self.CONTEXT + text)
+        self.assertEqual((status["state"], status["ok"], status["text"]), ("done", True, text))
 
-    def test_window_cancel_keeps_the_text(self):
-        out, seen, status = self.run_window("Привет\n", None)
-        self.assertEqual(out, "Привет\n")
-        self.assertIsNone(seen["line"])
-        self.assertTrue(status["cancelled"])
-        self.assertFalse(os.path.exists(self.path(".cancel")))
+    def test_write_replaces_an_unchanged_input(self):
+        out, status = self.call(self.CONTEXT + "Привет", {"mode": "write", "original": "Привет", "text": "Привет, мир\n"})
+        self.assertEqual(out, "Привет, мир\n")
+        self.assertTrue(status["ok"])
+
+    def test_write_keeps_an_input_changed_meanwhile_unless_forced(self):
+        request = {"mode": "write", "original": "Привет", "text": "Из окна"}
+        out, status = self.call("Привет и еще", request)
+        self.assertEqual(out, "Привет и еще")
+        self.assertEqual((status["ok"], status["conflict"], status["text"]), (False, True, "Привет и еще"))
+        out, status = self.call("Привет и еще", {**request, "force": True})
+        self.assertEqual((out, status["ok"]), ("Из окна", True))
 
 
 class Text(unittest.TestCase):
