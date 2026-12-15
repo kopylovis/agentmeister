@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -21,6 +23,7 @@ final class RemoteAttachments: ObservableObject {
         let url: URL
         var state = State.waiting
         var name: String { url.lastPathComponent }
+        var isImage: Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true }
     }
 
     @Published private(set) var items: [Item] = []
@@ -134,16 +137,22 @@ final class RemoteAttachments: ObservableObject {
     func demo(_ items: [Item]) { self.items = items }
 }
 
-/// Файлы над полем запроса: сколько ушло, что не ушло и почему.
+/// Файлы над полем запроса: миниатюры картинок, сколько ушло, что не ушло и почему. Клик открывает файл в Quick Look.
 struct RemoteAttachmentStrip: View {
     @ObservedObject var files: RemoteAttachments
     let l: L
+    @State private var preview: URL?
 
     var body: some View {
         if !files.items.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                FlowLayout {
-                    ForEach(files.items) { item in chip(item) }
+                let images = files.items.filter(\.isImage), others = files.items.filter { !$0.isImage }
+                if !images.isEmpty {
+                    // крестик выступает за угол миниатюры
+                    FlowLayout(spacing: 10) { ForEach(images) { item in tile(item) } }.padding(.top, 6)
+                }
+                if !others.isEmpty {
+                    FlowLayout { ForEach(others) { item in chip(item) } }
                 }
                 // запрос не уйдет, пока такой файл не уберут или не отправят снова: причина должна быть на виду
                 ForEach(files.items) { item in
@@ -152,6 +161,50 @@ struct RemoteAttachmentStrip: View {
                     }
                 }
             }
+            .quickLookPreview($preview, in: files.items.map(\.url))
+        }
+    }
+
+    private func tile(_ item: RemoteAttachments.Item) -> some View {
+        let failure = failure(item)
+        return Button { preview = item.url } label: {
+            AttachmentThumbnail(url: item.url)
+                .overlay {
+                    if item.state == .waiting || failure != nil { Color.black.opacity(0.35) }
+                    if case .sending(let part) = item.state {
+                        Color.black.opacity(0.35)
+                        ZStack {
+                            Circle().stroke(.white.opacity(0.35), lineWidth: 3)
+                            Circle().trim(from: 0, to: max(part, 0.03)).stroke(.white, style: .init(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+                        }
+                        .frame(width: 24, height: 24)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(failure == nil ? Ink.hairline : Ink.amber))
+        }
+        .buttonStyle(.plain)
+        .help(failure ?? item.name)
+        .accessibilityLabel(l.t("Посмотреть \(item.name)", "Preview \(item.name)"))
+        .overlay {
+            if failure != nil, item.state != .failed("folder") {
+                Button { files.retry(item.id) } label: {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 26, height: 26).contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(l.t("Отправить снова", "Send again"))
+                .accessibilityLabel(l.t("Отправить файл \(item.name) снова", "Send \(item.name) again"))
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            Button { files.remove([item.id]) } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 15)).symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.7))
+            }
+            .buttonStyle(.plain)
+            .offset(x: 6, y: -6)
+            .accessibilityLabel(l.t("Убрать файл \(item.name)", "Remove \(item.name)"))
         }
     }
 
@@ -168,7 +221,11 @@ struct RemoteAttachmentStrip: View {
             case .ready: Image(systemName: "doc").font(.system(size: 11))
             case .failed: Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11))
             }
-            Text(item.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
+            Button { preview = item.url } label: {
+                Text(item.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(l.t("Посмотреть \(item.name)", "Preview \(item.name)"))
             if case .sending(let part) = item.state {
                 Text("\(Int(part * 100))%").monospacedDigit().foregroundStyle(Ink.faint)
             }
@@ -193,5 +250,27 @@ struct RemoteAttachmentStrip: View {
         .frame(height: 26)
         .background(Capsule().fill(failure == nil ? Ink.chip : Ink.warnChip))
         .help(failure ?? item.name)
+    }
+}
+
+/// Миниатюра картинки 52 на 52, как у поля первого запроса. Читается в фоне и уменьшенной: снимок экрана весит мегабайты.
+private struct AttachmentThumbnail: View {
+    let url: URL
+    @State private var image: CGImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                Image(systemName: "photo").foregroundStyle(Ink.muted)
+            }
+        }
+        .frame(width: 52, height: 52)
+        .background(Ink.chip)
+        .task(id: url) {
+            let url = url
+            image = await Task.detached(priority: .userInitiated) { ImageFiles.thumbnail(url, side: 156) }.value
+        }
     }
 }

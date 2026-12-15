@@ -139,6 +139,15 @@ enum ImageFiles {
         return uti.preferredFilenameExtension?.uppercased() ?? uti.localizedDescription ?? type.rawValue
     }
 
+    /// Уменьшенная картинка с учетом поворота, короткая сторона не меньше половины side у обычных пропорций.
+    static func thumbnail(_ url: URL, side: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: side]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
     private static func upright(_ source: CGImageSource) -> CGImage? {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
