@@ -1,0 +1,613 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import Agentmeister
+
+// Этот Mac управляет другим: клиент (RemoteMac*.swift) против настоящей принимающей стороны (RemoteHost).
+// Ретранслятор в большинстве тестов подделка в памяти с теми же правилами, в последнем настоящий relay.py на 127.0.0.1.
+
+private let box = "mbx-test-0123456789abcdef"
+
+@MainActor
+private final class FakeSocket: RelaySocket {
+    let sid: UInt32
+    private unowned let net: Net
+    private var queue: [Result<RelayMessage, Error>] = []
+    private var waiter: CheckedContinuation<RelayMessage, Error>?
+    private(set) var dead = false
+    var entered = false
+
+    init(_ sid: UInt32, _ net: Net) { self.sid = sid; self.net = net }
+
+    func deliver(_ result: Result<RelayMessage, Error>) {
+        if let w = waiter { waiter = nil; w.resume(with: result) } else { queue.append(result) }
+    }
+
+    func end(_ code: Int) {
+        guard !dead else { return }
+        dead = true
+        deliver(.failure(RemoteMacError.closed(code)))
+    }
+
+    func send(_ message: RelayMessage) { if !dead { net.fromClient(self, message) } }
+
+    func receive() async throws -> RelayMessage {
+        if !queue.isEmpty { return try queue.removeFirst().get() }
+        if dead { throw RemoteMacError.closed(0) }
+        return try await withCheckedThrowingContinuation { waiter = $0 }
+    }
+
+    func close() {
+        guard !dead else { return }
+        end(0)
+        net.left(self)
+    }
+}
+
+/// Ретранслятор и Mac за ним.
+@MainActor
+private final class Net {
+    var t = Date(timeIntervalSince1970: 1_765_500_000)
+    let macKey = SoftwareNoiseKey()
+    let tabs = FakeTabs()
+    let approvals = FakeApprovals()
+    private(set) var host: RemoteHost!
+    private(set) var states: [RemotePairing] = []
+    private(set) var phones: [RemoteStore.Phone] = []
+    private var tokens: [Data: Bool] = [:]
+    private(set) var sockets: [FakeSocket] = []
+    var dials = 0
+    /// Mac в сети.
+    var up = true
+    /// Ответы Mac до клиента не доходят, соединение при этом выглядит живым.
+    var mute = false
+
+    init() {
+        host = RemoteHost(macKey: macKey, mailbox: box, relayURL: "https://relay.example", pageURL: "https://phone.example",
+                          phones: [], now: { [unowned self] in self.t }) { [unowned self] in self.fromHost($0) }
+        host.source = tabs
+        host.approvals = approvals
+        host.onPairing = { [unowned self] in self.states.append($0) }
+        host.onPhonesChanged = { [unowned self] in self.phones = $0 }
+        host.ready()
+    }
+
+    var live: [FakeSocket] { sockets.filter { !$0.dead } }
+
+    func dial(_ url: URL) -> RelaySocket {
+        #expect(url.absoluteString == "wss://relay.example/v1/mailbox/\(box)/client")
+        dials += 1
+        let s = FakeSocket(UInt32(dials), self)
+        sockets.append(s)
+        return s
+    }
+
+    func fromClient(_ s: FakeSocket, _ message: RelayMessage) {
+        switch message {
+        case .text(let text):
+            let o = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String]
+            let hash = NoiseCrypto.sha256(Data((o?["token"] ?? "").utf8))
+            guard up, !s.entered, let once = tokens[hash] else { return s.end(4404) }
+            if once { tokens[hash] = nil }
+            s.entered = true
+            host.receive(RelayFrame.sid(RelayFrame.open, s.sid))
+            s.deliver(.success(.text("ready")))
+        case .data(let d):
+            guard s.entered else { return s.end(1003) }
+            host.receive(RelayFrame.sid(RelayFrame.data, s.sid, d))
+        }
+    }
+
+    func left(_ s: FakeSocket) { if s.entered { host.receive(RelayFrame.sid(RelayFrame.close, s.sid)) } }
+
+    private func fromHost(_ frame: Data) {
+        let body = Data(frame.dropFirst())
+        switch frame.first {
+        case RelayFrame.tokenAdd: tokens[Data(body.prefix(32))] = body[32] & 1 == 1
+        case RelayFrame.tokenDel: tokens[body] = nil
+        case RelayFrame.tokensClear: tokens = [:]
+        case RelayFrame.data, RelayFrame.close:
+            let sid = body.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+            guard let s = sockets.first(where: { $0.sid == sid && !$0.dead }) else { return }
+            if frame.first == RelayFrame.close { s.end(1000) } else if !mute { s.deliver(.success(.data(Data(body.dropFirst(4))))) }
+        default: break
+        }
+    }
+
+    /// Связь пропала у всех сразу.
+    func drop(_ code: Int = 0) {
+        for s in live { s.end(code); left(s) }
+    }
+
+    var link: String {
+        guard case .waiting(let link, _) = states.last else { return "" }
+        return link
+    }
+}
+
+@MainActor
+private final class FakeKeys: RemoteMacKeys {
+    /// Сколько раз человека спросили.
+    var asked = 0
+    var refuse = false
+    private var open = false
+
+    func unlock() async throws {
+        if open { return }
+        asked += 1
+        await Task.yield()
+        if refuse { throw RemoteMacError.locked }
+        open = true
+    }
+
+    func lock() { open = false }
+
+    func create() throws -> (key: NoiseKey, stored: RemoteMac.StoredKey) {
+        let key = P256.KeyAgreement.PrivateKey()
+        return (SoftwareNoiseKey(key), .init(kind: "test", data: key.rawRepresentation.b64u))
+    }
+
+    func open(_ stored: RemoteMac.StoredKey) throws -> NoiseKey {
+        guard stored.kind == "test", let raw = Data(b64u: stored.data),
+              let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: raw) else { throw RemoteMacError.keyLost }
+        return SoftwareNoiseKey(key)
+    }
+}
+
+@MainActor
+private func until(_ what: String, _ cond: () -> Bool) async throws {
+    let end = Date().addingTimeInterval(10)
+    while !cond() {
+        if Date() > end { Issue.record("не дождались: \(what)"); throw CancellationError() }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+}
+
+@MainActor
+private final class Saved { var macs: [RemoteMac] = [] }
+
+@MainActor
+private func pairing(_ net: Net, _ keys: FakeKeys, _ saved: Saved, own: String? = nil) -> RemoteMacPairing {
+    RemoteMacPairing(keys: keys, dial: { net.dial($0) }, save: { saved.macs.append($0) }, ownMailbox: { own },
+                     device: "MacBook Air", now: { net.t }, timeout: 5)
+}
+
+@MainActor
+private func sas(_ p: RemoteMacPairing) -> String? {
+    guard case .confirm(let sas, _) = p.step else { return nil }
+    return sas
+}
+
+@MainActor
+private func paired(_ net: Net, _ keys: FakeKeys) async throws -> RemoteMac {
+    let saved = Saved(), p = pairing(net, keys, saved)
+    net.host.startPairing()
+    p.start(net.link)
+    try await until("код") { sas(p) != nil }
+    net.host.confirm(code: sas(p)!)
+    try await until("сопряжение") { !saved.macs.isEmpty }
+    return saved.macs[0]
+}
+
+private extension RemoteMacSession.Timing {
+    static let fast = Self(request: 5, online: 5, heartbeat: 60, second: 0.01)
+}
+
+@MainActor
+private func session(_ net: Net, _ mac: RemoteMac, _ keys: FakeKeys, _ timing: RemoteMacSession.Timing = .fast) -> RemoteMacSession {
+    RemoteMacSession(mac, keys: keys, dial: { net.dial($0) }, now: { net.t }, timing: timing)
+}
+
+private func approval(_ rid: String) -> RemoteApproval {
+    RemoteApproval(rid: rid, sid: "11111111-2222-3333-4444-555555555555", tool: "Bash", text: "rm -rf build", note: "", cut: false,
+                   warning: "", project: "ledger", title: "Вебхуки", agent: "claude", at: 5, tab: "a")
+}
+
+// MARK: код и адреса
+
+@MainActor
+@Test func remoteMacReadsThePairingCodeAndRejectsAnythingElse() throws {
+    let net = Net()
+    net.host.startPairing()
+    let code = try RemotePairingCode.parse("  \(net.link)\n", now: net.t)
+    #expect(code.relay == "https://relay.example" && code.mailbox == box && code.macKey == net.macKey.publicKey)
+    #expect(code.psk.count == 32 && code.expires == net.t.addingTimeInterval(120))
+    let bare = String(net.link[net.link.range(of: "amr1:")!.lowerBound...])
+    #expect(try RemotePairingCode.parse(bare, now: net.t) == code)
+    // секрета и токена в описании нет: оно может попасть в журнал
+    #expect(!"\(code)".contains(code.token) && !"\(code)".contains(code.psk.b64u))
+
+    func problem(_ s: String, _ now: Date) -> RemotePairingCode.Problem? {
+        do { _ = try RemotePairingCode.parse(s, now: now); return nil } catch { return error as? RemotePairingCode.Problem }
+    }
+    #expect(problem(bare, net.t.addingTimeInterval(120)) == .expired)
+    #expect(problem("привет", net.t) == .notACode)
+    #expect(problem("http://phone.example/#" + bare, net.t) == .notACode)
+    #expect(problem("amr1:!!!", net.t) == .malformed)
+
+    let good = try JSONSerialization.jsonObject(with: Data(b64u: String(bare.dropFirst(5)))!) as! [String: Any]
+    func with(_ key: String, _ value: Any) throws -> String {
+        var o = good
+        o[key] = value
+        return "amr1:" + (try JSONSerialization.data(withJSONObject: o)).b64u
+    }
+    #expect(problem(try with("v", 2), net.t) == .unsupportedVersion)
+    for (key, value) in [("r", "http://relay.example"), ("r", "https://relay.example/x"), ("r", "https://relay.example\n"), ("m", "short"),
+                         ("m", box + "/../x"), ("k", Data(count: 65).b64u), ("p", Data(count: 31).b64u), ("t", "x")] {
+        #expect(problem(try with(key, value), net.t) == .malformed, "\(key) \(value)")
+    }
+}
+
+// MARK: сопряжение
+
+@MainActor
+@Test func remoteMacPairsAfterTheDigitsAreTypedOnTheOtherMac() async throws {
+    let net = Net(), keys = FakeKeys(), saved = Saved(), p = pairing(net, keys, saved)
+    net.host.startPairing()
+    p.start(net.link)
+    try await until("код") { sas(p) != nil }
+    let digits = try #require(sas(p))
+    #expect(net.states.last == .confirm(device: "MacBook Air", attemptsLeft: 3, expires: net.t.addingTimeInterval(120)))
+    net.host.confirm(code: digits == "000000" ? "111111" : "000000")
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(sas(p) == digits && saved.macs.isEmpty)
+    net.host.confirm(code: digits)
+    try await until("сопряжение") { !saved.macs.isEmpty }
+    let mac = saved.macs[0]
+    #expect(p.step == .paired(mac))
+    #expect(mac.relay == "https://relay.example" && mac.mailbox == box && mac.macKey == net.macKey.publicKey.b64u)
+    let phone = try #require(net.phones.first)
+    #expect(mac.phoneId == phone.id && NoiseCrypto.sha256(Data(mac.token.utf8)).hex == phone.token_sha256)
+    #expect(try keys.open(mac.key).publicKey.b64u == phone.pub)
+    #expect(!"\(mac)".contains(mac.token))
+    #expect(keys.asked == 1)
+    try await until("канал сопряжения закрыт") { net.live.isEmpty }
+}
+
+@MainActor
+@Test func remoteMacPairingTellsWhyItFailed() async throws {
+    let net = Net(), keys = FakeKeys(), saved = Saved()
+    func run(_ p: RemoteMacPairing, _ link: String, then act: () -> Void = {}) async throws -> RemoteMacPairing.Failure? {
+        p.start(link)
+        var acted = false
+        try await until("конец сопряжения") {
+            if sas(p) != nil, !acted { acted = true; act() }
+            if case .failed = p.step { return true }
+            return false
+        }
+        if case .failed(let f) = p.step { return f }
+        return nil
+    }
+    let p = pairing(net, keys, saved)
+
+    net.host.startPairing()
+    let first = net.link
+    #expect(try await run(p, first) { net.host.cancelPairing() } == .macClosed)
+    #expect(try await run(p, first) == .codeRejected)  // код одноразовый
+    #expect(try await run(p, "привет") == .badCode(.notACode))
+    #expect(try await run(pairing(net, keys, saved, own: box), first) == .thisMac)
+
+    // ключ в коде подменили: рукопожатие с настоящим Mac не сходится
+    net.host.startPairing()
+    var o = try JSONSerialization.jsonObject(with: Data(b64u: String(net.link.split(separator: "#amr1:")[1]))!) as! [String: Any]
+    o["k"] = SoftwareNoiseKey().publicKey.b64u
+    #expect(try await run(p, "amr1:" + JSONSerialization.data(withJSONObject: o).b64u) == .codeRejected)
+
+    net.host.startPairing()
+    let disk = RemoteMacPairing(keys: keys, dial: { net.dial($0) }, save: { _ in throw CocoaError(.fileWriteUnknown) },
+                                ownMailbox: { nil }, now: { net.t })
+    disk.start(net.link)
+    try await until("код") { sas(disk) != nil }
+    net.host.confirm(code: sas(disk)!)
+    try await until("ошибка записи") { disk.step == .failed(.storage) }
+
+    net.host.startPairing()
+    #expect(try await run(p, net.link) { net.drop() } == .network)
+
+    net.host.startPairing()
+    keys.lock()
+    keys.refuse = true
+    let dials = net.dials
+    #expect(try await run(p, net.link) == .locked)
+    #expect(net.dials == dials)  // без ключа в сеть не ходим, и код остается годным
+    #expect(saved.macs.isEmpty)
+}
+
+@MainActor
+@Test func remoteMacCancelledPairingLeavesNothingBehind() async throws {
+    let net = Net(), saved = Saved(), p = pairing(net, FakeKeys(), saved)
+    net.host.startPairing()
+    p.start(net.link)
+    try await until("код") { sas(p) != nil }
+    p.cancel()
+    #expect(p.step == .idle)
+    try await until("канал закрыт") { net.live.isEmpty }
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(p.step == .idle && saved.macs.isEmpty)
+}
+
+// MARK: сеанс
+
+@MainActor
+@Test func remoteMacControlsTabsOfTheOtherMac() async throws {
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)
+    net.approvals.list = [approval("0123456789abcdef")]
+    s.start()
+    try await until("связь") { s.connection == .online }
+    #expect(s.tabs == net.tabs.tabs)
+    #expect(s.hello.name == RemoteMacHello.clean(RemoteHost.macName) && s.hello.agents == ["claude", "codex", "agy", "ori"])
+    #expect(s.hello.canTranslate && s.hello.canRestart && s.hello.canQueueEdit)
+    #expect(s.approvals.map(\.rid) == ["0123456789abcdef"] && s.approvals.first?.text == "rm -rf build" && s.approvals.first?.tab == "a")
+
+    let screen = try await s.screen("a")
+    #expect(screen == net.tabs.remoteScreen("a", from: nil, to: nil)!.fit(limit: RemoteHost.screenLimit))
+    #expect(try await s.history("a", from: 500, to: 600).rows.first ?? 0 >= 500)
+    await #expect(throws: RemoteMacError.refused("no-tab")) { try await s.screen("zz") }
+
+    try await s.send("a", text: "проверь тесты")
+    try await s.send("a", text: "стоп", now: true)
+    #expect(net.tabs.typed.map(\.1) == ["проверь тесты", "стоп"] && net.tabs.sentNow == [false, true])
+    await #expect(throws: RemoteMacError.refused("read-only")) { try await s.send("t", text: "rm -rf /") }
+    await #expect(throws: RemoteMacError.tooLong) { try await s.send("a", text: String(repeating: "я", count: 40_000)) }
+    try await s.key("a", "ctrl-c")
+    #expect(net.tabs.typed.last?.1 == "\u{3}")
+
+    // вкладки и запросы разрешения Mac присылает сам
+    net.tabs.tabs[0].status = "busy"
+    net.host.refreshTabs()
+    try await until("новый статус") { s.tabs.first?.status == "busy" }
+    net.host.approvalsChanged(added: [approval("fedcba9876543210")], gone: ["0123456789abcdef"])
+    try await until("новый запрос") { s.approvals.map(\.rid) == ["fedcba9876543210"] }
+    net.approvals.list = [approval("fedcba9876543210")]
+    try await s.answer("fedcba9876543210", allow: false, message: "не надо")
+    #expect(net.approvals.answered.map(\.0) == ["fedcba9876543210"] && net.approvals.message == "не надо" && s.approvals.isEmpty)
+    await #expect(throws: RemoteMacError.refused("gone")) { try await s.answer("0000000000000000", allow: true) }
+
+    let (projects, routes) = try await s.projects()
+    #expect(projects == net.tabs.remoteProjects() && routes == net.tabs.remoteRoutes())
+    let saved = try await s.sessions(project: projects[0].id)
+    #expect(saved.map(\.id) == ["s1", "s2"] && saved[0].branch == "main" && saved[0].tab == "a" && saved[1].elsewhere)
+    #expect(try await s.resume(project: projects[0].id, session: saved[0]) == "a")
+    await #expect(throws: RemoteMacError.refused("live")) { try await s.resume(project: projects[0].id, session: saved[1]) }
+    #expect(try await s.open(project: projects[0].id, agent: "claude", text: "начни", via: "work") == "new")
+    #expect(net.tabs.openedVia == .some("work"))
+    #expect(try await s.prompts("a") == ["второй", "первый"])
+    #expect(try await s.commands("a") == [RemoteCommand(name: "compact", description: "Summarize", source: "builtin")])
+    try await s.close("new")
+    #expect(!net.tabs.tabs.contains { $0.id == "new" })
+
+    s.stop()
+    #expect(s.connection == .paused && net.live.isEmpty && net.host.liveCount == 0)
+    await #expect(throws: RemoteMacError.closed(0)) { try await s.screen("a") }
+}
+
+@MainActor
+@Test func remoteMacReconnectsWithoutAskingAgain() async throws {
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)
+    net.approvals.list = [approval("0123456789abcdef")]
+    s.start()
+    try await until("связь") { s.connection == .online }
+
+    // Mac пропал: список вкладок остается на экране, запросы разрешения нет
+    net.up = false
+    net.drop(4404)
+    try await until("нет доступа") { if case .offline(_, true) = s.connection { return true } else { return false } }
+    #expect(!s.tabs.isEmpty && s.approvals.isEmpty)
+    net.tabs.tabs.removeLast()
+    net.up = true
+    try await until("связь вернулась") { s.connection == .online }
+    #expect(s.tabs.map(\.id) == ["a"] && s.approvals.count == 1)
+    #expect(keys.asked == 1)
+    #expect((1...8).map(RemoteMacSession.backoff) == [1, 2, 4, 8, 16, 30, 30, 30])
+
+    // на том Mac доступ отозвали
+    net.host.update(phones: [])
+    try await until("отозван") { if case .offline(_, true) = s.connection { return true } else { return false } }
+    s.stop()
+}
+
+@MainActor
+@Test func remoteMacSendsAPromptOnceEvenIfTheAnswerIsLost() async throws {
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)
+    s.start()
+    try await until("связь") { s.connection == .online }
+    net.mute = true
+    let sending = Task { try await s.send("a", text: "закоммить") }
+    try await until("запрос дошел") { net.tabs.typed.count == 1 }
+    net.mute = false
+    net.drop()
+    try await sending.value
+    #expect(net.tabs.typed.count == 1 && net.dials == 3)
+    s.stop()
+}
+
+@MainActor
+@Test func remoteMacNoticesADeadConnection() async throws {
+    let net = Net(), keys = FakeKeys()
+    let s = session(net, try await paired(net, keys), keys, .init(request: 0.2, online: 5, heartbeat: 0.05, second: 0.01))
+    s.start()
+    try await until("связь") { s.connection == .online }
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(s.connection == .online && net.dials == 2)  // проверки проходят, канал тот же
+    net.mute = true
+    try await until("обрыв замечен") { s.connection != .online }
+    net.mute = false
+    try await until("связь вернулась") { s.connection == .online }
+    s.stop()
+}
+
+@MainActor
+@Test func remoteMacAsksForTouchIDAgainOnlyAfterLock() async throws {
+    let net = Net(), keys = FakeKeys(), mac = try await paired(net, keys), s = session(net, mac, keys)
+    s.start()
+    try await until("связь") { s.connection == .online }
+    s.stop()
+    s.start()
+    try await until("связь") { s.connection == .online }
+    #expect(keys.asked == 1)
+    s.lock()
+    #expect(s.connection == .locked && net.live.isEmpty)
+    keys.refuse = true
+    s.start()
+    try await until("отказ") { s.connection == .locked && keys.asked == 2 }
+    let dials = net.dials
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(net.dials == dials && keys.asked == 2)  // сам больше не спрашивает
+    keys.refuse = false
+    s.start()
+    try await until("связь") { s.connection == .online }
+    s.stop()
+
+    var foreign = mac
+    foreign.key.data = "AAAA"
+    let lost = session(net, foreign, keys)
+    lost.start()
+    try await until("ключ чужой") { lost.connection == .keyLost }
+}
+
+@MainActor
+@Test func remoteMacWorksWithAMacThatHasNoApprovals() async throws {
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)
+    net.host.approvals = nil  // на запрос approvals ответит unsupported
+    s.start()
+    try await until("связь") { s.connection == .online }
+    #expect(s.approvals.isEmpty && s.tabs.count == 2)
+    s.stop()
+}
+
+// MARK: записи и разбор
+
+@Test func remoteMacStoreKeepsAListAndNeverOverwritesABrokenFile() throws {
+    let dir = NSTemporaryDirectory() + "remote-mac-" + UUID().uuidString
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let store = RemoteMacStore(dir: dir), file = dir + "/macs.json"
+    func mac(_ box: String, _ name: String) -> RemoteMac {
+        RemoteMac(name: name, relay: "https://relay.example", mailbox: box, macKey: "k", token: "t", phoneId: "p", pairedAt: 1,
+                  key: .init(kind: "enclave", data: "d"))
+    }
+    #expect(try store.load().isEmpty)
+    try store.put(mac("one", "Mac mini"))
+    try store.put(mac("two", "MacBook"))
+    try store.put(mac("one", "Mac Studio"))
+    #expect(try store.load().map(\.name) == ["Mac Studio", "MacBook"])
+    #expect(try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int == 0o600)
+    #expect(try FileManager.default.attributesOfItem(atPath: dir)[.posixPermissions] as? Int == 0o700)
+    try store.forget("one")
+    #expect(try store.load().map(\.id) == ["two"])
+
+    try Data("{".utf8).write(to: URL(fileURLWithPath: file))
+    #expect(throws: (any Error).self) { try store.put(mac("three", "x")) }
+    #expect(try String(contentsOfFile: file, encoding: .utf8) == "{")
+}
+
+private func wire(_ o: [String: Any]) throws -> [String: Any] {
+    try JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: o)) as! [String: Any]
+}
+
+@Test func remoteMacReadsBackWhatTheOtherMacSends() throws {
+    var tab = RemoteTab(id: "a", title: "T", project: "p", agent: "codex", status: "idle", direct: true, subscription: "s", exit: "SE",
+                        strict: true, readOnly: false)
+    (tab.icon, tab.parent, tab.cascade, tab.awake, tab.canStrict, tab.working) = ("i", "b", true, true, true, 3)
+    tab.ring = [.init(id: "x", state: "done")]
+    #expect(RemoteTab(wire: try wire(tab.json)) == tab)
+
+    let card = RemoteCard(tag: "Heads up", headline: "h", detail: "d", options: [.init(key: "1", label: "Learn more")])
+    #expect(RemoteCard(wire: try wire(card.json)) == card)
+    let choice = RemoteChoice(kind: "survey", title: "t", question: "q", options: [.init(key: "0", label: "Dismiss"), .init(key: "1", label: "Bad")])
+    #expect(RemoteChoice(wire: try wire(choice.json)) == choice)
+    let meter = RemoteMeter(context: .init(used: 10, size: 200), limits: [.init(kind: "five_hour", used: 42.5, resets: 9)])
+    #expect(RemoteMeter(wire: try wire(meter.json)) == meter)
+    let sub = RemoteSubtasks(tabs: [.init(id: "1", title: "t", branch: "par/x", running: true, status: "busy")],
+                             agents: [.init(id: "2", text: "a", type: "Explore", done: false, at: 7)],
+                             shells: [.init(id: "3", text: "s", command: "make", state: "failed", code: 2, at: 8)])
+    #expect(RemoteSubtasks(wire: try wire(sub.json)) == sub)
+}
+
+@Test func remoteMacSurvivesMalformedScreens() throws {
+    let s = RemoteScreen(wire: try wire([
+        "lines": ["привет", "🙂"],
+        // за краем строки, отрицательное начало, переполнение, не массив: остается один отрезок
+        "runs": [[[0, 6, "a2", 1], [4, 9, "", 0], [-1, 2, "", 0], [1, Int.max, "", 0], "x"]],
+        "rows": [1], "fills": ["#101010", ""], "cols": 1, "card": ["tag": "x"], "choice": ["question": "q", "options": [["key": "12"]]],
+        "prompts": [[5, "да"], [6], "x"], "meter": ["limits": [["kind": "year", "used": 5]]],
+    ]))
+    #expect(s.runs == [[.init(start: 0, length: 6, color: "a2", flags: 1)], []])
+    #expect(s.rows.isEmpty && s.fills == ["#101010", nil] && s.cols == nil && s.card == nil && s.choice == nil && s.meter == nil)
+    #expect(s.prompts == [PromptMark(row: 5, text: "да")])
+    // вкладка без readOnly считается закрытой для ввода
+    #expect(RemoteTab(wire: ["id": "a"])?.readOnly == true && RemoteTab(wire: ["title": "x"]) == nil)
+}
+
+// MARK: настоящий ретранслятор
+
+/// Mac за настоящим ретранслятором: RemoteHost и простое соединение вместо RemoteBridge, который требует https.
+@MainActor
+private final class RealHost {
+    let task: URLSessionWebSocketTask
+    private(set) var host: RemoteHost!
+    private(set) var states: [RemotePairing] = []
+    private(set) var ready = false
+    let tabs = FakeTabs()
+
+    init(port: Int, admin: String, phones: [RemoteStore.Phone] = [], key: SoftwareNoiseKey) {
+        task = URLSession(configuration: .ephemeral).webSocketTask(with: URL(string: "ws://127.0.0.1:\(port)/v1/mailbox/\(box)/host")!)
+        let task = self.task
+        host = RemoteHost(macKey: key, mailbox: box, relayURL: "https://relay.example", pageURL: "https://phone.example",
+                          phones: phones) { task.send(.data($0)) { _ in } }
+        host.source = tabs
+        host.onPairing = { [unowned self] in self.states.append($0) }
+        task.resume()
+        task.send(.string(#"{"admin":"\#(admin)"}"#)) { _ in }
+        Task { [weak self] in
+            while case .data(let d)? = try? await task.receive() {
+                guard let self else { return }
+                if d.first == RelayFrame.ready { self.host.ready(); self.ready = true } else { self.host.receive(d) }
+            }
+        }
+    }
+}
+
+@MainActor
+@Test func remoteMacWorksThroughTheRealRelay() async throws {
+    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("remote/relay/relay.py").path
+    let dir = NSTemporaryDirectory() + "remote-mac-relay-" + UUID().uuidString
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let admin = Data.random(32).b64u, port = Int.random(in: 20_000...50_000)
+    FileManager.default.createFile(atPath: dir + "/admin", contents: Data(admin.utf8), attributes: [.posixPermissions: 0o600])
+    let relay = Process(), errors = Pipe()
+    relay.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    relay.arguments = [script, "--listen", "127.0.0.1:\(port)", "--admin-token-file", dir + "/admin"]
+    relay.standardError = errors
+    try relay.run()
+    defer { relay.terminate() }
+    // первая строка означает, что порт уже слушают
+    _ = await Task.detached { errors.fileHandleForReading.availableData }.value
+
+    let key = SoftwareNoiseKey(), far = RealHost(port: port, admin: admin, key: key)
+    defer { far.task.cancel() }
+    try await until("Mac в сети") { far.ready }
+    let dial: RelayDialer = { url in URLRelaySocket(URL(string: "ws://127.0.0.1:\(port)\(url.path)")!) }
+    let keys = FakeKeys(), saved = Saved()
+    let p = RemoteMacPairing(keys: keys, dial: dial, save: { saved.macs.append($0) }, ownMailbox: { nil })
+    far.host.startPairing()
+    guard case .waiting(let link, _) = far.states.last else { Issue.record("нет кода"); return }
+    p.start(link)
+    // код виден раньше, чем Mac получил hello: цифры он спрашивает только после него
+    try await until("Mac ждет цифры") { if case .confirm = far.states.last { return sas(p) != nil } else { return false } }
+    far.host.confirm(code: sas(p)!)
+    try await until("сопряжение") { !saved.macs.isEmpty }
+    p.start(link)
+    try await until("код одноразовый") { p.step == .failed(.codeRejected) }
+
+    let s = RemoteMacSession(saved.macs[0], keys: keys, dial: dial, timing: .fast)
+    s.start()
+    try await until("связь") { s.connection == .online }
+    #expect(try await s.screen("a").lines.last == "строка 3999")
+    try await s.send("a", text: "привет")
+    #expect(far.tabs.typed.map(\.1) == ["привет"])
+    far.host.update(phones: [])
+    try await until("отозван") { if case .offline(_, true) = s.connection { return true } else { return false } }
+    s.stop()
+}
