@@ -24,7 +24,7 @@ enum RemoteMacText {
                           "Sessions open only via proxy from here. Pick a proxy route")
         case "no-model": l.t("На том Mac не выбрана модель для Ori", "No Ori model is chosen on the other Mac")
         case "no-key": l.t("На том Mac нет ключа для перевода", "The other Mac has no translation key")
-        case "draft": l.t("На том Mac в поле уже есть текст, очередь осталась на месте", "The prompt on that Mac already has text, the queue is untouched")
+        case "draft": l.t("На том Mac в поле стоит текст. Сотри его там или кнопкой ⌃C и повтори", "The prompt on that Mac has text in it. Clear it there or with ⌃C and try again")
         case "bad-file": l.t("Тот Mac не принял файл: передача прервалась или файл для него велик",
                              "The other Mac didn't take the file: the transfer broke off or the file is too big for it")
         case "too-big": l.t("Файл больше 100 МБ", "The file is larger than 100 MB")
