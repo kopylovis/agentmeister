@@ -732,13 +732,14 @@ struct RemoteTabBody: View {
                 } else {
                     RemoteScreenView(lines: feed.lines, dark: dark,
                                      style: [theme.key, fontName, String(fontSize), TerminalPrefs.themeSelection].joined(separator: "|"),
-                                     canLoadEarlier: feed.canLoadEarlier, find: feed.find) { feed.loadEarlier() }
+                                     canLoadEarlier: feed.canLoadEarlier, find: feed.find, prompts: feed.prompts) { feed.loadEarlier() }
                         .opacity(online ? 1 : 0.55)
                 }
             }
             .overlay(alignment: .top) {
-                if feed.loadingEarlier { ProgressView().controlSize(.small).padding(8) }
+                if feed.loadingEarlier { ProgressView().controlSize(.small).padding(8).padding(.top, feed.prompts.pinned == nil ? 0 : TerminalTab.stickyHeight) }
             }
+            .overlay(alignment: .top) { if feed.error == nil { RemotePromptBar(prompts: feed.prompts, codex: tab.agent == "codex", l: l) } }
             .overlay(alignment: .topTrailing) { RemoteFindOverlay(find: feed.find) }
             .clipShape(.windowCard)
             ForEach(elsewhere, id: \.rid) { a in otherTab(a) }

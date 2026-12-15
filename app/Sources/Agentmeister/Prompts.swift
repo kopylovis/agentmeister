@@ -456,38 +456,64 @@ struct StickyPromptBar: View {
                     .monospacedDigit()
                     .foregroundStyle(Ink.faint)
             }
-            Button { listing = true } label: {
-                HStack(spacing: 4) {
-                    Text("\(sticky.index) / \(sticky.total)").monospacedDigit()
-                    Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold))
-                }
-                .font(.system(size: 11))
-                .foregroundStyle(Ink.text2)
-                .padding(.horizontal, 8)
-                .frame(height: 22)
-                .background(Capsule().fill(Ink.chip))
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.hoverCapsule())
-            .help(l.t("Все запросы этой вкладки", "All prompts of this tab"))
+            PromptCounter(index: sticky.index, total: sticky.total, l: l) { listing = true }
             .popover(isPresented: $listing, arrowEdge: .bottom) {
                 PromptList(tab: tab, l: l) { listing = false }
             }
-            arrow("chevron.up", l.t("Предыдущий запрос", "Previous prompt"), .previousPrompt) { tab.jumpPrompt(forward: false) }
-            arrow("chevron.down", l.t("Следующий запрос", "Next prompt"), .nextPrompt) { tab.jumpPrompt(forward: true) }
+            PromptArrow(icon: "chevron.up", title: l.t("Предыдущий запрос", "Previous prompt"), action: .previousPrompt) { tab.jumpPrompt(forward: false) }
+            PromptArrow(icon: "chevron.down", title: l.t("Следующий запрос", "Next prompt"), action: .nextPrompt) { tab.jumpPrompt(forward: true) }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 8)
-        .frame(height: TerminalTab.stickyHeight)
-        .background {
-            Rectangle().fill(.ultraThinMaterial)
-                .overlay(Rectangle().fill(Ink.terminalBg.opacity(0.55)))
-                .overlay(alignment: .bottom) { Rectangle().fill(Ink.hairline).frame(height: 1) }
-                .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
-        }
+        .promptBar()
     }
+}
 
-    private func arrow(_ icon: String, _ title: String, _ action: ShortcutAction, _ run: @escaping () -> Void) -> some View {
+extension View {
+    /// Подложка полосы с запросом: своей вкладки и вкладки другого Mac.
+    func promptBar() -> some View {
+        padding(.leading, 16)
+            .padding(.trailing, 8)
+            .frame(height: TerminalTab.stickyHeight)
+            .background {
+                Rectangle().fill(.ultraThinMaterial)
+                    .overlay(Rectangle().fill(Ink.terminalBg.opacity(0.55)))
+                    .overlay(alignment: .bottom) { Rectangle().fill(Ink.hairline).frame(height: 1) }
+                    .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+            }
+    }
+}
+
+/// Номер закрепленного запроса из всех, нажатие открывает их список.
+struct PromptCounter: View {
+    let index: Int
+    let total: Int
+    let l: L
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 4) {
+                Text("\(index) / \(total)").monospacedDigit()
+                Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold))
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(Ink.text2)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Capsule().fill(Ink.chip))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.hoverCapsule())
+        .help(l.t("Все запросы этой вкладки", "All prompts of this tab"))
+    }
+}
+
+struct PromptArrow: View {
+    let icon: String
+    let title: String
+    let action: ShortcutAction
+    let run: () -> Void
+
+    var body: some View {
         Button(action: run) {
             Image(systemName: icon)
                 .font(.system(size: 10, weight: .semibold))

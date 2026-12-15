@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 import SwiftTerm
+import SwiftUI
 import Testing
 @testable import Agentmeister
 
@@ -1663,4 +1664,64 @@ private func screen(_ rows: Range<Int>, oldest: Int = 0) -> RemoteScreen {
     #expect(RemoteNewSessionSheet.initialRoute(routes, agent: "codex") == "")
     #expect(RemoteNewSessionSheet.initialRoute(routes, agent: "agy") == nil)
     #expect(RemoteNewSessionSheet.initialRoute(routes, agent: "ori") == "")
+}
+
+/// Полоса над чужой вкладкой ходит по запросам так же, как ⌘↑ и ⌘↓ у своей.
+@MainActor
+@Test func remotePromptBarFollowsTheTopOfTheScreen() {
+    let marks = [PromptMark(row: 10, text: "a"), PromptMark(row: 40, text: "b"), PromptMark(row: 90, text: "c")]
+    func target(_ top: Int, _ covered: Int, _ forward: Bool) -> RemoteMacPrompts.Target {
+        RemoteMacPrompts.target(marks, .init(top: top, covered: covered), forward: forward)
+    }
+    #expect(RemoteMacPrompts.pinned(marks, .init(top: 0, covered: 1)) == nil)
+    #expect(RemoteMacPrompts.pinned(marks, .init(top: 39, covered: 40)) == 1)
+    // вверх: сперва к началу этого ответа, а с него к прошлому запросу
+    #expect(target(60, 61, false) == .prompt(1) && target(40, 41, false) == .prompt(0) && target(10, 11, false) == .none)
+    #expect(target(0, 1, true) == .prompt(0) && target(40, 41, true) == .prompt(2) && target(90, 91, true) == .bottom)
+    #expect(RemoteMacPrompts.target([], .init(top: 0, covered: 0), forward: true) == .none)
+
+    // строки запроса еще нет: сперва история, потом переход
+    let p = RemoteMacPrompts()
+    var first = 50, loaded: [Int] = [], revealed: [Int] = []
+    p.edge = { .init(top: 60, covered: 61) }
+    p.first = { first }
+    p.load = { loaded.append($0) }
+    p.reveal = { revealed.append($0) }
+    p.show(marks)
+    #expect(p.pinned == 1)
+    p.go(0)
+    #expect(loaded == [10] && revealed.isEmpty)
+    first = 5
+    p.arrive()
+    #expect(revealed == [10] && p.goal == nil)
+    // уже здесь: сразу, без загрузки
+    p.go(2)
+    #expect(loaded == [10] && revealed == [10, 90])
+}
+
+/// Настоящий текст в окне: где верх, что закрыто полосой, и переход ставит строку первой.
+@MainActor
+@Test func remoteScreenKnowsTheRowUnderThePromptBar() async throws {
+    let find = RemoteMacFind(), prompts = RemoteMacPrompts()
+    let lines = (0..<200).map { RemoteLine(row: 1000 + $0, text: "row \($0)", runs: [], fill: nil) }
+    prompts.show([PromptMark(row: 1030, text: "a"), PromptMark(row: 1120, text: "b")])
+    let host = NSHostingView(rootView: RemoteScreenView(lines: lines, dark: true, style: "x", canLoadEarlier: false, find: find, prompts: prompts) {})
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(100))
+    // открыт низ: ответ на последний запрос
+    #expect(prompts.pinned == 1)
+    prompts.go(0)
+    #expect(prompts.edge()?.top == 1030 && prompts.pinned == 0)
+    prompts.jump(forward: true)
+    #expect(prompts.edge()?.top == 1120 && prompts.pinned == 1)
+    prompts.jump(forward: false)
+    #expect(prompts.edge()?.top == 1030)
+    prompts.jump(forward: false)
+    #expect(prompts.edge()?.top == 1030)
+    prompts.jump(forward: true)
+    prompts.jump(forward: true)
+    #expect((prompts.edge()?.top ?? 0) > 1150)
 }

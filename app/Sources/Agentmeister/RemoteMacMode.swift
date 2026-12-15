@@ -463,10 +463,11 @@ final class RemoteMacMode: ObservableObject {
     /// Перечислены все действия: новое не соберется, пока для него не решено, можно ли его на другом Mac.
     static func command(_ action: ShortcutAction) -> Command {
         switch action {
-        case .newSession, .newTab, .closeTab, .nextTab, .previousTab, .waitingTab, .translateInput, .palette, .parallel: .there
+        case .newSession, .newTab, .closeTab, .nextTab, .previousTab, .waitingTab, .translateInput, .palette, .parallel,
+             .previousPrompt, .nextPrompt: .there
         // боковая панель есть в обоих режимах, остальные открывают свои окна этого Mac
         case .sidebar, .library, .usage, .showApp: .same
-        case .newTerminal, .previousPrompt, .nextPrompt, .restart, .ask, .shot, .editInput,
+        case .newTerminal, .restart, .ask, .shot, .editInput,
              .inspector, .browser: .off
         }
     }
@@ -483,6 +484,7 @@ final class RemoteMacMode: ObservableObject {
             case .closeTab: review == nil && tab?.readOnly != false
             case .translateInput: review != nil || tab?.readOnly != false || session?.hello.canTranslate != true
             case .parallel: session?.hello.canParallel != true
+            case .previousPrompt, .nextPrompt: review != nil || feed?.prompts.marks.isEmpty != false
             default: false
             }
         }
@@ -502,6 +504,8 @@ final class RemoteMacMode: ObservableObject {
         case .translateInput: translateRequests += 1
         case .palette: showPalette = true
         case .parallel: askParallel()
+        case .previousPrompt: feed?.prompts.jump(forward: false)
+        case .nextPrompt: feed?.prompts.jump(forward: true)
         default: break
         }
         return true
@@ -538,6 +542,7 @@ final class RemoteMacFeed: ObservableObject {
 
     let tab: String
     let find = RemoteMacFind()
+    let prompts = RemoteMacPrompts()
     private weak var session: RemoteMacSession?
     private var job: Task<Void, Never>?
     private var wake: CheckedContinuation<Void, Never>?
@@ -555,6 +560,7 @@ final class RemoteMacFeed: ObservableObject {
         activation = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.poke() } }
         find.onOpen = { [weak self] in self?.loadAll() }
+        prompts.load = { [weak self] row in self?.load(to: row) }
     }
 
     func start() {
@@ -618,6 +624,7 @@ final class RemoteMacFeed: ObservableObject {
                 scroll.show(next)
                 screen = next
                 lines = scroll.lines
+                prompts.show(next.prompts)
             }
             if error != nil { error = nil }
             return !active() ? Self.background : told ? Self.watched : changed ? Self.quick : Self.calm
@@ -643,6 +650,15 @@ final class RemoteMacFeed: ObservableObject {
             while find.finding, canLoadEarlier {
                 // кусок уже просит прокрутка
                 if loadingEarlier { try? await Task.sleep(for: .milliseconds(50)) } else if await !loadChunk() { return }
+            }
+        }
+    }
+
+    /// Переход к запросу выше того, что уже здесь: грузить, пока его строка не придет.
+    private func load(to row: Int) {
+        Task {
+            while prompts.goal == row, let first = scroll.first, first > row {
+                if loadingEarlier { try? await Task.sleep(for: .milliseconds(50)) } else if await !loadChunk() { return prompts.giveUp() }
             }
         }
     }
@@ -690,5 +706,6 @@ final class RemoteMacFeed: ObservableObject {
         scroll.show(screen)
         self.screen = screen
         lines = scroll.lines
+        prompts.show(screen.prompts)
     }
 }
