@@ -61,3 +61,12 @@ extension OriDefaults {
     // Ctrl+C очищает поле
     #expect(line.feed(ArraySlice("draft\u{03}/quit\r".utf8)) == ["/quit"])
 }
+
+@Test func theScreenLineShowsAnExitCommandToo() {
+    #expect(TypedLine.asksToExit(prompt: "❯\u{a0}/exit", terminal: false) && TypedLine.asksToExit(prompt: "❯ /exit ", terminal: false))
+    // Enter выбирает команду из списка под полем
+    #expect(TypedLine.asksToExit(prompt: "❯ /ex", terminal: false))
+    #expect(!TypedLine.asksToExit(prompt: "❯ /e", terminal: false) && !TypedLine.asksToExit(prompt: "❯ /export", terminal: false))
+    #expect(!TypedLine.asksToExit(prompt: "❯ exit", terminal: false) && !TypedLine.asksToExit(prompt: "❯", terminal: false))
+    #expect(TypedLine.asksToExit(prompt: "~/app % exit", terminal: true) && !TypedLine.asksToExit(prompt: "~/app % ex", terminal: true))
+}

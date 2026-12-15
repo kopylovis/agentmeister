@@ -2194,17 +2194,27 @@ final class AppTerminalView: LocalProcessTerminalView {
         super.showCursor(source: source)
     }
 
-    /// Что набрано с последнего Enter: клавиатура и телефон шлют агенту байты через send.
+    /// Что набрано с последнего Enter. Байты, уходящие агенту, SwiftTerm мимо вида шлет прямо процессу, поэтому
+    /// строка собирается из нажатий.
     private var line = TypedLine()
 
-    override func send(source: TerminalView, data: ArraySlice<UInt8>) {
-        if let tab {
-            for typed in line.feed(data) where TypedLine.asksToExit(typed, terminal: tab.spec.terminal) {
-                tab.exitAskedAt = Date()
-            }
+    /// Enter после /exit, а в терминале после exit: вкладка закроется, когда процесс завершится. Строку видно и по
+    /// нажатиям, и на экране: нажатия не знают о вставке и истории, а экран отстает от быстрого набора.
+    private func noteExitAsked(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) {
+        guard let tab, tab.running, !modifiers.contains(.command) else { return }
+        let enter = modifiers.isEmpty && (event.keyCode == 36 || event.keyCode == 76)
+        // стрелки и прочие клавиши без текста приходят знаками из области F700
+        let special = event.characters?.unicodeScalars.contains { (0xF700...0xF8FF).contains($0.value) } ?? true
+        let bytes: [UInt8] = enter ? [0x0d] : special || event.keyCode == 36 ? [0x1b] : Array((event.characters ?? "").utf8)
+        var asked = line.feed(bytes[...]).contains { TypedLine.asksToExit($0, terminal: tab.spec.terminal) }
+        if enter, !asked, let screen = terminalContentSnapshot(region: .viewport),
+           let row = screen.rows.first(where: { $0.absoluteRow == screen.cursorRow }) {
+            let text = row.cells.prefix(screen.cursorColumn).map { $0.isBlank ? " " : $0.text }.joined()
+            asked = TypedLine.asksToExit(prompt: text, terminal: tab.spec.terminal)
         }
-        super.send(source: source, data: data)
+        if asked { tab.exitAskedAt = Date() }
     }
+
     /// Ключ темы, которую TerminalThemes.apply уже поставила этому терминалу. nil, пока не ставила.
     var themeKey: String?
 
@@ -2276,6 +2286,7 @@ final class AppTerminalView: LocalProcessTerminalView {
         }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if let view = event.window?.firstResponder as? AppTerminalView {
+            view.noteExitAsked(event, modifiers: modifiers)
             if view.handlePromptDelete(event, modifiers: modifiers) { return nil }
             if modifiers == .command, event.shortcutLetter == "x", view.cutPromptText() { return nil }
             // ⇧← ⇧→ по символу, ⌥⇧ и ⌃⇧ по слову, ⌘⇧ до края строки, ⌘⇧↑ ⌘⇧↓ до края ввода
@@ -2747,7 +2758,7 @@ final class AppTerminalView: LocalProcessTerminalView {
             return
         }
         if selectionActive { selectNone() }
-        if cut, !current.hasTokens { Self.putOnPasteboard(current.text(in: range)) }
+        if cut, !current.hasTokens { putOnPasteboard(current.text(in: range)) }
         if whole {
             clearPromptInput(current, head: head, cut: cut)
             return
@@ -2783,9 +2794,12 @@ final class AppTerminalView: LocalProcessTerminalView {
         send(txt: keys)
     }
 
-    private static func putOnPasteboard(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+    /// Куда кладет ⌘X. У тестов свой буфер, чтобы не трогать настоящий.
+    var pasteboard = NSPasteboard.general
+
+    private func putOnPasteboard(_ text: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
     }
 
     /// Стереть весь ввод. У Claude Code одним заходом в его редактор с пустым текстом: стрелки через переносы строк
@@ -2801,9 +2815,9 @@ final class AppTerminalView: LocalProcessTerminalView {
             keys()
             return
         }
-        tab.callInputEditor(["mode": "write", "text": "", "force": true]) { status in
+        tab.callInputEditor(["mode": "write", "text": "", "force": true]) { [weak self] status in
             if status?["ok"] as? Bool == true {
-                if cut { Self.putOnPasteboard(status?["was"] as? String ?? line.text(in: 0..<line.length)) }
+                if cut { self?.putOnPasteboard(status?["was"] as? String ?? line.text(in: 0..<line.length)) }
             } else if cut, line.hasTokens {
                 NSSound.beep()
             } else {
@@ -2949,7 +2963,7 @@ extension AppTerminalView: QLPreviewPanelDataSource {
     }
 }
 
-/// Строка, которую набирают во вкладке, по байтам, уходящим агенту. Стрелки, Tab и прочие управляющие клавиши
+/// Строка, которую набирают во вкладке, по нажатым клавишам. Стрелки, Tab и прочие управляющие клавиши
 /// делают ее неизвестной до Enter: где курсор и что дописал агент, уже не понять. Ctrl+U и Ctrl+C очищают поле.
 struct TypedLine {
     private var bytes: [UInt8] = []
@@ -2983,5 +2997,14 @@ struct TypedLine {
     static func asksToExit(_ line: String, terminal: Bool) -> Bool {
         let t = line.trimmingCharacters(in: .whitespaces).lowercased()
         return terminal ? ["exit", "logout"].contains(t) : ["/exit", "/quit", "/q"].contains(t)
+    }
+
+    /// То же по строке экрана до курсора, вместе с приглашением ("❯ /exit", "~/app % exit"): важно последнее слово.
+    /// Лишнее срабатывание ("echo exit") ничего не закроет, вкладка ждет еще и завершения процесса. Команду агента
+    /// можно не дописать: Enter выберет ее из списка.
+    static func asksToExit(prompt: String, terminal: Bool) -> Bool {
+        guard let word = prompt.split(whereSeparator: { $0 == " " || $0 == "\u{a0}" }).last.map(String.init) else { return false }
+        if asksToExit(word, terminal: terminal) { return true }
+        return !terminal && word.count > 2 && ["/exit", "/quit"].contains { $0.hasPrefix(word.lowercased()) }
     }
 }
