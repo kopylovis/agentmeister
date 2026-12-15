@@ -49,7 +49,8 @@ enum BackgroundShells {
     }()
     /// Запуск в фоне сразу или перевод туда идущей команды: "Command did not complete within its 120s timeout and
     /// was moved to the background (ID: …)", "Command was moved to the background (ID: …) after running for 180s".
-    private static let startedRe = try! NSRegularExpression(pattern: #"(?:running in background with ID: |moved to the background \(ID: )([A-Za-z0-9_-]+)"#)
+    /// Нужно только записям без toolUseResult: сообщение Claude Code занимает строку с начала.
+    private static let startedLineRe = try! NSRegularExpression(pattern: #"(?m)^Command (?:running in background with ID: |[^\n]{0,80}moved to the background \(ID: )([A-Za-z0-9_-]+)"#)
     /// Ответа на вызов Bash больше нет смысла ждать, когда после него прошло столько других.
     private static let pendingLimit = 64
     private static let outputRe = try! NSRegularExpression(pattern: #"Output is being written to: (\S+?\.output)"#)
@@ -62,7 +63,10 @@ enum BackgroundShells {
     /// Команды, которые идут сейчас или закончились за последние 15 минут, новые первыми. Идущая дольше суток
     /// считается брошенной: сессию закрыли, а уведомление не пришло.
     static func list(_ sessionId: String) -> [BackgroundShell] {
-        guard let path = SessionContext.file(sessionId) else { return [] }
+        SessionContext.file(sessionId).map(list(path:)) ?? []
+    }
+
+    static func list(path: String) -> [BackgroundShell] {
         lock.lock()
         defer { lock.unlock() }
         let cursor = cursors[path] ?? Cursor()
@@ -70,7 +74,12 @@ enum BackgroundShells {
         read(path, into: cursor)
         // сессию закрыли или команду остановили, и уведомление не придет, а конец виден в файле вывода
         for shell in cursor.shells.values where shell.status == nil {
-            if let end = shell.output.flatMap(ending) { cursor.shells[shell.id] = shell.finished(end.0, code: end.1, at: end.2) }
+            if let end = shell.output.flatMap(ending) {
+                cursor.shells[shell.id] = shell.finished(end.0, code: end.1, at: end.2)
+            } else if let file = shell.output, !FileManager.default.fileExists(atPath: file) {
+                // файл вывода Claude Code заводит до запуска: нет файла, нет и команды (Mac перезагрузили)
+                cursor.shells[shell.id] = shell.finished("killed", code: nil, at: shell.started)
+            }
         }
         let now = Date()
         let shown = cursor.shells.values.filter { shell in
@@ -154,9 +163,14 @@ enum BackgroundShells {
             for block in content where block["type"] as? String == "tool_result" {
                 guard let callId = block["tool_use_id"] as? String, let call = cursor.pending.removeValue(forKey: callId) else { continue }
                 let text = resultText(block["content"])
-                guard let taskId = first(startedRe, in: text) else { continue }
+                // Те же слова бывают в самом выводе: команда прочитала чужую переписку или тесты этого разбора. О
+                // настоящем запуске Claude Code пишет id и отдельным полем.
+                let real = o["toolUseResult"].map { ($0 as? [String: Any])?["backgroundTaskId"] as? String } ?? first(startedLineRe, in: text)
+                guard let taskId = real else { continue }
+                // вывод идущей команды стоит перед сообщением, и в нем может быть чужой путь
+                let path = all(outputRe, in: text).last { ($0 as NSString).lastPathComponent == taskId + ".output" } ?? first(outputRe, in: text)
                 cursor.shells[taskId] = BackgroundShell(id: taskId, description: call.0, command: call.1,
-                                                        output: first(outputRe, in: text), started: call.2,
+                                                        output: path, started: call.2,
                                                         status: nil, exitCode: nil, finishedAt: nil)
             }
         }
@@ -211,9 +225,12 @@ enum BackgroundShells {
     /// Останавливает команду сигналом TERM. Claude Code запускает каждую фоновую команду оболочкой в своей группе
     /// процессов и пишет вывод из нее же, а сам файл не держит, поэтому сигнал получают группы тех, кто держит
     /// файл вывода, и ничего больше. Об упавшей команде Claude Code сам напишет в сессию. false, если процессов
-    /// команды уже нет.
+    /// команды уже нет: тогда она считается остановленной, иначе висела бы в ряду сутки.
     static func stop(_ shell: BackgroundShell) -> Bool {
-        guard let file = shell.output else { return false }
+        guard let file = shell.output else {
+            lost(shell.id)
+            return false
+        }
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
         task.arguments = ["-F", "pg", "--", file]
@@ -228,7 +245,10 @@ enum BackgroundShells {
             guard let value = pid_t(line.dropFirst()) else { continue }
             if line.hasPrefix("p") { pids.append(value) } else if line.hasPrefix("g") { groups.append(value) }
         }
-        guard !pids.isEmpty else { return false }
+        guard !pids.isEmpty else {
+            lost(shell.id)
+            return false
+        }
         // уведомление Claude Code скажет только, что команда упала с кодом 143 или 144. Агент после этого читает
         // файл вывода, и строка в нем объясняет, что остановил человек и перезапускать не надо.
         if let handle = FileHandle(forWritingAtPath: file) {
@@ -249,10 +269,25 @@ enum BackgroundShells {
         return true
     }
 
+    /// Команда без процессов, об окончании которой никто не сообщил.
+    private static func lost(_ id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        for cursor in cursors.values {
+            guard let shell = cursor.shells[id], shell.status == nil else { continue }
+            let end = shell.output.flatMap(ending) ?? ("killed", nil, Date())
+            cursor.shells[id] = shell.finished(end.0, code: end.1, at: end.2)
+        }
+    }
+
     private static func resultText(_ content: Any?) -> String {
         if let text = content as? String { return text }
         if let blocks = content as? [[String: Any]] { return blocks.compactMap { $0["text"] as? String }.joined(separator: "\n") }
         return ""
+    }
+
+    private static func all(_ re: NSRegularExpression, in text: String) -> [String] {
+        re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]) } }
     }
 
     private static func first(_ re: NSRegularExpression, in text: String) -> String? {

@@ -41,6 +41,49 @@ private func line(_ object: [String: Any]) -> String {
     #expect(moved.started == ISO8601DateFormatter.withFraction.date(from: "2026-12-10T19:18:31.594Z"))
 }
 
+/// Команда, которая прочитала эти тесты или чужую переписку, печатает те же слова, но в фоне ее нет.
+@Test func printedStartNoticeIsNotABackgroundCommand() {
+    let quoted = "Command running in background with ID: b1. Output is being written to: /tmp/tasks/b1.output."
+    func answer(_ id: String, _ text: String, _ result: Any) -> String {
+        line(["timestamp": "2026-12-10T19:20:32.077Z", "toolUseResult": result, "message": ["role": "user", "content": [
+            ["type": "tool_result", "tool_use_id": id, "content": text]]]])
+    }
+    let transcript = [
+        call("a", "read the tests", background: false, at: "2026-12-10T19:00:00.000Z"),
+        answer("a", quoted, ["stdout": quoted]),
+        call("b", "failed read", background: false, at: "2026-12-10T19:01:00.000Z"),
+        answer("b", quoted, "Error: " + quoted),
+        call("c", "old record", background: false, at: "2026-12-10T19:02:00.000Z"),
+        result("c", "    result(\"a\", \"" + quoted + "\")"),
+        call("d", "real", background: false, at: "2026-12-10T19:03:00.000Z"),
+        answer("d", quoted + "\nCommand was moved to the background (ID: real1) after running for 180s. Output is being written to: /tmp/tasks/real1.output.",
+               ["stdout": quoted, "backgroundTaskId": "real1"]),
+    ].joined(separator: "\n")
+    let shells = BackgroundShells.parse(transcript: Data(transcript.utf8))
+    #expect(shells.map(\.id) == ["real1"] && shells.first?.output == "/tmp/tasks/real1.output")
+}
+
+/// Процессов команды нет, и об окончании никто не сообщил: остановка убирает ее из идущих, а без файла вывода она и не идет.
+@Test func lostCommandDoesNotHangAsRunning() throws {
+    let dir = NSTemporaryDirectory() + "lost-" + UUID().uuidString
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let now = ISO8601DateFormatter.withFraction.string(from: Date())
+    let ids = ["lost-" + UUID().uuidString, "nofile-" + UUID().uuidString]
+    FileManager.default.createFile(atPath: "\(dir)/\(ids[0]).output", contents: Data("working".utf8))
+    let transcript = ids.flatMap { id in
+        [call(id, id, background: true, at: now),
+         result(id, "Command running in background with ID: \(id). Output is being written to: \(dir)/\(id).output. You will be notified.")]
+    }.joined(separator: "\n") + "\n"
+    let path = dir + "/session.jsonl"
+    try transcript.write(toFile: path, atomically: true, encoding: .utf8)
+    let before = BackgroundShells.list(path: path)
+    #expect(before.filter { $0.status == nil }.map(\.id) == [ids[0]])
+    let running = try #require(before.first { $0.status == nil })
+    #expect(!BackgroundShells.stop(running))
+    #expect(BackgroundShells.list(path: path).first { $0.id == ids[0] }?.status == "killed")
+}
+
 private extension ISO8601DateFormatter {
     static let withFraction: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
