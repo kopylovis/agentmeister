@@ -93,6 +93,16 @@ The Agents pane installs, updates and signs in Claude Code, Codex and Antigravit
   </tr>
 </table>
 
+### Another Mac in the same window
+
+The switcher above the projects shows the tabs of another Mac: its screens, subtasks, context and limits. From here
+you can send a prompt or a file, answer a permission request, look at the changes and start a session. The agents on
+this Mac keep working. See [Control another Mac](#control-another-mac).
+
+<p align="center">
+  <img src="docs/screenshots/remote-mac-dark.png#gh-dark-mode-only" width="900" alt="The Agentmeister window controlling another Mac: its tabs, the agent subtasks, context and limits, the screen and the prompt"><img src="docs/screenshots/remote-mac-light.png#gh-light-mode-only" width="900" alt="The Agentmeister window controlling another Mac: its tabs, the agent subtasks, context and limits, the screen and the prompt">
+</p>
+
 ### On your phone
 
 The Agentmeister app for Android and iPhone sees the Mac's tabs and screens, sends prompts and files, answers
