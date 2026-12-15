@@ -228,7 +228,7 @@
 | `translate {text}` | `translated {text?, reason?}` | перевести запрос на английский ключом Mac, как ⌘⇧T в строке ввода на Mac (ниже) |
 | `queue-edit {tab}` | `queue-text {text}` | забрать сообщения из очереди Claude Code на правку, как ↑ в пустом поле на Mac (ниже) |
 | `close {tab}` | `ok` | закрыть вкладку агента, процесс завершается |
-| `tab-set {tab, awake?, strict?}` | `ok` | «Не спать» и строгий режим вкладки, как в ее меню на Mac. Строгий режим только у Claude Code через proxy (`canStrict` в списке вкладок), иначе `route`; его смена перезапускает ту же сессию |
+| `tab-set {tab, awake?, strict?}` | `ok` | «Не спать» и строгий режим вкладки, как в ее меню на Mac. Строгий режим только у Claude Code через proxy (`canStrict` в списке вкладок), иначе `route`; его смена перезапускает ту же сессию. Следом за ответом Mac присылает `tabs`, если список изменился |
 | `history {tab}` | `history {tab, items}` | прошлые запросы для ↑ и ↓ в строке ввода телефона, новые первыми: у Claude Code запросы проекта, у Codex этой сессии, до 50 по 2000 символов |
 | `commands {tab}` | `commands {tab, items}` | команды через `/` для строки ввода телефона: `{name, description, source}`, `source` это `builtin`, `user` или `project`. У Claude Code встроенные команды, которые работают текстом (без меню со стрелками), команды и скиллы из `~/.claude` и `.claude` проекта (проектные закрывают одноименные), у Codex встроенные и `prompts:<имя>` из `~/.codex/prompts`, у Ori Code встроенные и скиллы из папок `skills` в `.ori`, `.agents` и `.claude` проекта и домашней папки. До 300 |
 | `notes` | `notes {items}` | заметки Heads up и You should know от Claude Code, новые первыми; после него Mac сам присылает `notes` без `id`, когда они меняются |

@@ -185,6 +185,17 @@ extension RemoteCommand {
     }
 }
 
+extension RemoteSubtaskDetail {
+    init?(wire o: [String: Any]) {
+        guard let kind = o["kind"] as? String else { return nil }
+        self.init(text: o["text"] as? String ?? "",
+                  state: kind == "agent" ? (o["done"] as? Bool == true ? "ok" : "running") : o["state"] as? String ?? "running",
+                  code: int(o["code"]), type: filled(o["type"]), prompt: filled(o["prompt"]), report: filled(o["report"]),
+                  calls: max(0, int(o["calls"]) ?? 0), tokens: max(0, int(o["tokens"]) ?? 0), seconds: int(o["seconds"]).map { max(0, $0) },
+                  model: filled(o["model"]), command: filled(o["command"]), output: o["output"] as? String)
+    }
+}
+
 enum RemoteMacWire {
     static func tabs(_ o: [String: Any]) -> [RemoteTab] { objects(o["tabs"]).compactMap(RemoteTab.init(wire:)) }
     static func approvals(_ o: [String: Any]) -> [RemoteApproval] { objects(o["approvals"]).compactMap(RemoteApproval.init(wire:)) }

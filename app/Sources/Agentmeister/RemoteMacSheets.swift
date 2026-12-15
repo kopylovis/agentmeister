@@ -366,7 +366,6 @@ struct RemotePromptField: NSViewRepresentable {
 struct RemoteMacSheets: ViewModifier {
     @EnvironmentObject var backend: Backend
     @ObservedObject private var mode = RemoteMacMode.shared
-    @State private var closeError: String?
     var l: L { L(backend.state.lang) }
 
     func body(content: Content) -> some View {
@@ -386,29 +385,27 @@ struct RemoteMacSheets: ViewModifier {
             .confirmationDialog(l.t("Закрыть вкладку на \(mode.mac?.name ?? "")?", "Close the tab on \(mode.mac?.name ?? "")?"),
                                 isPresented: Binding(get: { mode.closing != nil }, set: { if !$0 { mode.closing = nil } }),
                                 presenting: mode.closing) { tab in
-                Button(l.closeTab, role: .destructive) { close(tab) }
+                Button(l.closeTab, role: .destructive) { mode.perform { try await $0.close(tab.id) } }
                 Button(l.cancel, role: .cancel) {}
             } message: { tab in
                 Text(l.t("Агент \"\(tab.title)\" на том Mac завершится. Сессия сохранится, ее можно продолжить.",
                          "The agent \"\(tab.title)\" on that Mac will exit. The session is saved and can be resumed."))
             }
-            .alert(l.t("Вкладка не закрылась", "The tab didn't close"),
-                   isPresented: Binding(get: { closeError != nil }, set: { if !$0 { closeError = nil } })) {
+            .confirmationDialog(l.t("Перезапустить Agentmeister на \(mode.mac?.name ?? "")?", "Restart Agentmeister on \(mode.mac?.name ?? "")?"),
+                                isPresented: $mode.confirmingRestart) {
+                Button(l.t("Перезапустить", "Restart"), role: .destructive) { mode.perform { try await $0.restart() } }
+                Button(l.cancel, role: .cancel) {}
+            } message: { Text(restartText) }
+            .alert(l.t("Не получилось", "That didn't work"),
+                   isPresented: Binding(get: { mode.failure != nil }, set: { if !$0 { mode.failure = nil } })) {
                 Button("OK", role: .cancel) {}
-            } message: { Text(closeError ?? "") }
+            } message: { Text(mode.failure.map { RemoteMacText.refusal($0, l) } ?? "") }
     }
 
-    private func close(_ tab: RemoteTab) {
-        guard let session = mode.session else { return }
-        Task {
-            do {
-                try await session.close(tab.id)
-            } catch RemoteMacError.refused(let code) {
-                closeError = RemoteMacText.refusal(code, l)
-            } catch {
-                closeError = RemoteMacText.refusal("link", l)
-            }
-        }
+    private var restartText: String {
+        let busy = mode.session?.tabs.filter { $0.status == "busy" || $0.working > 0 }.count ?? 0
+        return l.t("Вкладки и сессии вернутся, окно подключится снова само.", "Tabs and sessions come back, and the window reconnects on its own.")
+            + (busy > 0 ? " " + l.t("Агенты посреди работы остановятся: \(busy).", "Agents in the middle of work will stop: \(busy).") : "")
     }
 }
 

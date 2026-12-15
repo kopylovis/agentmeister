@@ -320,13 +320,31 @@ final class FakeTabs: RemoteTabSource {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .noTab }
         if tab.readOnly { return .readOnly }
         setCalls.append((id, awake, strict))
+        if let awake { tabs[tabs.firstIndex { $0.id == id }!].awake = awake }
         return nil
     }
+    func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> {
+        guard tabs.contains(where: { $0.id == id }) else { return .failure(.noTab) }
+        switch (kind, item) {
+        case ("agent", "1"):
+            let agent = SubAgent(id: "1", description: "Найти вызовы", type: "Explore", file: "", modified: Date(), finished: true)
+            var log = SubAgents.Transcript()
+            log.prompt = "найди"
+            log.calls = 3
+            log.entries = [.init(id: 0, kind: .report, text: "нашел")]
+            return .success(RemoteSubtasks.agentDetail(agent, transcript: log))
+        case ("shell", "2"):
+            let shell = BackgroundShell(id: "2", description: "lint", command: "npm run lint", output: nil, started: Date(), status: "failed", exitCode: 1, finishedAt: Date())
+            return .success(RemoteSubtasks.shellDetail(shell, output: "ошибка"))
+        default: return .failure(.gone)
+        }
+    }
+    var icons: [String: Data] = ["abc": Data([0x89, 0x50, 0x4e, 0x47])]
     func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal> {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .failure(.noTab) }
         return tab.readOnly ? .failure(.readOnly) : .success(["второй", "первый"])
     }
-    func remoteIcon(_ id: String) -> Data? { id == "abc" ? Data([0x89, 0x50, 0x4e, 0x47]) : nil }
+    func remoteIcon(_ id: String) -> Data? { icons[id] }
     func remoteCommands(_ id: String) -> Result<[RemoteCommand], RemoteRefusal> {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .failure(.noTab) }
         return tab.readOnly ? .failure(.readOnly) : .success([RemoteCommand(name: "compact", description: "Summarize", source: "builtin")])

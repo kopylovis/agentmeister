@@ -13,6 +13,9 @@ extension RemoteMacMode {
                     tab("b", l.t("Миграция схемы счетов", "Invoice schema migration"), "ledger-api", "codex", "idle"),
                     tab("c", l.t("Экран оплаты", "Checkout screen"), "storefront", "claude", "waiting"),
                     tab("d", "zsh", "storefront", "terminal", "unknown")]
+        for i in tabs.indices { tabs[i].icon = tabs[i].project }
+        tabs[0].awake = true
+        tabs[0].canStrict = true
         tabs[0].ring = [.init(id: "1", state: "running"), .init(id: "2", state: "done")]
         let connection: RemoteMacSession.Connection = scene == "remote-mac-offline" ? .offline(retryIn: 8, noAccess: true)
             : scene == "remote-mac-locked" ? .locked : .online
@@ -32,7 +35,7 @@ extension RemoteMacMode {
         hello.canTranslate = true
         hello.canQueueEdit = true
         demo(mac: mac, connection: connection, hello: hello, tabs: tabs, approvals: approvals,
-             projects: [.init(id: "1", name: "ledger-api", icon: nil), .init(id: "2", name: "storefront", icon: nil), .init(id: "3", name: "infra", icon: nil)],
+             projects: [.init(id: "1", name: "ledger-api", icon: "ledger-api"), .init(id: "2", name: "storefront", icon: "storefront"), .init(id: "3", name: "infra", icon: "infra")],
              notes: [
                 .init(id: "1", tag: "Heads up", headline: l.t("Повтор без ключа идемпотентности спишет деньги дважды, если первый ответ потерялся",
                                                               "A retry without an idempotency key charges twice if the first answer was lost"),
@@ -45,6 +48,13 @@ extension RemoteMacMode {
                       project: "storefront", tab: "c", at: 1_764_900_000, detail: nil, read: false, times: 1),
              ],
              screen: Self.demoScreen(l, queued: scene == "remote-mac-composer"))
+        session?.demoSubtask = RemoteSubtaskDetail(
+            text: l.t("Найти все вызовы send без повтора", "Find every send without a retry"), state: "ok", type: "Explore",
+            prompt: l.t("Найди в src/ все места, где send(event) вызывается без withRetry. Верни файл и строку.",
+                        "Find every place in src/ that calls send(event) without withRetry. Return file and line."),
+            report: l.t("Нашел три места:\n- `src/webhooks/retry.ts:12`\n- `src/webhooks/replay.ts:48`\n- `src/billing/notify.ts:31`\n\nВ **notify.ts** повтор опасен: у запроса нет ключа идемпотентности.",
+                        "Found three places:\n- `src/webhooks/retry.ts:12`\n- `src/webhooks/replay.ts:48`\n- `src/billing/notify.ts:31`\n\nA retry in **notify.ts** is risky: that request has no idempotency key."),
+            calls: 14, tokens: 48_200, seconds: 95, model: "claude-haiku-5-5")
         switch scene {
         case "remote-mac-composer":
             insert(l.t("Сверь с логом и снимком", "Check it against the log and the screenshot"), into: "a")
@@ -94,6 +104,12 @@ extension RemoteMacMode {
         s.fills = [nil, nil, nil, nil, nil, nil, "#5a2a30", "#234a30", nil, nil, nil, nil]
         s.rows = Array(0..<lines.count)
         s.oldest = 0
+        s.subtasks = RemoteSubtasks(
+            tabs: [.init(id: "p", title: l.t("Тесты на повторы", "Retry tests"), branch: "par/retry-tests", running: true, status: "busy")],
+            agents: [.init(id: "1", text: l.t("Найти все вызовы send без повтора", "Find every send without a retry"), type: "Explore", done: true, at: 1_765_500_000),
+                     .init(id: "2", text: l.t("Проверить лимиты провайдера", "Check the provider's limits"), type: "general-purpose", done: false, at: 1_765_500_600)],
+            shells: [.init(id: "3", text: "npm run test -- --watch webhooks", command: "npm run test -- --watch webhooks", state: "running", code: nil, at: 1_765_500_500),
+                     .init(id: "4", text: "npm run lint", command: "npm run lint", state: "failed", code: 1, at: 1_765_500_400)])
         if queued {
             let more = ["", "❯ " + l.t("Потом прогони весь набор тестов", "Then run the whole test suite"), "  ⎿  Queued · ctrl+x ctrl+s to send now"]
             s.lines += more

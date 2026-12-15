@@ -23,6 +23,10 @@ final class RemoteMacMode: ObservableObject {
     @Published var newSessionProject: String?
     /// Вкладка, которую просят закрыть: агент на том Mac завершится, поэтому сначала вопрос.
     @Published var closing: RemoteTab?
+    /// Спросить, перезапускать ли Agentmeister на том Mac.
+    @Published var confirmingRestart = false
+    /// Почему тот Mac не сделал то, о чем просили из меню: код отказа или link.
+    @Published var failure: String?
     @Published var showNotes = false
     @Published var showPalette = false
     /// Заметки того Mac новее этого времени (его часы, секунды Unix) еще не показывали.
@@ -252,6 +256,8 @@ final class RemoteMacMode: ObservableObject {
         files = [:]
         opening = nil
         closing = nil
+        confirmingRestart = false
+        failure = nil
         showNewSession = false
         showNotes = false
         showPalette = false
@@ -358,6 +364,20 @@ final class RemoteMacMode: ObservableObject {
         // чужой сеанс: вид еще рисуется, а окно уже ушло от этого Mac
         if session === self.session { files[tab] = a }
         return a
+    }
+
+    /// Действие из меню. Места под ошибку у меню нет, ее показывает окно.
+    func perform(_ work: @escaping (RemoteMacSession) async throws -> Void) {
+        guard let session else { return }
+        Task {
+            do {
+                try await work(session)
+            } catch {
+                // от того Mac уже ушли: ответ никому не нужен
+                guard self.session === session else { return }
+                if case RemoteMacError.refused(let code) = error { failure = code } else { failure = "link" }
+            }
+        }
     }
 
     func askNewSession(project: String? = nil) {
