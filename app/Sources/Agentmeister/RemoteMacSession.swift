@@ -177,6 +177,17 @@ final class RemoteMacSession: ObservableObject {
         }
     }
 
+    /// Для снимков экрана в демо: состояние без сети.
+    func demo(connection: Connection, hello: RemoteMacHello, tabs: [RemoteTab], approvals: [RemoteApproval], projects: [RemoteProject]) {
+        self.hello = hello
+        self.tabs = tabs
+        self.approvals = approvals
+        self.connection = connection
+        demoProjects = projects
+    }
+
+    private var demoProjects: [RemoteProject]?
+
     // MARK: запросы
 
     private func online() async throws -> RemoteMacLink {
@@ -244,6 +255,7 @@ final class RemoteMacSession: ObservableObject {
 
     /// Проекты для новой сессии и маршруты на выбор (nil, если proxy там не настроен).
     func projects() async throws -> (projects: [RemoteProject], routes: RemoteRoutes?) {
+        if let demoProjects { return (demoProjects, RemoteRoutes(subs: [], cascadeExit: "KZ", defaults: [:])) }
         let reply = try await ask("projects")
         return (RemoteMacWire.projects(reply), RemoteMacWire.routes(reply))
     }

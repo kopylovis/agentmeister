@@ -92,6 +92,7 @@ struct MainView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var agentUpdates = AgentUpdates.shared
+    @ObservedObject private var remoteMac = RemoteMacMode.shared
 
     var l: L { L(backend.state.lang) }
 
@@ -123,6 +124,9 @@ struct MainView: View {
                 // вкладка подключена к Remote Control: у нее кнопка QR-кода, окно открыто
                 workspace.current?.remoteConnected = true
                 workspace.current?.remoteURL = RemoteControlLink.url("session_01HqDemoRemoteCtl7wX")
+            case let scene where scene.hasPrefix("remote-mac"):
+                RemoteMacMode.shared.demo(scene: scene, l: l)
+                if scene == "remote-mac-rail" { ui.sidebarCollapsed = true }
             case "palette":
                 ui.showPalette = true
             case "new-browser":
@@ -208,16 +212,24 @@ struct MainView: View {
     }
 
     var body: some View {
-        CardsLayout {
-            VStack(spacing: 10) {
-                MainHeader()
-                DetailView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if let session = remoteMac.session {
+                // терминал этого Mac из окна уходит совсем, а не прячется: иначе клавиши доставались бы ему
+                RemoteMacLayout(session: session).id(session.mac.phoneId)
+            } else {
+                CardsLayout {
+                    VStack(spacing: 10) {
+                        MainHeader()
+                        DetailView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .padding(.horizontal, 4)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                }
             }
-            .padding(.horizontal, 4)
-            .frame(maxHeight: .infinity, alignment: .top)
         }
         .ignoresSafeArea()
+        .modifier(RemoteMacSheets())
         .background(TrafficLightsInset())
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             // окно становится ключевым часто (поповеры, листы), а смена mainKey перестраивает меню
@@ -407,6 +419,15 @@ struct MainView: View {
             }
             workspace.focusFromURL(tab: tab, session: query?.first(where: { $0.name == "session" })?.value, state: backend.state)
         }
+        .onChange(of: remoteMac.active) { _, remote in
+            workspace.writeFront(active: NSApp.isActive)
+            if !remote { workspace.current?.rang = false }
+        }
+        // экран или лист этого Mac открыли из строки меню, библиотеки или по ссылке
+        .onChange(of: [ui.projectScreen, ui.sessionPreview, ui.showNewSession ? "new" : nil, ui.showParallel ? "parallel" : nil,
+                       ui.showNewTab ? "tab" : nil]) { _, local in
+            if local.contains(where: { $0 != nil }) { remoteMac.leave() }
+        }
         .onChange(of: workspace.selected) {
             workspace.writeFront(active: NSApp.isActive)
             ui.projectScreen = nil
@@ -588,6 +609,7 @@ struct Sidebar: View {
                     .frame(height: 40)
                     .frame(maxWidth: .infinity)
                     .background(WindowDragArea())
+                MacSwitcher().padding(.horizontal, 10).padding(.bottom, 8)
                 HStack(spacing: 6) {
                     CollapsibleHeader(title: l.projects, open: $projectsOpen, summary: openSummary, alwaysShowSummary: true)
                     Button(action: backend.refreshProjects) {
