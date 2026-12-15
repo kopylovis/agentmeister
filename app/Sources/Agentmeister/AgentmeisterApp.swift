@@ -278,6 +278,10 @@ struct AppCommands: Commands {
     /// сначала идет через mode.run.
     @ObservedObject private var mode = RemoteMacMode.shared
 
+    private func find(_ action: NSTextFinder.Action) {
+        if mode.active { mode.feed?.find.find(action) } else { workspace.current?.find(action) }
+    }
+
     /// Есть ли куда переходить ⌘↑ и ⌘↓: впереди главное окно с вкладкой агента, а не экран проекта.
     private var promptsReady: Bool {
         guard !mode.active, let tab = workspace.current, ui.mainKey, !ui.screenOpen else { return false }
@@ -383,18 +387,18 @@ struct AppCommands: Commands {
         }
         // поиск по терминалу текущей вкладки: панель поиска SwiftTerm, ⌘G и ⇧⌘G по совпадениям
         CommandGroup(after: .textEditing) {
-            let canFind = !mode.active && ui.mainKey && !ui.screenOpen && workspace.current != nil
+            let canFind = ui.mainKey && (mode.active ? mode.canFind : !ui.screenOpen && workspace.current != nil)
             Divider()
-            Button(l.t("Найти…", "Find…")) { workspace.current?.find(.showFindInterface) }
+            Button(l.t("Найти…", "Find…")) { find(.showFindInterface) }
                 .keyboardShortcut("f")
                 .disabled(!canFind)
-            Button(l.t("Найти следующее", "Find Next")) { workspace.current?.find(.nextMatch) }
+            Button(l.t("Найти следующее", "Find Next")) { find(.nextMatch) }
                 .keyboardShortcut("g")
                 .disabled(!canFind)
-            Button(l.t("Найти предыдущее", "Find Previous")) { workspace.current?.find(.previousMatch) }
+            Button(l.t("Найти предыдущее", "Find Previous")) { find(.previousMatch) }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(!canFind)
-            Button(l.t("Искать выделенное", "Use Selection for Find")) { workspace.current?.find(.setSearchString) }
+            Button(l.t("Искать выделенное", "Use Selection for Find")) { find(.setSearchString) }
                 // ⌘E правит строку ввода в окне (Править ввод в окне)
                 .keyboardShortcut("e", modifiers: [.command, .option])
                 .disabled(!canFind)

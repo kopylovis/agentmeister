@@ -296,7 +296,7 @@ extension LaunchSpec {
 
 /// Одна вкладка: терминал SwiftTerm и процесс в нем.
 @MainActor
-final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessTerminalViewDelegate {
+final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, LocalProcessTerminalViewDelegate {
     /// Id вкладки переживает перезапуск приложения (tabs.json): по нему клик по старому уведомлению находит
     /// вкладку, и AGENTMEISTER_TAB у идущего агента остается верным.
     let id: UUID

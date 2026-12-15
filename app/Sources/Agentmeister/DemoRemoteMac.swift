@@ -60,6 +60,12 @@ extension RemoteMacMode {
             showPairing = true
         case "remote-mac-new": askNewSession()
         case "remote-mac-notes": showNotes = true
+        case "remote-mac-palette": showPalette = true
+        case "remote-mac-find":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                self.feed?.find.findTerm = "send"
+                self.feed?.find.find(.showFindInterface)
+            }
         case "remote-mac-return": DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.leave() }
         default: break
         }

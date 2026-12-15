@@ -189,6 +189,7 @@ struct RemoteScreenView: NSViewRepresentable {
     /// Тема и шрифт из настроек: когда они меняются, текст красится заново.
     let style: String
     let canLoadEarlier: Bool
+    let find: RemoteMacFind
     let onTop: () -> Void
 
     @MainActor
@@ -240,9 +241,8 @@ struct RemoteScreenView: NSViewRepresentable {
         view.autoresizingMask = [.width]
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         view.textContainerInset = NSSize(width: 10, height: 12)
-        view.usesFindBar = true
-        view.isIncrementalSearchingEnabled = true
         scroll.documentView = view
+        find.view = view
         scroll.contentView.postsBoundsChangedNotifications = true
         scroll.contentView.postsFrameChangedNotifications = true
         context.coordinator.scroll = scroll
@@ -300,6 +300,7 @@ struct RemoteScreenView: NSViewRepresentable {
         c.columns = paint.columns
         if let container = view.textContainer { view.layoutManager?.ensureLayout(for: container) }
         view.sizeToFit()
+        find.textChanged(end: end, delta: block.length - (end - start))
         if c.follow {
             view.scrollToEndOfDocument(nil)
         } else if grewOnTop {

@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import SwiftTerm
 import Testing
 @testable import Agentmeister
 
@@ -636,7 +637,7 @@ private func mode(_ net: Net, _ keys: FakeKeys) -> RemoteMacMode {
     for action in ShortcutAction.allCases where action != .closeTab && action != .newSession && action != .newTab {
         #expect(m.run(action) == !same.contains(action), "\(action)")
     }
-    for action in [ShortcutAction.restart, .newTerminal, .parallel, .ask, .shot, .editInput, .palette, .browser] {
+    for action in [ShortcutAction.restart, .newTerminal, .parallel, .ask, .shot, .editInput, .browser] {
         #expect(m.disabled(action), "\(action)")
     }
     m.select("a")
@@ -646,6 +647,7 @@ private func mode(_ net: Net, _ keys: FakeKeys) -> RemoteMacMode {
     m.select("t")
     #expect(m.disabled(.closeTab) && m.run(.closeTab) && m.closing == nil)
     #expect(m.run(.newSession) && m.showNewSession)
+    #expect(m.showPalette && m.sheetOpen)
 }
 
 @MainActor
@@ -704,6 +706,93 @@ private func mode(_ net: Net, _ keys: FakeKeys) -> RemoteMacMode {
     // вкладку сменили: прежняя лента больше не опрашивает
     m.select("t")
     #expect(m.feed !== feed && m.feed?.tab == "t")
+}
+
+// MARK: поиск и палитра
+
+@MainActor
+private func textView(_ text: String) -> NSTextView {
+    let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+    view.string = text
+    return view
+}
+
+@MainActor
+@Test func remoteFindKeepsItsPlaceWhileTheScreenChanges() {
+    let find = RemoteMacFind(), view = textView("send one\nresend two\nSend three\n")
+    find.view = view
+    find.findTerm = "send"
+    find.find(.showFindInterface)
+    // начинаем с самого свежего
+    #expect(find.findPosition == (3, 3))
+    find.findOptions.caseSensitive = true
+    find.restartSearch()
+    #expect(find.findPosition == (2, 2))
+    find.findOptions.wholeWord = true
+    find.restartSearch()
+    #expect(find.findPosition == (1, 1))
+    find.findOptions = .init()
+    find.restartSearch()
+    find.current(1)
+
+    // сверху пришла история с еще одним совпадением: стоим на том же месте
+    let older = "send zero\n"
+    view.textStorage?.replaceCharacters(in: NSRange(location: 0, length: 0), with: older)
+    find.textChanged(end: 0, delta: older.utf16.count)
+    #expect(find.findPosition == (3, 4))
+    // низ переписали, того, что выше, это не трогает
+    let start = (view.string as NSString).range(of: "Send three").location
+    view.textStorage?.replaceCharacters(in: NSRange(location: start, length: 10), with: "готово")
+    find.textChanged(end: start + 10, delta: -4)
+    #expect(find.findPosition == (3, 3))
+    // все стерли (/clear), потом слово появилось снова
+    view.string = ""
+    find.textChanged(end: 100, delta: -100)
+    #expect(find.findPosition == (0, 0))
+    view.string = "send"
+    find.textChanged(end: 0, delta: 4)
+    #expect(find.findPosition == (1, 1))
+}
+
+@MainActor
+@Test func remoteFindSurvivesOddPatterns() {
+    var regex = SearchOptions()
+    regex.regex = true
+    #expect(RemoteMacFind.matches("a(b", "a(", regex).isEmpty)
+    #expect(RemoteMacFind.matches("a(b", "a(", .init()).count == 1)
+    #expect(RemoteMacFind.matches("bbb", "a*", regex).isEmpty && RemoteMacFind.matches("текст", "", .init()).isEmpty)
+    #expect(RemoteMacFind.matches("один\nдва", "^два$", regex) == [NSRange(location: 5, length: 3)])
+    #expect(RemoteMacFind.matches(String(repeating: "a ", count: 5000), "a", .init()).count == RemoteMacFind.limit)
+    var word = SearchOptions()
+    word.wholeWord = true
+    #expect(RemoteMacFind.matches("запрос, запросы", "запрос", word).count == 1)
+}
+
+@MainActor
+@Test func remoteFindLoadsTheWholeHistory() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("экран") { m.feed?.lines.isEmpty == false }
+    let feed = try #require(m.feed), first = try #require(feed.lines.first).row
+    #expect(m.canFind && feed.canLoadEarlier)
+    let board = NSPasteboard(name: .find), before = board.string(forType: .string)
+    feed.find.findTerm = "строка"
+    feed.find.find(.showFindInterface)
+    try await until("история") { (feed.lines.first?.row ?? first) < first - RemoteMacFeed.step }
+    feed.find.closeFind()
+    board.clearContents()
+    if let before { board.setString(before, forType: .string) }
+    m.screenLocked()
+    #expect(!m.canFind)
+}
+
+@MainActor
+@Test func remotePaletteShowsCommandsOnlyWhenAsked() {
+    func item(_ id: String, _ group: PaletteItem.Group, _ title: String) -> PaletteItem { .init(id: id, group: group, title: title, detail: "", run: {}) }
+    let all = [item("t", .sessions, "Вебхуки"), item("c", .thisSession, "/compact"), item("p", .projects, "ledger"), item("n", .tools, "Новая сессия")]
+    #expect(RemoteMacPalette.filter(all, " ").map(\.id) == ["t", "n"])
+    #expect(RemoteMacPalette.filter(all, "compact").map(\.id) == ["c"] && RemoteMacPalette.filter(all, "ledger").map(\.id) == ["p"])
 }
 
 // MARK: заметки
@@ -841,6 +930,8 @@ private func uploadsDir(_ net: Net) -> String {
     m.insert(try await s.queueEdit("a"), into: "a", first: true)
     #expect(m.drafts["a"] == "fix the flaky test\nи еще" && m.draftPushes == 1)
     await #expect(throws: RemoteMacError.refused("gone")) { _ = try await s.queueEdit("a") }
+    m.insert("/review ", into: "t", first: true, separator: "")
+    #expect(m.drafts["t"] == "/review ")
     m.insert("конец", into: "a")
     #expect(m.drafts["a"] == "fix the flaky test\nи еще\nконец")
 }

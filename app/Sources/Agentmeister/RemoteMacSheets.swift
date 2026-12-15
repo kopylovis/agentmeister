@@ -228,6 +228,8 @@ struct RemotePromptField: NSViewRepresentable {
     let onFiles: ([URL]) -> Void
 
     final class Field: NSTextView {
+        /// Поле открытой вкладки: сюда возвращается курсор, когда закрыли поиск.
+        static weak var current: Field?
         var onCommandReturn: () -> Void = {}
         var onFiles: ([URL]) -> Void = { _ in }
 
@@ -331,6 +333,7 @@ struct RemotePromptField: NSViewRepresentable {
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         view.string = text
         scroll.documentView = view
+        Field.current = view
         let coordinator = context.coordinator
         view.onFiles = { [weak coordinator] in coordinator?.parent.onFiles($0) }
         PromptPaste.fields[coordinator.pasteId] = .init(anchor: view, add: { _ in }, files: view.onFiles)
@@ -376,6 +379,9 @@ struct RemoteMacSheets: ViewModifier {
             }
             .sheet(isPresented: $mode.showNotes, onDismiss: { mode.notesShown() }) {
                 if let session = mode.session { RemoteNotesSheet(session: session, l: l) }
+            }
+            .sheet(isPresented: $mode.showPalette) {
+                if let session = mode.session { RemoteMacPalette(session: session, l: l) }
             }
             .confirmationDialog(l.t("Закрыть вкладку на \(mode.mac?.name ?? "")?", "Close the tab on \(mode.mac?.name ?? "")?"),
                                 isPresented: Binding(get: { mode.closing != nil }, set: { if !$0 { mode.closing = nil } }),
