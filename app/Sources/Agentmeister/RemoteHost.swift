@@ -351,6 +351,8 @@ final class RemoteHost {
             if source != nil { out["queueEdit"] = true }
             // экран проекта с диффом (project, changes, diff)
             if source != nil { out["changes"] = true }
+            // параллельные задачи (parallel-new, parallel-open, parallel-finish, parallel-runs)
+            if source != nil { out["parallel"] = true }
             // агенты на Mac: телефон показывает в новой сессии только их, а Ori только Mac, который его знает
             if let agents = source?.remoteAgents(), !agents.isEmpty { out["agents"] = agents }
             if let model = source?.remoteOriModel() { out["oriModel"] = model }
@@ -538,6 +540,36 @@ final class RemoteHost {
             guard let path = msg["path"] as? String, !path.isEmpty else { return refuse("bad-request") }
             let project = msg["project"] as? String, tab = msg["tab"] as? String, from = (msg["from"] as? NSNumber)?.intValue ?? 0
             later { await source.remoteDiff(project: project, tab: tab, path: path, from: from).map { $0.json.merging(["t": "diff"]) { _, t in t } } }
+        case "parallel-new":
+            guard let source else { return refuse("unsupported") }
+            let task = RemoteParallelTask(project: msg["project"] as? String ?? "", text: msg["text"] as? String ?? "", via: msg["via"] as? String,
+                                          from: msg["tab"] as? String, fork: msg["fork"] as? Bool ?? false)
+            later { [weak self] in
+                let opened = await source.remoteParallelNew(task)
+                self?.refreshTabs()
+                return opened.map(\.json)
+            }
+        case "parallel-open":
+            guard let source else { return refuse("unsupported") }
+            guard let branch = msg["branch"] as? String, !branch.isEmpty else { return refuse("bad-request") }
+            let project = msg["project"] as? String ?? "", agent = msg["agent"] as? String ?? "", text = msg["text"] as? String
+            let via = msg["via"] as? String, model = msg["model"] as? String
+            later { [weak self] in
+                let opened = await source.remoteParallelOpen(project: project, branch: branch, agent: agent, prompt: text, via: via, model: model)
+                self?.refreshTabs()
+                return opened.map(\.json)
+            }
+        case "parallel-finish":
+            guard let source else { return refuse("unsupported") }
+            if let r = source.remoteParallelFinish(project: msg["project"] as? String ?? "", branch: msg["branch"] as? String ?? "",
+                                                   action: msg["action"] as? String ?? "", force: msg["force"] as? Bool ?? false) { return refuse(r.rawValue) }
+            answer(["t": "ok"])
+        case "parallel-runs":
+            guard let source else { return refuse("unsupported") }
+            switch source.remoteParallelRuns(project: msg["project"] as? String ?? "") {
+            case .failure(let r): refuse(r.rawValue)
+            case .success(let runs): answer(["t": "parallel-runs", "items": runs.map(\.json)])
+            }
         case "icon":
             // иконка проекта по id из списка вкладок; телефон хранит ее у себя и просит один раз
             guard let source else { return refuse("unsupported") }

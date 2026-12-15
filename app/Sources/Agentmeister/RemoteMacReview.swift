@@ -26,6 +26,8 @@ final class RemoteReview: ObservableObject {
     static let pause = 5.0
 
     @Published private(set) var info: RemoteProjectInfo?
+    /// Завершения параллельных задач по веткам.
+    @Published private(set) var runs: [String: RemoteParallelRun] = [:]
     /// nil: еще не пришли.
     @Published private(set) var changes: RemoteChanges?
     @Published private(set) var diffs: [String: Diff] = [:]
@@ -44,6 +46,25 @@ final class RemoteReview: ObservableObject {
     func loadInfo() async {
         guard case .project(let id) = place, let found = try? await session.project(id), found != info else { return }
         info = found
+    }
+
+    var finishing: Bool { runs.values.contains { $0.phase == "running" } }
+
+    func loadRuns() async {
+        guard case .project(let id) = place, session.hello.canParallel, let found = try? await session.parallelRuns(project: id) else { return }
+        let next = Dictionary(found.map { ($0.branch, $0) }, uniquingKeysWith: { _, b in b })
+        guard next != runs else { return }
+        let ended = runs.values.contains { $0.phase == "running" && next[$0.branch]?.phase != "running" }
+        runs = next
+        // задача влита или выброшена: ее ветки больше нет
+        if ended { await loadInfo() }
+    }
+
+    /// Отказ бросается наружу, а ход дела приходит в runs.
+    func finish(_ branch: String, _ action: String, force: Bool) async throws {
+        guard case .project(let id) = place else { return }
+        try await session.finishParallel(project: id, branch: branch, action: action, force: force)
+        runs[branch] = .init(branch: branch, action: action, phase: "running", text: "")
     }
 
     func reload() async {
@@ -130,11 +151,22 @@ struct RemoteReviewView: View {
         }
         .task(id: online) {
             guard online else { return }
-            await model.loadInfo()
             while !Task.isCancelled {
                 // за спиной другого окна git того Mac не гоняем
                 if NSApp.isActive || model.changes == nil { await model.reload() }
                 try? await Task.sleep(for: .seconds(RemoteReview.pause))
+            }
+        }
+        // вкладку задачи открыли или закрыли: ее карточка другая
+        .task(id: [online ? "online" : ""] + session.tabs.map { $0.id + ($0.status == "exited" ? "-" : "") }) {
+            if online { await model.loadInfo() }
+        }
+        .task(id: [online, model.finishing]) {
+            guard online else { return }
+            await model.loadRuns()
+            while !Task.isCancelled, model.finishing {
+                try? await Task.sleep(for: .seconds(2))
+                await model.loadRuns()
             }
         }
     }
@@ -169,7 +201,7 @@ struct RemoteReviewView: View {
             VStack(alignment: .leading, spacing: 22) {
                 changeList
                 if let info = model.info {
-                    if !info.parallel.isEmpty { parallel(info) }
+                    if !info.parallel.isEmpty || session.hello.canParallel && info.isGit { parallel(info) }
                     if !info.todos.isEmpty { backlog(info) }
                     if !info.commits.isEmpty { commits(info) }
                 }
@@ -213,8 +245,22 @@ struct RemoteReviewView: View {
 
     private func parallel(_ info: RemoteProjectInfo) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            heading(l.t("Параллельные задачи", "Parallel tasks"))
-            ForEach(info.parallel, id: \.branch) { p in RemoteParallelCard(item: p, l: l) }
+            HStack {
+                Text(l.t("Параллельные задачи", "Parallel tasks")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
+                Spacer()
+                if session.hello.canParallel {
+                    Button { mode.askParallel(project: info.id) } label: { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 22, height: 22) }
+                        .buttonStyle(.hoverCircle())
+                        .disabled(!online)
+                        .help(l.t("Новая параллельная задача", "New parallel task"))
+                        .accessibilityLabel(l.t("Новая параллельная задача", "New parallel task"))
+                }
+            }
+            if info.parallel.isEmpty { Text(l.t("Ни одной", "None")).font(.system(size: 12)).foregroundStyle(Ink.faint) }
+            ForEach(info.parallel, id: \.branch) { p in
+                RemoteParallelCard(project: info.id, item: p, run: model.runs[p.branch], enabled: session.hello.canParallel && online,
+                                   finish: { action, force in mode.perform { _ in try await model.finish(p.branch, action, force: force) } }, l: l)
+            }
         }
     }
 
@@ -329,8 +375,18 @@ struct RemoteReviewView: View {
 
 /// Параллельная задача проекта на том Mac.
 struct RemoteParallelCard: View {
+    let project: String
     let item: RemoteProjectInfo.Parallel
+    let run: RemoteParallelRun?
+    let enabled: Bool
+    let finish: (_ action: String, _ force: Bool) -> Void
     let l: L
+    @State private var dropping = false
+
+    private var work: String {
+        [l.count(item.ahead, "коммит", "коммита", "коммитов", "commit", "commits"),
+         item.dirty > 0 ? l.t("незакоммичено \(item.dirty)", "\(item.dirty) uncommitted") : nil].compactMap { $0 }.joined(separator: " · ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -342,15 +398,181 @@ struct RemoteParallelCard: View {
                     .font(.system(size: 11)).foregroundStyle(item.running ? Ink.teal : Ink.muted)
             }
             if !item.task.isEmpty { Text(item.task).font(.system(size: 12)).foregroundStyle(Ink.text2).lineLimit(2) }
-            Text([l.count(item.ahead, "коммит", "коммита", "коммитов", "commit", "commits"),
-                  item.dirty > 0 ? l.t("незакоммичено \(item.dirty)", "\(item.dirty) uncommitted") : nil].compactMap { $0 }.joined(separator: " · "))
-                .font(.system(size: 11)).foregroundStyle(Ink.muted)
-            if let tab = item.tab {
-                Button(l.t("К вкладке", "Go to tab")) { RemoteMacMode.shared.select(tab) }.buttonStyle(PillStyle(small: true))
+            Text(work).font(.system(size: 11)).foregroundStyle(Ink.muted)
+            if enabled || item.tab != nil { buttons }
+            if let run, run.phase != "done", !run.text.isEmpty {
+                Text(run.text)
+                    .font(.system(size: 11)).foregroundStyle(run.phase == "failed" ? Ink.red : Ink.muted)
+                    .lineLimit(run.phase == "failed" ? 10 : 2).textSelection(.enabled).help(run.text)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12).fill(Ink.card))
+        .confirmationDialog(l.t("Выбросить \(item.branch)?", "Drop \(item.branch)?"), isPresented: $dropping) {
+            // без force тот Mac откажется, если работа появилась уже после этого вопроса
+            Button(l.t("Выбросить", "Drop"), role: .destructive) { finish("drop", item.ahead > 0 || item.dirty > 0) }
+            Button(l.cancel, role: .cancel) {}
+        } message: {
+            Text(item.ahead > 0 || item.dirty > 0
+                 ? l.t("Ветка и worktree удалятся вместе с работой, которой больше нигде нет: \(work).",
+                       "The branch and worktree will be deleted with work that exists nowhere else: \(work).")
+                 : l.t("Ветка и worktree удалятся. Работы в них нет.", "The branch and worktree will be deleted. There is no work in them."))
+        }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 6) {
+            if let tab = item.tab {
+                Button(l.t("К вкладке", "Go to tab")) { RemoteMacMode.shared.select(tab) }.buttonStyle(PillStyle(small: true))
+            } else if !item.running {
+                Button(l.t("Открыть вкладку", "Open tab")) { RemoteMacMode.shared.askNewSession(project: project, branch: item.branch) }
+                    .buttonStyle(PillStyle(small: true)).disabled(run?.phase == "running")
+            }
+            if let run, run.phase == "running" {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(ParallelFinish.title(run.action, l)).lineLimit(1)
+                }
+                .font(.system(size: 11)).foregroundStyle(Ink.muted)
+            } else if enabled {
+                Menu(l.t("Завершить…", "Finish…")) {
+                    Button(l.t("Через PR, дождаться CI и слить", "Through a PR, wait for CI and merge")) { finish("pr", false) }
+                    Button(l.t("Влить локально", "Merge locally")) { finish("merge", false) }
+                    Divider()
+                    Button(l.t("Выбросить", "Drop"), role: .destructive) { dropping = true }
+                }
+                .menuStyle(.button)
+                .buttonStyle(PillStyle(small: true))
+                .fixedSize()
+                .disabled(item.running)
+                .help(item.running ? l.t("В ветке еще работает агент, сначала закрой его вкладку", "An agent is still running in the branch, close its tab first") : "")
+            }
+        }
+    }
+}
+
+/// Новая параллельная задача на том Mac: Claude Code в своей ветке и worktree.
+struct RemoteParallelSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var session: RemoteMacSession
+    let initialProject: String?
+    let l: L
+    @State private var projects: [RemoteProject]?
+    @State private var routes: RemoteRoutes?
+    @State private var project = ""
+    @State private var via: String?
+    @State private var task = ""
+    @State private var fork = false
+    @State private var busy = false
+    @State private var error: String?
+    @FocusState private var focused: Bool
+
+    /// Вкладка, от которой начинается задача: агент этого же проекта.
+    private var from: RemoteTab? {
+        guard let tab = RemoteMacMode.shared.tab, !tab.readOnly, let name = projects?.first(where: { $0.id == project })?.name,
+              name == tab.project else { return nil }
+        return tab
+    }
+
+    private var text: String { task.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var ready: Bool { !busy && session.connection == .online && !project.isEmpty && routes != nil && via != nil && !text.isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(l.t("Параллельная задача на \(session.mac.name)", "Parallel task on \(session.mac.name)")).font(.system(size: 17, weight: .semibold))
+                Text(l.t("Claude Code в своей ветке и worktree на том Mac.", "Claude Code in its own branch and worktree on that Mac."))
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
+            }
+            if let projects {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 14) {
+                    GridRow {
+                        Text(l.project).foregroundStyle(Ink.muted).frame(width: 104, alignment: .leading)
+                        Picker(l.project, selection: $project) {
+                            ForEach(projects, id: \.id) { Text($0.name).tag($0.id) }
+                        }
+                        .labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if let routes {
+                        GridRow {
+                            Text(l.route).foregroundStyle(Ink.muted)
+                            SegmentedCapsule(selection: $via, options: [(String?.some(""), l.t("Каскад", "Cascade") + (routes.cascadeExit.map { " " + $0 } ?? ""), Ink.teal)]
+                                + routes.subs.map { (String?.some($0.name), $0.name + ($0.exit.map { " " + $0 } ?? ""), Ink.teal) })
+                        }
+                    }
+                }
+                if routes == nil {
+                    Text(l.t("На том Mac не настроен proxy. Сессии отсюда открываются только через него.",
+                             "The proxy isn't set up on that Mac. From here, sessions open only through it."))
+                        .font(.system(size: 12)).foregroundStyle(Ink.amber)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(l.t("Задача", "Task")).foregroundStyle(Ink.muted)
+                    TextEditor(text: $task)
+                        .font(.system(size: 12, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .focused($focused)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(height: 96)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(Ink.card))
+                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Ink.buttonBorder))
+                    Toggle(from.map { l.t("С копией разговора \"\($0.title)\"", "With a copy of the conversation \"\($0.title)\"") }
+                           ?? l.t("С копией разговора вкладки", "With a copy of the tab's conversation"), isOn: $fork)
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        .disabled(from?.agent != "claude")
+                        .help(from?.agent == "claude" ? "" : l.t("Нужна открытая вкладка Claude в этом проекте", "Needs an open Claude tab in this project"))
+                }
+            } else if error == nil {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 160)
+            }
+            if let error { Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled) }
+            HStack(spacing: 8) {
+                Spacer()
+                PillButton(title: l.cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                PillButton(title: l.t("Начать  ⌘↩", "Start  ⌘↩"), prominent: true, busy: busy, action: start)
+                    .keyboardShortcut(.return, modifiers: .command).disabled(!ready)
+            }
+        }
+        .padding(24)
+        .frame(width: 560)
+        .task {
+            do {
+                let found = try await session.projects()
+                routes = found.routes
+                via = found.routes.flatMap { RemoteNewSessionSheet.initialRoute($0, agent: "claude") }
+                let here = RemoteMacMode.shared.tab?.project
+                project = (found.projects.first { $0.id == initialProject } ?? found.projects.first { $0.name == here } ?? found.projects.first)?.id ?? ""
+                projects = found.projects
+                focused = true
+            } catch {
+                fail(error)
+            }
+        }
+        .onChange(of: project) { if from?.agent != "claude" { fork = false } }
+    }
+
+    private func fail(_ e: Error) {
+        if case RemoteMacError.refused(let code) = e { error = RemoteMacText.refusal(code, l) } else { error = RemoteMacText.refusal("link", l) }
+    }
+
+    private func start() {
+        guard ready else { return }
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                switch try await session.parallel(.init(project: project, text: text, via: via, from: from?.id, fork: fork && from?.agent == "claude")) {
+                case .reason(let why): error = why
+                case .tab(let id):
+                    RemoteMacMode.shared.opened(id)
+                    dismiss()
+                }
+            } catch {
+                fail(error)
+            }
+        }
     }
 }

@@ -202,6 +202,7 @@ final class RemoteMacSession: ObservableObject {
     private var demoProjects: [RemoteProject]?
     var demoSubtask: RemoteSubtaskDetail?
     var demoProject: RemoteProjectInfo?
+    var demoRuns: [RemoteParallelRun]?
     var demoChanges: RemoteChanges?
     var demoDiff: RemoteDiff?
 
@@ -358,6 +359,42 @@ final class RemoteMacSession: ObservableObject {
         if let demoProject { return demoProject }
         guard let info = RemoteProjectInfo(wire: try await ask("project", ["project": id], extra: 15)) else { throw RemoteMacError.broken("no project") }
         return info
+    }
+
+    /// Начать параллельную задачу. worktree большого репозитория создается не сразу.
+    func parallel(_ task: RemoteParallelTask) async throws -> RemoteOpened {
+        var fields: [String: Any] = ["project": task.project, "text": task.text]
+        if let via = task.via { fields["via"] = via }
+        if let from = task.from { fields["tab"] = from }
+        if task.fork { fields["fork"] = true }
+        return try Self.openedOrWhy(await ask("parallel-new", fields, extra: 90))
+    }
+
+    /// Агент в ветке параллельной задачи.
+    func openParallel(project: String, branch: String, agent: String, text: String? = nil, via: String? = nil, model: String? = nil) async throws -> RemoteOpened {
+        var fields: [String: Any] = ["project": project, "branch": branch, "agent": agent]
+        if let text, !text.isEmpty { fields["text"] = text }
+        if let via { fields["via"] = via }
+        if let model { fields["model"] = model }
+        return try Self.openedOrWhy(await ask("parallel-open", fields, extra: 15))
+    }
+
+    private static func openedOrWhy(_ reply: [String: Any]) throws -> RemoteOpened {
+        if let tab = reply["tab"] as? String { return .tab(tab) }
+        guard let reason = reply["reason"] as? String else { throw RemoteMacError.broken("no tab") }
+        return .reason(reason)
+    }
+
+    /// Завершить задачу: pr, merge или drop. Ответ приходит сразу, ход дела в parallelRuns.
+    func finishParallel(project: String, branch: String, action: String, force: Bool = false) async throws {
+        var fields: [String: Any] = ["project": project, "branch": branch, "action": action]
+        if force { fields["force"] = true }
+        _ = try await ask("parallel-finish", fields)
+    }
+
+    func parallelRuns(project: String) async throws -> [RemoteParallelRun] {
+        if let demoRuns { return demoRuns }
+        return (try await ask("parallel-runs", ["project": project])["items"] as? [[String: Any]] ?? []).compactMap(RemoteParallelRun.init(wire:))
     }
 
     /// Незакоммиченные изменения.

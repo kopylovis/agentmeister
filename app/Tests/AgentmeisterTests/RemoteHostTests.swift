@@ -339,6 +339,27 @@ final class FakeTabs: RemoteTabSource {
         default: return .failure(.gone)
         }
     }
+    var parallel: [RemoteParallelTask] = []
+    var finished: [String] = []
+    var runs: [RemoteParallelRun] = []
+    func remoteParallelNew(_ task: RemoteParallelTask) async -> Result<RemoteOpened, RemoteRefusal> {
+        guard task.project == RemoteProject.id("/Users/x/ledger") else { return .failure(.noProject) }
+        if task.text == "без git" { return .success(.reason("not a git repository")) }
+        parallel.append(task)
+        tabs.append(RemoteTab(id: "par", title: task.text, project: "ledger · par/x", agent: "claude", status: "busy", direct: false,
+                              subscription: task.via, exit: "KZ", strict: false, readOnly: false, parent: task.from))
+        return .success(.tab("par"))
+    }
+    func remoteParallelOpen(project: String, branch: String, agent: String, prompt: String?, via: String?, model: String?) async -> Result<RemoteOpened, RemoteRefusal> {
+        branch == "par/x" ? .success(.tab("a")) : .failure(.gone)
+    }
+    func remoteParallelFinish(project: String, branch: String, action: String, force: Bool) -> RemoteRefusal? {
+        if branch == "par/live" { return .running }
+        finished.append(([action, branch] + (force ? ["force"] : [])).joined(separator: " "))
+        runs = [.init(branch: branch, action: action, phase: "running", text: "Запушил")]
+        return nil
+    }
+    func remoteParallelRuns(project: String) -> Result<[RemoteParallelRun], RemoteRefusal> { .success(runs) }
     /// Папка git для changes и diff.
     var repo: String?
     func remoteProject(_ id: String) async -> Result<RemoteProjectInfo, RemoteRefusal> {

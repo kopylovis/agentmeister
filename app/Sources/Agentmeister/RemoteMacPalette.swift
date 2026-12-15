@@ -53,6 +53,10 @@ struct RemoteMacPalette: View {
             }))
         }
         tool("new", l.newSession, session.mac.name, label(.newSession), sheet: true) { mode.askNewSession() }
+        if session.hello.canParallel {
+            tool("parallel", l.t("Параллельная задача", "Parallel task"), l.t("в своей ветке и worktree", "in its own branch and worktree"),
+                 label(.parallel), sheet: true) { mode.askParallel() }
+        }
         if session.tabs.contains(where: { $0.status == "waiting" }) {
             tool("waiting", l.t("К вкладке, которая ждет ответа", "Go to the tab waiting for you"), "", label(.waitingTab)) { mode.selectWaiting() }
         }

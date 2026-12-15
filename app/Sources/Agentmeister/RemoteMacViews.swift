@@ -16,6 +16,7 @@ enum RemoteMacText {
         case "live": l.t("Эта сессия уже идет в другом окне того Mac", "That session is already running in another window of that Mac")
         case "no-git": l.t("Папка не в git", "The folder isn't in git")
         case "failed": l.t("Тот Mac не смог это сделать", "The other Mac couldn't do that")
+        case "running": l.t("В этой ветке еще работает агент, сначала закрой его вкладку", "An agent is still running in this branch, close its tab first")
         case "busy": l.t("Тот Mac еще занят прошлыми запросами", "The other Mac is still busy with earlier requests")
         case "no-project": l.t("Этого проекта на том Mac нет", "That project isn't on the other Mac")
         case "bad-agent": l.t("Такого агента на том Mac нет", "That agent isn't on the other Mac")

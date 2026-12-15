@@ -21,6 +21,9 @@ final class RemoteMacMode: ObservableObject {
     @Published var showNewSession = false
     /// Проект, с которым откроется лист новой сессии (id на том Mac).
     @Published var newSessionProject: String?
+    /// Ветка параллельной задачи, в которой откроется новая сессия.
+    @Published var newSessionBranch: String?
+    @Published var showParallel = false
     /// Вкладка, которую просят закрыть: агент на том Mac завершится, поэтому сначала вопрос.
     @Published var closing: RemoteTab?
     /// Экран проекта или изменений вкладки вместо самой вкладки.
@@ -59,7 +62,7 @@ final class RemoteMacMode: ObservableObject {
     var active: Bool { session != nil }
     var mac: RemoteMac? { session?.mac }
     /// Поверх открытого листа SwiftUI второй не покажет.
-    var sheetOpen: Bool { showPairing || showNewSession || showNotes || showPalette }
+    var sheetOpen: Bool { showPairing || showNewSession || showParallel || showNotes || showPalette }
     var canFind: Bool { feed != nil && review == nil && session?.shownTabs.isEmpty == false }
     var tab: RemoteTab? { session?.tabs.first { $0.id == selected } }
 
@@ -262,9 +265,11 @@ final class RemoteMacMode: ObservableObject {
         confirmingRestart = false
         failure = nil
         showNewSession = false
+        showParallel = false
         showNotes = false
         showPalette = false
         newSessionProject = nil
+        newSessionBranch = nil
         busy = nil
         alerts.sync(macs, busy: nil)
     }
@@ -390,10 +395,19 @@ final class RemoteMacMode: ObservableObject {
         }
     }
 
-    func askNewSession(project: String? = nil) {
+    func askNewSession(project: String? = nil, branch: String? = nil) {
         guard connected else { return }
         newSessionProject = project
+        newSessionBranch = branch
         showNewSession = true
+    }
+
+    /// Новая параллельная задача. Проекта не назвали: того, что открыт на экране, или проекта вкладки.
+    func askParallel(project: String? = nil) {
+        guard connected, session?.hello.canParallel == true else { return }
+        newSessionProject = project
+        if project == nil, case .project(let id) = review { newSessionProject = id }
+        showParallel = true
     }
 
     /// Лист сопряжения закрыли, а к тому Mac не перешли: проверка Touch ID дальше не действует.
@@ -409,10 +423,10 @@ final class RemoteMacMode: ObservableObject {
     /// Перечислены все действия: новое не соберется, пока для него не решено, можно ли его на другом Mac.
     static func command(_ action: ShortcutAction) -> Command {
         switch action {
-        case .newSession, .newTab, .closeTab, .nextTab, .previousTab, .waitingTab, .translateInput, .palette: .there
+        case .newSession, .newTab, .closeTab, .nextTab, .previousTab, .waitingTab, .translateInput, .palette, .parallel: .there
         // боковая панель есть в обоих режимах, остальные открывают свои окна этого Mac
         case .sidebar, .library, .usage, .showApp: .same
-        case .newTerminal, .previousPrompt, .nextPrompt, .restart, .parallel, .ask, .shot, .editInput,
+        case .newTerminal, .previousPrompt, .nextPrompt, .restart, .ask, .shot, .editInput,
              .inspector, .browser: .off
         }
     }
@@ -428,6 +442,7 @@ final class RemoteMacMode: ObservableObject {
             // поверх вкладки экран проекта: ⌘W закрывает его, а не агента под ним
             case .closeTab: review == nil && tab?.readOnly != false
             case .translateInput: review != nil || tab?.readOnly != false || session?.hello.canTranslate != true
+            case .parallel: session?.hello.canParallel != true
             default: false
             }
         }
@@ -446,6 +461,7 @@ final class RemoteMacMode: ObservableObject {
         case .waitingTab: selectWaiting()
         case .translateInput: translateRequests += 1
         case .palette: showPalette = true
+        case .parallel: askParallel()
         default: break
         }
         return true
