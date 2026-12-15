@@ -231,6 +231,7 @@ final class RemoteMacSession: ObservableObject {
     var demoProject: RemoteProjectInfo?
     var demoRuns: [RemoteParallelRun]?
     var demoFound: RemoteSearchResults?
+    var demoCommands: [RemoteCommand]?
     var demoTranscript: RemoteTranscript?
     var demoChanges: RemoteChanges?
     var demoDiff: RemoteDiff?
@@ -493,7 +494,10 @@ final class RemoteMacSession: ObservableObject {
     /// Прошлые запросы вкладки для ↑ и ↓, новые первыми.
     func prompts(_ tab: String) async throws -> [String] { RemoteMacWire.history(try await ask("history", ["tab": tab])) }
 
-    func commands(_ tab: String) async throws -> [RemoteCommand] { RemoteMacWire.commands(try await ask("commands", ["tab": tab])) }
+    func commands(_ tab: String) async throws -> [RemoteCommand] {
+        if let demoCommands { return demoCommands }
+        return RemoteMacWire.commands(try await ask("commands", ["tab": tab]))
+    }
 }
 
 // MARK: браузер

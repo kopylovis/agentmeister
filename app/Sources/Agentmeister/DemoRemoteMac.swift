@@ -108,6 +108,11 @@ extension RemoteMacMode {
                 .init(n: 47, role: "claude", at: nil, text: l.t("Таймаут доставки **30 секунд**, а обработчик отвечает за 34. Поставил ответ `202` до обработки и ключ `delivery_id`, чтобы повтор ничего не менял.",
                                                                 "The delivery timeout is **30 seconds** and the handler takes 34. It now answers `202` before processing and keeps a `delivery_id` key, so a repeat changes nothing."))])
             askSearch(l.t("таймаут", "timeout"))
+        case "remote-mac-slash":
+            session?.demoCommands = RemoteCommands.claudeBuiltins.map { .init(name: $0.0, description: $0.1, source: "builtin") }
+                + [.init(name: "release-notes", description: l.t("Что нового для магазинов приложений", "What's new for the app stores"), source: "user"),
+                   .init(name: "replay-webhook", description: l.t("Повторить доставку вебхука по его id", "Deliver a webhook again by its id"), source: "project")]
+            insert("/re", into: "a")
         case "remote-mac-project": review = .project("1")
         case "remote-mac-parallel":
             review = .project("1")

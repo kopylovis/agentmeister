@@ -17,6 +17,7 @@ struct RemoteComposer: View {
     @State private var translateError: String?
     @State private var height: CGFloat = 22
     @State private var history = RemotePromptHistory()
+    @State private var slash = RemoteSlash()
 
     init(session: RemoteMacSession, tab: RemoteTab, feed: RemoteMacFeed, files: RemoteAttachments, l: L) {
         self.session = session
@@ -30,6 +31,10 @@ struct RemoteComposer: View {
     private var ready: Bool {
         session.connection == .online && !feed.sending && !translating && files.allReady
             && (!files.items.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    private var wantsCommands: Bool {
+        session.connection == .online && (text == "/" || (text.hasPrefix("/") && slash.commands.isEmpty))
     }
 
     /// Экран с очередью Claude Code, которую можно забрать на правку.
@@ -48,6 +53,8 @@ struct RemoteComposer: View {
             }
             if let queue { queueRow(queue) }
             RemoteAttachmentStrip(files: files, l: l)
+            let commands = slash.matches(text)
+            if !commands.isEmpty { RemoteSlashList(items: commands, cursor: slash.cursor, l: l, pick: pickCommand) }
             RemotePromptField(text: $text, height: $height, onSend: send, onHistory: browse, onTab: takeSuggestion, onKey: press, onFiles: files.add)
                 .frame(height: min(max(height, 22), 160))
                 .overlay(alignment: .topLeading) {
@@ -92,6 +99,12 @@ struct RemoteComposer: View {
         .onChange(of: text) {
             mode.drafts[tab.id] = text.isEmpty ? nil : text
             translateError = nil
+            slash.typed(text)
+        }
+        // список берем, когда набрали "/", и еще раз при каждом новом "/": команды проекта могли поменяться
+        .task(id: wantsCommands) {
+            guard wantsCommands, let found = try? await session.commands(tab.id) else { return }
+            slash.commands = found
         }
         .onChange(of: mode.draftPushes) { text = mode.drafts[tab.id] ?? "" }
         .onChange(of: mode.translateRequests) { translate() }
@@ -141,6 +154,11 @@ struct RemoteComposer: View {
 
     /// Клавиша из поля. true: она ушла агенту, поле ее не обрабатывает.
     private func press(_ key: String) -> Bool {
+        switch slash.press(key, text: text) {
+        case .handled: return true
+        case .pick(let name): pickCommand(name); return true
+        case .none: break
+        }
         guard RemoteTyping.forAgent(key, empty: text.isEmpty && files.items.isEmpty, screen: feed.screen) else { return false }
         if session.connection == .online { feed.press(key) }
         return true
@@ -158,6 +176,9 @@ struct RemoteComposer: View {
             if text == sent { text = "" }
         }
     }
+
+    /// После команды пробел: за ней могут идти слова, а список закрывается.
+    private func pickCommand(_ name: String) { text = "/" + name + " " }
 
     private func takeSuggestion() -> Bool {
         guard text.isEmpty, let s = feed.screen?.suggestion else { return false }
