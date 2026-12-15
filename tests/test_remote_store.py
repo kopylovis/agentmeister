@@ -129,6 +129,11 @@ class Store(unittest.TestCase):
         self.assertEqual(remote.state()["token"], False)
         self.run_cli("token", stdin="t" * 43)
         self.assertEqual((remote.has_token(), remote.has_access_key()), (True, False))
+        # ключ администратора хранится на месте токена: им же выдаются ключи
+        self.run_cli("token", stdin=key)
+        self.run_cli("token", stdin="ama_" + "k" * 43)
+        self.assertEqual((remote.has_token(), remote.has_access_key()), (True, False))
+        self.assertEqual(self.run_cli("token", stdin="ama_" + "k" * 40)[0], 1)
 
     def test_keys_are_managed_with_the_admin_token(self):
         self.assertIn("admin token", self.run_cli("keys")[2])
@@ -138,12 +143,29 @@ class Store(unittest.TestCase):
 
         def admin(**msg):
             asked.append(msg)
-            return {"keys": {"required": False, "keys": [{"id": "aa", "name": "Anna", "added": 1, "seen": 0, "online": 0}],
+            return {"keys": {"required": False, "keys": [{"id": "aa", "name": "Anna", "role": "user", "macs": 3, "phones": 0, "rate": 2500000,
+                                                           "added": 1, "seen": 0, "online": 0},
+                                                          {"id": "dd", "name": "Me", "role": "admin", "added": 1, "seen": 0, "online": 1}],
                              "requests": [{"id": "cc", "email": "max@example.com", "about": "Kotlin", "at": 1}]},
-                    "add": {"id": "bb", "name": "Max", "key": "amr_x"}, "revoke": {"ok": True}}[msg["op"]]
+                    "add": {"id": "bb", "name": "Max", "key": "amr_x"}, "revoke": {"ok": True}, "set": {"ok": True}}[msg["op"]]
         with mock.patch.object(remote, "admin", admin):
             out = self.run_cli("keys")[1]
-            self.assertIn("aa  Anna  never connected", out)
+            self.assertIn("aa  Anna  Mac: 3, any number of phones, 2.5 MB/s  never connected", out)
+            self.assertIn("dd  Me  admin, no limits", out)
+            self.run_cli("keys", "add", "Second", "Mac", "--admin")
+            self.assertEqual(asked[-1], {"op": "add", "name": "Second Mac", "role": "admin"})
+            self.run_cli("keys", "add", "Max", "--macs", "1", "--speed", "0.5")
+            self.assertEqual(asked[-1], {"op": "add", "name": "Max", "macs": 1, "rate": 500000})
+            self.run_cli("keys", "set", "aa", "--phones", "2", "--name", "Anna K")
+            self.assertEqual(asked[-1], {"op": "set", "id": "aa", "phones": 2, "name": "Anna K"})
+            self.run_cli("keys", "add", "--macs", "1", "--", "--odd")
+            self.assertEqual(asked[-1], {"op": "add", "name": "--odd", "macs": 1})
+            n = len(asked)
+            for bad in (["add", "X", "--admin", "--macs", "1"], ["add", "X", "--macs", "-1"], ["set", "aa"], ["set", "aa", "--admin"], ["add", "X", "--nope"]):
+                self.assertEqual(self.run_cli("keys", *bad)[0], 1, bad)
+            self.assertEqual(len(asked), n)
+            self.run_cli("keys", "approve", "cc", "--macs", "1")
+            self.assertEqual(asked[-1], {"op": "add", "name": "max@example.com", "request": "cc", "macs": 1})
             self.assertIn("without a key", out)
             self.assertEqual(json.loads(self.run_cli("keys", "--json")[1])["keys"][0]["id"], "aa")
             self.assertEqual(self.run_cli("keys", "add", "Max", "B")[1], "amr_x\n")

@@ -18,7 +18,8 @@ Mac и телефоном, поэтому ретранслятор ничего 
 
 Ключи доступа (--keys-file): хозяин ретранслятора выдает их людям через POST /v1/admin со своим токеном, Mac
 присылает ключ вместе с секретом ящика. С --require-key без ключа занять ящик нельзя. На диске только хеши ключей.
-С --requests-page люди просят ключ формой на этой странице (POST /v1/request), заявки ждут решения хозяина.
+Ключ администратора (ama_) заменяет токен администратора и ничем не ограничен, у ключа пользователя (amr_) свои
+пределы: Mac, телефоны, скорость. С --requests-page люди просят ключ формой на этой странице (POST /v1/request), заявки ждут решения хозяина.
 """
 from __future__ import annotations
 
@@ -44,7 +45,9 @@ AUTH_LIMIT = 512
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{22,64}$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 OWNER_TTL = 30 * 86400
-KEY_RE = re.compile(r"^amr_[A-Za-z0-9_-]{43}$")
+KEY_RE = re.compile(r"^am[ar]_[A-Za-z0-9_-]{43}$")
+PREFIX = {"admin": "ama_", "user": "amr_"}
+LIMITS = {"macs": 1000, "phones": 1000, "rate": 10 ** 9}    # пределы ключа пользователя и их потолок, 0 без предела
 MAX_KEYS = 1000
 MAX_BODY = 8192
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}$")
@@ -53,7 +56,6 @@ MAX_REQUESTS = 200      # заявок ждут решения
 REQUESTS_PER_DAY = 50   # со всех адресов
 REQUESTS_PER_IP = 3     # в сутки
 CLOSE_WAIT = 5.0
-ADMIN_SPARE = 8         # места сверх --max-mailboxes для Mac с токеном администратора на открытом ретрансляторе
 MAX_QUEUED = 32 << 20   # столько байт ждут все медленные телефоны вместе, дальше отключается самый отставший
 
 # кадры почтового ящика между ретранслятором и Mac: тип (1 байт), номер потока (4 байта), данные
@@ -173,16 +175,21 @@ def digest(token):
 
 
 class Keys:
-    """Ключи доступа: {"keys": [{"id", "name", "sha256", "added", "seen"}], "requests": [{"id", "email", "about",
+    """Ключи доступа: {"keys": [{"id", "name", "role", "macs", "phones", "rate", "sha256", "added", "seen"}], "requests": [{"id", "email", "about",
     "at"}]} в файле с правами 600. Сам ключ виден один раз, в ответе на выдачу. Заявка удаляется, когда хозяин
     выдал по ней ключ или отклонил ее."""
 
-    def __init__(self, path):
+    def __init__(self, path, macs=3, phones=4, rate=0):
         self.path, self.items, self.requests = path, [], []
+        self.defaults = {"macs": macs, "phones": phones, "rate": rate}
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             self.items, self.requests = data["keys"], data.get("requests", [])
+            for k in self.items:
+                if k.setdefault("role", "user") == "user":
+                    for f, v in self.defaults.items():
+                        k.setdefault(f, v)
         except FileNotFoundError:
             self.save()     # нет прав на папку: узнать при запуске, а не при первой выдаче
 
@@ -195,9 +202,12 @@ class Keys:
             os.fsync(f.fileno())
         os.replace(tmp, self.path)
 
-    def add(self, name):
-        key = "amr_" + secrets.token_urlsafe(32)
-        item = {"id": secrets.token_hex(4), "name": name, "sha256": digest(key).hex(), "added": int(time.time()), "seen": 0}
+    def add(self, name, role="user", limits=None):
+        key = PREFIX[role] + secrets.token_urlsafe(32)
+        item = {"id": secrets.token_hex(4), "name": name, "role": role, "sha256": digest(key).hex(),
+                "added": int(time.time()), "seen": 0}
+        if role == "user":
+            item.update(self.defaults, **(limits or {}))
         self.items.append(item)
         try:
             self.save()
@@ -205,6 +215,18 @@ class Keys:
             self.items.remove(item)
             raise
         return item, key
+
+    def change(self, kid, fields):
+        item = next((k for k in self.items if k["id"] == kid), None)
+        if item:
+            old = dict(item)
+            item.update(fields)
+            try:
+                self.save()
+            except OSError:
+                item.update(old)
+                raise
+        return item
 
     def ask(self, email, about):
         self.requests.append({"id": secrets.token_hex(4), "email": email, "about": about, "at": int(time.time())})
@@ -264,6 +286,7 @@ class Mailbox:
     def __init__(self, mid, host):
         self.id, self.host = mid, host
         self.key = None     # id ключа доступа
+        self.admin = False  # токен или ключ администратора: без пределов
         self.meter = None   # Meter, у Mac с токеном администратора предела нет
         self.tokens = {}  # sha256 токена -> (истекает в, одноразовый)
         self.clients = {}  # номер потока -> Client
@@ -296,7 +319,7 @@ class Relay:
     def __init__(self, admin_hash, origins=(), max_mailboxes=8, max_clients=4, per_ip=32,
                  trusted_proxies=(), auth_timeout=10.0, idle_timeout=50.0, ping_every=20.0, probe_wait=3.0,
                  open_hosts=False, max_mailboxes_per_ip=4, max_owners=None, keys=None, require_key=False,
-                 max_mailboxes_per_key=3, max_rate=0, max_queued=MAX_QUEUED):
+                 max_rate=0, max_queued=MAX_QUEUED):
         self.admin_hash, self.origins = admin_hash, set(origins)
         self.open_hosts, self.max_mailboxes_per_ip = open_hosts, max_mailboxes_per_ip
         self.max_owners = max_owners or max_mailboxes * 4
@@ -310,7 +333,7 @@ class Relay:
         self.probe_wait = probe_wait  # сколько ждать ответа от старого соединения, прежде чем отдать его место
         self.mailboxes = {}
         self.conns = {}  # адрес -> число открытых соединений
-        self.keys, self.require_key, self.max_mailboxes_per_key = keys, require_key, max_mailboxes_per_key
+        self.keys, self.require_key = keys, require_key
         self.max_rate, self.max_queued, self.queued = max_rate, max_queued, 0
         self.meters = {}  # id ключа -> Meter, один на все Mac этого ключа
         self.closing = set()
@@ -456,6 +479,15 @@ class Relay:
             asyncio.get_running_loop().run_in_executor(None, self.notify.send, len(self.keys.requests))
         return True
 
+    def is_admin(self, token):
+        """(пускать ли, ключ администратора или None для токена из --admin-token-file)."""
+        if not isinstance(token, str):
+            return False, None
+        if hmac.compare_digest(digest(token), self.admin_hash):
+            return True, None
+        item = self.keys.find(token) if self.keys else None
+        return (True, item) if item and item["role"] == "admin" else (False, None)
+
     async def admin(self, reader, writer, method, headers):
         """Выдать, показать и отозвать ключи: POST с Authorization: Bearer <токен администратора> и {"op": ...}."""
         if method != "POST":
@@ -463,7 +495,7 @@ class Relay:
         scheme, _, token = headers.get("authorization", "").partition(" ")
         # Origin есть только у браузера, а страницам здесь делать нечего
         if headers.get("origin") is not None or scheme.lower() != "bearer" \
-                or not hmac.compare_digest(digest(token.strip()), self.admin_hash):
+                or not self.is_admin(token.strip())[0]:
             await asyncio.sleep(0.5)
             return await self.respond(writer, 401, b"unauthorized\n")
         raw = await self.body(reader, writer, headers)
@@ -483,27 +515,47 @@ class Relay:
     async def admin_op(self, msg):
         op = msg.get("op")
         if op == "keys":
-            online = {}
-            for b in self.mailboxes.values():
-                online[b.key] = online.get(b.key, 0) + 1
-            return 200, {"required": self.require_key,
-                         "keys": [{**{f: k[f] for f in ("id", "name", "added", "seen")}, "online": online.get(k["id"], 0)}
-                                  for k in self.keys.items],
+            def shown(k):
+                boxes = [b for b in self.mailboxes.values() if b.key == k["id"]]
+                return {**{f: v for f, v in k.items() if f != "sha256"}, "online": len(boxes),
+                        "onlinePhones": sum(len(b.clients) for b in boxes)}
+            return 200, {"required": self.require_key, "defaults": self.keys.defaults,
+                         "keys": [shown(k) for k in self.keys.items],
                          "requests": self.keys.requests}
         if op == "add":
-            name = msg.get("name")
-            name = " ".join(name.split())[:80] if isinstance(name, str) else ""
+            name, role, limits = self.key_name(msg), msg.get("role", "user"), self.key_limits(msg)
             if not name:
                 return 400, {"error": "name"}
+            if role not in ("user", "admin") or limits is None or (role == "admin" and limits):
+                return 400, {"error": "limits"}
             if len(self.keys.items) >= MAX_KEYS:
                 return 429, {"error": "limit"}
             rid = msg.get("request")
             if rid is not None and not any(r["id"] == rid for r in self.keys.requests):
                 return 404, {"error": "request"}    # по этой заявке ключ уже выдан на другом Mac
-            item, key = self.keys.add(name)
+            item, key = self.keys.add(name, role, limits)
             if rid is not None:
                 self.keys.dismiss(rid)
-            return 200, {"id": item["id"], "name": name, "key": key}
+            return 200, {"id": item["id"], "name": name, "role": role, "key": key}
+        if op == "set":
+            item = next((k for k in self.keys.items if k["id"] == msg.get("id")), None)
+            if item is None:
+                return 404, {"error": "id"}
+            fields = self.key_limits(msg)
+            if fields is None or (item["role"] == "admin" and fields):
+                return 400, {"error": "limits"}
+            if "name" in msg:
+                fields["name"] = self.key_name(msg)
+                if not fields["name"]:
+                    return 400, {"error": "name"}
+            self.keys.change(item["id"], fields)
+            if "rate" in fields:    # скорость меняется сразу, Mac и телефоны сверх нового предела остаются до переподключения
+                self.meters.pop(item["id"], None)
+                meter = self.key_meter(item)
+                for b in self.mailboxes.values():
+                    if b.key == item["id"]:
+                        b.meter = meter
+            return 200, {"ok": True}
         if op == "dismiss":
             return (200, {"ok": True}) if self.keys.dismiss(msg.get("id")) else (404, {"error": "id"})
         if op == "revoke":
@@ -514,6 +566,21 @@ class Relay:
                 self.drop(b.host, NO_KEY)
             return 200, {"ok": True}
         return 400, {"error": "op"}
+
+    @staticmethod
+    def key_name(msg):
+        name = msg.get("name")
+        return " ".join("".join(c if c.isprintable() else " " for c in name).split())[:80] if isinstance(name, str) else ""
+
+    @staticmethod
+    def key_limits(msg):
+        """Присланные пределы или None, если хоть один не годится."""
+        got = {f: msg[f] for f in LIMITS if f in msg}
+        ok = all(type(v) is int and 0 <= v <= LIMITS[f] for f, v in got.items())
+        return got if ok else None
+
+    def key_meter(self, item):
+        return self.meters.setdefault(item["id"], Meter(item["rate"])) if item["rate"] else None
 
     def drop(self, ws, code):
         """Закрыть чужое соединение, не дожидаясь: та сторона может и не читать."""
@@ -609,8 +676,8 @@ class Relay:
                 return BAD_AUTH
             known[1] = now
             return None
-        mine = sum(1 for b in self.mailboxes.values() if getattr(b, "ip", None) == ip)
-        if mine >= self.max_mailboxes_per_ip:
+        # с ключом Mac считаются по ключу, а не по адресу: за одним адресом может сидеть целый офис
+        if ip is not None and sum(1 for b in self.mailboxes.values() if b.ip == ip) >= self.max_mailboxes_per_ip:
             return LIMIT
         if len(self.owners) >= self.max_owners:
             # место под нового хозяина: забыть того, кто дольше всех не подключался и сейчас не в сети
@@ -622,19 +689,23 @@ class Relay:
         return None
 
     async def serve_host(self, ws, mid, auth, ip=None):
-        admin, key = auth.get("admin"), None
-        if isinstance(admin, str):
-            if not hmac.compare_digest(digest(admin), self.admin_hash):
-                return await self.reject(ws, BAD_AUTH)
+        admin, key = False, None
+        if isinstance(auth.get("admin"), str):
+            admin, key = self.is_admin(auth["admin"])
+            if not admin:
+                # отозванный ключ администратора: сказать то же, что и про ключ пользователя
+                return await self.reject(ws, NO_KEY if auth["admin"].startswith(PREFIX["admin"]) else BAD_AUTH)
         elif self.open_hosts and "claim" in auth:
             if mid in self.mailboxes and mid not in self.owners:
                 return await ws.close(BUSY)  # ящик занят Mac с токеном администратора
             key = self.keys.find(auth.get("key")) if self.keys else None
             if key is None and self.require_key:
                 return await self.reject(ws, NO_KEY)
-            if key and sum(1 for b in self.mailboxes.values() if b.key == key["id"] and b.id != mid) >= self.max_mailboxes_per_key:
+            admin = key is not None and key["role"] == "admin"
+            if key and not admin and key["macs"] and \
+                    sum(1 for b in self.mailboxes.values() if b.key == key["id"] and b.id != mid) >= key["macs"]:
                 return await ws.close(LIMIT)
-            code = self.claim(mid, auth.get("claim"), ip)
+            code = self.claim(mid, auth.get("claim"), None if key else ip)
             if code == BAD_AUTH:
                 return await self.reject(ws, BAD_AUTH)
             if code:
@@ -649,18 +720,18 @@ class Relay:
             await asyncio.gather(old.host.close(1001), self.evict(old))
             if mid in self.mailboxes:
                 return await ws.close(BUSY)
-        spare = ADMIN_SPARE if isinstance(admin, str) and self.open_hosts else 0
-        if len(self.mailboxes) >= self.max_mailboxes + spare:
+        # на открытом ретрансляторе чужие Mac могут занять все места, хозяину место есть всегда
+        if len(self.mailboxes) >= self.max_mailboxes and not (admin and self.open_hosts):
             return await ws.close(LIMIT)
         if key and key not in self.keys.items:
             return await ws.close(NO_KEY)  # отозвали, пока ждали прежнее соединение
         box = self.mailboxes[mid] = Mailbox(mid, ws)
-        box.ip = ip
+        box.ip, box.admin = ip, admin
         if key:
             box.key = key["id"]
             self.keys.touch(key)
-        if self.max_rate and not isinstance(admin, str):
-            box.meter = self.meters.setdefault(box.key, Meter(self.max_rate)) if key else Meter(self.max_rate)
+        if not admin:
+            box.meter = self.key_meter(key) if key else Meter(self.max_rate) if self.max_rate else None
         try:
             await ws.send(2, bytes([READY, (READY_PUSH | READY_PUSH_BOX) if self.fcm else 0]))
             while True:
@@ -771,7 +842,7 @@ class Relay:
         hour = self.push_hour.get(box.id)
         if not hour or now - hour[0] > 3600:
             hour = self.push_hour[box.id] = [now, 0]
-        if hour[1] >= PUSH_PER_HOUR:
+        if hour[1] >= PUSH_PER_HOUR and not (box.admin and self.open_hosts):
             return
         hour[1] += 1
         self.pushed[(token, kind)] = now
@@ -781,22 +852,34 @@ class Relay:
 
     # --- телефон ---
 
+    def sharing(self, box):
+        """Ящики, у которых предел телефонов общий: все Mac одного ключа, а без ключа только этот."""
+        return [b for b in self.mailboxes.values() if b.key == box.key] if box.key else [box]
+
+    def full(self, box):
+        # на закрытом ретрансляторе хозяин сам выбрал --max-clients, на открытом он стоит для остальных
+        if box.admin and self.open_hosts:
+            return False
+        key = next((k for k in self.keys.items if k["id"] == box.key), None) if box.key else None
+        limit = key["phones"] if key else self.max_clients
+        return bool(limit) and sum(len(b.clients) for b in self.sharing(box)) >= limit
+
     async def serve_client(self, ws, mid, auth):
         token = auth.get("token")
         box = self.mailboxes.get(mid)
         # ящика нет, Mac не в сети или токен чужой: телефону одно и то же, без подсказки, что именно
         if not isinstance(token, str) or not TOKEN_RE.match(token) or box is None or not box.knows(token):
             return await self.reject(ws, OFFLINE)
-        if len(box.clients) >= self.max_clients:
+        if self.full(box):
             # мертвые соединения место не занимают
-            old = list(box.clients.values())
-            for c, ok in zip(old, await asyncio.gather(*(c.ws.alive(self.probe_wait) for c in old))):
+            old = [(b, c) for b in self.sharing(box) for c in b.clients.values()]
+            for (b, c), ok in zip(old, await asyncio.gather(*(c.ws.alive(self.probe_wait) for _, c in old))):
                 if not ok:
-                    box.clients.pop(c.sid, None)
+                    b.clients.pop(c.sid, None)
                     await c.ws.close(OFFLINE)
-        if box.host.closed:
+        if box.host.closed or self.mailboxes.get(mid) is not box:
             return await ws.close(OFFLINE)
-        if len(box.clients) >= self.max_clients:
+        if self.full(box):
             return await ws.close(LIMIT)  # одноразовый токен при этом остается
         box.take_token(token)
         sid = box.next_sid
@@ -952,8 +1035,9 @@ def main(argv=None):
     ap.add_argument("--max-clients", type=int, default=4)
     ap.add_argument("--keys-file", help="ключи доступа, которые выдает администратор; папка должна быть доступна для записи")
     ap.add_argument("--require-key", action="store_true", help="с --open: занять ящик можно только с ключом доступа")
-    ap.add_argument("--max-mailboxes-per-key", type=int, default=3)
-    ap.add_argument("--max-rate", type=int, default=0, help="байт в секунду на ключ (без ключа на ящик), 0 без предела")
+    ap.add_argument("--max-mailboxes-per-key", type=int, default=3, help="сколько Mac у нового ключа пользователя, если не задать другое")
+    ap.add_argument("--max-rate", type=int, default=0,
+                    help="байт в секунду у нового ключа пользователя, если не задать другое, и у ящика без ключа; 0 без предела")
     ap.add_argument("--requests-page", help="принимать заявки на ключ с этого сайта, https://... (форма в /access/)")
     ap.add_argument("--notify-url", help="сервер ntfy или Tossling: сказать хозяину о новой заявке")
     ap.add_argument("--notify-topic", default="agentmeister-relay")
@@ -966,8 +1050,8 @@ def main(argv=None):
     host, _, port = a.listen.rpartition(":")
     relay = Relay(digest(read_token(a.admin_token_file)), a.origin, a.max_mailboxes, a.max_clients,
                   trusted_proxies=a.trusted_proxy, open_hosts=a.open, max_mailboxes_per_ip=a.max_mailboxes_per_ip,
-                  keys=Keys(a.keys_file) if a.keys_file else None, require_key=a.require_key,
-                  max_mailboxes_per_key=a.max_mailboxes_per_key, max_rate=a.max_rate)
+                  keys=Keys(a.keys_file, a.max_mailboxes_per_key, a.max_clients, a.max_rate) if a.keys_file else None,
+                  require_key=a.require_key, max_rate=a.max_rate)
     relay.requests_page = a.requests_page
     if a.notify_url:
         relay.notify = Notify(a.notify_url, a.notify_topic, read_token(a.notify_token_file, 8) if a.notify_token_file else None)

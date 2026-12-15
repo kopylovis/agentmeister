@@ -6,8 +6,8 @@
 ретранслятора или ключ Mac или дописал бы в список свой «телефон».
 
     relay.json   {"url", "page", "mailbox", "enabled"}
-    admin-token  токен администратора ретранслятора
-    access-key   ключ доступа к чужому ретранслятору, его выдает хозяин ретранслятора
+    admin-token  токен администратора ретранслятора или ключ администратора (ama_…)
+    access-key   ключ пользователя (amr_…) к чужому ретранслятору, его выдает хозяин ретранслятора
     phones.json  {"phones": [{"id", "name", "device", "pub", "token_sha256", "added"}]}: открытые ключи
                  телефонов и хеши их токенов, сами токены только на телефонах
     mac-key      постоянный ключ Mac, его создает приложение (Secure Enclave или программный)
@@ -30,7 +30,7 @@ MAC_KEY = os.path.join(REMOTE_DIR, "mac-key")
 # секрет, которым Mac занимает свой ящик на открытом ретрансляторе (relay.py --open) без токена администратора
 CLAIM = os.path.join(REMOTE_DIR, "mailbox-secret")
 ACCESS = os.path.join(REMOTE_DIR, "access-key")
-ACCESS_RE = re.compile(r"^amr_[A-Za-z0-9_-]{43}$")
+ACCESS_RE = re.compile(r"^am[ar]_[A-Za-z0-9_-]{43}$")
 # общий ретранслятор Agentmeister и его страница установки
 DEFAULT_RELAY, DEFAULT_PAGE = "https://relay.monoroh.com", "https://remote.monoroh.com"
 URL_RE = re.compile(r"^https://[a-z0-9.-]+(:\d{1,5})?$")
@@ -124,13 +124,13 @@ def has_access_key():
 
 
 def set_token(text):
-    """Токен администратора или ключ доступа: ключ узнается по началу amr_. Хранится что-то одно, чтобы токен
-    своего ретранслятора не ушел чужому. True, если это ключ."""
+    """Токен или ключ администратора (ama_) либо ключ пользователя (amr_). Хранится что-то одно, чтобы токен
+    своего ретранслятора не ушел чужому. Возвращает "admin" или "user"."""
     token = (text or "").strip()
     key = token.startswith("amr_")
-    if key and not ACCESS_RE.match(token):
-        raise RemoteError(tr("Ключ доступа скопирован не целиком: нужно 47 символов, начиная с amr_",
-                             "The access key is incomplete: it takes 47 characters starting with amr_"))
+    if token.startswith(("amr_", "ama_")) and not ACCESS_RE.match(token):
+        raise RemoteError(tr("Ключ скопирован не целиком: нужно 47 символов, начиная с amr_ или ama_",
+                             "The key is incomplete: it takes 47 characters starting with amr_ or ama_"))
     if not TOKEN_RE.match(token):
         raise RemoteError(tr("Токен: от 32 видимых символов без пробелов", "Token: 32 or more visible characters, no spaces"))
     ensure_dir()
@@ -142,7 +142,7 @@ def set_token(text):
     os.replace(tmp, path)
     with contextlib.suppress(FileNotFoundError):
         os.remove(other)
-    return key
+    return "user" if key else "admin"
 
 
 def admin(**msg):
@@ -166,6 +166,7 @@ def admin(**msg):
             got = json.loads(r.read(1 << 20))
     except urllib.error.HTTPError as e:
         raise RemoteError({401: tr("Ретранслятор не принял токен администратора", "The relay rejected the admin token"),
+                           400: tr("Ретранслятор не принял имя или пределы ключа", "The relay rejected the key's name or limits"),
                            404: tr("Не нашлось: нет такого ключа или ретранслятор запущен без --keys-file",
                                    "Not found: no such key, or the relay runs without --keys-file"),
                            429: tr("На ретрансляторе слишком много ключей", "Too many keys on the relay")}
@@ -175,6 +176,48 @@ def admin(**msg):
     if not isinstance(got, dict):
         raise RemoteError(tr("Непонятный ответ ретранслятора", "Unexpected answer from the relay"))
     return got
+
+
+def key_options(args):
+    """(остальные аргументы, пределы ключа) из --admin, --macs N, --phones N и --speed МБ/с."""
+    import argparse
+    ap = argparse.ArgumentParser(prog="agentmeister remote keys", add_help=False, allow_abbrev=False, usage=USAGE)
+    ap.add_argument("--admin", action="store_true")
+    ap.add_argument("--macs", type=int)
+    ap.add_argument("--phones", type=int)
+    ap.add_argument("--speed", type=float)
+    ap.add_argument("--name")
+    # все после -- это имя, с чего бы оно ни начиналось
+    cut = args.index("--") if "--" in args else len(args)
+    a, rest = ap.parse_known_args(args[:cut])
+    out = {}
+    if a.admin:
+        out["role"] = "admin"
+    for field, value in (("macs", a.macs), ("phones", a.phones), ("rate", a.speed)):
+        if value is None:
+            continue
+        if not 0 <= value <= 1000:
+            raise RemoteError(tr("Пределы: от 0 до 1000, 0 значит без предела", "Limits go from 0 to 1000, 0 means no limit"))
+        out[field] = round(value * 1_000_000) if field == "rate" else value
+    if a.admin and len(out) > 1:
+        raise RemoteError(tr("У ключа администратора пределов нет", "An admin key has no limits"))
+    if a.name is not None:
+        out["name"] = a.name
+    if any(r.startswith("--") for r in rest):
+        raise RemoteError(USAGE)
+    return rest + args[cut + 1:], out
+
+
+def key_limits_text(k):
+    if k.get("role") == "admin":
+        return tr("администратор, без пределов", "admin, no limits")
+
+    def part(n, few, none):
+        return few if n else none
+    rate = k["rate"] / 1_000_000
+    return ", ".join([part(k["macs"], f"Mac: {k['macs']}", tr("Mac без предела", "any number of Macs")),
+                      part(k["phones"], tr(f"телефонов: {k['phones']}", f"phones: {k['phones']}"), tr("телефоны без предела", "any number of phones")),
+                      part(k["rate"], tr(f"{rate:g} МБ/с", f"{rate:g} MB/s"), tr("скорость без предела", "any speed"))])
 
 
 def keys_cli(args):
@@ -187,7 +230,7 @@ def keys_cli(args):
             print(tr("ключей нет", "no keys"))
         for k in got["keys"]:
             seen = time.strftime("%Y-%m-%d", time.localtime(k["seen"])) if k["seen"] else tr("не подключался", "never connected")
-            print(f"{k['id']}  {k['name']}  {seen}" + (tr("  на связи", "  online") if k["online"] else ""))
+            print(f"{k['id']}  {k['name']}  {key_limits_text(k)}  {seen}" + (tr("  на связи", "  online") if k["online"] else ""))
         for r in got.get("requests", []):
             when = time.strftime("%Y-%m-%d", time.localtime(r["at"]))
             print(tr("заявка ", "request ") + f"{r['id']}  {r['email']}  {when}" + (f"\n    {r['about']}" if r["about"] else ""))
@@ -195,12 +238,25 @@ def keys_cli(args):
             print(tr("Ретранслятор пока пускает и без ключа (нет --require-key)", "The relay still lets Macs in without a key (no --require-key)"))
     elif args[0] == "add" and len(args) > 1:
         # сам ключ последней строкой и только сейчас: на ретрансляторе остается его хеш
-        print(admin(op="add", name=" ".join(args[1:]))["key"])
-    elif args[0] == "approve" and len(args) == 2:
+        words, opts = key_options(args[1:])
+        if not words or "name" in opts:
+            raise RemoteError(USAGE)
+        print(admin(op="add", name=" ".join(words), **opts)["key"])
+    elif args[0] == "set" and len(args) > 2:
+        words, opts = key_options(args[1:])
+        if len(words) != 1 or not opts or "role" in opts:
+            raise RemoteError(USAGE)
+        admin(op="set", id=words[0], **opts)
+        print(tr("✓ ключ изменен", "✓ key changed"))
+    elif args[0] == "approve" and len(args) > 1:
+        words, opts = key_options(args[1:])
+        if len(words) != 1:
+            raise RemoteError(USAGE)
+        args[1] = words[0]
         email = next((r["email"] for r in admin(op="keys").get("requests", []) if r["id"] == args[1]), None)
         if not email:
             raise RemoteError(tr(f"Заявки {args[1]} нет", f"No request {args[1]}"))
-        print(admin(op="add", name=email, request=args[1])["key"])
+        print(admin(op="add", request=args[1], **{"name": email, **opts})["key"])
     elif args[0] == "dismiss" and len(args) == 2:
         admin(op="dismiss", id=args[1])
         print(tr("✓ заявка удалена", "✓ request removed"))
@@ -308,9 +364,11 @@ def show():
 USAGE = tr("""agentmeister remote                       состояние
 agentmeister remote relay default         общий ретранслятор Agentmeister (relay.monoroh.com)
 agentmeister remote relay <url> --page <url>  свой ретранслятор и адрес ссылки в QR
-agentmeister remote token                 из stdin: ключ доступа к чужому ретранслятору или токен администратора своего
-agentmeister remote keys                  ключи доступа к своему ретранслятору
-agentmeister remote keys add <имя>        выдать ключ, он показывается один раз
+agentmeister remote token                 из stdin: ключ к ретранслятору или токен администратора своего
+agentmeister remote keys                  ключи к своему ретранслятору
+agentmeister remote keys add <имя> [--admin | --macs N --phones N --speed МБ/с]
+                                          выдать ключ, он показывается один раз; 0 значит без предела
+agentmeister remote keys set <id> [--name имя --macs N --phones N --speed МБ/с]  поменять имя или пределы
 agentmeister remote keys revoke <id>      отозвать ключ, Mac с ним отключатся сразу
 agentmeister remote keys approve <id>     выдать ключ по заявке с сайта
 agentmeister remote keys dismiss <id>     удалить заявку
@@ -320,9 +378,11 @@ agentmeister remote push <файл>|off       ключ сервисного ак
 agentmeister remote state                 JSON для приложения""", """agentmeister remote                       status
 agentmeister remote relay default         the shared Agentmeister relay (relay.monoroh.com)
 agentmeister remote relay <url> --page <url>  your own relay and the QR link address
-agentmeister remote token                 from stdin: the access key to someone's relay or the admin token of your own
-agentmeister remote keys                  access keys to your own relay
-agentmeister remote keys add <name>       issue a key, shown once
+agentmeister remote token                 from stdin: a relay key, or the admin token of your own relay
+agentmeister remote keys                  keys to your own relay
+agentmeister remote keys add <name> [--admin | --macs N --phones N --speed MB/s]
+                                          issue a key, shown once; 0 means no limit
+agentmeister remote keys set <id> [--name name --macs N --phones N --speed MB/s]  change the name or limits
 agentmeister remote keys revoke <id>      revoke a key, its Macs disconnect at once
 agentmeister remote keys approve <id>     issue a key for a request from the site
 agentmeister remote keys dismiss <id>     remove a request
@@ -353,7 +413,7 @@ def main(argv):
             if sys.stdin.isatty():
                 raise RemoteError(tr("Токен читается из stdin, чтобы не оставаться в истории: … | agentmeister remote token",
                                      "The token is read from stdin so it stays out of history: … | agentmeister remote token"))
-            print(tr("✓ ключ доступа сохранен", "✓ access key saved") if set_token(sys.stdin.read())
+            print(tr("✓ ключ доступа сохранен", "✓ access key saved") if set_token(sys.stdin.read()) == "user"
                   else tr("✓ токен сохранен", "✓ token saved"))
         elif cmd == "keys":
             keys_cli(args)

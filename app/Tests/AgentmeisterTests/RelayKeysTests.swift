@@ -11,10 +11,17 @@ import Testing
 }
 
 @Test func relayKeysAreReadFromTheCommand() throws {
-    let list = try #require(RelayKeyList.parse(#"{"required":true,"keys":[{"id":"aa","name":"Anna","added":1,"seen":0,"online":2}]}"#))
+    let list = try #require(RelayKeyList.parse(#"""
+        {"required":true,"defaults":{"macs":3,"phones":4,"rate":2000000},"keys":[
+        {"id":"aa","name":"Anna","role":"user","macs":1,"phones":0,"rate":2500000,"added":1,"seen":0,"online":2,"onlinePhones":1},
+        {"id":"bb","name":"Me","role":"admin","added":1,"seen":0,"online":0,"onlinePhones":0}]}
+        """#))
     #expect(list.required)
-    #expect(list.keys.map(\.name) == ["Anna"])
-    #expect(list.keys[0].subtitle(L("en")) == "online, Macs: 2")
+    #expect(list.defaults == .standard)
+    #expect(list.keys.map(\.isAdmin) == [false, true])
+    #expect(list.keys[0].limits == RelayLimits(macs: 1, phones: 0, rate: 2_500_000))
+    #expect(list.keys[0].subtitle(L("en")) == "online, Macs: 2, phones: 1 · 1 Mac, any number of phones, 2.5 MB/s")
+    #expect(list.keys[1].subtitle(L("en")) == "hasn't connected yet · no limits")
     #expect(RelayKeyList.parse("The relay is unreachable") == nil)
 }
 
@@ -33,4 +40,12 @@ import Testing
     #expect(parts.queryItems?.map(\.name) == ["subject", "body"])
     #expect(parts.queryItems?.last?.value == issued.message(L("en")))
     #expect(IssuedRelayKey(name: "a", key: "k", relay: "r", shared: true).mail(L("en")) == nil)
+}
+
+@Test func keyFormSendsTheRoleAndTheLimits() {
+    let limits = RelayLimits(macs: 1, phones: 0, rate: 500_000)
+    #expect(RelayKeyTask.new.arguments(name: "--odd", role: .user, limits: limits) == ["add", "--macs", "1", "--phones", "0", "--speed", "0.5", "--", "--odd"])
+    #expect(RelayKeyTask.new.arguments(name: "Mac", role: .admin, limits: limits) == ["add", "--admin", "--", "Mac"])
+    let mine = RelayKey(id: "bb", name: "Me", role: .admin)
+    #expect(RelayKeyTask.edit(mine).arguments(name: "New", role: .admin, limits: limits) == ["set", "bb", "--name=New"])
 }
