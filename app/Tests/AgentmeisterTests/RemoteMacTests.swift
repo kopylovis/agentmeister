@@ -1692,6 +1692,27 @@ private func screen(_ rows: Range<Int>, oldest: Int = 0) -> RemoteScreen {
     #expect(!RemoteTyping.menu(RemoteScreen(lines: ["Press Enter to confirm"] + (1...8).map { "строка \($0)" })))
 }
 
+/// Список команд под набранное "/…": порядок, клавиши и закрытие.
+@Test func remoteSlashListsCommandsWhileTyping() {
+    var s = RemoteSlash(commands: ["compact", "review", "pr-review", "Release"].map { .init(name: $0, description: "", source: "builtin") })
+    #expect(s.matches("/").count == 4)
+    #expect(s.matches("/re").map(\.name) == ["review", "Release", "pr-review"])
+    #expect(s.matches("").isEmpty && s.matches("re").isEmpty && s.matches("/review ").isEmpty && s.matches("/нет").isEmpty)
+    // у закрытого и пустого списка клавиши свои
+    #expect(s.press("enter", text: "привет") == .none && s.press("ctrl-c", text: "/re") == .none)
+    #expect(s.press("up", text: "/re") == .handled && s.cursor == 0)
+    for _ in 0..<5 { #expect(s.press("down", text: "/re") == .handled) }
+    #expect(s.cursor == 2 && s.press("enter", text: "/re") == .pick("pr-review") && s.press("tab", text: "/re") == .pick("pr-review"))
+    s.typed("/review")
+    // набрана целиком: Enter отправляет, Tab дописывает пробел
+    #expect(s.press("enter", text: "/review") == .none && s.press("tab", text: "/review") == .pick("review"))
+    #expect(s.press("esc", text: "/review") == .handled && s.matches("/review").isEmpty)
+    s.typed("/revie")
+    #expect(s.matches("/revie").isEmpty)
+    s.typed("/")
+    #expect(s.matches("/").count == 4)
+}
+
 /// Нажатия уходят по порядку, даже когда их больше, чем успевает подтвердить тот Mac.
 @MainActor
 @Test func remoteFeedSendsEveryKeyInOrder() async throws {
