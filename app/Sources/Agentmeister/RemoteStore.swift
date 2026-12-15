@@ -102,8 +102,9 @@ enum RemoteStore {
     }
 
     /// Атомарная запись с правами 600 в папке с правами 700.
-    static func write(_ name: String, _ data: Data) throws {
+    static func write(_ name: String, _ data: Data, dir: String = RemoteStore.dir) throws {
         let fm = FileManager.default
+        func path(_ name: String) -> String { (dir as NSString).appendingPathComponent(name) }
         try fm.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir)
         let tmp = path(".\(name).\(getpid()).tmp")

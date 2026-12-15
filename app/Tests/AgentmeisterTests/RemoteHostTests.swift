@@ -220,7 +220,7 @@ private func sha(_ token: String) -> String { Data(SHA256.hash(data: Data(token.
 }
 
 @MainActor
-private final class FakeTabs: RemoteTabSource {
+final class FakeTabs: RemoteTabSource {
     var tabs = [
         RemoteTab(id: "a", title: "Вебхуки", project: "ledger", agent: "claude", status: "waiting", direct: false,
                   subscription: "main", exit: "KZ", strict: true, readOnly: false, working: 2,
@@ -511,7 +511,7 @@ private final class FakeTabs: RemoteTabSource {
 }
 
 @MainActor
-private final class FakeApprovals: RemoteApprovalSource {
+final class FakeApprovals: RemoteApprovalSource {
     var list: [RemoteApproval] = []
     var answered: [(String, Bool)] = []
     var answers: [String: String]?

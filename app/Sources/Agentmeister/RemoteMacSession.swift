@@ -1,0 +1,284 @@
+import Foundation
+
+/// Связь с другим Mac, пока окно им управляет: подключается, держит вкладки и запросы разрешения, переподключается с
+/// паузой 1, 2, 4… 30 секунд. Запросы к вкладкам идут через нее же.
+@MainActor
+final class RemoteMacSession: ObservableObject {
+    enum Connection: Equatable {
+        /// Окно этим Mac сейчас не управляет.
+        case paused
+        case connecting
+        case online
+        /// noAccess: тот Mac выключен, спит, без сети или отозвал этот. Ретранслятор причину не говорит.
+        case offline(retryIn: Int, noAccess: Bool)
+        /// Touch ID или пароль отменили, или экран блокировали. Дальше только start().
+        case locked
+        /// Ключ не открывается на этом компьютере: сопрячь заново.
+        case keyLost
+    }
+
+    struct Timing {
+        var request: TimeInterval = RemoteMacLink.requestTimeout
+        /// Сколько запрос ждет связи, если ее сейчас нет.
+        var online: TimeInterval = 15
+        /// Тишина дольше этого, и связь проверяется: после сна Mac соединение может выглядеть живым и не работать.
+        var heartbeat: TimeInterval = 20
+        /// Сеанс живет не дольше суток, потом новое рукопожатие (PROTOCOL.md, раздел 6).
+        var lifetime: TimeInterval = 24 * 3600
+        /// Секунда обратного отсчета до переподключения. В тестах короче.
+        var second: TimeInterval = 1
+    }
+
+    @Published private(set) var connection = Connection.paused
+    /// Вкладки того Mac. Без связи остается последний список: окно показывает, что было.
+    @Published private(set) var tabs: [RemoteTab] = []
+    /// Запросы разрешения. Без связи пусто: ответить на них нельзя.
+    @Published private(set) var approvals: [RemoteApproval] = []
+    @Published private(set) var hello = RemoteMacHello()
+
+    let mac: RemoteMac
+    private let keys: RemoteMacKeys
+    private let dial: RelayDialer
+    private let now: () -> Date
+    private let timing: Timing
+    private var job: Task<Void, Never>?
+    private var link: RemoteMacLink?
+    /// Номер запуска: задача, которую остановили, состояние нового запуска не трогает.
+    private var generation = 0
+
+    init(_ mac: RemoteMac, keys: RemoteMacKeys, dial: @escaping RelayDialer = { URLRelaySocket($0) },
+         now: @escaping () -> Date = Date.init, timing: Timing = Timing()) {
+        self.mac = mac
+        self.keys = keys
+        self.dial = dial
+        self.now = now
+        self.timing = timing
+    }
+
+    // MARK: связь
+
+    func start() {
+        guard job == nil else { return }
+        generation += 1
+        let gen = generation
+        connection = .connecting
+        job = Task { [weak self] in await self?.run(gen) }
+    }
+
+    func stop() { halt(.paused) }
+
+    /// Экран заблокировали: закрыть канал и снова спросить Touch ID при следующем start().
+    func lock() {
+        keys.lock()
+        // окно не управляло этим Mac, спрашивать не о чем
+        if job != nil { halt(.locked) }
+    }
+
+    /// Не ждать паузы: сеть вернулась или нажали «Повторить».
+    func retryNow() {
+        guard job != nil else { return }
+        stop()
+        start()
+    }
+
+    private func halt(_ state: Connection) {
+        generation += 1
+        job?.cancel()
+        job = nil
+        link?.close()
+        link = nil
+        approvals = []
+        connection = state
+    }
+
+    private func run(_ gen: Int) async {
+        var failures = 0
+        while gen == generation {
+            connection = .connecting
+            var noAccess = false
+            do {
+                try await keys.unlock()
+                guard gen == generation else { return }
+                let key = try keys.open(mac.key)
+                let l = try await RemoteMacLink.connect(mac, key: key, dial: dial, now: now, timeout: timing.request) { [weak self] message in
+                    guard let self, gen == self.generation else { return }
+                    self.apply(message)
+                }
+                guard gen == generation else { return l.close() }
+                noAccess = Self.noAccess(await serve(l, gen))
+                guard gen == generation else { return }
+                // пауза сбрасывается, только если связь правда работала
+                if connection == .online { failures = 0 }
+            } catch {
+                guard gen == generation else { return }
+                switch error as? RemoteMacError {
+                case .locked: return halt(.locked)
+                case .keyLost: return halt(.keyLost)
+                default: break
+                }
+                noAccess = Self.noAccess(error)
+            }
+            failures += 1
+            for left in stride(from: Self.backoff(failures), to: 0, by: -1) {
+                guard gen == generation else { return }
+                connection = .offline(retryIn: left, noAccess: noAccess)
+                try? await Task.sleep(for: .seconds(timing.second))
+            }
+        }
+    }
+
+    static func backoff(_ failures: Int) -> Int { min(30, 1 << min(5, max(0, failures - 1))) }
+
+    private static func noAccess(_ error: Error) -> Bool { error as? RemoteMacError == .closed(RemoteMacError.noAccess) }
+
+    /// Канал открыт: взять вкладки и запросы, дальше Mac присылает их сам. Возвращает, почему канал закрылся.
+    private func serve(_ l: RemoteMacLink, _ gen: Int) async -> Error {
+        link = l
+        hello = l.hello
+        do {
+            try await l.request("tabs", timeout: timing.request)
+            // ответы разбирает apply, по порядку прихода вместе с событиями
+            do { try await l.request("approvals", timeout: timing.request) } catch RemoteMacError.refused {}
+            if gen == generation { connection = .online }
+        } catch {
+            l.close()
+        }
+        let watch = Task { [timing] in
+            while l.closed == nil {
+                try await Task.sleep(for: .seconds(timing.heartbeat))
+                if Date().timeIntervalSince(l.openedAt) > timing.lifetime { return l.close() }
+                guard Date().timeIntervalSince(l.lastHeard) >= timing.heartbeat else { continue }
+                do { try await l.request("hello", timeout: timing.request) } catch { return l.close() }
+            }
+        }
+        let reason = await l.untilClosed()
+        watch.cancel()
+        if gen == generation {
+            link = nil
+            approvals = []
+        }
+        return reason
+    }
+
+    private func apply(_ message: [String: Any]) {
+        switch message["t"] as? String {
+        case "tabs":
+            let next = RemoteMacWire.tabs(message)
+            if next != tabs { tabs = next }
+        case "approvals":
+            approvals = RemoteMacWire.approvals(message)
+        case "approval-needed":
+            guard let a = (message["approval"] as? [String: Any]).flatMap(RemoteApproval.init(wire:)) else { return }
+            approvals = approvals.filter { $0.rid != a.rid } + [a]
+        case "approval-gone":
+            approvals.removeAll { $0.rid == message["rid"] as? String }
+        default:
+            break
+        }
+    }
+
+    // MARK: запросы
+
+    private func online() async throws -> RemoteMacLink {
+        let end = Date().addingTimeInterval(timing.online)
+        while true {
+            if let link, link.closed == nil { return link }
+            guard job != nil, Date() < end else { throw RemoteMacError.closed(0) }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    private func ask(_ type: String, _ fields: [String: Any] = [:]) async throws -> [String: Any] {
+        try await online().request(type, fields, timeout: timing.request)
+    }
+
+    /// Видимый экран вкладки.
+    func screen(_ tab: String) async throws -> RemoteScreen { RemoteScreen(wire: try await ask("screen", ["tab": tab])) }
+
+    /// Строки истории [from, to) над экраном, в счете терминала того Mac.
+    func history(_ tab: String, from: Int, to: Int) async throws -> RemoteScreen {
+        RemoteScreen(wire: try await ask("screen", ["tab": tab, "from": from, "to": to]))
+    }
+
+    /// Запрос агенту. now: отправить сразу, а не в очередь. Связь оборвалась посередине, запрос уходит еще раз с тем же
+    /// номером: тот Mac узнает повтор и второй раз агенту его не отправит.
+    func send(_ tab: String, text: String, now: Bool = false) async throws {
+        var fields: [String: Any] = ["tab": tab, "text": text, "req": UUID().uuidString]
+        if now { fields["now"] = true }
+        do {
+            _ = try await ask("send", fields)
+        } catch let e as RemoteMacError {
+            switch e {
+            case .closed, .timeout: _ = try await ask("send", fields)
+            default: throw e
+            }
+        }
+    }
+
+    /// Клавиша из списка RemoteInput.keys.
+    func key(_ tab: String, _ key: String) async throws { _ = try await ask("key", ["tab": tab, "key": key]) }
+
+    /// Ответ на вопрос с экрана. Вопроса там уже нет, отказ gone.
+    func choose(_ tab: String, _ choice: RemoteChoice, key: String) async throws {
+        _ = try await ask("choice-key", ["tab": tab, "key": key, "question": choice.question])
+    }
+
+    /// Кнопка карточки заметки. Карточки уже нет, отказ gone.
+    func press(_ tab: String, _ card: RemoteCard, key: String) async throws {
+        _ = try await ask("card-key", ["tab": tab, "key": key, "headline": card.headline])
+    }
+
+    /// Ответ на запрос разрешения. Уже ответили в другом месте, отказ gone; из списка запрос уходит в обоих случаях.
+    func answer(_ rid: String, allow: Bool, answers: [String: String]? = nil, message: String? = nil) async throws {
+        var fields: [String: Any] = ["rid": rid, "decision": allow ? "allow" : "deny"]
+        if let answers { fields["answers"] = answers }
+        if let message, !message.isEmpty { fields["message"] = message }
+        do {
+            _ = try await ask("approval", fields)
+        } catch RemoteMacError.refused("gone") {
+            approvals.removeAll { $0.rid == rid }
+            throw RemoteMacError.refused("gone")
+        }
+        approvals.removeAll { $0.rid == rid }
+    }
+
+    /// Проекты для новой сессии и маршруты на выбор (nil, если proxy там не настроен).
+    func projects() async throws -> (projects: [RemoteProject], routes: RemoteRoutes?) {
+        let reply = try await ask("projects")
+        return (RemoteMacWire.projects(reply), RemoteMacWire.routes(reply))
+    }
+
+    func sessions(project: String) async throws -> [RemoteSession] {
+        RemoteMacWire.sessions(try await ask("sessions", ["project": project]))
+    }
+
+    /// Новая вкладка агента, возвращает ее id. via: nil маршрут по умолчанию, "" каскад, иначе подписка. Напрямую тот
+    /// Mac сессию не откроет, отказ route.
+    func open(project: String, agent: String, text: String? = nil, via: String? = nil, model: String? = nil) async throws -> String {
+        var fields: [String: Any] = ["project": project, "agent": agent]
+        if let text, !text.isEmpty { fields["text"] = text }
+        if let via { fields["via"] = via }
+        if let model { fields["model"] = model }
+        return try await opened(fields)
+    }
+
+    /// Продолжить сохраненную сессию. Уже открытая отвечает своей вкладкой.
+    func resume(project: String, session: RemoteSession, via: String? = nil) async throws -> String {
+        var fields: [String: Any] = ["project": project, "agent": session.agent, "resume": session.id]
+        if let via { fields["via"] = via }
+        return try await opened(fields)
+    }
+
+    private func opened(_ fields: [String: Any]) async throws -> String {
+        guard let tab = try await ask("new", fields)["tab"] as? String else { throw RemoteMacError.broken("no tab") }
+        return tab
+    }
+
+    /// Закрыть вкладку: агент на том Mac завершится.
+    func close(_ tab: String) async throws { _ = try await ask("close", ["tab": tab]) }
+
+    /// Прошлые запросы вкладки для ↑ и ↓, новые первыми.
+    func prompts(_ tab: String) async throws -> [String] { RemoteMacWire.history(try await ask("history", ["tab": tab])) }
+
+    func commands(_ tab: String) async throws -> [RemoteCommand] { RemoteMacWire.commands(try await ask("commands", ["tab": tab])) }
+}

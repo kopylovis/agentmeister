@@ -1,0 +1,181 @@
+import Foundation
+
+// Разбор ответов другого Mac (PROTOCOL.md, раздел 8) в те же структуры, из которых он их собирает. Лишние поля
+// пропускаются, кривые элементы списков отбрасываются: версия на том Mac может быть другой.
+
+private func objects(_ value: Any?) -> [[String: Any]] { (value as? [Any] ?? []).compactMap { $0 as? [String: Any] } }
+
+/// Целое из JSON. Дробное и вне диапазона Int не подходит.
+private func int(_ value: Any?) -> Int? { (value as? NSNumber).flatMap { Int(exactly: $0.doubleValue) } }
+
+private func filled(_ value: Any?) -> String? { (value as? String).flatMap { $0.isEmpty ? nil : $0 } }
+
+extension RemoteTab {
+    static let statuses: Set<String> = ["waiting", "busy", "idle", "exited"]
+
+    init?(wire o: [String: Any]) {
+        guard let id = filled(o["id"]) else { return nil }
+        self.init(id: id, title: o["title"] as? String ?? "", project: o["project"] as? String ?? "",
+                  agent: o["agent"] as? String ?? "terminal",
+                  status: (o["status"] as? String).flatMap { Self.statuses.contains($0) ? $0 : nil } ?? "unknown",
+                  direct: o["direct"] as? Bool ?? false, subscription: o["sub"] as? String, exit: o["exit"] as? String,
+                  strict: o["strict"] as? Bool ?? false,
+                  // без поля считаем вкладку закрытой для ввода: лишний запрет лучше лишнего разрешения
+                  readOnly: o["readOnly"] as? Bool ?? true,
+                  icon: filled(o["icon"]), parent: o["parent"] as? String, cascade: o["cascade"] as? Bool ?? false,
+                  awake: o["awake"] as? Bool ?? false, canStrict: o["canStrict"] as? Bool ?? false,
+                  working: max(0, int(o["working"]) ?? 0),
+                  ring: objects(o["ring"]).prefix(40).compactMap { r in
+                      guard let id = r["id"] as? String, let state = r["state"] as? String else { return nil }
+                      return RingItem(id: id, state: state)
+                  })
+    }
+}
+
+extension RemoteCard.Option {
+    /// Кнопка карточки или вариант ответа: клавиша это одна цифра.
+    init?(wire o: [String: Any]) {
+        guard let key = o["key"] as? String, key.count == 1, "0"..."9" ~= key else { return nil }
+        self.init(key: key, label: o["label"] as? String ?? "")
+    }
+}
+
+extension RemoteCard {
+    init?(wire o: [String: Any]) {
+        guard let headline = filled(o["headline"]) else { return nil }
+        self.init(tag: o["tag"] as? String ?? "Heads up", headline: headline, detail: filled(o["detail"]),
+                  options: objects(o["options"]).compactMap(Option.init(wire:)))
+    }
+}
+
+extension RemoteChoice {
+    init?(wire o: [String: Any]) {
+        guard let question = filled(o["question"]) else { return nil }
+        self.init(kind: o["kind"] as? String ?? "dialog", title: filled(o["title"]), question: question,
+                  options: objects(o["options"]).compactMap(RemoteCard.Option.init(wire:)))
+        if options.isEmpty { return nil }
+    }
+}
+
+extension RemoteMeter {
+    init?(wire o: [String: Any]) {
+        self.init()
+        if let c = o["context"] as? [String: Any], let used = int(c["used"]), used >= 0 {
+            context = .init(used: used, size: int(c["size"]).flatMap { $0 > 0 ? $0 : nil })
+        }
+        limits = objects(o["limits"]).compactMap { l in
+            guard let kind = l["kind"] as? String, Self.windows.contains(kind),
+                  let used = (l["used"] as? NSNumber)?.doubleValue, (0...100).contains(used) else { return nil }
+            return Limit(kind: kind, used: used, resets: max(0, int(l["resets"]) ?? 0))
+        }
+        if isEmpty { return nil }
+    }
+}
+
+extension RemoteSubtasks {
+    init?(wire o: [String: Any]) {
+        self.init()
+        tabs = objects(o["tabs"]).compactMap { t in
+            guard let id = t["id"] as? String else { return nil }
+            return Tab(id: id, title: t["title"] as? String ?? "", branch: t["branch"] as? String,
+                       running: t["running"] as? Bool ?? false, status: t["status"] as? String ?? "unknown")
+        }
+        agents = objects(o["agents"]).compactMap { a in
+            guard let id = a["id"] as? String else { return nil }
+            return Agent(id: id, text: a["text"] as? String ?? "", type: a["type"] as? String ?? "",
+                         done: a["done"] as? Bool ?? false, at: int(a["at"]) ?? 0)
+        }
+        shells = objects(o["shells"]).compactMap { s in
+            guard let id = s["id"] as? String else { return nil }
+            return Shell(id: id, text: s["text"] as? String ?? "", command: s["command"] as? String ?? "",
+                         state: s["state"] as? String ?? "running", code: int(s["code"]), at: int(s["at"]) ?? 0)
+        }
+        if isEmpty { return nil }
+    }
+}
+
+extension RemoteScreen {
+    init(wire o: [String: Any]) {
+        let lines = (o["lines"] as? [Any] ?? []).map { $0 as? String ?? "" }
+        let raw = o["runs"] as? [Any] ?? []
+        // отрезки за краем строки отбрасываются: по ним потом режут текст
+        let runs = lines.enumerated().map { i, line -> [Run] in
+            let length = line.utf16.count
+            return (i < raw.count ? raw[i] as? [Any] ?? [] : []).compactMap { r in
+                guard let a = r as? [Any], a.count >= 4, let start = int(a[0]), let count = int(a[1]),
+                      start >= 0, count > 0, start <= length, count <= length - start else { return nil }
+                return Run(start: start, length: count, color: filled(a[2]), flags: int(a[3]) ?? 0)
+            }
+        }
+        self.init(lines: lines, runs: runs, suggestion: filled(o["suggestion"]),
+                  meter: (o["meter"] as? [String: Any]).flatMap(RemoteMeter.init(wire:)))
+        draft = filled(o["draft"])
+        // номера и фон только целиком: по неполному списку строки разъехались бы
+        let rows = (o["rows"] as? [Any] ?? []).compactMap(int)
+        if rows.count == lines.count { self.rows = rows }
+        let fills = o["fills"] as? [Any] ?? []
+        if fills.count == lines.count { self.fills = fills.map(filled) }
+        oldest = int(o["oldest"])
+        cols = int(o["cols"]).flatMap { (10...2000).contains($0) ? $0 : nil }
+        card = (o["card"] as? [String: Any]).flatMap(RemoteCard.init(wire:))
+        choice = (o["choice"] as? [String: Any]).flatMap(RemoteChoice.init(wire:))
+        prompts = (o["prompts"] as? [Any] ?? []).compactMap { p in
+            guard let a = p as? [Any], a.count >= 2, let row = int(a[0]), let text = filled(a[1]) else { return nil }
+            return PromptMark(row: row, text: text)
+        }
+        subtasks = (o["subtasks"] as? [String: Any]).flatMap(RemoteSubtasks.init(wire:))
+    }
+}
+
+extension RemoteApproval {
+    /// Запрос с другого Mac. id сессии он не присылает, поэтому sid пуст, а hash отсюда ничего не значит.
+    init?(wire o: [String: Any]) {
+        guard let rid = filled(o["rid"]), let tool = o["tool"] as? String, let text = o["text"] as? String else { return nil }
+        self.init(rid: rid, sid: "", tool: tool, text: text, note: o["note"] as? String ?? "", cut: o["cut"] as? Bool ?? false,
+                  warning: o["warning"] as? String ?? "", project: o["project"] as? String ?? "", title: o["title"] as? String ?? "",
+                  agent: o["agent"] as? String ?? "", at: (o["at"] as? NSNumber)?.doubleValue ?? 0, tab: o["tab"] as? String)
+    }
+}
+
+extension RemoteProject {
+    init?(wire o: [String: Any]) {
+        guard let id = filled(o["id"]) else { return nil }
+        self.init(id: id, name: o["name"] as? String ?? "", icon: filled(o["icon"]))
+    }
+}
+
+extension RemoteRoutes {
+    init(wire o: [String: Any]) {
+        self.init(subs: objects(o["subs"]).compactMap { s in filled(s["name"]).map { Sub(name: $0, exit: s["exit"] as? String) } },
+                  cascadeExit: o["cascadeExit"] as? String,
+                  defaults: (o["defaults"] as? [String: Any] ?? [:]).compactMapValues { v in
+                      guard let d = v as? [String: Any], let mode = d["mode"] as? String else { return nil }
+                      return Default(mode: mode, via: d["via"] as? String)
+                  })
+    }
+}
+
+extension RemoteSession {
+    init?(wire o: [String: Any]) {
+        guard let id = filled(o["id"]), id.count <= 64, let agent = o["agent"] as? String else { return nil }
+        self.init(id: id, title: o["title"] as? String ?? "", agent: agent, at: int(o["at"]) ?? 0,
+                  branch: filled(o["branch"]), tab: filled(o["tab"]), elsewhere: o["elsewhere"] as? Bool ?? false)
+    }
+}
+
+extension RemoteCommand {
+    init?(wire o: [String: Any]) {
+        guard let name = filled(o["name"]), !name.contains(where: \.isWhitespace) else { return nil }
+        self.init(name: name, description: o["description"] as? String ?? "", source: o["source"] as? String ?? "builtin")
+    }
+}
+
+enum RemoteMacWire {
+    static func tabs(_ o: [String: Any]) -> [RemoteTab] { objects(o["tabs"]).compactMap(RemoteTab.init(wire:)) }
+    static func approvals(_ o: [String: Any]) -> [RemoteApproval] { objects(o["approvals"]).compactMap(RemoteApproval.init(wire:)) }
+    static func projects(_ o: [String: Any]) -> [RemoteProject] { objects(o["projects"]).compactMap(RemoteProject.init(wire:)) }
+    static func routes(_ o: [String: Any]) -> RemoteRoutes? { (o["routes"] as? [String: Any]).map(RemoteRoutes.init(wire:)) }
+    static func sessions(_ o: [String: Any]) -> [RemoteSession] { objects(o["items"]).compactMap(RemoteSession.init(wire:)) }
+    static func commands(_ o: [String: Any]) -> [RemoteCommand] { objects(o["items"]).compactMap(RemoteCommand.init(wire:)) }
+    static func history(_ o: [String: Any]) -> [String] { (o["items"] as? [Any] ?? []).compactMap(filled) }
+}
