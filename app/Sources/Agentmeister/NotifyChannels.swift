@@ -576,14 +576,16 @@ private struct Box: View {
 /// QR-код ссылки подписки, рисуется CoreImage без сглаживания.
 struct QRCode: View {
     let text: String
+    var inset: CGFloat = 6
+    var radius: CGFloat = 8
 
     var body: some View {
         if let image = Self.image(text) {
             Image(nsImage: image)
                 .interpolation(.none)
                 .resizable()
-                .padding(6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(.white))
+                .padding(inset)
+                .background(RoundedRectangle(cornerRadius: radius).fill(.white))
                 .accessibilityLabel("QR " + text)
         }
     }

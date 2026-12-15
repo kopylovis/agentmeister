@@ -20,7 +20,7 @@ through TestFlight, and [remote.monoroh.com](https://remote.monoroh.com) explain
 
 1. Turn access on in Settings › Remote access (or with `agentmeister remote relay <url> --page <url>` and
    `agentmeister remote on`).
-2. Press Pair a phone or a Mac. It shows a QR code for 2 minutes.
+2. Press Connect and choose Phone by QR code. The code works for 2 minutes.
 3. Scan the code in the app or with the camera, then type the six digits from the phone on the Mac.
 
 Each phone gets its own key. The relay decides how many devices can be online at once, usually 4. To revoke a phone,
@@ -66,7 +66,7 @@ the Mac and show the tab.
 
 ### Browser on the phone
 
-With Browser from the phone and another Mac turned on in Remote access, the app opens sites through the Mac's proxy.
+With Browser through this Mac's proxy turned on in Remote access, the app opens sites through the Mac's proxy.
 They go through the tab's subscription, or through the cascade when opened from New. Sites see the proxy exit and its
 time zone, WebRTC is off so the phone's address stays hidden, and the language stays the phone's.
 
@@ -92,7 +92,8 @@ window shows. Agents on this Mac keep running, and their notifications keep comi
 
 ### Connecting a Mac
 
-1. On the Mac you want to control, open Settings › Remote access, Pair a phone or a Mac, Copy link. Access must be on
+1. On the Mac you want to control, open Settings › Remote access, press Connect, choose
+   Another Mac by link and copy the link. Access must be on
    there.
 2. On this Mac, open the switcher, choose Connect another Mac, paste the link, and type the six digits it shows on the
    other Mac. Keep the QR window open there until you've typed them, because the link works only while it's open, for

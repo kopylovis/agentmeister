@@ -35,12 +35,17 @@ struct RelayKey: Decodable, Identifiable, Equatable {
 
     var isAdmin: Bool { role == .admin }
 
-    func subtitle(_ l: L) -> String { presence(l) + " · " + (limits.map { $0.text(l) } ?? l.t("без пределов", "no limits")) }
+    /// "на связи · Mac 1 из 3 · телефонов 1 из 4 · 2 МБ/с", а пока никто не подключен, день и пределы.
+    func subtitle(_ l: L) -> String {
+        guard online > 0 else { return presence(l) + " · " + (limits.map { $0.text(l) } ?? l.t("без пределов", "no limits")) }
+        func used(_ n: Int, of limit: Int) -> String { limit == 0 ? "\(n)" : l.t("\(n) из \(limit)", "\(n) of \(limit)") }
+        var parts = [l.t("на связи", "online"), l.t("Mac ", "Macs ") + used(online, of: limits?.macs ?? 0),
+                     l.t("телефонов ", "phones ") + used(onlinePhones ?? 0, of: limits?.phones ?? 0)]
+        if let rate = limits?.rate, rate > 0 { parts.append(RelayLimits.speed(rate, l)) }
+        return parts.joined(separator: " · ")
+    }
 
     private func presence(_ l: L) -> String {
-        if online > 0 {
-            return l.t("на связи, Mac: \(online), телефонов: \(onlinePhones ?? 0)", "online, Macs: \(online), phones: \(onlinePhones ?? 0)")
-        }
         guard seen > 0 else { return l.t("еще не подключался", "hasn't connected yet") }
         let day = Date(timeIntervalSince1970: seen).formatted(.dateTime.day().month().year().locale(Locale(identifier: l.t("ru", "en"))))
         return l.t("последний раз \(day)", "last seen \(day)")
@@ -57,17 +62,27 @@ struct RelayLimits: Decodable, Equatable {
     var rate: Int
 
     static let standard = RelayLimits(macs: 3, phones: 4, rate: 2_000_000)
+    /// Карточка "Гость" в окне ключа.
+    static let guest = RelayLimits(macs: 1, phones: 2, rate: 1_000_000)
 
     static func speed(_ rate: Int, _ l: L) -> String {
-        let mb = (Double(rate) / 1_000_000).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: l.t("ru", "en"))))
+        let mb = number(rate, l)
         return l.t("\(mb) МБ/с", "\(mb) MB/s")
     }
 
-    func text(_ l: L) -> String {
-        [macs == 0 ? l.t("Mac без предела", "any number of Macs") : l.t("до \(macs) Mac", macs == 1 ? "1 Mac" : "up to \(macs) Macs"),
-         phones == 0 ? l.t("телефоны без предела", "any number of phones") : l.t("телефонов до \(phones)", phones == 1 ? "1 phone" : "up to \(phones) phones"),
-         rate == 0 ? l.t("скорость без предела", "any speed") : Self.speed(rate, l)].joined(separator: ", ")
+    /// Мегабайты в секунду без единиц.
+    static func number(_ rate: Int, _ l: L) -> String {
+        (Double(rate) / 1_000_000).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: l.t("ru", "en"))))
     }
+
+    /// По строке на предел, для карточек в окне ключа.
+    func lines(_ l: L) -> [String] {
+        [macs == 0 ? l.t("Mac сколько угодно", "any number of Macs") : l.count(macs, "Mac", "Mac", "Mac", "Mac", "Macs"),
+         phones == 0 ? l.t("телефонов сколько угодно", "any number of phones") : l.count(phones, "телефон", "телефона", "телефонов", "phone", "phones"),
+         rate == 0 ? l.t("любая скорость", "any speed") : Self.speed(rate, l)]
+    }
+
+    func text(_ l: L) -> String { lines(l).joined(separator: " · ") }
 
     /// Аргументы agentmeister remote keys add, approve и set.
     var arguments: [String] {
@@ -105,6 +120,8 @@ struct IssuedRelayKey: Identifiable {
     /// Почта из заявки: письмо с ключом можно открыть сразу.
     var email: String? = nil
     var id: String { key }
+    /// Ключ администратора ставят на свои Mac, остальные отдают людям.
+    var isForOthers: Bool { key.hasPrefix("amr_") }
 
     func mail(_ l: L) -> URL? {
         guard let email else { return nil }
@@ -115,28 +132,28 @@ struct IssuedRelayKey: Identifiable {
 
     /// Текст, который хозяин ретранслятора отправляет человеку.
     func message(_ l: L) -> String {
-        let pick = shared ? l.t("В строке «Ретранслятор» нажми «Общий».", "In the Relay row press Shared.")
-            : l.t("В строке «Ретранслятор» укажи \(relay).", "In the Relay row enter \(relay).")
+        let pick = shared ? l.t("Раскрой \"Ретранслятор\" и в строке с адресом нажми \"Общий\", если такая кнопка есть.", "Open Relay and press Shared in the address row if the button is there.")
+            : l.t("Раскрой \"Ретранслятор\" и укажи адрес \(relay)", "Open Relay and enter the address \(relay)")
         return l.t("""
-            Ключ доступа к ретранслятору Agentmeister:
+            Привет! Вот твой ключ к ретранслятору Agentmeister:
             \(key)
 
             1. На Mac открой Agentmeister › Настройки › Удаленный доступ.
             2. \(pick)
-            3. В строке «Ключ ретранслятора» нажми «Задать…» и вставь ключ.
+            3. В строке "Ключ ретранслятора" вставь ключ.
             4. Включи доступ и подключи телефон по QR.
 
-            Ключ только для тебя, не публикуй его.
+            Приглашение в приложение для телефона придет отдельным письмом. Ключ только для тебя, никому его не передавай.
             """, """
-            Your access key to the Agentmeister relay:
+            Hi! Here's your key to the Agentmeister relay:
             \(key)
 
             1. On the Mac open Agentmeister › Settings › Remote access.
             2. \(pick)
-            3. In the Relay key row press Set… and paste the key.
-            4. Turn access on and pair your phone with the QR code.
+            3. Paste the key in the Relay key row.
+            4. Turn access on and connect your phone with the QR code.
 
-            The key is yours alone, don't publish it.
+            The invite to the phone app comes in a separate email. The key is only for you, so please don't pass it on.
             """)
     }
 }
@@ -175,29 +192,33 @@ struct RelayKeysSection: View {
     @State private var task: RelayKeyTask?
     @State private var issued: IssuedRelayKey?
     @State private var revoking: RelayKey?
+    @State private var open = Demo.scene.hasPrefix("settings-remote-key")
+
+    private var summary: String {
+        guard let list else { return error == nil ? "" : l.t("не загрузились", "didn't load") }
+        let keys = list.keys.isEmpty ? l.t("никому не выдано", "none issued") : l.count(list.keys.count, "ключ", "ключа", "ключей", "key", "keys")
+        return waiting == 0 ? keys : keys + " · " + l.count(waiting, "заявка", "заявки", "заявок", "request", "requests")
+    }
+    private var waiting: Int { list?.requests?.count ?? 0 }
 
     var body: some View {
-        GlassSection(spacing: 10) {
-            HStack {
-                Text(l.t("Ключи к ретранслятору", "Relay keys")).font(.system(size: 13, weight: .semibold))
-                Spacer()
+        FoldRow(title: l.t("Ключи к ретранслятору", "Relay keys"), summary: summary, attention: waiting > 0 || error != nil, open: $open) {
+            HStack(alignment: .top, spacing: 16) {
+                Text(l.t("Ключ администратора ставь только на свои Mac, с ним можно выдавать и отзывать ключи. Остальным подойдет ключ пользователя, твоих вкладок он не показывает.",
+                         "Keep an admin key to your own Macs, it can issue and revoke keys. Other people need a user key, which doesn't show them your tabs."))
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button(l.t("Выдать ключ…", "Issue a key…")) { task = .new }.buttonStyle(PillStyle(small: true)).disabled(busy || list == nil)
             }
-            Text(l.t("Ключ администратора для своих Mac: без пределов, и с него можно выдавать ключи. Ключ пользователя для других людей: число устройств и скорость выбираешь ты, твоих вкладок он не показывает.",
-                     "An admin key is for your own Macs: no limits, and it can issue keys. A user key is for other people: you choose the number of devices and the speed, and it doesn't show them your tabs."))
-                .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             if let error {
                 Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled)
             }
             if let list {
                 if !list.required {
-                    Label(l.t("Сейчас ретранслятор пускает и без ключа: он запущен без --require-key", "The relay currently lets Macs in without a key: it runs without --require-key"),
+                    Label(l.t("Сейчас ретранслятор пускает и без ключа, он запущен без --require-key", "The relay currently lets Macs in without a key, it runs without --require-key"),
                           systemImage: "lock.open").font(.system(size: 12)).foregroundStyle(Ink.amber)
                 }
                 ForEach(list.requests ?? []) { r in request(r) }
-                if list.keys.isEmpty {
-                    Text(l.t("Пока никому не выдано.", "None issued yet.")).font(.system(size: 12)).foregroundStyle(Ink.muted)
-                }
                 ForEach(list.keys) { k in row(k) }
             } else if error == nil {
                 ProgressView().controlSize(.small)
@@ -205,7 +226,12 @@ struct RelayKeysSection: View {
         }
         .task(id: relay) {
             await load()
-            if Demo.active, Demo.scene == "settings-remote-key-new", let r = list?.requests?.first { task = .request(r) }
+            guard Demo.active, let r = list?.requests?.first else { return }
+            if Demo.scene == "settings-remote-key-new" { task = .request(r) }
+            if Demo.scene == "settings-remote-key-limits" { task = list?.keys.last.map { .edit($0) } }
+            if Demo.scene == "settings-remote-key-issued" {
+                issued = IssuedRelayKey(name: r.email, key: "amr_Zk3p8Qw1Tn5Vb7Yc2Xd9Fg4Hj6Ks0La8Me1Nr3Ps5Qt", relay: relay, shared: true, email: r.email)
+            }
         }
         .sheet(item: $task) { t in
             RelayKeyForm(task: t, defaults: list?.defaults ?? .standard, l: l) { name, role, limits in
@@ -217,39 +243,48 @@ struct RelayKeysSection: View {
                             presenting: revoking) { k in
             Button(l.t("Отозвать", "Revoke"), role: .destructive) { change(["revoke", k.id]) }
         } message: { k in
-            Text(l.t("Все Mac с ключом «\(k.name)» отключатся сразу.", "Every Mac using the “\(k.name)” key disconnects right away.")
+            Text(l.t("Все Mac с ключом \"\(k.name)\" отключатся сразу.", "Every Mac using the \"\(k.name)\" key disconnects right away.")
                 + (k.isAdmin ? l.t(" Если это ключ этого Mac, он отключится тоже.", " If it's this Mac's key, this Mac disconnects too.") : ""))
         }
     }
 
     private func request(_ r: RelayRequest) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "envelope.badge").foregroundStyle(Ink.amber).frame(width: 18).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: r.email).font(.system(size: 13, weight: .medium)).lineLimit(1).textSelection(.enabled)
-                Text(verbatim: r.about.isEmpty ? l.t("просит ключ", "asks for a key") : r.about)
-                    .font(.system(size: 12)).foregroundStyle(Ink.text2).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-            Button(l.t("Удалить", "Remove")) { change(["dismiss", r.id]) }.buttonStyle(PillStyle(small: true)).disabled(busy)
+        DeviceRow(icon: "envelope.badge", tint: Ink.amber, title: r.email, detail: r.about.isEmpty ? l.t("просит ключ", "asks for a key") : r.about) {
             Button(l.t("Выдать ключ…", "Issue a key…")) { task = .request(r) }.buttonStyle(PillStyle(prominent: true, small: true)).disabled(busy)
+            DotsMenu(help: l.t("Что сделать с заявкой \(r.email)", "Actions for the request from \(r.email)")) {
+                Button { copy(r.email) } label: { Label(l.t("Скопировать почту", "Copy the email"), systemImage: "doc.on.doc") }
+                Divider()
+                Button(role: .destructive) { change(["dismiss", r.id]) } label: { Label(l.t("Удалить заявку", "Remove the request"), systemImage: "trash") }
+            }
+            .disabled(busy)
         }
     }
 
     private func row(_ k: RelayKey) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: k.isAdmin ? "key.fill" : "key").foregroundStyle(Ink.muted).frame(width: 18)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    Text(verbatim: k.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    if k.isAdmin { Chip(background: Ink.tealChip, foreground: Ink.teal) { Text(l.t("админ", "admin")) } }
+        DeviceRow(icon: k.isAdmin ? "key.fill" : "key", detail: k.subtitle(l)) {
+            HStack(spacing: 8) {
+                Text(verbatim: k.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                if k.isAdmin {
+                    Text(l.t("админ", "admin")).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.teal)
+                        .padding(.horizontal, 8).frame(height: 18).background(Capsule().fill(Ink.tealChip))
                 }
-                Text(k.subtitle(l)).font(.system(size: 11)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            Button(l.t("Изменить…", "Edit…")) { task = .edit(k) }.buttonStyle(PillStyle(small: true)).disabled(busy)
-            Button(l.t("Отозвать", "Revoke")) { revoking = k }.buttonStyle(PillStyle(small: true)).disabled(busy)
+        } actions: {
+            DotsMenu(help: l.t("Что сделать с ключом \(k.name)", "Actions for the \(k.name) key")) {
+                Button { task = .edit(k) } label: {
+                    Label(k.isAdmin ? l.t("Переименовать…", "Rename…") : l.t("Изменить пределы…", "Change the limits…"), systemImage: "pencil")
+                }
+                Button { copy(k.name) } label: { Label(l.t("Скопировать имя", "Copy the name"), systemImage: "doc.on.doc") }
+                Divider()
+                Button(role: .destructive) { revoking = k } label: { Label(l.t("Отозвать ключ…", "Revoke the key…"), systemImage: "trash") }
+            }
+            .disabled(busy)
         }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     private func command(_ args: [String]) async -> (ok: Bool, text: String) {
@@ -312,9 +347,11 @@ struct RelayKeyForm: View {
     @State private var limits: RelayLimits
     @State private var busy = false
     @State private var error: String?
+    @State private var tuning: Bool
+    private let usual: RelayLimits
 
     init(task: RelayKeyTask, defaults: RelayLimits, l: L, save: @escaping (String, RelayRole, RelayLimits) async -> String?) {
-        (self.task, self.l, self.save) = (task, l, save)
+        (self.task, self.l, self.save, usual) = (task, l, save, defaults)
         var start = (name: "", role: RelayRole.user, limits: defaults)
         switch task {
         case .new: break
@@ -324,6 +361,8 @@ struct RelayKeyForm: View {
         _name = State(initialValue: start.name)
         _role = State(initialValue: start.role)
         _limits = State(initialValue: start.limits)
+        // пределы не из карточек сразу на виду
+        _tuning = State(initialValue: start.limits != defaults && start.limits != .guest || Demo.scene == "settings-remote-key-limits")
     }
 
     private var editing: Bool { if case .edit = task { return true } else { return false } }
@@ -332,38 +371,37 @@ struct RelayKeyForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(editing ? l.t("Изменить ключ", "Edit the key") : l.t("Выдать ключ", "Issue a key")).font(.system(size: 17, weight: .semibold))
+            Text(!editing ? l.t("Выдать ключ", "Issue a key") : role == .admin ? l.t("Переименовать ключ", "Rename the key") : l.t("Изменить ключ", "Edit the key"))
+                .font(.system(size: 17, weight: .semibold))
             if fixedName {
                 Text(verbatim: name).font(.system(size: 13, weight: .medium)).textSelection(.enabled)
             } else {
-                TextField(l.t("Для кого: имя, почта или название Mac", "Who it's for: a name, an email or a Mac"), text: $name)
-                    .textFieldStyle(.roundedBorder).onSubmit(submit)
+                TextField(l.t("Для кого, имя, почта или название Mac", "Who it's for, a name, an email or a Mac"), text: $name)
+                    .textFieldStyle(.plain).font(.system(size: 13)).onSubmit(submit)
+                    .padding(.horizontal, 14).frame(height: 34)
+                    .background(Capsule().fill(Ink.field)).overlay(Capsule().strokeBorder(Ink.fieldBorder))
             }
             // роль видна по самому ключу, поэтому у выданного она не меняется
-            if !editing {
-                HStack(spacing: 8) {
-                    Button(l.t("Пользователь", "User")) { role = .user }.buttonStyle(ChipStyle(on: role == .user))
-                    Button(l.t("Администратор", "Admin")) { role = .admin }.buttonStyle(ChipStyle(on: role == .admin))
+            if !editing || role == .user {
+                HStack(spacing: 10) {
+                    if usual != .guest { preset(l.t("Гость", "Guest"), "iphone", .guest) }
+                    preset(l.t("Обычный", "Regular"), "key", usual)
+                    if !editing {
+                        card(l.t("Админ", "Admin"), "key.fill", [l.t("Без пределов,", "No limits,"), l.t("может выдавать", "can issue"), l.t("и отзывать ключи", "and revoke keys")], on: role == .admin) { role = .admin }
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
             if role == .admin {
-                Text(l.t("Без пределов. С этим ключом можно выдавать и отзывать любые ключи, поэтому ставь его только на свои Mac.",
-                         "No limits. This key can issue and revoke any other key, so keep it to your own Macs."))
-                    .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-            } else {
-                VStack(spacing: 10) {
-                    choice(l.t("Mac на связи", "Macs online"), $limits.macs, [1, 2, 3, 5, 10]) { String($0) }
-                    choice(l.t("Телефонов и других Mac, которые ими управляют", "Phones and other Macs controlling them"), $limits.phones, [1, 2, 4, 6, 10]) { String($0) }
-                    choice(l.t("Скорость на весь ключ", "Speed for the whole key"), $limits.rate, [500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000]) { RelayLimits.speed($0, l) }
-                }
-                if editing {
-                    Text(l.t("Скорость меняется сразу. Уже подключенные устройства сверх нового предела останутся до переподключения.",
-                             "The speed changes right away. Devices already connected over a new limit stay until they reconnect."))
+                if !editing {
+                    Text(l.t("Ставь такой ключ только на свои Mac. С ним можно отозвать и твой.", "Keep this key to your own Macs. It can revoke yours too."))
                         .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 }
+            } else {
+                tuner
             }
             if let error { Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled) }
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
                 Button(l.t("Отмена", "Cancel")) { dismiss() }.buttonStyle(PillStyle()).keyboardShortcut(.cancelAction)
                 Button(editing ? l.t("Сохранить", "Save") : l.t("Выдать ключ", "Issue key"), action: submit).buttonStyle(PillStyle(prominent: true))
@@ -371,21 +409,66 @@ struct RelayKeyForm: View {
             }
         }
         .padding(22)
-        .frame(width: 460)
+        .frame(width: 520)
+    }
+
+    private func preset(_ title: String, _ icon: String, _ value: RelayLimits) -> some View {
+        card(title, icon, value.lines(l), on: role == .user && limits == value) {
+            role = .user
+            limits = value
+        }
+    }
+
+    private func card(_ title: String, _ icon: String, _ lines: [String], on: Bool, pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: icon).font(.system(size: 15)).foregroundStyle(on ? Ink.link : Ink.muted).frame(height: 18)
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(lines, id: \.self) { Text($0) }
+                }
+                .font(.system(size: 12)).foregroundStyle(on ? Ink.text2 : Ink.muted)
+            }
+            .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 14).fill(on ? Ink.modeOnBg : Ink.card))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(on ? Ink.modeOnBorder : Ink.hairline))
+        }
+        .buttonStyle(.hover(14, .overlay))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var tuner: some View {
+        Button { withAnimation(.snappy(duration: 0.2)) { tuning.toggle() } } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(tuning ? 90 : 0)).frame(width: 12)
+                Text(l.t("Настроить пределы", "Set the limits"))
+            }
+            .font(.system(size: 13)).foregroundStyle(Ink.text2).padding(.horizontal, 6).frame(height: 26)
+        }
+        .buttonStyle(.hover(8))
+        if tuning {
+            VStack(spacing: 10) {
+                choice("Mac", $limits.macs, [1, 2, 3, 5, 10]) { String($0) }
+                choice(l.t("Телефоны", "Phones"), $limits.phones, [1, 2, 4, 6, 10]) { String($0) }
+                choice(l.t("Скорость, МБ/с", "Speed, MB/s"), $limits.rate, [500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000]) { RelayLimits.number($0, l) }
+            }
+            Text(l.t("Телефоны считаются вместе с другими Mac, которые ими управляют. Скорость одна на все устройства ключа.",
+                     "Phones include other Macs that control these Macs. The speed is shared by all the key's devices.")
+                + (editing ? l.t(" Скорость сменится сразу, а лишние подключенные устройства останутся до переподключения.",
+                                 " The speed changes right away, and connected devices over the limit stay until they reconnect.") : ""))
+                .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func choice(_ title: String, _ value: Binding<Int>, _ common: [Int], _ text: @escaping (Int) -> String) -> some View {
-        HStack {
-            Text(title).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            Picker(title, selection: value) {
-                // из терминала можно задать любое число, в списке оно тоже должно быть
-                ForEach(Set(common + [value.wrappedValue]).subtracting([0]).sorted(), id: \.self) { Text(text($0)).tag($0) }
-                Divider()
-                Text(l.t("без предела", "no limit")).tag(0)
-            }
-            .labelsHidden().fixedSize()
+        HStack(spacing: 12) {
+            Text(title).font(.system(size: 13)).frame(width: 104, alignment: .leading)
+            // из терминала можно задать любое число, здесь оно тоже должно быть
+            SegmentedCapsule(selection: value, options: Set(common + [value.wrappedValue]).subtracting([0]).sorted().map { ($0, text($0), nil) } + [(0, "∞", nil)])
+                .font(.system(size: 12))
         }
+        .accessibilityElement(children: .contain).accessibilityLabel(title)
     }
 
     private func submit() {
@@ -406,27 +489,37 @@ struct RelayKeySheet: View {
     @State private var copied: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(l.t("Ключ для: \(issued.name)", "Key for \(issued.name)")).font(.system(size: 17, weight: .semibold))
-            Text(l.t("Скопируй его сейчас: второй раз ключ не показать. Потеряется, выдай новый, а этот отзови.",
-                     "Copy it now: it can't be shown again. If it gets lost, issue a new one and revoke this one."))
+        VStack(alignment: .leading, spacing: 16) {
+            Text(l.t("Ключ для \(issued.name)", "Key for \(issued.name)")).font(.system(size: 17, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+            HStack(spacing: 14) {
+                Text(issued.key).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                copy(l.t("Скопировать", "Copy"), issued.key).buttonStyle(PillStyle(small: true))
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Ink.field))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.fieldBorder))
+            Text(l.t("Второй раз ключ не показать. Если потеряется, выдай новый, а этот отзови.", "The key can't be shown again. If it gets lost, issue a new one and revoke this one."))
                 .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-            Text(issued.key).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Ink.card))
+            if issued.shared, issued.isForOthers {
+                Label(l.t("Приложение ключ не дает. Пригласи человека отдельно в TestFlight или Firebase App Distribution.",
+                          "The key doesn't include the app. Invite the person separately in TestFlight or Firebase App Distribution."), systemImage: "iphone")
+                    .font(.system(size: 12)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 8) {
-                copy(l.t("Скопировать ключ", "Copy key"), issued.key)
-                copy(l.t("Скопировать с инструкцией", "Copy with instructions"), issued.message(l))
                 if let mail = issued.mail(l) {
-                    Button(l.t("Написать письмо", "Write an email")) { NSWorkspace.shared.open(mail) }.buttonStyle(PillStyle(small: true))
+                    Button { NSWorkspace.shared.open(mail) } label: { Label(l.t("Написать письмо", "Write an email"), systemImage: "envelope") }
+                        .buttonStyle(PillStyle(prominent: true))
+                }
+                if issued.isForOthers {
+                    copy(l.t("Скопировать с инструкцией", "Copy with instructions"), issued.message(l)).buttonStyle(PillStyle(prominent: issued.email == nil))
                 }
                 Spacer()
-                Button(l.t("Готово", "Done")) { dismiss() }.buttonStyle(PillStyle(prominent: true)).keyboardShortcut(.defaultAction)
+                Button(l.t("Готово", "Done")) { dismiss() }.buttonStyle(PillStyle()).keyboardShortcut(.cancelAction)
             }
         }
         .padding(22)
-        .frame(width: 600)
+        .frame(width: 560)
     }
 
     private func copy(_ title: String, _ text: String) -> some View {
@@ -435,6 +528,5 @@ struct RelayKeySheet: View {
             NSPasteboard.general.setString(text, forType: .string)
             copied = text
         }
-        .buttonStyle(PillStyle(small: true))
     }
 }

@@ -20,8 +20,9 @@ import Testing
     #expect(list.defaults == .standard)
     #expect(list.keys.map(\.isAdmin) == [false, true])
     #expect(list.keys[0].limits == RelayLimits(macs: 1, phones: 0, rate: 2_500_000))
-    #expect(list.keys[0].subtitle(L("en")) == "online, Macs: 2, phones: 1 · 1 Mac, any number of phones, 2.5 MB/s")
+    #expect(list.keys[0].subtitle(L("en")) == "online · Macs 2 of 1 · phones 1 · 2.5 MB/s")
     #expect(list.keys[1].subtitle(L("en")) == "hasn't connected yet · no limits")
+    #expect(RelayKey(id: "cc", name: "Max", limits: .guest).subtitle(L("ru")) == "еще не подключался · 1 Mac · 2 телефона · 1 МБ/с")
     #expect(RelayKeyList.parse("The relay is unreachable") == nil)
 }
 
@@ -48,4 +49,22 @@ import Testing
     #expect(RelayKeyTask.new.arguments(name: "Mac", role: .admin, limits: limits) == ["add", "--admin", "--", "Mac"])
     let mine = RelayKey(id: "bb", name: "Me", role: .admin)
     #expect(RelayKeyTask.edit(mine).arguments(name: "New", role: .admin, limits: limits) == ["set", "bb", "--name=New"])
+}
+
+@Test func codeCellsTakeSixDigits() {
+    #expect(CodeCells.clean("482 193") == "482193")
+    #expect(CodeCells.clean("a4-8") == "48")
+    #expect(CodeCells.clean("12345678") == "123456")
+}
+
+@Test func codeTimerStaysInsideTheBar() {
+    #expect(CodeTimer.share(60, of: 120) == 0.5)
+    #expect(CodeTimer.share(-3, of: 120) == 0)
+    #expect(CodeTimer.share(500, of: 120) == 1)
+}
+
+@Test func schemeShowsWhereTheConnectionBreaks() {
+    #expect(RemoteScheme.relayTone(.online) == .on)
+    #expect(RemoteScheme.relayTone(.offline(code: 4403)) == .trouble)
+    #expect(RemoteScheme.relayTone(.connecting) == .off)
 }

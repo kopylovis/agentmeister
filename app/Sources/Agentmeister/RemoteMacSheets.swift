@@ -482,8 +482,8 @@ struct RemoteMacPairSheet: View {
             Text(l.t("Подключить другой Mac", "Connect another Mac")).font(.system(size: 17, weight: .semibold))
             switch pairing.step {
             case .idle, .failed:
-                Text(l.t("На том Mac открой Настройки → Удаленный доступ → Подключить телефон или Mac и скопируй ссылку. Окно с QR там не закрывай: ссылка действует, пока оно открыто, до двух минут, и в него же нужно ввести код отсюда.",
-                         "On the other Mac, open Settings → Remote access → Pair a phone or a Mac and copy the link. Keep the QR window open there: the link works only while it's open, for up to two minutes, and that's where you type the code from here."))
+                Text(l.t("На том Mac открой Настройки › Удаленный доступ, нажми Подключить, выбери \"Другой Mac по ссылке\" и скопируй ссылку. То окно не закрывай. Ссылка действует две минуты, пока оно открыто, и в него же нужно ввести код отсюда.",
+                         "On the other Mac, open Settings › Remote access, press Connect, choose Another Mac by link and copy the link. Keep that window open. The link works for two minutes while it's open, and that's where you type the code from here."))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     TextField(l.t("Ссылка с того Mac", "Link from the other Mac"), text: $code)
@@ -508,7 +508,7 @@ struct RemoteMacPairSheet: View {
                 Text(sas.prefix(3) + " " + sas.suffix(3))
                     .font(.system(size: 34, weight: .semibold, design: .monospaced)).foregroundStyle(Ink.strong).textSelection(.enabled)
                     .frame(maxWidth: .infinity)
-                Countdown(until: expires, l: l)
+                CodeTimer(until: expires, l: l)
             case .paired(let mac):
                 Label(l.t("Подключено: ", "Paired: ") + mac.name, systemImage: "checkmark.circle.fill").foregroundStyle(Ink.teal)
                 Text(l.t("Агенты этого Mac продолжат работать, пока окно управляет другим.", "This Mac's agents keep running while the window controls the other one."))
@@ -790,8 +790,8 @@ struct RemoteNewSessionSheet: View {
 
 // MARK: - Настройки
 
-/// Другие Mac, которыми управляет этот.
-struct OtherMacsSection: View {
+/// Строки других Mac, которыми управляет этот, в карточке "Устройства".
+struct OtherMacRows: View {
     @ObservedObject private var mode = RemoteMacMode.shared
     @ObservedObject private var alerts = RemoteMacMode.shared.alerts
     @Environment(\.openWindow) private var openWindow
@@ -810,7 +810,7 @@ struct OtherMacsSection: View {
         if !mac.alertsOn { return l.t("уведомления выключены", "notifications off") }
         if alerts.outdated.contains(mac.id) { return l.t("для уведомлений обнови Agentmeister на нем", "update Agentmeister there to get notifications") }
         if mac.alertKey == nil { return l.t("уведомления включатся, когда окно перейдет к нему", "notifications start once the window switches to it") }
-        if mode.mac?.id == mac.id { return l.t("окно управляет им сейчас", "the window controls it now") }
+        if mode.mac?.id == mac.id { return l.t("открыт в окне", "open in the window") }
         switch alerts.states[mac.id] {
         case .listening: return l.t("уведомления приходят", "notifications are coming")
         case .offline(noAccess: true): return l.t("выключен, спит или отозвал доступ", "off, asleep or access revoked")
@@ -821,46 +821,27 @@ struct OtherMacsSection: View {
     }
 
     var body: some View {
-        GlassSection(spacing: 10) {
-            HStack {
-                Text(l.t("Какими Mac управляет этот", "Macs this one controls")).font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Button(l.t("Подключить другой Mac…", "Connect another Mac…")) {
-                    mode.showPairing = true
-                    showMain()
-                }
-                .buttonStyle(PillStyle(small: true)).disabled(mode.listBroken)
-            }
+        Group {
             if mode.listBroken {
-                Text(l.t("Список Mac не читается: ~/.config/agentmeister/remote/macs.json", "The list of Macs can't be read: ~/.config/agentmeister/remote/macs.json"))
+                Text(l.t("Список Mac не читается, файл ~/.config/agentmeister/remote/macs.json", "The list of Macs can't be read, see ~/.config/agentmeister/remote/macs.json"))
                     .font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled)
-            } else if mode.macs.isEmpty {
-                Text(l.t("Пока ни одного. Окно сможет показывать вкладки другого Mac и отвечать его агентам.",
-                         "None yet. The window can show another Mac's tabs and answer its agents."))
-                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
             ForEach(mode.macs) { mac in
-                HStack(spacing: 10) {
-                    Image(systemName: "display").foregroundStyle(Ink.muted).frame(width: 18)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(mac.name).font(.system(size: 13, weight: .medium))
-                        Text(l.t("с ", "since ") + Date(timeIntervalSince1970: mac.pairedAt).formatted(.dateTime.day().month().year().locale(l.locale)))
-                            .font(.system(size: 11)).foregroundStyle(Ink.muted)
-                        Text(alertText(mac)).font(.system(size: 11)).foregroundStyle(Ink.muted)
-                    }
-                    Spacer()
-                    Toggle(l.t("Уведомления", "Notifications"), isOn: Binding(get: { mac.alertsOn }, set: { mode.setAlerts(mac, on: $0) }))
-                        .toggleStyle(.switch).controlSize(.mini).font(.system(size: 12))
-                        .help(l.t("Показывать здесь, когда агенту на \(mac.name) нужен ответ или он закончил",
-                                  "Show here when an agent on \(mac.name) needs an answer or is done")
-                              + l.t(". Ключ уведомлений работает без Touch ID: их текст могут прочитать и агенты этого Mac, запущенные без песочницы",
-                                    ". The notification key works without Touch ID: agents on this Mac that run outside the sandbox can read the text too"))
-                    Button(l.t("Забыть", "Forget")) { forgetting = mac }.buttonStyle(PillStyle(small: true))
-                    Button(l.t("Управлять", "Control")) {
+                DeviceRow(icon: "display", title: mac.name, detail: l.t("этот Mac управляет им", "this Mac controls it") + " · " + alertText(mac)) {
+                    Button(l.t("Открыть", "Open")) {
                         mode.enter(mac)
                         showMain()
                     }
                     .buttonStyle(PillStyle(small: true)).disabled(mode.mac?.id == mac.id)
+                    DotsMenu(help: l.t("Что сделать с \(mac.name)", "Actions for \(mac.name)")) {
+                        Toggle(isOn: Binding(get: { mac.alertsOn }, set: { mode.setAlerts(mac, on: $0) })) {
+                            Text(l.t("Уведомлять, когда агенту там нужен ответ", "Notify when an agent there needs an answer"))
+                            Text(l.t("Ключ уведомлений открывается без Touch ID, и агенты этого Mac без песочницы могут прочитать их текст",
+                                     "The notification key opens without Touch ID, so agents on this Mac outside the sandbox can read the text"))
+                        }
+                        Divider()
+                        Button(role: .destructive) { forgetting = mac } label: { Label(l.t("Забыть…", "Forget…"), systemImage: "trash") }
+                    }
                 }
             }
             if let error { Text(error).font(.system(size: 12)).foregroundStyle(Ink.red) }
