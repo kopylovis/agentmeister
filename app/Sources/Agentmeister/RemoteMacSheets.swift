@@ -374,6 +374,9 @@ struct RemoteMacSheets: ViewModifier {
             .sheet(isPresented: $mode.showNewSession) {
                 if let session = mode.session { RemoteNewSessionSheet(session: session, initialProject: mode.newSessionProject, l: l) }
             }
+            .sheet(isPresented: $mode.showNotes, onDismiss: { mode.notesShown() }) {
+                if let session = mode.session { RemoteNotesSheet(session: session, l: l) }
+            }
             .confirmationDialog(l.t("Закрыть вкладку на \(mode.mac?.name ?? "")?", "Close the tab on \(mode.mac?.name ?? "")?"),
                                 isPresented: Binding(get: { mode.closing != nil }, set: { if !$0 { mode.closing = nil } }),
                                 presenting: mode.closing) { tab in

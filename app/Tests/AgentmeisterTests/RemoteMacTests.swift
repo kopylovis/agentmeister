@@ -706,6 +706,44 @@ private func mode(_ net: Net, _ keys: FakeKeys) -> RemoteMacMode {
     #expect(m.feed !== feed && m.feed?.tab == "t")
 }
 
+// MARK: заметки
+
+@MainActor
+@Test func remoteMacShowsNotesAndPutsThemIntoTheRightTab() async throws {
+    let net = Net(), keys = FakeKeys()
+    let suite = "remote-mac-test-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    func window() -> RemoteMacMode {
+        RemoteMacMode(store: RemoteMacStore(dir: NSTemporaryDirectory() + suite), keys: keys, dial: { net.dial($0) }, now: { net.t }, defaults: defaults)
+    }
+    let mac = try await paired(net, keys), m = window()
+    m.enter(mac)
+    try await until("заметки") { m.connected && m.session?.notes.isEmpty == false }
+    let s = try #require(m.session)
+    #expect(s.notes == net.tabs.remoteNotes())
+    // заметка старше сопряжения новой не считается
+    #expect(m.notesSeen == Int(mac.pairedAt) && s.notes[0].at > m.notesSeen)
+    #expect(m.tab(for: s.notes[0])?.id == "a")
+    var other = s.notes[0]
+    other.tab = "t"
+    #expect(m.tab(for: other) == nil)
+    m.insert(s.notes[0].entry.offerText, into: "a")
+    #expect(m.drafts["a"]?.contains("> Heads up · Фикс по догадке") == true && net.tabs.typed.isEmpty)
+
+    // прочитанное помнится и после перезапуска, а после блокировки заметок не видно
+    m.notesShown()
+    #expect(m.notesSeen == s.notes[0].at)
+    m.screenLocked()
+    #expect(s.shownNotes.isEmpty && !s.notes.isEmpty)
+    m.leave()
+    let again = window()
+    again.enter(mac)
+    #expect(again.notesSeen == 1_797_145_727)
+    again.leave()
+    try again.forget(mac)
+    #expect(defaults.dictionaryRepresentation().keys.allSatisfy { !$0.hasPrefix("remoteMac.notesSeen.") })
+}
+
 // MARK: файлы, перевод, очередь
 
 @MainActor

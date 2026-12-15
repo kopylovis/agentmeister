@@ -137,6 +137,21 @@ extension RemoteApproval {
     }
 }
 
+extension RemoteNote {
+    init?(wire o: [String: Any]) {
+        guard let id = filled(o["id"]), let headline = filled(o["headline"]) else { return nil }
+        self.init(id: id, tag: o["tag"] as? String ?? "Heads up", headline: headline, project: o["project"] as? String ?? "",
+                  tab: filled(o["tab"]), at: max(0, int(o["at"]) ?? 0), detail: filled(o["detail"]), read: o["read"] as? Bool ?? false,
+                  times: max(1, int(o["times"]) ?? 1))
+    }
+
+    /// Та же заметка для строки листа: ее рисует HeadsUpRow, а offerText дает текст для агента.
+    var entry: HeadsUpData.Entry {
+        .init(ts: at > 0 ? Double(at) : nil, headline: headline, project: project.isEmpty ? nil : project, cwd: nil, session: nil,
+              tag: tag, times: times, detail: detail, read: read)
+    }
+}
+
 extension RemoteProject {
     init?(wire o: [String: Any]) {
         guard let id = filled(o["id"]) else { return nil }
@@ -177,5 +192,6 @@ enum RemoteMacWire {
     static func routes(_ o: [String: Any]) -> RemoteRoutes? { (o["routes"] as? [String: Any]).map(RemoteRoutes.init(wire:)) }
     static func sessions(_ o: [String: Any]) -> [RemoteSession] { objects(o["items"]).compactMap(RemoteSession.init(wire:)) }
     static func commands(_ o: [String: Any]) -> [RemoteCommand] { objects(o["items"]).compactMap(RemoteCommand.init(wire:)) }
+    static func notes(_ o: [String: Any]) -> [RemoteNote] { objects(o["items"]).compactMap(RemoteNote.init(wire:)) }
     static func history(_ o: [String: Any]) -> [String] { (o["items"] as? [Any] ?? []).compactMap(filled) }
 }

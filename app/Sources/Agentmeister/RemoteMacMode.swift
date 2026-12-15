@@ -23,6 +23,9 @@ final class RemoteMacMode: ObservableObject {
     @Published var newSessionProject: String?
     /// Вкладка, которую просят закрыть: агент на том Mac завершится, поэтому сначала вопрос.
     @Published var closing: RemoteTab?
+    @Published var showNotes = false
+    /// Заметки того Mac новее этого времени (его часы, секунды Unix) еще не показывали.
+    @Published private(set) var notesSeen = 0
     @Published private(set) var feed: RemoteMacFeed?
     /// Связь есть, команды пройдут. Отдельно от сеанса: его обратный отсчет каждую секунду перестраивал бы меню.
     @Published private(set) var connected = false
@@ -38,6 +41,7 @@ final class RemoteMacMode: ObservableObject {
     private let store: RemoteMacStore
     private let dial: RelayDialer
     private let now: () -> Date
+    private let defaults: UserDefaults
     private(set) var keys: RemoteMacKeys
     private var watch: Set<AnyCancellable> = []
     private var known: [RemoteTab] = []
@@ -49,8 +53,10 @@ final class RemoteMacMode: ObservableObject {
     var tab: RemoteTab? { session?.tabs.first { $0.id == selected } }
 
     init(store: RemoteMacStore = RemoteMacStore(), keys: RemoteMacKeys? = nil,
-         dial: @escaping RelayDialer = { URLRelaySocket($0) }, now: @escaping () -> Date = Date.init) {
+         dial: @escaping RelayDialer = { URLRelaySocket($0) }, now: @escaping () -> Date = Date.init,
+         defaults: UserDefaults = .standard) {
         self.store = store
+        self.defaults = defaults
         self.now = now
         self.dial = dial
         self.keys = keys ?? EnclaveMacKeys(reason: {
@@ -97,6 +103,7 @@ final class RemoteMacMode: ObservableObject {
     /// Забыть Mac здесь. На нем доступ остается, пока его не отзовут там.
     func forget(_ mac: RemoteMac) throws {
         if self.mac?.id == mac.id { leave() }
+        defaults.removeObject(forKey: Self.seenKey(mac))
         try store.forget(mac.id)
         reload()
     }
@@ -128,6 +135,8 @@ final class RemoteMacMode: ObservableObject {
     private func attach(_ s: RemoteMacSession) {
         detach()
         session = s
+        // до сопряжения заметки копились без этого Mac, новыми они не считаются
+        notesSeen = max(Int(s.mac.pairedAt), defaults.integer(forKey: Self.seenKey(s.mac)))
         s.$tabs.sink { [weak self] in self?.tabsChanged($0) }.store(in: &sessionWatch)
         s.$connection.map { $0 == .online }.removeDuplicates().sink { [weak self] in self?.connected = $0 }.store(in: &sessionWatch)
     }
@@ -148,7 +157,24 @@ final class RemoteMacMode: ObservableObject {
         opening = nil
         closing = nil
         showNewSession = false
+        showNotes = false
         newSessionProject = nil
+    }
+
+    // MARK: заметки
+
+    private static func seenKey(_ mac: RemoteMac) -> String { "remoteMac.notesSeen." + mac.phoneId }
+
+    /// Лист заметок закрыли: все, что в нем было, прочитано.
+    func notesShown() {
+        guard let session, let last = session.notes.map(\.at).max(), last > notesSeen else { return }
+        notesSeen = last
+        if !Demo.active { defaults.set(last, forKey: Self.seenKey(session.mac)) }
+    }
+
+    /// Вкладка заметки, если в нее можно писать.
+    func tab(for note: RemoteNote) -> RemoteTab? {
+        note.tab.flatMap { id in known.first { $0.id == id && !$0.readOnly && $0.status != "exited" } }
     }
 
     // MARK: вкладки
@@ -297,11 +323,11 @@ final class RemoteMacMode: ObservableObject {
     // MARK: демо
 
     func demo(mac: RemoteMac, connection: RemoteMacSession.Connection, hello: RemoteMacHello, tabs: [RemoteTab],
-              approvals: [RemoteApproval], projects: [RemoteProject], screen: RemoteScreen) {
+              approvals: [RemoteApproval], projects: [RemoteProject], notes: [RemoteNote], screen: RemoteScreen) {
         macs = [mac]
         let s = RemoteMacSession(mac, keys: keys, dial: dial)
         attach(s)
-        s.demo(connection: connection, hello: hello, tabs: tabs, approvals: approvals, projects: projects)
+        s.demo(connection: connection, hello: hello, tabs: tabs, approvals: approvals, projects: projects, notes: notes)
         feed?.demo(screen)
     }
 }
