@@ -204,7 +204,8 @@ extension RemoteMacMode {
         }
         var meter = RemoteMeter()
         meter.context = .init(used: 84_000, size: 200_000)
-        meter.limits = [.init(kind: "five_hour", used: 41, resets: 0), .init(kind: "seven_day", used: 63, resets: 0)]
+        let now = Int(Date().timeIntervalSince1970)
+        meter.limits = [.init(kind: "five_hour", used: 41, resets: now + 7_200), .init(kind: "seven_day", used: 78, resets: now + 86_400 * 3)]
         s.meter = meter
         return s
     }

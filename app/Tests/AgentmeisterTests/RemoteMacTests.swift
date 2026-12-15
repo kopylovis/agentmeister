@@ -1713,6 +1713,22 @@ private func screen(_ rows: Range<Int>, oldest: Int = 0) -> RemoteScreen {
     #expect(s.matches("/").count == 4)
 }
 
+/// Показатели над терминалом: доли, уровни и время сброса.
+@Test func remoteGaugesReadTheMeter() {
+    let l = L("en"), now = Date(timeIntervalSince1970: 1_765_800_000)
+    var meter = RemoteMeter(context: .init(used: 305_000, size: 1_000_000),
+                            limits: [.init(kind: "five_hour", used: 4, resets: 0), .init(kind: "seven_day", used: 79, resets: 1_765_800_060), .init(kind: "seven_day_fable", used: 90, resets: 0)])
+    let all = RemoteGauge.all(meter, l, now: now)
+    #expect(all.map(\.value).suffix(3) == ["4%", "79%", "90%"] && all[0].share == 0.305)
+    // контекст больше 200 тыс. пора сжать, хотя окно занято на треть
+    #expect(all.map(\.level) == [.warn, .ok, .warn, .danger])
+    #expect(all[0].detail == "305k of 1M" && all[1].detail == "reset time unknown" && all[2].detail.hasPrefix("resets "))
+    meter = RemoteMeter(context: .init(used: 40_000, size: nil), limits: [.init(kind: "five_hour", used: 0, resets: 0)])
+    let few = RemoteGauge.all(meter, l, now: now)
+    #expect(few[0].share == nil && few[0].value == "40k" && few[0].level == .ok && few[1].detail == "new window")
+    #expect(RemoteGauge.all(RemoteMeter(), l).isEmpty)
+}
+
 /// Кадры анимации Claude Code и знаки вроде ⚠ рисуются текстом, а эмодзи остаются цветными.
 @MainActor
 @Test func remoteScreenDrawsSymbolsAsText() {
