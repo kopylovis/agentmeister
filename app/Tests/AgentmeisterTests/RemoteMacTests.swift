@@ -563,6 +563,40 @@ private func repository(_ files: [String: String]) throws -> String {
     #expect(m.showSearch && m.sheetOpen && m.searchQuery == "вебхук")
 }
 
+@Test func hiddenConversationStaysHiddenAfterItsTabCloses() {
+    func tab(_ id: String, _ session: String?) -> RemoteHidden.Tab { .init(id: id, session: session) }
+    var h = RemoteHidden()
+    h.sync([tab("A", "s1")])
+    #expect(h == RemoteHidden())
+    h.set("A", true, open: [tab("A", "s1"), tab("B", "s2")])
+    // после /clear у вкладки новая сессия, прежняя остается скрытой
+    h.sync([tab("A", "s3"), tab("B", "s2")])
+    #expect(Set(h.sessions.keys) == ["s1", "s3"])
+    // вкладку закрыли, потом скрыли и показали другую
+    h.sync([tab("B", "s2")])
+    h.set("B", true, open: [tab("B", "s2")])
+    h.set("B", false, open: [tab("B", "s2")])
+    #expect(Set(h.sessions.keys) == ["s1", "s3"] && h.tabs.isEmpty)
+    // продолжили в новой вкладке: скрыта и она, пока не покажут
+    let open = [tab("B", "s2"), tab("C", "s3")]
+    h.sync(open)
+    #expect(h.tabs == ["C"])
+    h.set("C", false, open: open)
+    h.sync(open)
+    #expect(h.tabs.isEmpty && Set(h.sessions.keys) == ["s1"])
+}
+
+@Test func showingAResumedConversationIsNotUndoneByItsOldTab() {
+    // завершенная вкладка A осталась в ряду, сессию продолжили в B
+    let open = [RemoteHidden.Tab(id: "A", session: "s"), RemoteHidden.Tab(id: "B", session: "s")]
+    var h = RemoteHidden(tabs: ["A"], sessions: ["s": "A"])
+    h.sync(open)
+    #expect(h.tabs == ["A", "B"])
+    h.set("B", false, open: open)
+    h.sync(open)
+    #expect(h == RemoteHidden())
+}
+
 @Test func remoteSearchFitsIntoOneMessage() throws {
     let long = RemoteFound(id: "x", title: "\"т\"", agent: "claude", folder: "f", at: 0, count: 1, hits: [.init(role: "user", text: String(repeating: "\\ж", count: 4000))])
     let fit = RemoteSearchResults(items: Array(repeating: long, count: 30)).fit()
@@ -1133,9 +1167,11 @@ private final class AlertRig {
     var seen: [String] = []
     let signal = RemoteOutputSignal { seen.append(view.terminalContentSnapshot(region: .viewport).map { RemoteInput.screen($0.rows).lines.joined(separator: "\n") } ?? "") }
     view.setProcessOutputHandler { signal.hit() }
-    view.startProcess(executable: "/bin/sh", args: ["-c", "echo первая; sleep 0.6; echo вторая"])
+    view.startProcess(executable: "/bin/sh", args: ["-c", "echo первая; read x; echo вторая"])
+    try await until("первый вывод") { seen.last?.contains("первая") == true }
+    #expect(seen.allSatisfy { !$0.contains("вторая") })
+    view.send(txt: "\n")
     try await until("вывод") { seen.last?.contains("вторая") == true }
-    #expect(seen.first?.contains("первая") == true && seen.first?.contains("вторая") == false)
 }
 
 @MainActor

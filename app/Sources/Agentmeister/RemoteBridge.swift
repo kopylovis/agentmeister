@@ -29,16 +29,41 @@ final class RemoteBridge: ObservableObject {
     /// Push идет через ретранслятор (у него ключ Firebase), свой ключ на Mac не нужен.
     @Published private(set) var relayPush = false
     /// Вкладки, скрытые с телефона (окно у кнопки телефона). id вкладок переживают перезапуск приложения.
-    @Published private(set) var hiddenTabs: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "remoteHiddenTabs") ?? [])
+    @Published private var hiding = RemoteHidden(tabs: Set(UserDefaults.standard.stringArray(forKey: "remoteHiddenTabs") ?? []),
+                                                 sessions: UserDefaults.standard.dictionary(forKey: "remoteHiddenSessions") as? [String: String] ?? [:])
+    var hiddenTabs: Set<String> { hiding.tabs }
+    /// Переписки скрытых вкладок, и уже закрытых тоже.
+    var hiddenSessions: Set<String> {
+        syncHidden()
+        return Set(hiding.sessions.keys)
+    }
 
     func hidden(_ id: UUID) -> Bool { hiddenTabs.contains(id.uuidString) }
 
     func setHidden(_ id: UUID, _ on: Bool) {
-        if on { hiddenTabs.insert(id.uuidString) } else { hiddenTabs.remove(id.uuidString) }
-        // закрытые вкладки из списка выпадают
-        if let open = Workspace.main?.tabs.map(\.id.uuidString) { hiddenTabs.formIntersection(open) }
-        UserDefaults.standard.set(Array(hiddenTabs).sorted(), forKey: "remoteHiddenTabs")
+        var next = hiding
+        next.set(id.uuidString, on, open: Self.openTabs)
+        save(next)
         host?.refreshTabs()
+    }
+
+    /// Сессия вкладки меняется после /clear и появляется не сразу, поэтому сверяемся на каждом опросе и перед ответом.
+    func syncHidden() {
+        var next = hiding
+        next.sync(Self.openTabs)
+        save(next)
+    }
+
+    private static var openTabs: [RemoteHidden.Tab] {
+        (Workspace.main?.tabs ?? []).map { .init(id: $0.id.uuidString, session: $0.sessionId) }
+    }
+
+    private func save(_ next: RemoteHidden) {
+        guard next != hiding else { return }
+        hiding = next
+        if Demo.active { return }
+        UserDefaults.standard.set(next.tabs.sorted(), forKey: "remoteHiddenTabs")
+        UserDefaults.standard.set(next.sessions, forKey: "remoteHiddenSessions")
     }
 
     private var config: RemoteStore.Relay?
@@ -82,6 +107,7 @@ final class RemoteBridge: ObservableObject {
             host?.update(phones: phones)
         }
         host?.tick()
+        syncHidden()
         host?.refreshTabs()
         if !Demo.active {
             let on = config?.enabled == true && host != nil

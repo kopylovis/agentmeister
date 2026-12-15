@@ -1421,6 +1421,8 @@ final class Workspace: ObservableObject {
             tabs.append(tab)
         }
         if select || selected == nil { selected = tab.id }
+        // продолжение скрытой переписки не успевает показаться другим устройствам
+        RemoteBridge.shared.syncHidden()
     }
 
     /// Вкладка терминала. Маршрут через proxy, только если proxy настроен.
