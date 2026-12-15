@@ -412,7 +412,8 @@ def edit_window(tab, path, request):
     except OSError as e:
         _edit_status(tab, state="done", ok=False, error=str(e))
         return 0
-    _edit_status(tab, state="done", ok=True, mode="write")
+    # прежний текст: ⌘X во вкладке кладет его в буфер обмена
+    _edit_status(tab, state="done", ok=True, mode="write", was=current)
     return 0
 
 

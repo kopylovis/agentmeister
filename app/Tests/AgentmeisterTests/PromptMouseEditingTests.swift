@@ -240,6 +240,115 @@ func deleteUsesTheHighlightWhenTheMouseMovesOnRelease(_ drag: (Int, Int, Int, In
     #expect(!codex.view.selectionActive)
 }
 
+/// Агент вывел строки над полем ввода и перерисовал экран: поле теперь ниже.
+private func redrawn(_ above: String, input: String) -> String {
+    "\u{1b}[H\u{1b}[J" + above + "\r\n\u{1b}[1m›\u{1b}[0m " + input
+}
+
+/// Обработчики из главной очереди внутри теста идут, только пока он ждет.
+@MainActor private func wait(_ seconds: Double = 0.2) async throws {
+    try await Task.sleep(for: .seconds(seconds))
+}
+
+@MainActor @Test func outputOfAWorkingAgentKeepsTheInputHighlightAndDeleteErasesIt() async throws {
+    let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m alpha beta gamma")
+    defer { codex.close() }
+    try await wait(0.3)
+    // "beta", мышью
+    try codex.drag(from: (8, 1), to: (12, 1), release: (12, 1))
+    #expect(codex.view.getSelection() == "beta")
+    codex.view.feed(text: redrawn("answer text\r\nmore\r\nand more", input: "alpha beta gamma"))
+    try await wait()
+    #expect(codex.view.getSelection() == "beta")
+    // поле сдвинулось и снова, а подсветка вернуться еще не успела
+    codex.view.feed(text: redrawn("answer text\r\nmore\r\nand more\r\nlast", input: "alpha beta gamma"))
+    var sent = ""
+    codex.view.onPress = { sent += $0 }
+    #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) == nil)
+    #expect(sent == String(repeating: "\u{1b}[D", count: 10))
+    // курсор дошел до начала выделенного, а поле за это время уехало еще на строку
+    codex.view.feed(text: redrawn("answer text\r\nmore\r\nand more\r\nlast\r\none", input: "alpha beta gamma\u{1b}[6;9H"))
+    sent = ""
+    try await wait()
+    #expect(sent == String(repeating: "\u{1b}[3~", count: 4))
+    #expect(!codex.view.selectionActive)
+}
+
+@MainActor @Test func aDragDuringTheOutputStillHighlightsTheInput() async throws {
+    let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m alpha beta gamma")
+    defer { codex.close() }
+    try await wait(0.3)
+    codex.view.mouseDown(with: try codex.mouse(.leftMouseDown, (8, 1), clicks: 1))
+    codex.view.mouseDragged(with: try codex.mouse(.leftMouseDragged, (10, 1), clicks: 0))
+    codex.view.feed(text: redrawn("answer text\r\nmore", input: "alpha beta gamma"))
+    codex.view.mouseDragged(with: try codex.mouse(.leftMouseDragged, (12, 2), clicks: 0))
+    codex.view.mouseUp(with: try codex.mouse(.leftMouseUp, (12, 2), clicks: 0))
+    #expect(codex.view.getSelection() == "beta")
+}
+
+@MainActor @Test func aHighlightDoesNotComeBackOnAChangedInputOrAfterTyping() async throws {
+    let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m alpha beta gamma")
+    defer { codex.close() }
+    try await wait(0.3)
+    try codex.drag(from: (8, 1), to: (12, 1), release: (12, 1))
+    codex.view.feed(text: redrawn("answer text\r\nmore", input: "other words here"))
+    try await wait()
+    #expect(!codex.view.selectionActive)
+    // выделения больше нет, Delete работает как обычно
+    #expect(AppTerminalView.handleTerminalKey(try codex.delete(51)) != nil)
+    try codex.drag(from: (8, 2), to: (12, 2), release: (12, 2))
+    #expect(codex.view.selectionActive)
+    let typed = try codex.key("z", modifiers: [])
+    #expect(AppTerminalView.handleTerminalKey(typed) != nil)
+    codex.view.keyDown(with: typed)
+    try await wait()
+    #expect(!codex.view.selectionActive)
+}
+
+@MainActor @Test func commandXCutsTheHighlightedInput() async throws {
+    let saved = NSPasteboard.general.string(forType: .string)
+    defer {
+        NSPasteboard.general.clearContents()
+        if let saved { NSPasteboard.general.setString(saved, forType: .string) }
+    }
+    let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m first row\r\n  second")
+    defer { codex.close() }
+    try await wait(0.3)
+    let cut = try codex.key("x", ignoringModifiers: "ч", modifiers: .command)
+    // ничего не выделено: сочетание идет дальше
+    #expect(AppTerminalView.handleTerminalKey(cut) != nil)
+    #expect(AppTerminalView.handleTerminalKey(try codex.key("a", modifiers: .command)) == nil)
+    codex.view.feed(text: redrawn("answer text\r\nmore", input: "first row\r\n  second"))
+    var sent = ""
+    codex.view.onPress = { sent += $0 }
+    #expect(AppTerminalView.handleTerminalKey(cut) == nil)
+    #expect(NSPasteboard.general.string(forType: .string) == "first row\nsecond")
+    #expect(sent.hasSuffix("\u{1b}[3~"))
+    #expect(!codex.view.selectionActive)
+}
+
+@MainActor @Test func cutKeepsAnInputWhosePastedTextIsNotOnTheScreen() async throws {
+    let before = NSPasteboard.general.changeCount
+    let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m look at [Pasted Content 2048 chars] here")
+    defer { codex.close() }
+    try await wait(0.3)
+    #expect(AppTerminalView.handleTerminalKey(try codex.key("a", modifiers: .command)) == nil)
+    var sent = ""
+    codex.view.onPress = { sent += $0 }
+    #expect(AppTerminalView.handleTerminalKey(try codex.key("x", modifiers: .command)) == nil)
+    #expect(sent.isEmpty)
+    #expect(NSPasteboard.general.changeCount == before)
+}
+
+@MainActor @Test func cutJoinsTheRowsTheAgentWrappedItself() throws {
+    let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 400))
+    let columns = try #require(view.terminalContentSnapshot(region: .viewport)).dimensions.cols
+    let long = String(repeating: "a", count: columns - 8)
+    let line = try #require(PromptMouseLine(try promptScreen("──────────────\r\n❯ \(long)\r\n  wrapped\r\n  new line"), agent: .claude))
+    #expect(line.text(in: 0..<line.length) == long + " wrapped\nnew line")
+    #expect(line.text(in: (long.count - 1)..<(long.count + 3)) == "a wr")
+}
+
 @MainActor private struct CodexPrompt {
     let tab: TerminalTab
     let window: NSWindow

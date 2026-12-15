@@ -243,9 +243,9 @@ class EditWindow(unittest.TestCase):
         self.assertTrue(status["ok"])
 
     def test_forced_empty_write_clears_the_input(self):
-        # ⌘A и Delete во вкладке Claude Code: весь ввод стирается одним заходом, без сверки
+        # ⌘A и Delete во вкладке Claude Code: весь ввод стирается одним заходом, без сверки. ⌘X берет прежний текст
         out, status = self.call(self.CONTEXT + "первая строка\nвторая", {"mode": "write", "text": "", "force": True})
-        self.assertEqual((out, status["ok"]), ("", True))
+        self.assertEqual((out, status["ok"], status["was"]), ("", True, "первая строка\nвторая"))
 
     def test_write_keeps_an_input_changed_meanwhile_unless_forced(self):
         request = {"mode": "write", "original": "Привет", "text": "Из окна"}
