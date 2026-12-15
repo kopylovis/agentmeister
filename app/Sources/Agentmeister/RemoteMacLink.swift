@@ -6,6 +6,8 @@ struct RemoteMacHello: Equatable {
     var canTranslate = false
     var canRestart = false
     var canQueueEdit = false
+    /// Экран проекта с диффом.
+    var canReview = false
     /// Тот Mac умеет слать уведомления другому Mac.
     var canAlert = false
     /// Его часы в момент ответа.
@@ -19,6 +21,7 @@ struct RemoteMacHello: Equatable {
         canTranslate = o["translate"] as? Bool ?? false
         canRestart = o["restart"] as? Bool ?? false
         canQueueEdit = o["queueEdit"] as? Bool ?? false
+        canReview = o["changes"] as? Bool ?? false
         canAlert = o["alerts"] as? Bool ?? false
         at = (o["at"] as? NSNumber)?.doubleValue
         agents = (o["agents"] as? [Any] ?? []).compactMap { $0 as? String }.filter { $0.count <= 16 }

@@ -339,6 +339,24 @@ final class FakeTabs: RemoteTabSource {
         default: return .failure(.gone)
         }
     }
+    /// Папка git для changes и diff.
+    var repo: String?
+    func remoteProject(_ id: String) async -> Result<RemoteProjectInfo, RemoteRefusal> {
+        guard id == RemoteProject.id("/Users/x/ledger") else { return .failure(.noProject) }
+        var info = RemoteProjectInfo(id: id, name: "ledger", branch: "main", isGit: true, dirty: 2)
+        info.commits = [.init(sha: "abc1234", at: 5, subject: "первый")]
+        info.todos = [.init(text: "тесты", done: false)]
+        info.parallel = [.init(branch: "par/x", task: "задача", ahead: 1, dirty: 0, running: true, tab: "a")]
+        return .success(info)
+    }
+    func remoteChanges(project: String?, tab: String?) async -> Result<RemoteChanges, RemoteRefusal> {
+        guard let repo, tab == "a" || project != nil else { return .failure(.noTab) }
+        return await RemoteChangesReader.shared.list(repo).map { .success($0) } ?? .failure(.noGit)
+    }
+    func remoteDiff(project: String?, tab: String?, path: String, from: Int) async -> Result<RemoteDiff, RemoteRefusal> {
+        guard let repo else { return .failure(.noTab) }
+        return await RemoteChangesReader.shared.diff(repo, path: path, from: from)
+    }
     var icons: [String: Data] = ["abc": Data([0x89, 0x50, 0x4e, 0x47])]
     func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal> {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .failure(.noTab) }

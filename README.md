@@ -1454,7 +1454,8 @@ straight into the prompt of its tab. ⌘F searches the tab's screen and its hist
 slash commands. Sessions open only through that Mac's proxy. Terminal tabs are view-only.
 
 The row under the tabs shows the agent's subtasks: click a background agent for its task and report, or a command for its
-output. The tab's menu has Stay awake and Strict mode, and the switcher's menu can restart Agentmeister on the other Mac.
+output. Click a project to see its uncommitted changes with the diff of every file, parallel tasks, backlog and recent
+commits; the Changes chip of a tab shows the diff of the folder that tab works in. The tab's menu has Stay awake and Strict mode, and the switcher's menu can restart Agentmeister on the other Mac.
 
 The key lives in the Secure Enclave and works after Touch ID or your password: when you switch to the other Mac and again
 after the screen locks. To close access, revoke this Mac in the other one's settings. It counts towards the same limit of 3 devices as phones.

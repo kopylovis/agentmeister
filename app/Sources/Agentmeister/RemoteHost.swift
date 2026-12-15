@@ -57,6 +57,8 @@ final class RemoteHost {
         /// Потоки браузера телефона этого канала (web-open): номер → соединение с mihomo.
         var web: [Int: RemoteWebStream] = [:]
         var nextWeb = 1
+        /// Ответы, которые еще готовятся: git и agentmeister работают не мгновенно.
+        var pending = 0
         init(sid: UInt32) { self.sid = sid }
     }
 
@@ -90,6 +92,7 @@ final class RemoteHost {
     weak var web: RemoteWebSource?
     /// Сколько потоков браузера держит один телефон: страница открывает их десятками, но не сотнями.
     static let webStreams = 48
+    static let pendingLimit = 32
     private var lastTabs: [RemoteTab]?
     private var lastNotes: [RemoteNote]?
     /// Номера недавних запросов send: повтор после обрыва связи не отправит запрос агенту второй раз.
@@ -311,6 +314,21 @@ final class RemoteHost {
             reply(ch, out)
         }
         func refuse(_ error: String) { answer(["t": "error", "error": error]) }
+        /// Ответ, который готовится в фоне. За это время канал мог закрыться или смениться.
+        func later(_ work: @escaping @MainActor () async -> Result<[String: Any], RemoteRefusal>) {
+            guard ch.pending < Self.pendingLimit else { return refuse("busy") }
+            ch.pending += 1
+            let sid = ch.sid
+            Task { [weak self] in
+                let result = await work()
+                ch.pending -= 1
+                guard let self, self.channels[sid] === ch else { return }
+                switch result {
+                case .success(let out): answer(out)
+                case .failure(let r): refuse(r.rawValue)
+                }
+            }
+        }
         if ch.alertsOnly {
             guard msg["t"] as? String == "hello" else { return refuse("not-allowed") }
             answer(["t": "hello", "v": 1, "name": Self.macName, "alerts": true, "at": now().timeIntervalSince1970])
@@ -331,6 +349,8 @@ final class RemoteHost {
             out["at"] = now().timeIntervalSince1970
             // плашка «В очереди» с правкой сообщения на телефоне
             if source != nil { out["queueEdit"] = true }
+            // экран проекта с диффом (project, changes, diff)
+            if source != nil { out["changes"] = true }
             // агенты на Mac: телефон показывает в новой сессии только их, а Ori только Mac, который его знает
             if let agents = source?.remoteAgents(), !agents.isEmpty { out["agents"] = agents }
             if let model = source?.remoteOriModel() { out["oriModel"] = model }
@@ -504,6 +524,20 @@ final class RemoteHost {
             let notes = source.remoteNotes()
             lastNotes = notes
             answer(["t": "notes", "items": notes.map(\.json)])
+        case "project":
+            guard let source else { return refuse("unsupported") }
+            let project = msg["project"] as? String ?? ""
+            later { await source.remoteProject(project).map { $0.json.merging(["t": "project"]) { _, t in t } } }
+        case "changes":
+            // незакоммиченные изменения проекта или вкладки: у параллельной задачи свой worktree
+            guard let source else { return refuse("unsupported") }
+            let project = msg["project"] as? String, tab = msg["tab"] as? String
+            later { await source.remoteChanges(project: project, tab: tab).map { $0.json.merging(["t": "changes"]) { _, t in t } } }
+        case "diff":
+            guard let source else { return refuse("unsupported") }
+            guard let path = msg["path"] as? String, !path.isEmpty else { return refuse("bad-request") }
+            let project = msg["project"] as? String, tab = msg["tab"] as? String, from = (msg["from"] as? NSNumber)?.intValue ?? 0
+            later { await source.remoteDiff(project: project, tab: tab, path: path, from: from).map { $0.json.merging(["t": "diff"]) { _, t in t } } }
         case "icon":
             // иконка проекта по id из списка вкладок; телефон хранит ее у себя и просит один раз
             guard let source else { return refuse("unsupported") }
