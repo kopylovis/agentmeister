@@ -1055,6 +1055,24 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(RemoteInput.gray("a244") && RemoteInput.gray("#8a8a8a") && !RemoteInput.gray("#3fb6a8") && !RemoteInput.gray("a2"))
 }
 
+/// Текст из поля ввода: перенос по ширине терминала убирается, набранный остается.
+@Test func remoteDraftJoinsLinesWrappedByWidth() {
+    let rule = String(repeating: "─", count: 40)
+    func draft(_ field: [String], cols: Int? = 40) -> String? {
+        var screen = RemoteScreen(lines: ["⏺ Готово", rule, "❯ " + field[0]] + field.dropFirst().map { $0.isEmpty ? "" : "  " + $0 } + [rule])
+        screen.cols = cols
+        return RemoteInput.draft(screen, composer: 1, agent: "claude")
+    }
+    #expect(draft(["проверь тесты вебхуков и перепиши", "обработчик ошибок"]) == "проверь тесты вебхуков и перепиши обработчик ошибок")
+    #expect(draft(["проверь тесты", "потом собери"]) == "проверь тесты\nпотом собери")
+    #expect(draft(["проверь тесты вебхуков и перепиши", "", "обработчик"]) == "проверь тесты вебхуков и перепиши\n\nобработчик")
+    #expect(draft(["- проверь тесты вебхуков и весь код", "- собери"]) == "- проверь тесты вебхуков и весь код\n- собери")
+    // адрес длиннее строки разрезан посередине
+    let url = "https://example.com/" + String(repeating: "a", count: 40)
+    #expect(draft([String(url.prefix(37)), String(url.dropFirst(37)), "посмотри"]) == url + "\nпосмотри")
+    #expect(draft(["проверь тесты вебхуков и перепиши", "обработчик ошибок"], cols: nil) == "проверь тесты вебхуков и перепиши\nобработчик ошибок")
+}
+
 @Test func remoteScreenFindsATallComposerAndItsDraft() {
     typealias R = RemoteScreen.Run
     let rule = String(repeating: "─", count: 40)
