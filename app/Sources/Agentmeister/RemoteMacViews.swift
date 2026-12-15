@@ -638,7 +638,8 @@ struct RemoteTabChip: View {
                         RemoteTabDot(tab: tab)
                     } else {
                         SubtaskRing(segments: ring, scheme: scheme)
-                        if tab.status == "waiting" || tab.status == "busy" { SessionDot(status: tab.status, size: 6) }
+                        // свободный агент с идущими подзадачами тоже с точкой, как в полосе вкладок этого Mac
+                        if ["waiting", "busy", "idle"].contains(tab.status) { SessionDot(status: tab.status, size: 6) }
                     }
                 }
                 .frame(width: 20, height: 20)
