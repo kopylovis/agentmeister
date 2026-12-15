@@ -649,13 +649,14 @@ struct RemoteTabBody: View {
                 } else {
                     RemoteScreenView(lines: feed.lines, dark: dark,
                                      style: [theme.key, fontName, String(fontSize), TerminalPrefs.themeSelection].joined(separator: "|"),
-                                     canLoadEarlier: feed.canLoadEarlier) { feed.loadEarlier() }
+                                     canLoadEarlier: feed.canLoadEarlier, find: feed.find) { feed.loadEarlier() }
                         .opacity(online ? 1 : 0.55)
                 }
             }
             .overlay(alignment: .top) {
                 if feed.loadingEarlier { ProgressView().controlSize(.small).padding(8) }
             }
+            .overlay(alignment: .topTrailing) { RemoteFindOverlay(find: feed.find) }
             .clipShape(.windowCard)
             ForEach(elsewhere, id: \.rid) { a in otherTab(a) }
             ForEach(mine, id: \.rid) { a in RemoteApprovalCard(approval: a, session: session, l: l).id(a.rid) }

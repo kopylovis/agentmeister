@@ -122,14 +122,12 @@ struct PaletteView: View {
     @ObservedObject private var keys = ShortcutStore.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var cursor = 0
     /// Сессии, где запрос нашелся в переписке, и запрос, для которого они найдены.
     @State private var found: [SearchResults.Result] = []
     @State private var foundFor = ""
     @State private var searching = false
-    @FocusState private var focused: Bool
 
     var l: L { L(backend.state.lang) }
 
@@ -383,6 +381,42 @@ struct PaletteView: View {
         return scored.map(\.item)
     }
 
+    var body: some View {
+        PaletteShell(query: $query, cursor: $cursor, list: filtered, searching: searching, newTab: true,
+                     prompt: l.t("Сессия, действие или инструмент", "Session, action or tool"), l: l)
+        // поиск по тексту переписки: agentmeister app-state search, когда в запросе от трех букв и набор затих
+        .task(id: query) {
+            let q = query.trimmingCharacters(in: .whitespaces)
+            guard q.count >= 3 else { found = []; foundFor = ""; searching = false; return }
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            searching = true
+            let result = await backend.search(q)
+            guard !Task.isCancelled else { return }
+            found = result?.results ?? []
+            foundFor = q
+            searching = false
+        }
+        .onAppear {
+            // демо: запрос из аргумента -demo.paletteQuery, чтобы снять выдачу палитры
+            if Demo.active, let q = UserDefaults.standard.string(forKey: "demo.paletteQuery") { query = q }
+        }
+    }
+}
+
+/// Окно палитры: поле запроса, строки по группам и клавиши. Что в строках, решает тот, кто ее открыл: этот Mac или другой.
+struct PaletteShell: View {
+    @Binding var query: String
+    @Binding var cursor: Int
+    let list: [PaletteItem]
+    let searching: Bool
+    /// ⌘↩ открывает в новой вкладке: подсказка внизу.
+    let newTab: Bool
+    let prompt: String
+    let l: L
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+
     private func groupTitle(_ g: PaletteItem.Group) -> String {
         switch g {
         case .sessions: return l.t("Сессии", "Sessions")
@@ -396,20 +430,19 @@ struct PaletteView: View {
     }
 
     var body: some View {
-        let list = filtered
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass").font(.system(size: 17)).foregroundStyle(Ink.muted)
-                TextField(l.t("Сессия, действие или инструмент", "Session, action or tool"), text: $query)
+                TextField(prompt, text: $query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 16))
                     .focused($focused)
-                    .onSubmit { run(list, newTab: false) }
+                    .onSubmit { run(newTab: false) }
                     .onKeyPress(.downArrow) { cursor = min(cursor + 1, max(0, list.count - 1)); return .handled }
                     .onKeyPress(.upArrow) { cursor = max(cursor - 1, 0); return .handled }
                     .onKeyPress(.return, phases: .down) { press in
                         guard press.modifiers.contains(.command) else { return .ignored }
-                        run(list, newTab: true)
+                        run(newTab: true)
                         return .handled
                     }
                     .accessibilityLabel(l.t("Палитра команд", "Command palette"))
@@ -434,7 +467,7 @@ struct PaletteView: View {
                             }
                             PaletteRow(item: item, selected: index == cursor)
                                 .id(item.id)
-                                .onTapGesture { cursor = index; run(list, newTab: false) }
+                                .onTapGesture { cursor = index; run(newTab: false) }
                         }
                         if list.isEmpty {
                             Text(l.t("Ничего не нашлось", "Nothing found"))
@@ -453,7 +486,7 @@ struct PaletteView: View {
             HStack(spacing: 16) {
                 Text("↑↓ " + l.t("выбрать", "select"))
                 Text("↩ " + l.t("выполнить", "run"))
-                Text("⌘↩ " + l.t("в новой вкладке", "in a new tab"))
+                if newTab { Text("⌘↩ " + l.t("в новой вкладке", "in a new tab")) }
                 Spacer()
             }
             .font(.system(size: 11))
@@ -464,27 +497,10 @@ struct PaletteView: View {
         .frame(width: 600, height: 520)
         .background(OutsideClickMonitor { dismiss() })
         .onChange(of: query) { cursor = 0 }
-        // поиск по тексту переписки: agentmeister app-state search, когда в запросе от трех букв и набор затих
-        .task(id: query) {
-            let q = query.trimmingCharacters(in: .whitespaces)
-            guard q.count >= 3 else { found = []; foundFor = ""; searching = false; return }
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
-            searching = true
-            let result = await backend.search(q)
-            guard !Task.isCancelled else { return }
-            found = result?.results ?? []
-            foundFor = q
-            searching = false
-        }
-        .onAppear {
-            focused = true
-            // демо: запрос из аргумента -demo.paletteQuery, чтобы снять выдачу палитры
-            if Demo.active, let q = UserDefaults.standard.string(forKey: "demo.paletteQuery") { query = q }
-        }
+        .onAppear { focused = true }
     }
 
-    private func run(_ list: [PaletteItem], newTab: Bool) {
+    private func run(newTab: Bool) {
         guard cursor < list.count else { return }
         let item = list[cursor]
         if item.remember { PaletteRecent.note(item.id) }

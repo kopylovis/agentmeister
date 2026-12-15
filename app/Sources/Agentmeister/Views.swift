@@ -260,7 +260,7 @@ struct MainView: View {
         // поверх открытого листа SwiftUI второй не показывает, и проверка по расписанию думала бы, что он открыт
         .sheet(isPresented: Binding(get: { agentUpdates.showing && workspace.pendingRestore == nil && !ui.showOnboarding
                                         && !ui.showNewSession && !ui.showParallel && !ui.showNewTab && !ui.showBrowser
-                                        && !ui.showPalette && ui.renaming == nil && ui.signingIn == nil },
+                                        && !ui.showPalette && ui.renaming == nil && ui.signingIn == nil && !remoteMac.sheetOpen },
                                     set: { if !$0 { agentUpdates.showing = false } })) {
             AgentUpdatesSheet()
         }
@@ -2785,7 +2785,7 @@ struct TerminalFindOverlay: View {
 
     var body: some View {
         if tab.finding {
-            TerminalFindBar(tab: tab)
+            TerminalFindBar(target: tab)
                 .padding(.top, 12)
                 .padding(.trailing, 16)
                 .transition(.opacity.combined(with: .move(edge: .top)))
@@ -2795,9 +2795,9 @@ struct TerminalFindOverlay: View {
 
 /// Поиск по выводу вкладки: поле, "номер из всего", регистр, слово целиком, регулярное выражение, стрелки и
 /// закрытие. Enter ищет дальше, Shift+Enter назад, Esc закрывает.
-struct TerminalFindBar: View {
+struct TerminalFindBar<Target: FindTarget>: View {
     @EnvironmentObject var backend: Backend
-    @ObservedObject var tab: TerminalTab
+    @ObservedObject var target: Target
     @FocusState private var focused: Bool
 
     var l: L { L(backend.state.lang) }
@@ -2805,48 +2805,48 @@ struct TerminalFindBar: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
-            TextField(l.t("Найти в выводе", "Find in output"), text: $tab.findTerm)
+            TextField(l.t("Найти в выводе", "Find in output"), text: $target.findTerm)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .frame(width: 190)
                 .focused($focused)
-                .onSubmit { tab.step(forward: !NSEvent.modifierFlags.contains(.shift)) }
+                .onSubmit { target.step(forward: !NSEvent.modifierFlags.contains(.shift)) }
                 .onKeyPress(.escape) {
-                    tab.closeFind()
+                    target.closeFind()
                     return .handled
                 }
             Text(counter)
                 .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(!tab.findTerm.isEmpty && tab.findPosition.total == 0 ? Ink.amber : Ink.muted)
+                .foregroundStyle(!target.findTerm.isEmpty && target.findPosition.total == 0 ? Ink.amber : Ink.muted)
                 .frame(minWidth: 56, alignment: .trailing)
             Rectangle().fill(Ink.hairline).frame(width: 1, height: 16)
-            option("Aa", on: tab.findOptions.caseSensitive, help: l.t("С учетом регистра", "Match case")) {
-                tab.findOptions.caseSensitive.toggle()
+            option("Aa", on: target.findOptions.caseSensitive, help: l.t("С учетом регистра", "Match case")) {
+                target.findOptions.caseSensitive.toggle()
             }
-            option("W", on: tab.findOptions.wholeWord, help: l.t("Слово целиком", "Whole word")) {
-                tab.findOptions.wholeWord.toggle()
+            option("W", on: target.findOptions.wholeWord, help: l.t("Слово целиком", "Whole word")) {
+                target.findOptions.wholeWord.toggle()
             }
-            option(".*", on: tab.findOptions.regex, help: l.t("Регулярное выражение", "Regular expression")) {
-                tab.findOptions.regex.toggle()
+            option(".*", on: target.findOptions.regex, help: l.t("Регулярное выражение", "Regular expression")) {
+                target.findOptions.regex.toggle()
             }
             Rectangle().fill(Ink.hairline).frame(width: 1, height: 16)
-            icon("chevron.up", help: l.t("Предыдущее (⇧⌘G)", "Previous (⇧⌘G)")) { tab.step(forward: false) }
-            icon("chevron.down", help: l.t("Следующее (⌘G)", "Next (⌘G)")) { tab.step(forward: true) }
-            icon("xmark", help: l.t("Закрыть (Esc)", "Close (Esc)")) { tab.closeFind() }
+            icon("chevron.up", help: l.t("Предыдущее (⇧⌘G)", "Previous (⇧⌘G)")) { target.step(forward: false) }
+            icon("chevron.down", help: l.t("Следующее (⌘G)", "Next (⌘G)")) { target.step(forward: true) }
+            icon("xmark", help: l.t("Закрыть (Esc)", "Close (Esc)")) { target.closeFind() }
         }
         .padding(.leading, 14)
         .padding(.trailing, 8)
         .frame(height: 38)
         .glassEffect(.regular, in: Capsule())
         .onAppear { focused = true }
-        .onChange(of: tab.findFocus) { focused = true }
-        .onChange(of: tab.findTerm) { tab.restartSearch() }
+        .onChange(of: target.findFocus) { focused = true }
+        .onChange(of: target.findTerm) { target.restartSearch() }
     }
 
     /// "3/14", "нет совпадений" или пусто, пока ничего не введено. Больше тысячи совпадений SwiftTerm не считает.
     private var counter: String {
-        guard !tab.findTerm.isEmpty else { return "" }
-        let (index, total) = tab.findPosition
+        guard !target.findTerm.isEmpty else { return "" }
+        let (index, total) = target.findPosition
         if total == 0 { return l.t("нет", "none") }
         return "\(index)/" + (total >= 1000 ? "1000+" : "\(total)")
     }
@@ -2854,7 +2854,7 @@ struct TerminalFindBar: View {
     private func option(_ title: String, on: Bool, help: String, action: @escaping () -> Void) -> some View {
         Button {
             action()
-            tab.restartSearch()
+            target.restartSearch()
         } label: {
             Text(title)
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))

@@ -233,8 +233,9 @@ final class FakeTabs: RemoteTabSource {
     func remoteTabs() -> [RemoteTab] { tabs }
     func remoteScreen(_ id: String, from: Int?, to: Int?) -> RemoteScreen? {
         guard tabs.contains(where: { $0.id == id }) else { return nil }
-        var s = RemoteScreen(lines: (0..<4000).map { "строка \($0)" })
-        s.rows = Array((from ?? 1000)..<((from ?? 1000) + 4000))
+        let start = from ?? 1000, count = max(0, min(4000, (to ?? start + 4000) - start))
+        var s = RemoteScreen(lines: (0..<count).map { "строка \($0)" })
+        s.rows = Array(start..<(start + count))
         s.oldest = 10
         s.prompts = [PromptMark(row: 1200, text: "проверь все")]
         return s

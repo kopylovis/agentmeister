@@ -24,6 +24,7 @@ final class RemoteMacMode: ObservableObject {
     /// Вкладка, которую просят закрыть: агент на том Mac завершится, поэтому сначала вопрос.
     @Published var closing: RemoteTab?
     @Published var showNotes = false
+    @Published var showPalette = false
     /// Заметки того Mac новее этого времени (его часы, секунды Unix) еще не показывали.
     @Published private(set) var notesSeen = 0
     @Published private(set) var feed: RemoteMacFeed?
@@ -50,6 +51,9 @@ final class RemoteMacMode: ObservableObject {
 
     var active: Bool { session != nil }
     var mac: RemoteMac? { session?.mac }
+    /// Поверх открытого листа SwiftUI второй не покажет.
+    var sheetOpen: Bool { showPairing || showNewSession || showNotes || showPalette }
+    var canFind: Bool { feed != nil && session?.shownTabs.isEmpty == false }
     var tab: RemoteTab? { session?.tabs.first { $0.id == selected } }
 
     init(store: RemoteMacStore = RemoteMacStore(), keys: RemoteMacKeys? = nil,
@@ -158,6 +162,7 @@ final class RemoteMacMode: ObservableObject {
         closing = nil
         showNewSession = false
         showNotes = false
+        showPalette = false
         newSessionProject = nil
     }
 
@@ -245,10 +250,10 @@ final class RemoteMacMode: ObservableObject {
 
     /// Вписать текст в поле запроса вкладки, не отправляя. first: перед тем, что там уже набрано. Поля в этот момент
     /// может и не быть: вкладку переключили, пока тот Mac отвечал.
-    func insert(_ text: String, into tab: String, first: Bool = false) {
+    func insert(_ text: String, into tab: String, first: Bool = false, separator: String = "\n") {
         guard active, !text.isEmpty else { return }
         let old = drafts[tab] ?? ""
-        drafts[tab] = old.isEmpty ? text : first ? text + "\n" + old : old + (old.last?.isWhitespace == true ? "" : "\n") + text
+        drafts[tab] = old.isEmpty ? text : first ? text + separator + old : old + (old.last?.isWhitespace == true ? "" : "\n") + text
         draftPushes += 1
     }
 
@@ -280,10 +285,10 @@ final class RemoteMacMode: ObservableObject {
     /// Перечислены все действия: новое не соберется, пока для него не решено, можно ли его на другом Mac.
     static func command(_ action: ShortcutAction) -> Command {
         switch action {
-        case .newSession, .newTab, .closeTab, .nextTab, .previousTab, .waitingTab, .translateInput: .there
+        case .newSession, .newTab, .closeTab, .nextTab, .previousTab, .waitingTab, .translateInput, .palette: .there
         // боковая панель есть в обоих режимах, остальные открывают свои окна этого Mac
         case .sidebar, .library, .usage, .showApp: .same
-        case .newTerminal, .previousPrompt, .nextPrompt, .restart, .parallel, .palette, .ask, .shot, .editInput,
+        case .newTerminal, .previousPrompt, .nextPrompt, .restart, .parallel, .ask, .shot, .editInput,
              .inspector, .browser: .off
         }
     }
@@ -315,6 +320,7 @@ final class RemoteMacMode: ObservableObject {
         case .previousTab: selectNeighbor(-1)
         case .waitingTab: selectWaiting()
         case .translateInput: translateRequests += 1
+        case .palette: showPalette = true
         default: break
         }
         return true
@@ -347,6 +353,7 @@ final class RemoteMacFeed: ObservableObject {
     @Published private(set) var loadingEarlier = false
 
     let tab: String
+    let find = RemoteMacFind()
     private weak var session: RemoteMacSession?
     private var job: Task<Void, Never>?
     private var wake: CheckedContinuation<Void, Never>?
@@ -358,6 +365,7 @@ final class RemoteMacFeed: ObservableObject {
     init(session: RemoteMacSession, tab: String) {
         self.session = session
         self.tab = tab
+        find.onOpen = { [weak self] in self?.loadAll() }
     }
 
     func start() {
@@ -429,14 +437,27 @@ final class RemoteMacFeed: ObservableObject {
     }
 
     /// Долистали до верха: еще строки истории.
-    func loadEarlier() {
-        guard !loadingEarlier, canLoadEarlier, let session, let first = scroll.first, let oldest = screen?.oldest else { return }
-        loadingEarlier = true
+    func loadEarlier() { Task { await loadChunk() } }
+
+    /// Для поиска: вся история, какую тот Mac отдает, пока панель поиска открыта.
+    private func loadAll() {
         Task {
-            defer { loadingEarlier = false }
-            guard let chunk = try? await session.history(tab, from: max(oldest, first - Self.step), to: first) else { return }
-            if scroll.prepend(chunk, before: first) { lines = scroll.lines }
+            while find.finding, canLoadEarlier {
+                // кусок уже просит прокрутка
+                if loadingEarlier { try? await Task.sleep(for: .milliseconds(50)) } else if await !loadChunk() { return }
+            }
         }
+    }
+
+    @discardableResult
+    private func loadChunk() async -> Bool {
+        guard !loadingEarlier, canLoadEarlier, let session, let first = scroll.first, let oldest = screen?.oldest else { return false }
+        loadingEarlier = true
+        defer { loadingEarlier = false }
+        guard let chunk = try? await session.history(tab, from: max(oldest, first - Self.step), to: first),
+              scroll.prepend(chunk, before: first) else { return false }
+        lines = scroll.lines
+        return true
     }
 
     /// Действие во вкладке и сразу свежий экран. Ошибка остается на экране до следующего удачного действия.
