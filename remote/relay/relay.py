@@ -123,6 +123,21 @@ class WebSocket:
             self.writer.write(head + data)
             await self.writer.drain()
 
+    async def alive(self, wait):
+        """Ответит ли та сторона за wait секунд. После сна или смены сети соединение выглядит открытым, но мертво."""
+        since = time.monotonic()
+        try:
+            await asyncio.wait_for(self.send(9), wait)
+        except (Closed, ConnectionError, asyncio.TimeoutError):
+            return False
+        while time.monotonic() - since < wait:
+            if self.closed:
+                return False
+            if self.last_seen > since:
+                return True
+            await asyncio.sleep(0.05)
+        return False
+
     async def close(self, code=1000):
         if self.closed:
             return
@@ -169,7 +184,7 @@ class Client:
 
 class Relay:
     def __init__(self, admin_hash, origins=(), max_mailboxes=8, max_clients=4, per_ip=32,
-                 trusted_proxies=(), auth_timeout=10.0, idle_timeout=90.0, ping_every=30.0,
+                 trusted_proxies=(), auth_timeout=10.0, idle_timeout=50.0, ping_every=20.0, probe_wait=3.0,
                  open_hosts=False, max_mailboxes_per_ip=4, max_owners=None):
         self.admin_hash, self.origins = admin_hash, set(origins)
         self.open_hosts, self.max_mailboxes_per_ip = open_hosts, max_mailboxes_per_ip
@@ -181,6 +196,7 @@ class Relay:
         self.max_mailboxes, self.max_clients, self.per_ip = max_mailboxes, max_clients, per_ip
         self.trusted = [ipaddress.ip_network(p) for p in trusted_proxies]
         self.auth_timeout, self.idle_timeout, self.ping_every = auth_timeout, idle_timeout, ping_every
+        self.probe_wait = probe_wait  # сколько ждать ответа от старого соединения, прежде чем отдать его место
         self.mailboxes = {}
         self.conns = {}  # адрес -> число открытых соединений
 
@@ -365,8 +381,8 @@ class Relay:
             if not hmac.compare_digest(digest(admin), self.admin_hash):
                 return await self.reject(ws, BAD_AUTH)
         elif self.open_hosts and "claim" in auth:
-            if mid in self.mailboxes:
-                return await ws.close(BUSY)
+            if mid in self.mailboxes and mid not in self.owners:
+                return await ws.close(BUSY)  # ящик занят Mac с токеном администратора
             code = self.claim(mid, auth.get("claim"), ip)
             if code == BAD_AUTH:
                 return await self.reject(ws, BAD_AUTH)
@@ -374,9 +390,14 @@ class Relay:
                 return await ws.close(code)
         else:
             return await self.reject(ws, BAD_AUTH)
-        box = self.mailboxes.get(mid)
-        if box is not None:
-            return await ws.close(BUSY)
+        old = self.mailboxes.get(mid)
+        if old is not None:
+            # тот же Mac вернулся после сна или смены сети, а прежнее соединение еще не истекло. Ответило, значит занято
+            if await old.host.alive(self.probe_wait) or self.mailboxes.get(mid) not in (old, None):
+                return await ws.close(BUSY)
+            await asyncio.gather(old.host.close(1001), self.evict(old))
+            if mid in self.mailboxes:
+                return await ws.close(BUSY)
         if len(self.mailboxes) >= self.max_mailboxes:
             return await ws.close(LIMIT)
         box = self.mailboxes[mid] = Mailbox(mid, ws)
@@ -389,9 +410,12 @@ class Relay:
                     raise Closed(1003)
                 await self.host_frame(box, data)
         finally:
-            del self.mailboxes[mid]
-            for c in list(box.clients.values()):
-                await c.ws.close(OFFLINE)
+            await self.evict(box)
+
+    async def evict(self, box):
+        if self.mailboxes.get(box.id) is box:
+            del self.mailboxes[box.id]
+        await asyncio.gather(*(c.ws.close(OFFLINE) for c in list(box.clients.values())))
 
     async def host_frame(self, box, data):
         kind, body = data[0], data[1:]
@@ -478,6 +502,15 @@ class Relay:
         # ящика нет, Mac не в сети или токен чужой: телефону одно и то же, без подсказки, что именно
         if not isinstance(token, str) or not TOKEN_RE.match(token) or box is None or not box.knows(token):
             return await self.reject(ws, OFFLINE)
+        if len(box.clients) >= self.max_clients:
+            # мертвые соединения место не занимают
+            old = list(box.clients.values())
+            for c, ok in zip(old, await asyncio.gather(*(c.ws.alive(self.probe_wait) for c in old))):
+                if not ok:
+                    box.clients.pop(c.sid, None)
+                    await c.ws.close(OFFLINE)
+        if box.host.closed:
+            return await ws.close(OFFLINE)
         if len(box.clients) >= self.max_clients:
             return await ws.close(LIMIT)  # одноразовый токен при этом остается
         box.take_token(token)

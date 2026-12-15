@@ -89,6 +89,11 @@ final class RemoteMacSession: ObservableObject {
         start()
     }
 
+    /// Сеть этого Mac появилась или сменилась.
+    func networkChanged() {
+        if connection == .online { link?.check() } else { retryNow() }
+    }
+
     private func halt(_ state: Connection) {
         generation += 1
         job?.cancel()
@@ -151,14 +156,14 @@ final class RemoteMacSession: ObservableObject {
             }
             if gen == generation { connection = .online }
         } catch {
-            l.close()
+            l.silent()
         }
         let watch = Task { [timing] in
             while l.closed == nil {
                 try await Task.sleep(for: .seconds(timing.heartbeat))
                 if Date().timeIntervalSince(l.openedAt) > timing.lifetime { return l.close() }
                 guard Date().timeIntervalSince(l.lastHeard) >= timing.heartbeat else { continue }
-                do { try await l.request("hello", timeout: timing.request) } catch { return l.close() }
+                do { try await l.request("hello", timeout: timing.request) } catch { return l.silent() }
             }
         }
         let reason = await l.untilClosed()

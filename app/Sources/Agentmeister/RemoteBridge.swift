@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import Combine
 
 /// Мост к ретранслятору удаленного доступа (remote/PROTOCOL.md). Подключается сам, исходящим WebSocket: у
 /// приложения нет слушающего порта, до которого дотянулась бы сессия из песочницы. Настройки берет из
@@ -80,6 +81,7 @@ final class RemoteBridge: ObservableObject {
     private var task: URLSessionWebSocketTask?
     private let session = URLSession(configuration: .ephemeral)
     private var timer: Timer?
+    private var watch: Set<AnyCancellable> = []
     private var stamps: [String: Date?] = [:]
     private var retry: TimeInterval = 2
     private var retryAt: Date?
@@ -94,7 +96,20 @@ final class RemoteBridge: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
+        NetworkWatch.shared.changed.merge(with: NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification).map { _ in })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in MainActor.assumeIsolated { self?.networkChanged() } }.store(in: &watch)
         poll()
+    }
+
+    /// Сеть сменилась или Mac проснулся: на связи проверить, жива ли она, иначе подключаться сейчас, а не после паузы.
+    private func networkChanged() {
+        guard host != nil else { return }
+        if status == .online { return probe(timeout: 5) }
+        task?.cancel(with: .goingAway, reason: nil)
+        task = nil
+        retry = 2
+        connect()
     }
 
     private func changed(_ name: String) -> Bool {
@@ -260,7 +275,7 @@ final class RemoteBridge: ObservableObject {
         }
     }
 
-    /// Связь пропала: через 2, 4, 8… до 60 секунд попробовать снова.
+    /// Связь пропала: через 2, 4, 8… до 30 секунд попробовать снова.
     private func lost(_ task: URLSessionWebSocketTask) {
         let code = task.closeCode.rawValue
         self.task = nil
@@ -268,7 +283,7 @@ final class RemoteBridge: ObservableObject {
         host?.disconnected()
         status = .offline(code: code == 0 ? nil : code)
         retryAt = Date().addingTimeInterval(retry)
-        retry = min(retry * 2, 60)
+        retry = min(retry * 2, 30)
     }
 
     private func disconnect() {

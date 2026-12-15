@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // после обновления приложения подтянуть agentmeister и promptsill из Homebrew, если они оттуда
         BrewSync.start()
         // удаленный доступ с телефона: мост подключается к ретранслятору, если он включен в настройках
+        NetworkWatch.shared.start()
         RemoteBridge.shared.start()
     }
 

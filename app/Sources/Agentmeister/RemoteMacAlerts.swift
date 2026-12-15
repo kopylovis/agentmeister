@@ -116,6 +116,17 @@ final class RemoteMacAlerts: ObservableObject {
         sync(macs, busy: busy)
     }
 
+    /// Сеть этого Mac появилась или сменилась: кто на связи, тех проверить, остальным не ждать паузы.
+    func networkChanged(_ macs: [RemoteMac], busy: String?) {
+        for (id, l) in listeners {
+            if let link = l.link { link.check() } else {
+                stop(l)
+                listeners[id] = nil
+            }
+        }
+        sync(macs, busy: busy)
+    }
+
     private func stop(_ l: Listener) {
         l.stopped = true
         l.job?.cancel()
@@ -168,7 +179,7 @@ final class RemoteMacAlerts: ObservableObject {
                 try await Task.sleep(for: .seconds(timing.heartbeat))
                 if Date().timeIntervalSince(link.openedAt) > timing.lifetime { return link.close() }
                 guard Date().timeIntervalSince(link.lastHeard) >= timing.heartbeat else { continue }
-                do { try await link.request("hello", timeout: timing.request) } catch { return link.close() }
+                do { try await link.request("hello", timeout: timing.request) } catch { return link.silent() }
             }
         }
         defer { beat.cancel() }

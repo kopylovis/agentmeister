@@ -514,6 +514,7 @@ private struct RemoteSubtaskSlot: View {
 struct RemoteOfflineBar: View {
     @EnvironmentObject var backend: Backend
     @ObservedObject var session: RemoteMacSession
+    @ObservedObject private var network = NetworkWatch.shared
     var l: L { L(backend.state.lang) }
 
     var body: some View {
@@ -533,7 +534,8 @@ struct RemoteOfflineBar: View {
     }
 
     private var title: String {
-        switch session.connection {
+        guard network.online else { return l.t("На этом Mac нет сети", "This Mac is offline") }
+        return switch session.connection {
         case .offline(_, true): l.t("\(session.mac.name) не отвечает", "\(session.mac.name) isn't responding")
         case .offline: l.t("Нет связи с ретранслятором", "Can't reach the relay")
         default: l.t("Подключаюсь к \(session.mac.name)", "Connecting to \(session.mac.name)")
@@ -541,7 +543,8 @@ struct RemoteOfflineBar: View {
     }
 
     private var detail: String? {
-        switch session.connection {
+        guard network.online else { return l.t("Подключусь сам, когда сеть вернется.", "It reconnects by itself once the network is back.") }
+        return switch session.connection {
         case .offline(let n, true):
             l.t("Он выключен, спит, без сети или отозвал этот Mac: отсюда причину не узнать. Следующая попытка через \(n) с.",
                 "It's off, asleep, offline or has revoked this Mac: there's no way to tell from here. Next try in \(n) s.")

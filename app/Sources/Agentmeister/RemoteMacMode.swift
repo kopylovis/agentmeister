@@ -94,6 +94,14 @@ final class RemoteMacMode: ObservableObject {
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.woke() } }.store(in: &watch)
+        NetworkWatch.shared.changed
+            .sink { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.session?.networkChanged()
+                    self.alerts.networkChanged(self.macs, busy: self.busy)
+                }
+            }.store(in: &watch)
     }
 
     private func woke() {

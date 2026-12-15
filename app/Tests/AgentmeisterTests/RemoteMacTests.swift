@@ -688,6 +688,45 @@ private func repository(_ files: [String: String]) throws -> String {
 }
 
 @MainActor
+@Test func remoteMacTellsASilentMacFromALostNetwork() async throws {
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)
+    s.start()
+    try await until("связь") { s.connection == .online }
+    // канал открыт, а тот Mac молчит: ретранслятор ни при чем
+    net.mute = true
+    s.networkChanged()
+    try await until("молчит") { if case .offline(_, true) = s.connection { return true } else { return false } }
+    net.mute = false
+    // паузу между попытками не ждем
+    s.networkChanged()
+    try await until("вернулся") { s.connection == .online }
+    // нет самого ретранслятора
+    net.refuse = 0
+    net.drop()
+    try await until("сети нет") { if case .offline(_, false) = s.connection { return true } else { return false } }
+    s.stop()
+}
+
+@MainActor
+@Test func networkWatchReportsOnlyRealChanges() async throws {
+    let w = NetworkWatch()
+    var count = 0
+    let sink = w.changed.sink { count += 1 }
+    defer { sink.cancel() }
+    w.update(up: true, look: "en0")
+    w.update(up: true, look: "en0")
+    w.update(up: false, look: "")
+    #expect(!w.online)
+    try await Task.sleep(for: .seconds(1.2))
+    #expect(count == 0)  // первый ответ и пропажа сети это не повод подключаться
+    w.update(up: true, look: "en0")
+    w.update(up: true, look: "en0,utun4")
+    #expect(w.online)
+    try await Task.sleep(for: .seconds(1.3))
+    #expect(count == 1)  // два изменения подряд это одно
+}
+
+@MainActor
 @Test func remoteMacSendsAPromptOnceEvenIfTheAnswerIsLost() async throws {
     let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)
     s.start()

@@ -121,6 +121,8 @@ final class RemoteMacLink {
             return link
         } catch {
             channel.close()
+            // ретранслятор впустил, значит, сеть есть и молчит именно тот Mac
+            if error as? RemoteMacError == .timeout { throw RemoteMacError.closed(RemoteMacError.noAccess) }
             throw error
         }
     }
@@ -191,6 +193,14 @@ final class RemoteMacLink {
     }
 
     func close() { shut(RemoteMacError.closed(0)) }
+
+    /// Тот Mac перестал отвечать, хотя канал открыт.
+    func silent() { shut(RemoteMacError.closed(RemoteMacError.noAccess)) }
+
+    /// Сеть сменилась: канал мог умереть молча.
+    func check(timeout: TimeInterval = 5) {
+        Task { do { try await request("hello", timeout: timeout) } catch { silent() } }
+    }
 
     /// Ждет, пока канал закроется, и возвращает причину.
     func untilClosed() async -> Error {
