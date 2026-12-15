@@ -47,6 +47,7 @@ section{padding:40px 0}
 .card p{margin-bottom:14px}
 footer{padding-top:28px;padding-bottom:48px;font-size:14px;color:var(--ink2)}
 footer p{max-width:60em}
+footer p+p{margin-top:8px}
 .narrow{max-width:600px;padding-top:24px;padding-bottom:40px}
 .narrow h1{font-size:clamp(32px,6vw,44px)}
 .narrow>p{margin-top:14px}

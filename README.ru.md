@@ -109,4 +109,4 @@ agentmeister notify         уведомления на Mac и телефон
 - [Сборка из исходников и выпуск версий](docs/ru/development.md)
 
 На скриншотах выдуманные проекты из демо-режима. Как устроено и собирается приложение, описано в
-[app/README.md](app/README.md).
+[app/README.ru.md](app/README.ru.md).

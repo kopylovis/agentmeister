@@ -216,7 +216,7 @@ struct RemotePane: View {
     private func relayRows(_ r: SettingsData.Remote) -> some View {
         row(l.t("Адрес", "Address"),
             r.shared == true ? l.t("Общий ретранслятор Agentmeister. Прочитать сообщения он не может.", "The shared Agentmeister relay. It can't read the messages.")
-                : l.t("Прочитать сообщения ретранслятор не может. Как поставить свой, описано в remote/relay/README.md.", "The relay can't read the messages. remote/relay/README.md explains how to run your own.")) {
+                : l.t("Прочитать сообщения ретранслятор не может. Как поставить свой, описано в remote/relay/README.ru.md.", "The relay can't read the messages. remote/relay/README.md explains how to run your own.")) {
             HStack(spacing: 8) {
                 if r.shared != true {
                     Button(l.t("Общий", "Shared")) { run(["remote", "relay", "default"]) }

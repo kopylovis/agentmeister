@@ -16,7 +16,7 @@ Intel.
 Download `Agentmeister-<version>.dmg` from the
 [latest release](https://github.com/kopylovis/agentmeister/releases/latest), open it and drag Agentmeister to
 Applications. The app is signed with Developer ID and notarized. What it does and how to build it is described in
-[app/README.md](../app/README.md), in Russian.
+[app/README.md](../app/README.md).
 
 The `agentmeister` CLI and promptsill ship inside the app. When the app runs from Applications, it links
 `~/.local/bin/agentmeister` and `~/.local/bin/promptsill` to them if the commands aren't installed yet, so Homebrew is

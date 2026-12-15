@@ -3,7 +3,7 @@
 [English](../development.md)
 
 Как поставить agentmeister из исходников и как выпустить новую версию. Сборка десктопного приложения описана в
-[app/README.md](../../app/README.md).
+[app/README.ru.md](../../app/README.ru.md).
 
 ## Установка из исходников
 

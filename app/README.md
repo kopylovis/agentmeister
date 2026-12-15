@@ -1,16 +1,23 @@
-# Agentmeister для Mac
+# Agentmeister for Mac
 
-Окно SwiftUI вместо iTerm2. Слева проекты из папки проектов и их последние сессии, справа вкладки на
-[SwiftTerm](https://github.com/migueldeicaza/SwiftTerm). Во вкладке агента `agentmeister <проект> -n` с `-x`,
-`--proxy=<имя>` или `-d` запускает Claude Code или Codex через proxy с sandbox-exec или напрямую, как во вкладке
-терминала. Вкладка может быть и обычным терминалом без агента. Боковая панель, панель инструментов и
-панель сессии системные, в macOS 26 они рисуются жидким стеклом. Язык берется тот же, что у меню agentmeister.
+English · [Русский](README.ru.md)
 
-Нужны macOS 26 и Xcode 26.
+A SwiftUI window in place of iTerm2. Projects from your project folders and their recent sessions are on the left, tabs
+built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) are in the middle, and the session panel is on the
+right. These are three cards in the Liquid Glass of macOS 26. The language is the one the agentmeister menu uses.
 
-## Запуск
+In an agent tab, `agentmeister <project> -n` with `-x`, `--proxy=<name>` or `-d` starts Claude Code or Codex through the
+proxy under sandbox-exec or directly, the same as in a terminal tab. Antigravity and Ori Code start the same way. Their
+support is experimental, and Antigravity runs [in its own sandbox](../docs/proxy.md#antigravity). A tab can also be a
+plain terminal without an agent.
 
-Из обычного терминала, не из proxy-сессии: у SwiftPM своя песочница macOS, и внутри sandbox-exec она падает.
+This page covers building the app and what is inside it. Using it is described in the [README](../README.md) and in
+[docs](../docs/install.md). [`SPIKE.md`](SPIKE.md) has the results of the SwiftTerm trial.
+
+## Building the app
+
+You need macOS 26 and Xcode 26. Build from a normal terminal, not from a proxied session. SwiftPM has a macOS sandbox of
+its own and fails inside sandbox-exec.
 
 ```sh
 cd ~/Developer/agentmeister
@@ -18,170 +25,280 @@ make app                                  # app/build/Agentmeister.app
 open app/build/Agentmeister.app
 ```
 
-`app/bundle.sh` собирает `.app` из готового бинарника: Info.plist с bundle id `com.agentmeister.app` и схемой
-ссылок `agentmeister://`, иконка из `share/agentmeister/icon.png`, подпись первым сертификатом Developer ID
-Application или Apple Development из связки (или `AGENTMEISTER_SIGN=<имя>`, без сертификата ad-hoc).
-Разрешения macOS привязаны к подписи, поэтому одна подпись между сборками бережет их. Для отладки хватает
-`cd app && swift run Agentmeister`.
+`app/bundle.sh` assembles the `.app` from the built binary. It writes Info.plist with the bundle id
+`com.agentmeister.app` and the `agentmeister://` link scheme, takes the icon from `share/agentmeister/icon.png` and signs
+the app with the first Developer ID Application certificate in the keychain, or with the first Apple Development one if
+there is none. `AGENTMEISTER_SIGN=<name>` picks another certificate, and without any the signature is ad-hoc. macOS ties
+permissions to the signature, so keeping one signature between builds keeps them.
 
-Из proxy-сессии агент собирает приложение через `agentmeister host-run agentmeister-app-build`.
+For debugging, `cd app && swift run Agentmeister` is enough. From a proxied session an agent builds the debug version
+with `agentmeister host-run agentmeister-app-build`.
 
-## Как устроено
+`Views.swift` and `MainLayout.swift` draw the window. `Strings.swift` has the shared texts in Russian and English, and
+the rest sit next to the code in `l.t` calls.
 
-- `Backend.swift` опрашивает в два темпа. Статусы открытых сессий он читает сам из
-  `~/.claude/sessions/<pid>.json` раз в 2 секунды. Полный `agentmeister app-state` (JSON с проектами,
-  сессиями, proxy и режимами) идет при запуске, когда окно становится активным, раз в минуту и после смены
-  статуса сессии. `app-state` берет заголовки неизменившихся сессий из кэша `~/.cache/mnrh/app-state`, один
-  запуск стоит около 0.1 секунды процессора. Окружение и PATH берутся из `zsh -l -i`,
-  потому что у приложения из Dock PATH без Homebrew, а PATH часто дописывают в `.zshrc`.
-- `Tabs.swift` держит вкладки. Вкладка узнает свою сессию Claude Code по дереву процессов: процесс из
-  `~/.claude/sessions/<pid>.json` должен быть потомком shell этой вкладки. Так у вкладки появляется статус
-  "ждет ответа" и id сессии для перезапуска.
-- Вкладки сохраняются в `~/Library/Application Support/Agentmeister/tabs.json` при каждом изменении и
-  открываются снова при следующем запуске. Сессия Claude Code продолжается с того же места. Сессию, открытую
-  в другом окне, приложение не трогает, а пустую, без ответа Claude, начинает заново. После сбоя приложения
-  или перезагрузки Mac лист спрашивает, какие сессии открыть снова, после обычного выхода вкладки открываются
-  без вопроса.
-- Окно "Сессии" (⇧⌘O, кнопка с книгами в панели инструментов) показывает все сессии всех проектов, ищет по
-  переписке тем же индексом, что `agentmeister sessions search`, и показывает последние сообщения выбранной
-  сессии. Оттуда сессию можно продолжить во вкладке, переименовать, перенести, сжать или удалить. Данные идут через `agentmeister app-state
-  search` и `app-state read`. Окно, запрос и выбранная сессия возвращаются после перезапуска.
-- В разделе настроек "Статистика" (⇧⌘U) видны недельные лимиты Claude, активное время по дням и проектам,
-  расход токенов Claude Code и Codex по агентам и моделям и самые тяжелые сессии. Трафик новых вкладок агентов считается отдельно для direct и каждого
-  маршрута proxy. Кнопка справа от маршрута открывает месячный лимит на прием и отправку.
-- Сессию, которая открыта в другом окне (iTerm2, Terminal, второй Agentmeister), приложение не продолжает,
-  а предупреждает: второй Claude на той же переписке перемешал бы ответы.
-- `/restart`, `/forget`, `/fresh` и `/slim` работают внутри вкладки. Вкладка ставит `MNRH_RESTART_HOOK=2`, как
-  хук `share/agentmeister/restart.zsh`, и после выхода agentmeister выполняет задания из
-  `~/.cache/mnrh/restart/<tty>` через `restart_job.py take` и `run`.
-- Настройки (⌘,) разделены на Основные (язык, оформление, значок в строке меню, мастер первого запуска),
-  Proxy и host-run, Режимы с правилами guard, Уведомления с Telegram и телефоном, Терминал (шрифт, размер,
-  цвета), Агенты, Горячие клавиши и Диагностику с проверками `agentmeister doctor`. Данные идут через `app-state settings` и
-  `app-state doctor`, изменения теми же командами, что в CLI (`notify`, `guard skip`, `proxy restart`).
-  Шаги, которым нужен терминал (`proxy setup`, `lid setup` с sudo, подключение бота), открываются
-  служебной вкладкой в главном окне.
-- Когда подписок proxy больше одной (`agentmeister proxy add`), в листе новой сессии, в листе параллельной
-  задачи и в меню маршрута на экране проекта появляется выбор подписки. По очереди значит `-x` (каскад), а
-  только одна значит `--proxy=<имя>`. Подписку новых сессий по умолчанию выбирают в Настройки → Proxy, она
-  хранится там же, где выбор в меню терминала (`proxy remember vps:<имя>`). Вкладка помнит свою подписку
-  в tabs.json, а терминал из нее идет через `proxy run --via <имя>`.
-  Подписку открытой вкладки меняет меню вкладки и кнопка в строке под ней, это перезапуск той же сессии.
-  Настройки → Proxy показывают все подписки, добавляют новую (`proxy add` во вкладке-утилите, с проверкой
-  выхода) и удаляют лишнюю (`proxy remove <имя>`).
-- Уведомления "Claude ждет" знают вкладки приложения. Вкладка передает свой id в `AGENTMEISTER_TAB`, окно
-  пишет в `~/.cache/mnrh/app/front.json`, какая вкладка выбрана и активно ли оно, и хук не шлет уведомление о
-  вкладке, на которую ты смотришь. Клик кладет запрос в `~/.cache/mnrh/app/focus.json` и открывает
-  `agentmeister://focus?tab=<id>`, приложение выбирает вкладку и выходит вперед.
-- Мастер первого запуска открывается сам один раз и снова из меню Help. Он показывает агентов, proxy, вход
-  (`claude auth login` и `codex login` через `agentmeister proxy run`), режимы и `setup`. Признак входа
-  `app-state settings` берет из файлов самих агентов, токены не читает.
-- Вкладку терминала без агента открывает ⌃⌘T, пункт "Открыть терминал здесь" в меню вкладки и проекта, лист
-  новой сессии и поле на экране проекта, где текст из поля становится первой командой. Через proxy shell идет
-  в той же строгой песочнице, что Codex: сеть только через mihomo, git по ssh тоже через него. Напрямую это
-  обычный shell входа.
-- "+" в конце полосы вкладок и у проекта в боковой панели открывает меню Claude Code, Codex и Терминал, с маршрутом по
-  умолчанию из настроек proxy. Пока зажат ⌥, те же пункты открывают вкладку другим маршрутом. Claude открывается с
-  Remote Control.
-- Экран проекта открывается кликом по проекту в боковой панели или ссылкой `agentmeister://project?path=`. На нем
-  поле новой сессии, список сессий, действия и инструменты, бэклог, параллельные задачи и коммиты. Домашняя папка
-  тоже есть в списке проектов.
-- Ряд подзадач под полосой вкладок показывает фоновых агентов сессии (инструмент Agent), ее фоновые команды и
-  параллельные задачи, запущенные из этой вкладки. В ленте только идущие агенты и команды и параллельные задачи,
-  у подписи желтым число идущих. Лента прокручивается стрелками и затухает у края, за которым еще есть чипы, а
-  "+ задача" стоит на месте. Закончившиеся сворачиваются в два счетчика у "+ задача", бирюзовый для готовых и
-  красный для остановленных или упавших. Клик по счетчику открывает их список, строка в нем открывает вывод,
-  крестик убирает ее из ряда, иначе она пропадает сама через 15 минут. Клик по чипу открывает переписку агента
-  (задача, вызовы с результатами, отчет, время и токены) или вывод команды. Идущую команду в этом листе можно
-  остановить. Агенту придет обычное уведомление, что она упала, а в конце ее вывода будет строка, что ее
-  остановил пользователь и перезапускать не надо. Демо-сцены `subtasks` и `subtasks-list` показывают ряд с
-  выдуманными агентами и командами.
-- Панель сессии (⌥⌘I) показывает изменения рабочей копии с диффами. Окно "Изменения" показывает все диффы
-  репозитория со списком файлов и номерами строк и обновляется раз в 5 секунд. У изображения кнопка
-  "Открыть" запускает приложение macOS для этого формата, а "Сохранить копию…" копирует исходный файл.
-- Чип контекста в строке под вкладкой показывает размер контекста и предлагает `/compact`, `/slim` или оба.
-- В классическом режиме Claude Code и Codex над выводом закреплен текущий запрос с его номером, ⌘↑ и ⌘↓ переходят между запросами, засечки у
-  полосы прокрутки отмечают их, а список запросов ищет по ним. ⌘F ищет в выводе вкладки, с переключателями
-  регистра, целых слов и регулярных выражений. Переключатель "История Codex в терминале" находится в настройках
-  терминала. Он включен по умолчанию и действует при запуске или перезапуске вкладки.
-- В классическом режиме Claude Code и Codex клик в строке рядом со знаком ввода ставит курсор перед символом.
-  Фрагмент можно выделить мышью и удалить клавишей Delete. Двойной клик выделяет слово.
-  Выделение на нескольких строках работает для копирования.
-- Файлы, брошенные на вкладку, вставляются в нее путями. Во вкладке Codex клик по ссылке на локальное изображение
-  открывает предпросмотр. Клик с зажатой ⌘ сохраняет копию в "Загрузки". Если имя занято, копия получает номер.
-  ⌘V и ⌃V во вкладках Codex и Claude Code прикладывают к запросу картинку из буфера или один файл изображения из
-  Finder. В Claude Code клик по `[Image #N]` такой картинки показывает ее в Quick Look еще до отправки запроса.
-- Когда вкладка ждет ответа, на значке в Dock появляется число, а если приложение не впереди, значок
-  подпрыгивает. Значок в строке меню показывает открытые сессии, proxy, host-run и быстрые действия.
-- `Views.swift` рисует окно, `Strings.swift` хранит тексты на русском и английском.
+## Session data
 
-## Обновления
+`Backend.swift` polls at two rates. It reads the status of open sessions itself from `~/.claude/sessions/<pid>.json`
+every 2 seconds. The full `agentmeister app-state` (JSON with projects, sessions, proxy and modes) runs at launch, when
+the window becomes active, once a minute and after a session changes status. `app-state` takes the titles of unchanged
+sessions from the cache in `~/.cache/agentmeister/app-state`, and one run costs about 0.1 seconds of CPU time.
 
-Релизная сборка обновляется через Sparkle, как tossling desktop. Раз в день она читает
-`https://github.com/kopylovis/agentmeister/releases/latest/download/appcast.xml`, скачивает новую версию и ставит ее при
-выходе из приложения, чтобы не остановить агентов во вкладках. Скачанную версию сразу можно поставить из меню
-Agentmeister, пункт "Перезапустить и обновить до <версия>", вкладки вернутся сами.
+The environment and PATH come from `zsh -l -i`, because an app started from the Dock has a PATH without Homebrew, and
+people often add to PATH in `.zshrc`.
 
-После обновления приложение подтягивает и Homebrew. Если agentmeister или promptsill стоят из kopylovis/tap, при
-первом запуске новой версии в фоне идут `brew update` и `brew upgrade` для них (`BrewSync.swift`). Иначе терминал и
-строка состояния остались бы на старой версии: promptsill из Homebrew стоит в PATH раньше встроенного. Формула в tap
-обновляется через несколько минут после релиза, поэтому, пока brew не отдал agentmeister той же версии, что у
-приложения, попытка повторяется раз в час, не больше 24 раз на версию. Вывод brew пишется в
+`Tabs.swift` holds the tabs. A tab finds its Claude Code session by the process tree. The process from
+`~/.claude/sessions/<pid>.json` has to be a descendant of that tab's shell. This gives the tab its "waiting" status and
+the session id for a restart.
+
+On older installs the `~/.cache/agentmeister` folder is called `~/.cache/mnrh` until
+[`agentmeister migrate`](../docs/install.md#variables-and-settings-folders) moves it.
+
+### Restoring tabs
+
+Tabs are saved to `~/Library/Application Support/Agentmeister/tabs.json` on every change and open again at the next
+launch. A Claude Code session continues from the same place. The app leaves alone a session that is open in another
+window, and starts an empty one, with no reply from Claude, from scratch. After an app crash or a Mac restart a sheet
+asks which sessions to reopen. After a normal quit the tabs open without asking.
+
+A session that is open in another window (iTerm2, Terminal, a second Agentmeister) is not resumed, and the app shows a
+warning. A second Claude on the same conversation would mix up the replies of both.
+
+### Restarting from a tab
+
+`/restart`, `/forget`, `/fresh` and `/slim` work inside a tab. The tab sets `MNRH_RESTART_HOOK=2`, like the
+`share/agentmeister/restart.zsh` hook, and after agentmeister exits it runs the jobs from
+`~/.cache/agentmeister/restart/<tty>` through `restart_job.py take` and `run`.
+
+### Sessions window
+
+The Sessions window (⇧⌘O, also in the ⌘K palette) shows every session of every project, searches conversations with the
+same index as `agentmeister sessions search` and shows the last messages of the selected session. From there you can
+resume a session in a tab, rename, move, slim or delete it. Codex threads can only be resumed there or moved to Claude
+Code. The data comes from `agentmeister app-state search` and `app-state read`. The window, the query and the selected
+session come back after a restart.
+
+## Settings
+
+Settings (⌘,) have ten sections.
+
+- General, with the language, appearance, menu bar icon and first-run setup
+- Proxy and host-run
+- Modes, with the guard rules
+- Notifications, with Telegram and other ways to reach a phone
+- Remote access from a phone and from another Mac
+- Terminal, with the font, size and colors
+- Agents
+- Shortcuts
+- Usage
+- Diagnostics, with the `agentmeister doctor` checks
+
+The data comes from `app-state settings` and `app-state doctor`, and changes go through the same commands as in the CLI
+(`notify`, `guard skip`, `proxy restart`). Commands run in the background, and a sheet shows their output. `proxy setup`,
+`lid setup` with the macOS password dialog in place of sudo, and connecting a bot work this way too. If a command fails,
+"Open in Terminal" runs it again in a utility tab of the main window.
+
+### Usage
+
+The Usage section (⇧⌘U) shows Claude weekly limits, active time by day and project, Claude Code and Codex tokens by agent
+and model, and the heaviest sessions. Traffic of new agent tabs is counted separately for direct and for each proxy
+route. The button to the right of a route opens a monthly limit on received and sent traffic. The counting is described
+in [sessions.md](../docs/sessions.md#usage-in-the-app).
+
+### Proxy subscriptions
+
+With more than one proxy subscription (`agentmeister proxy add`), the new session sheet, the parallel task sheet and the
+route menu on the project screen offer a choice of subscription. In order means `-x` (the cascade), and only one means
+`--proxy=<name>`. The default subscription for new sessions is chosen in Settings › Proxy and host-run and stored in the
+same place as the choice in the terminal menu (`proxy remember vps:<name>`).
+
+A tab remembers its subscription in `tabs.json`, and a terminal opened from it goes through `proxy run --via <name>`. The
+tab menu and the button in the row under the tab change the subscription of an open tab, which restarts the same session.
+
+Settings › Proxy and host-run shows all subscriptions, adds a new one (`proxy add`, with its output and exit check in a
+sheet) and removes one you don't need (`proxy remove <name>`). Routes of individual agents and the "Ask every time" mode
+are described in [proxy.md](../docs/proxy.md#routes-of-new-sessions-in-the-app).
+
+### First-run setup
+
+The setup opens by itself once, and again from the Help menu. It asks for the language and project folders, then shows
+agents, the proxy, signing in (`claude auth login` and `codex login` through `agentmeister proxy run`), modes with
+`setup`, and macOS permissions. `app-state settings` tells whether you are signed in from the agents' own files, and for
+Antigravity from its keychain entry. It doesn't read access tokens. The email and plan of Codex come from `id_token`.
+
+## New tabs
+
+"+" at the end of the tab bar and next to a project in the sidebar opens a menu with the installed agents and a terminal,
+using the default route from the proxy settings. While ⌥ is held, the same items open a tab through the other route.
+Claude opens with Remote Control if it is on in Settings › Agents. It is off by default.
+
+A terminal tab without an agent opens with ⌃⌘T, with "Open terminal here" in the tab and project menus, from the new
+session sheet, and from the field on the project screen, where the text becomes the first command. Through the proxy the
+shell runs in the same strict sandbox as Codex. Its only network is mihomo, and git over ssh goes through it too. Opened
+directly, it is an ordinary login shell.
+
+The project screen opens with a click on a project in the sidebar or with an `agentmeister://project?path=` link. It has
+a field for a new session, the list of sessions, actions and tools, the backlog, parallel tasks and commits. The home
+folder is in the list of projects too.
+
+## Subtasks
+
+The subtask row under the tab bar shows the session's background agents (the Agent tool), its background commands and
+the parallel tasks started from this tab. The strip has only running agents and commands plus parallel tasks, and the
+label has the number running in yellow. It scrolls with arrows and fades at an edge that has more chips behind it, while
+"+ task" stays in place.
+
+Finished ones fold into two counters next to "+ task", teal for done and red for stopped or failed. A click on a counter
+opens their list, a row there opens the output, and the cross removes it from the row. Otherwise it goes away by itself
+after 15 minutes. For agents this time is set in Settings › General › Advanced, in the "Subagents in the list" row.
+
+A click on a chip opens the agent's conversation (the task, calls with results, the report, time and tokens) or the
+output of a command. A running command can be stopped in that sheet. The agent gets the usual notification that it failed,
+and the end of the output has a line saying that the user stopped it and it shouldn't be restarted.
+
+The demo scenes `subtasks` and `subtasks-list` show the row with made-up agents and commands.
+
+## Working in a tab
+
+The session panel (⌥⌘I) shows the changes in the working copy with the number of added and removed lines, and a click on
+a file opens its diff in the Changes window. That window shows every diff in the repository with a list of files and line
+numbers, and refreshes every 5 seconds while it is in front. For an image, "Open" starts the macOS app for that format,
+and "Save a Copy…" copies the original file.
+
+The context chip in the row under the tab shows the context size and offers `/compact`, `/slim` or both. Codex has only
+`/compact` there.
+
+### Pinned prompt
+
+When the conversation stays in the terminal scrollback, the current prompt is pinned above the output with its number. ⌘↑
+and ⌘↓ move between prompts, ticks next to the scroll bar mark them, and the list of prompts can be searched. ⌘F searches
+the tab's output, with switches for case, whole words and regular expressions.
+
+This depends on "Claude Code in the scrollback" and "Codex in the scrollback" in Settings › Terminal › Agent history.
+Both are on by default and apply when a tab starts or restarts. Without them the agent draws a full-screen interface.
+
+### Input line
+
+In the same classic mode of Claude Code and Codex, a click in the line next to the prompt sign puts the cursor at the
+nearest character boundary. You can select text with the mouse, across several lines too, and erase it with Delete or
+copy it. A double click selects a word. Selecting with the keyboard and editing in a separate window with ⌘E are
+described in [modes.md](../docs/modes.md#editing-the-input-line-in-the-app).
+
+### Images and files
+
+Files dropped on a tab are inserted as paths. In Codex and Claude Code tabs ⌘V and ⌃V attach an image from the clipboard
+or one image file from Finder to the prompt. In Claude Code a click on the `[Image #N]` of such an image shows it in
+Quick Look before the prompt is sent.
+
+In a Codex tab a click with ⌘ held on a link to a local image saves a copy to Downloads. If the name is taken, the copy
+gets a number. A plain click opens the file in its macOS app when links in Settings › Terminal are set to open always
+rather than with ⌘-click.
+
+## Notifications
+
+"Claude is waiting" notifications know about the app's tabs. A tab passes its id in `AGENTMEISTER_TAB`, the window writes
+to `~/.cache/agentmeister/app/front.json` which tab is selected and whether the window is active, and the hook sends
+nothing about the tab you are looking at. A click puts a request in `~/.cache/agentmeister/app/focus.json` and opens
+`agentmeister://focus?tab=<id>`, then the app selects the tab and comes to the front.
+
+When a tab waits for an answer, the Dock icon shows a number, and it bounces if the app is not in front. The menu bar
+icon shows open sessions, the proxy, host-run and quick actions.
+
+## Updates
+
+A release build updates through Sparkle, like tossling desktop. Once a day it reads
+`https://github.com/kopylovis/agentmeister/releases/latest/download/appcast.xml`, downloads a new version and installs it
+when you quit the app, so the agents in the tabs aren't stopped. A downloaded version can be installed right away from
+the Agentmeister menu with "Restart to Update to <version>", and the tabs come back by themselves.
+
+### Homebrew packages
+
+After an update the app brings Homebrew up to date too. If agentmeister or promptsill is installed from kopylovis/tap,
+the first launch of a new version runs `brew update` and `brew upgrade` for them in the background (`BrewSync.swift`).
+Otherwise the terminal and the status line would stay on the old version, because promptsill from Homebrew comes before
+the built-in one in PATH.
+
+The formula in the tap is updated a few minutes after a release. So until brew has the same agentmeister version as the
+app, the attempt repeats once an hour, at most 24 times per version. The brew output goes to
 `~/Library/Logs/Agentmeister/brew-upgrade.log`.
 
-Обновления включаются только у сборки с подписью Developer ID, если в `app/sparkle-public-key` лежит публичный ключ.
-Секретная половина живет в связке ключей Mac под именем agentmeister. Ее создает один раз
-`generate_keys --account agentmeister` из архива Sparkle (`app/build/cache/sparkle-2.10.0/bin`), резервную копию делает
-`generate_keys --account agentmeister -x <файл>`, ее место в менеджере паролей. Без этого ключа подписать
-следующее обновление нечем, и установленные копии придется обновлять вручную через DMG. `release.sh` проверяет, что
-ключ в связке совпадает с `app/sparkle-public-key`, подписывает DMG и кладет `appcast.xml` рядом с ним, оба файла
-уходят в релиз на GitHub.
+### Sparkle signing key
 
-## Горячие клавиши
+Updates are on only in a build signed with Developer ID, and only if `app/sparkle-public-key` has the public key. The
+secret half is in the Mac keychain under the name agentmeister. It is created once with
+`generate_keys --account agentmeister` from the Sparkle archive (`app/build/cache/sparkle-2.10.0/bin`).
+`generate_keys --account agentmeister -x <file>` makes a backup, which belongs in a password manager. Without this key
+the next update can't be signed, and installed copies will have to be updated by hand from a DMG.
 
-⌘, настройки, ⌘K палитра команд (вкладки, недавние сессии, действия, новая сессия в проекте), ⌘N новая сессия,
-⌘T новая вкладка в том же проекте (лист с выбором агента или терминала и маршрута, сразу выбраны как у текущей, ←→ агент, ⇥ маршрут, ↩ открыть), ⌃⌘T вкладка терминала, ⇧⌘B окно браузера через proxy (лист с выбором окна или профиля Chrome и маршрута), ⌘W закрыть вкладку, ⌘R перезапустить вкладку (та же
-сессия), ⌘1…⌘9, ⌃⇥ и ⌃⇧⇥ вкладки, ⌘J вкладка, которая ждет ответа, ⌘↑ и ⌘↓ предыдущий и следующий запрос, ⇧⌘O
-сессии, ⇧⌘U статистика, ⇧⌘P параллельная задача, ⇧⌘A спросить другой проект, ⇧⌘S снимок окна, ⌥⌘I панель сессии,
-⌃⌘S свернуть или развернуть проекты, ⌘F, ⌘G, ⇧⌘G и ⌘E поиск в терминале, ⌃⌥Space показать приложение из любого
-другого.
+`release.sh` checks that the key in the keychain matches `app/sparkle-public-key`, signs the DMG and puts `appcast.xml`
+next to it. Both files go into the GitHub release. The release steps are in
+[development.md](../docs/development.md#releasing).
 
-Сочетания меняются в Настройки → Горячие клавиши: нажать на клавишу в строке и набрать новое, Esc отменяет,
-Delete убирает. Занятое другим действием или системой сочетание не принимается. Свои сочетания лежат в
-UserDefaults (`shortcuts`), меню читает их из `ShortcutStore` в `Shortcuts.swift` и меняется сразу. Системные
-сочетания (⌘Q, ⌘,, ⌘H, правка текста), поиск в терминале, ⌘↩ и ⌘1…9 не меняются.
+## Shortcuts
 
-## Браузер через proxy
+⌘N opens a new session, ⌃⌘T a terminal tab, ⇧⌘P a parallel task. ⌘W closes a tab, and ⌘R restarts it with the same
+session, updating Claude Code first by default. ⌘1…⌘9, ⌃⇥ and ⌃⇧⇥ switch tabs, ⌘J opens the one that waits for an answer.
+⌘T opens a new tab in the same project. Its sheet has the agent or terminal and the route, with those of the current tab
+already selected. The left and right arrows change the agent, Tab the route, and Return opens it.
 
-Вкладкам через proxy приложение ставит `BROWSER` на свой помощник
-`~/Library/Application Support/Agentmeister/bin/agentmeister-browse`. Claude Code открывает страницы через
-`BROWSER`, поэтому вход, OAuth для MCP и другие страницы от агента грузятся во встроенном браузере, который ходит
-в сеть через тот же mihomo. Помощник передает ссылку приложению через `agentmeister://browse?url=`. Без mihomo
-браузер ничего не грузит, обхода напрямую нет, кроме localhost, куда агент принимает ответ входа. Ссылки по клику
-из вкладки входа тоже идут туда. Ссылку по клику из обычной вкладки через proxy приложение по умолчанию
-предлагает открыть в окне Agentmeister, в отдельном профиле Chrome через mihomo или в браузере системы, выбор
-можно запомнить (`LinkPlace.swift`). Переключается в Настройки → Proxy.
+⌘, opens settings, ⇧⌘O sessions, ⇧⌘U usage, ⌥⌘I the session panel, and ⌃⌘S collapses or expands projects. The command
+palette (⌘K) has tabs, recent sessions, actions and a new session in a project. ⇧⌘A asks another project, ⇧⌘S takes a
+window screenshot, and ⌃⌥Space shows the app from any other one. ⇧⌘B opens a browser window through the proxy, with a
+sheet to choose the window or a Chrome profile and the route.
 
-Без ссылки браузер открывает лист ⇧⌘B (`BrowserLaunch.swift`), пункт меню "+" и меню значка в строке меню.
-`agentmeister://browse` понимает и `via=cascade|<подписка>`, и `place=chrome`, а без `url` открывает стартовую
-страницу выхода. Ее же шлют `agentmeister browse` и MCP-инструмент `open_browser` (`lib/browse.py`), маршрут
-сессии они берут из ее `HTTPS_PROXY`. Мимо proxy ссылка не открывает никогда. Ее может прислать агент из песочницы, и номер вкладки
-он пишет сам, поэтому "напрямую" есть только в листе. Бейдж маршрута в окне открывает страницу через другую
-подписку в окне ее порта.
+⌘↑ and ⌘↓ go to the previous and next prompt, and ⌘F, ⌘G, ⇧⌘G and ⌥⌘E search in the terminal. ⌘E opens the input for
+editing in a separate window, and ⇧⌘T translates it to English.
 
-Codex открывает страницу входа сам, мимо `BROWSER`. Для него ссылку из вкладки входа нужно нажать.
+### Your own shortcuts
 
-`SPIKE.md` хранит результаты проверки SwiftTerm.
+Shortcuts are changed in Settings › Shortcuts. Click the key in a row and type a new one. Esc cancels, Delete clears. A
+shortcut taken by another action or by the system isn't accepted. Your shortcuts are in UserDefaults (`shortcuts`), and
+the menu reads them from `ShortcutStore` in `Shortcuts.swift` and changes at once. System shortcuts (⌘Q, ⌘,, ⌘H, text
+editing), terminal search, ⌘↩ and ⌘1…9 can't be changed.
 
-## Скриншоты
+## Browser through the proxy
 
-Снимки для README делает отладочная сборка в демо-режиме: `Agentmeister --demo docs/screenshots/demo --scene
-main|new-session|project|settings` (еще `new-browser` и `browser-start` для браузера). Данные выдуманные (`docs/screenshots/make_demo.py`, иконки проектов рисует
-`docs/screenshots/draw_icons.py`). В демо приложение не вызывает agentmeister, не читает настоящие сессии и не
-пишет tabs.json, front.json и focus.json, а горячая клавиша, обновления и мастер первого запуска выключены.
-`python3 docs/screenshots/shoot.py` запускает каждую сцену и снимает ее окно по pid, настоящее приложение рядом
-не мешает. Каждая сцена снимается в темной и светлой теме (`-appearance`), в `<сцена>-dark.png` и
-`<сцена>-light.png`. `--theme dark|light` снимает одну тему, `--out <папка>` кладет снимки не в docs/screenshots. Русские снимки для
-README.ru.md лежат в `docs/screenshots/ru`, их данные `make_demo.py` пишет в `docs/screenshots/demo/ru`, а
-приложение читает с `--demo-lang ru`. `--lang en|ru` снимает один язык.
-Текст вкладок `make_demo.py` пишет в двух вариантах, `claude.txt` с цветами темной темы Claude Code и
-`claude-light.txt` со светлыми. Светлое окно демо берет второй.
+For proxied tabs the app sets `BROWSER` to its own helper, `~/.cache/agentmeister/app/bin/agentmeister-browse`. The path
+has no spaces, because gh and other programs split `BROWSER` on spaces. Claude Code opens pages through `BROWSER`, so
+signing in, OAuth for MCP and other pages from the agent load in the built-in browser, which reaches the network through
+the same mihomo. The helper passes the link to the app with `agentmeister://browse?url=`. Without mihomo the browser
+loads nothing. It has no direct way out except localhost, where the agent receives the sign-in response.
+
+When you click a link in an ordinary proxied tab, the app by default offers to open it in an Agentmeister window, in a
+separate Chrome profile through mihomo or in the system browser, and it can remember the choice (`LinkPlace.swift`). The
+setting is in Settings › Proxy and host-run.
+
+An agent's sign-in page opens in the sign-in window itself, unless a Chrome profile or the system browser is chosen
+there. Codex opens the sign-in page on its own, past `BROWSER`. For Codex you have to click the link in the sign-in
+terminal, and it opens in the same place. That terminal appears in the window if no page arrives within 8 seconds.
+
+### Browser sheet
+
+Without a link, the browser opens from the ⇧⌘B sheet (`BrowserLaunch.swift`), from the "+" menu and from the menu of the
+menu bar icon. `agentmeister://browse` also understands `via=cascade|<subscription>` and `place=chrome`, and without
+`url` it opens the start page of the exit. `agentmeister browse` and the MCP tool `open_browser` (`lib/browse.py`) send
+the same link, and take the session's route from its `MNRH_PROXY` or `HTTPS_PROXY`.
+
+The link never opens anything past the proxy. An agent in the sandbox can send it, and the agent writes the tab number
+itself, so "Direct" is only in the sheet. The route badge in the window opens the page through another subscription, in
+the window of that subscription's port.
+
+## Screenshots
+
+Screenshots for the README and docs come from a debug build in demo mode,
+`Agentmeister --demo docs/screenshots/demo --scene main|new-session|project|settings` (also `new-browser` and
+`browser-start` for the browser, and the other scenes are listed in `SCENES` in `shoot.py`). The data is made up
+(`docs/screenshots/make_demo.py`, and `docs/screenshots/draw_icons.py` draws the project icons). In the demo the app
+doesn't call agentmeister, doesn't read real sessions and doesn't write `tabs.json`, `front.json` or `focus.json`. The
+global shortcut, updates and first-run setup are off.
+
+`python3 docs/screenshots/shoot.py` starts every scene in `README_SCENES`, or only those named in the arguments, and
+captures its window by pid, so the real app running nearby doesn't get in the way. pngquant compresses the images
+(`brew install pngquant`). Each scene is captured in the dark and light themes (`-appearance`), into `<scene>-dark.png`
+and `<scene>-light.png`. `--theme dark|light` captures one theme, and `--out <folder>` puts the images somewhere other
+than docs/screenshots.
+
+Russian screenshots are in `docs/screenshots/ru`. `make_demo.py` writes their data to `docs/screenshots/demo/ru`, and the
+app reads it with `--demo-lang ru`. `--lang en|ru` captures one language. `make_demo.py` writes the tab text in two
+versions, `claude.txt` with the colors of Claude Code's dark theme and `claude-light.txt` with the light ones. A light
+demo window takes the second.

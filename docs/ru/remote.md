@@ -21,10 +21,10 @@ TestFlight. Как подключиться, написано на [remote.monor
 
 Mac и телефон встречаются на ретрансляторе. По умолчанию это общий `relay.monoroh.com`, к нему нужен ключ
 ([попросить](https://remote.monoroh.com/ru/access/)). Можно поставить свой `remote/relay/relay.py` за TLS
-([remote/relay/README.md](../../remote/relay/README.md)).
+([remote/relay/README.ru.md](../../remote/relay/README.ru.md)).
 
 Он только сводит их и не видит ни содержимого, ни того, какой телефон подключился, потому что они говорят через
-Noise ([remote/PROTOCOL.md](../../remote/PROTOCOL.md)). Mac подключается к нему сам, слушающего порта у приложения
+Noise ([remote/PROTOCOL.ru.md](../../remote/PROTOCOL.ru.md)). Mac подключается к нему сам, слушающего порта у приложения
 нет.
 
 ### Подключение телефона

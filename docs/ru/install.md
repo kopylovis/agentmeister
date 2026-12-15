@@ -16,7 +16,7 @@ Intel.
 Скачай `Agentmeister-<версия>.dmg` из [последнего
 релиза](https://github.com/kopylovis/agentmeister/releases/latest), открой его и перетащи Agentmeister в
 "Программы". Приложение подписано Developer ID и нотаризовано. Что оно умеет и как его собрать, описано в
-[app/README.md](../../app/README.md).
+[app/README.ru.md](../../app/README.ru.md).
 
 CLI `agentmeister` и promptsill лежат внутри приложения. Если приложение запущено из "Программ", оно ставит ссылки
 `~/.local/bin/agentmeister` и `~/.local/bin/promptsill` на них, когда этих команд еще нет, так что Homebrew не
