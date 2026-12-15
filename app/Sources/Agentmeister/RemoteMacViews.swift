@@ -571,7 +571,7 @@ struct RemoteTabStrip: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {
                         ForEach(session.shownTabs, id: \.id) { t in
-                            RemoteTabChip(tab: t, selected: t.id == mode.selected, online: session.connection == .online)
+                            RemoteTabChip(session: session, tab: t, selected: t.id == mode.selected, online: session.connection == .online)
                         }
                     }
                 }
@@ -596,6 +596,7 @@ struct RemoteTabStrip: View {
 struct RemoteTabChip: View {
     @EnvironmentObject var backend: Backend
     @Environment(\.colorScheme) private var scheme
+    let session: RemoteMacSession
     let tab: RemoteTab
     let selected: Bool
     let online: Bool
@@ -629,6 +630,7 @@ struct RemoteTabChip: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tab.title.isEmpty ? l.untitled : tab.title).lineLimit(1)
                     HStack(spacing: 5) {
+                        RemoteProjectIcon(session: session, icon: tab.icon, size: 12)
                         Text(tab.project).lineLimit(1).layoutPriority(-1)
                         Text("·").foregroundStyle(Ink.faint)
                         Text(tab.readOnly ? l.t("только просмотр", "view only") : RemoteMacText.route(tab, l))
@@ -653,7 +655,8 @@ struct RemoteTabChip: View {
             .foregroundStyle(selected ? Ink.strong : Ink.muted)
             .padding(.leading, 12)
             .padding(.trailing, 14)
-            .frame(minWidth: 160, maxWidth: 240, minHeight: 44, maxHeight: 44)
+            // с иконкой проекта его имя и маршрут вместе в 240 не помещаются
+            .frame(minWidth: 160, maxWidth: 264, minHeight: 44, maxHeight: 44)
             .background {
                 Capsule().fill(selected ? Ink.thumb : hover ? Ink.chip : .clear)
                     .overlay { if selected { Capsule().strokeBorder(Ink.hairline) } }
@@ -773,7 +776,6 @@ struct RemoteTabBody: View {
 
     private var info: some View {
         HStack(spacing: 8) {
-            Chip { Text(tab.project).lineLimit(1) }
             if !tab.readOnly {
                 Chip(background: tab.direct ? Ink.warnChip : Ink.tealChip, foreground: tab.direct ? Ink.direct : Ink.teal) {
                     Text(RemoteMacText.route(tab, l) + (tab.strict ? " · " + l.t("строго", "strict") : "")).lineLimit(1)
