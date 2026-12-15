@@ -79,6 +79,14 @@ enum RemoteStore {
         return s
     }
 
+    /// Ключ доступа к чужому ретранслятору, его выдает хозяин ретранслятора.
+    static func accessKey() -> String? {
+        guard let data = FileManager.default.contents(atPath: path("access-key")),
+              let key = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !key.isEmpty else { return nil }
+        return key
+    }
+
     static func adminToken() -> String? {
         guard let data = FileManager.default.contents(atPath: path("admin-token")),
               let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),

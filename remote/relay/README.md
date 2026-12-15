@@ -50,6 +50,34 @@ docker run -d --restart unless-stopped --name agentmeister-relay -p 127.0.0.1:87
   `--max-mailboxes-per-ip` (4). Общий ретранслятор Agentmeister, `https://relay.monoroh.com`, работает так.
   На Mac он выбирается кнопкой «Общий» или `agentmeister remote relay default`.
 
+## Ключи доступа
+
+Чтобы твоим ретранслятором пользовались только те, кому ты разрешишь, запусти его с `--open --require-key` и
+файлом ключей. Телефонам ключ не нужен, его вставляют один раз на Mac.
+
+```sh
+--open --keys-file /var/lib/agentmeister-relay/keys.json --require-key --max-mailboxes 100 --max-rate 2000000
+```
+
+В юнит добавь `StateDirectory=agentmeister-relay` и `StateDirectoryMode=0700`: остальной диск ретранслятору закрыт
+на запись. В Docker подключи папку `/var/lib/agentmeister-relay` томом с владельцем 1000.
+
+Выдать и отозвать ключ можно на Mac, где сохранен токен администратора: Настройки › Удаленный доступ › Ключи к
+ретранслятору или в терминале.
+
+```sh
+agentmeister remote keys                 # кому выданы и кто на связи
+agentmeister remote keys add "Анна"      # ключ показывается один раз
+agentmeister remote keys revoke <id>     # Mac с этим ключом отключатся сразу
+```
+
+Человек вставляет ключ в строку «Ключ или токен ретранслятора» или в `agentmeister remote token`. На ключ не
+больше 3 Mac на связи (`--max-mailboxes-per-key`), `--max-rate` ограничивает скорость на ключ в байтах в секунду.
+В файле лежат только имена и хеши ключей.
+
+Закрываешь уже открытый ретранслятор: сначала запусти его с `--keys-file` без `--require-key`, раздай ключи, и
+только потом добавь `--require-key`. Mac без ключа в этот момент отключатся.
+
 ## Push
 
 С `--fcm-key-file /etc/agentmeister-relay/fcm.json` ретранслятор отправляет телефонам push через Firebase
@@ -65,6 +93,7 @@ Cloud Messaging. Открыто в нем только вид события. Н
 - Проксировать на `http://<адрес ретранслятора>:8790` с поддержкой WebSocket. В Nginx Proxy Manager это
   переключатель Websockets Support.
 - Журнал доступа выключить или не писать в него пути: в пути есть id почтового ящика.
+- Заголовок `Authorization` передавать как есть: с ним приходят запросы о ключах.
 - Наружу нужен только 443.
 
 ## Проверка

@@ -25,6 +25,7 @@ class Store(unittest.TestCase):
                    mock.patch.object(remote, "PHONES", os.path.join(d, "phones.json")),
                    mock.patch.object(remote, "MAC_KEY", os.path.join(d, "mac-key")),
                    mock.patch.object(remote, "FCM", os.path.join(d, "fcm.json")),
+                   mock.patch.object(remote, "ACCESS", os.path.join(d, "access-key")),
                    mock.patch.object(remote, "CLAIM", os.path.join(d, "mailbox-secret")),
                    mock.patch.object(mnrhlib, "lang", lambda: "en")]
         for p in patches:
@@ -113,6 +114,41 @@ class Store(unittest.TestCase):
         tty.isatty = lambda: True
         with mock.patch.object(sys, "stdin", tty), redirect_stderr(io.StringIO()):
             self.assertEqual(remote.main(["token"]), 1)
+
+    def test_access_key_and_admin_token_replace_each_other(self):
+        key = "amr_" + "k" * 43
+        self.run_cli("token", stdin="t" * 43)
+        code, out, _ = self.run_cli("token", stdin=key + "\n")
+        self.assertEqual(code, 0)
+        self.assertNotIn(key, out)
+        self.assertEqual(stat.S_IMODE(os.stat(remote.ACCESS).st_mode), 0o600)
+        st = remote.state()
+        self.assertEqual((st["token"], st["accessKey"]), (False, True))
+        self.assertNotIn(key, json.dumps(st))
+        self.assertEqual(self.run_cli("token", stdin=key[:-3])[0], 1)  # обрезанный ключ не становится токеном
+        self.assertEqual(remote.state()["token"], False)
+        self.run_cli("token", stdin="t" * 43)
+        self.assertEqual((remote.has_token(), remote.has_access_key()), (True, False))
+
+    def test_keys_are_managed_with_the_admin_token(self):
+        self.assertIn("admin token", self.run_cli("keys")[2])
+        remote.set_relay("https://relay.example", "https://phone.example")
+        remote.set_token("t" * 43)
+        asked = []
+
+        def admin(**msg):
+            asked.append(msg)
+            return {"keys": {"required": False, "keys": [{"id": "aa", "name": "Anna", "added": 1, "seen": 0, "online": 0}]},
+                    "add": {"id": "bb", "name": "Max", "key": "amr_x"}, "revoke": {"ok": True}}[msg["op"]]
+        with mock.patch.object(remote, "admin", admin):
+            out = self.run_cli("keys")[1]
+            self.assertIn("aa  Anna  never connected", out)
+            self.assertIn("without a key", out)
+            self.assertEqual(json.loads(self.run_cli("keys", "--json")[1])["keys"][0]["id"], "aa")
+            self.assertEqual(self.run_cli("keys", "add", "Max", "B")[1], "amr_x\n")
+            self.assertEqual(self.run_cli("keys", "revoke", "aa")[0], 0)
+            self.assertEqual(self.run_cli("keys", "nonsense")[0], 1)
+        self.assertEqual(asked[-2:], [{"op": "add", "name": "Max B"}, {"op": "revoke", "id": "aa"}])
 
     def test_on_needs_addresses(self):
         with self.assertRaises(remote.RemoteError):
