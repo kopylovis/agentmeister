@@ -409,7 +409,22 @@ def watching(bundle, tty):
     return osascript(SELECTED[term]) == tty
 
 
+PHONE_ID_RE = re.compile(r"[0-9a-f]{8}")
+
+
+def focus_mac(mac, tab=""):
+    """Клик по уведомлению другого Mac: окно Agentmeister переходит к нему и открывает вкладку."""
+    if not PHONE_ID_RE.fullmatch(mac):
+        return 1
+    url = f"agentmeister://mac?id={mac}" + (f"&tab={tab}" if UUID_RE.match(tab or "") else "")
+    if subprocess.run(["open", url], capture_output=True).returncode != 0:
+        subprocess.run(["open", "-b", APP_BUNDLE], capture_output=True)
+    return 0
+
+
 def focus(tty, bundle, sid=""):
+    if tty == "mac":
+        return focus_mac(bundle, sid)
     if tty.startswith("app:"):
         return focus_app(tty[4:], sid)
     if tty.startswith("iterm:"):
@@ -685,6 +700,72 @@ def pending_plan(transcript):
     return plan.strip() if isinstance(plan, str) and plan.strip() else None
 
 
+def duration(seconds):
+    m, sec = divmod(seconds, 60)
+    return tr(f"{m} мин {sec} с", f"{m}m {sec}s") if seconds >= 60 else tr(f"{seconds} с", f"{seconds}s")
+
+
+AGENT_NAMES = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity", "ori": "Ori Code"}
+
+
+def remote_message(event):
+    """Заголовок и текст уведомления о событии другого Mac. None: короткий ход, о таком не уведомляем и здесь."""
+    kind, body = event.get("kind"), plain(event.get("text"))
+    agent = AGENT_NAMES.get(event.get("agent"), "Claude")
+    if kind == "approval":
+        ask = event.get("ask")
+        if ask == "question":
+            return tr("Нужен ответ", "Answer needed"), body or tr(f"{agent} задаёт вопрос", f"{agent} has a question")
+        if ask == "plan":
+            return tr("Нужно одобрить план", "Plan needs approval"), body or tr(f"{agent} предлагает план", f"{agent} proposes a plan")
+        return (tr("Нужно разрешение", "Permission needed"),
+                oneline(event.get("text")) or tr(f"{agent} ждёт разрешения", f"{agent} is waiting for permission"))
+    if kind == "waiting":
+        return tr("Ждёт тебя", "Waiting for you"), body or tr(f"{agent} ждёт ответа", f"{agent} is waiting for your reply")
+    if kind == "done":
+        took = event.get("took")
+        if not isinstance(took, int) or isinstance(took, bool):
+            return tr("Готово", "Done"), body or tr("Ход закончен", "Turn finished")
+        if took < after():
+            return None
+        return tr(f"Готово за {duration(took)}", f"Done in {duration(took)}"), body or tr("Ход закончен", "Turn finished")
+    return None
+
+
+def remote():
+    """agentmeister notify remote: событие агента на другом Mac, JSON на stdin. Зовет приложение, которое его слушает."""
+    try:
+        event = json.load(sys.stdin)
+    except ValueError:
+        return 2
+    if not isinstance(event, dict) or not PHONE_ID_RE.fullmatch(str(event.get("macId"))):
+        return 2
+    event = {k: v for k, v in event.items() if isinstance(v, (str, int))}
+    for key in ("mac", "title", "project", "text"):
+        event[key] = str(event.get(key) or "")
+    if not enabled():
+        return 0
+    what = remote_message(event)
+    if not what:
+        return 0
+    head, body = what
+    mac, tab = event["macId"], str(event.get("tab") or "").lower()
+    tab = tab if UUID_RE.match(tab) else ""
+    where = " · ".join(oneline(p, 60) for p in (event["mac"], event["project"]) if p)
+    title = f"{where}: {head}" if where else head
+    subtitle = oneline(event["title"], 120)
+    if not ensure_app(background=True):
+        result = fallback_post(title, subtitle, body)
+    else:
+        cm = cm_path()
+        click = " ".join(shlex.quote(a) for a in [cm, "focus", "mac", mac] + ([tab] if tab else [])) if cm else None
+        result = post(title, subtitle, body, f"mac-{mac}-{tab}", click)
+    if result != "ok":
+        log_error(result)
+        return 1
+    return 0
+
+
 def message_for(payload, st, codex=False, text=plain):
     """Что случилось и текст уведомления. text сжимает текст для баннера (plain) или оставляет полным для ленты
     на телефоне (full_text)."""
@@ -693,9 +774,7 @@ def message_for(payload, st, codex=False, text=plain):
         started = st.get("prompt_at")
         if not started or time.time() - started < after():
             return None
-        took = int(time.time() - started)
-        m, sec = divmod(took, 60)
-        took = tr(f"{m} мин {sec} с", f"{m}m {sec}s") if took >= 60 else tr(f"{took} с", f"{took}s")
+        took = duration(int(time.time() - started))
         return (tr(f"Готово за {took}", f"Done in {took}"),
                 text(payload.get("last_assistant_message")) or tr("Ход закончен", "Turn finished"))
     if codex and event == "PermissionRequest":
@@ -1101,6 +1180,8 @@ def main():
         return 0
     if rest[0] == "test":
         return test()
+    if rest[0] == "remote":
+        return remote()
     handlers = {"telegram": telegram.main, "tossling": phone, "phone": phone, "ntfy": ntfy_channel.main,
                 "bark": bark_channel.main, "gotify": gotify_channel.main, "webhook": webhook_channel.main,
                 "pushover": pushover_channel.main, "apprise": apprise_channel.main}

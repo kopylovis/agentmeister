@@ -947,6 +947,71 @@ class ClaudeNotify(unittest.TestCase):
             self.assertIsNone(post.call_args.args[-1])
 
 
+class OtherMac(unittest.TestCase):
+    """agentmeister notify remote: the app hears an event from another Mac and asks for a banner."""
+    EVENT = {"mac": "Mac mini", "macId": "0a1b2c3d", "tab": "5F0C7A52-3B1E-4C4E-9B5A-2D9F1C0E7A11", "kind": "done", "title": "Webhooks",
+             "project": "ledger", "agent": "codex", "text": "All **green**", "took": 95}
+
+    def send(self, event, on=True, built=True, result="ok"):
+        with contextlib.ExitStack() as stack:
+            for fn, value in (("enabled", on), ("after", 20), ("ensure_app", built), ("cm_path", "/usr/local/bin/agentmeister")):
+                stack.enter_context(mock.patch.object(notify, fn, return_value=value))
+            stack.enter_context(mock.patch.object(notify, "tr", side_effect=lambda ru, en: en))
+            stack.enter_context(mock.patch.object(notify, "log_error"))
+            post = stack.enter_context(mock.patch.object(notify, "post", return_value=result))
+            fallback = stack.enter_context(mock.patch.object(notify, "fallback_post", return_value=result))
+            stack.enter_context(mock.patch.object(sys, "argv", ["notify.py", "notify", "remote"]))
+            stack.enter_context(mock.patch.object(sys, "stdin", io.StringIO(event if isinstance(event, str) else json.dumps(event))))
+            return notify.main(), post, fallback
+
+    def test_banner_names_the_mac_and_leads_to_its_tab(self):
+        code, post, _ = self.send(self.EVENT)
+        self.assertEqual(code, 0)
+        title, subtitle, body, sid, click = post.call_args.args
+        self.assertEqual((title, subtitle, body), ("Mac mini · ledger: Done in 1m 35s", "Webhooks", "All green"))
+        self.assertEqual(sid, "mac-0a1b2c3d-5f0c7a52-3b1e-4c4e-9b5a-2d9f1c0e7a11")
+        self.assertEqual(click, "/usr/local/bin/agentmeister focus mac 0a1b2c3d 5f0c7a52-3b1e-4c4e-9b5a-2d9f1c0e7a11")
+
+    def test_heads_follow_the_event(self):
+        for change, head, body in (
+                ({"kind": "approval", "ask": "permission", "text": "Bash: rm -rf *_old"}, "Permission needed", "Bash: rm -rf *_old"),
+                ({"kind": "approval", "ask": "question", "text": ""}, "Answer needed", "Codex has a question"),
+                ({"kind": "approval", "ask": "plan", "text": ""}, "Plan needs approval", "Codex proposes a plan"),
+                ({"kind": "waiting", "text": ""}, "Waiting for you", "Codex is waiting for your reply"),
+                ({"took": None}, "Done", "All green")):
+            with self.subTest(head=head):
+                _, post, _ = self.send({**self.EVENT, **change})
+                self.assertEqual(post.call_args.args[0], "Mac mini · ledger: " + head)
+                self.assertEqual(post.call_args.args[2], body)
+
+    def test_stays_quiet_when_off_short_or_malformed(self):
+        for event, on, code in ((self.EVENT, False, 0), ({**self.EVENT, "took": 5}, True, 0), ({**self.EVENT, "kind": "other"}, True, 0),
+                                ("{", True, 2), ({**self.EVENT, "macId": "x; rm -rf /"}, True, 2), ([], True, 2)):
+            with self.subTest(event=event, on=on):
+                got, post, fallback = self.send(event, on=on)
+                self.assertEqual(got, code)
+                post.assert_not_called()
+                fallback.assert_not_called()
+
+    def test_odd_tab_never_reaches_the_command(self):
+        _, post, _ = self.send({**self.EVENT, "tab": "$(id)"})
+        self.assertEqual(post.call_args.args[4], "/usr/local/bin/agentmeister focus mac 0a1b2c3d")
+
+    def test_falls_back_while_the_helper_builds_and_reports_a_failure(self):
+        code, post, fallback = self.send(self.EVENT, built=False, result="denied")
+        self.assertEqual(code, 1)
+        post.assert_not_called()
+        fallback.assert_called_once()
+
+    def test_click_opens_the_link(self):
+        tab = self.EVENT["tab"].lower()
+        for args, url in ((("0a1b2c3d", tab), f"agentmeister://mac?id=0a1b2c3d&tab={tab}"), (("0a1b2c3d", "x&y"), "agentmeister://mac?id=0a1b2c3d"),
+                          (("../etc", tab), None)):
+            with mock.patch.object(notify.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+                self.assertEqual(notify.focus("mac", *args), 0 if url else 1)
+                self.assertEqual([c.args[0] for c in run.call_args_list], [["open", url]] if url else [])
+
+
 class AppTab(unittest.TestCase):
     TAB = "5f0c7a52-3b1e-4c4e-9b5a-2d9f1c0e7a11"
 

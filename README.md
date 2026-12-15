@@ -1432,6 +1432,16 @@ Log: `~/Library/Logs/mnrh-claude-restart.log`.
 The main window can control another Mac the way the phone does. The switcher above the projects picks whose tabs the
 window shows. Agents on this Mac keep running, and their notifications keep coming.
 
+Notifications from the other Mac come even while the window shows this one: an agent asks for permission, waits for an
+answer or finishes a turn. Clicking one opens that tab. They start after you first switch to that Mac and keep coming while
+Agentmeister runs, on a locked screen too. Both Macs need a version that has this. Each Mac has its own switch in
+Settings › Remote access.
+
+Notifications use a separate key without Touch ID. It can't control the other Mac, but their text (title, project, command,
+the start of the agent's reply) can also be read by programs on this Mac outside the sandbox, including agents in direct
+tabs and Antigravity. Sessions in the proxy sandbox can't reach the key. If that doesn't suit you, turn notifications off:
+the key is erased here, and the other Mac forgets it the next time the window switches to it.
+
 1. On the Mac you want to control: Settings › Remote access, Pair a phone or a Mac, Copy link. Access must be on there.
 2. On this Mac: the switcher, Connect another Mac, paste the link, and type the six digits it shows on the other Mac.
    Do it while both Macs are near you, the link works for two minutes.

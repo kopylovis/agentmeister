@@ -46,6 +46,8 @@ final class RemoteBridge: ObservableObject {
     let push = RemotePush()
     /// Статусы вкладок с прошлого опроса: переходы будят телефон push без содержимого.
     private var lastStatus: [String: String] = [:]
+    /// Когда начался ход, который идет сейчас.
+    private var busySince: [String: Date] = [:]
     /// Когда push через ретранслятор уходил телефону по ключу события (RemotePushEvent.quietKey).
     private var relayPushed: [String: Date] = [:]
     private var host: RemoteHost?
@@ -222,6 +224,12 @@ final class RemoteBridge: ObservableObject {
     private func wake(added: [RemoteApproval]) {
         let tabs = Workspace.main?.remoteTabs() ?? []
         let byId = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let t = Date()
+        for (id, tab) in byId where tab.status == "busy" && lastStatus[id] != "busy" {
+            // запрос разрешения ход не прерывает, отсчет идет дальше
+            if lastStatus[id] != "waiting" || busySince[id] == nil { busySince[id] = t }
+        }
+        busySince = busySince.filter { byId[$0.key] != nil }
         var events = added.map { a in RemotePushEvent.approval(a, tab: a.tab.flatMap { byId[$0] }) }
         let now = Dictionary(tabs.map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a })
         for (id, status) in now where lastStatus[id] == "busy" {
@@ -230,15 +238,19 @@ final class RemoteBridge: ObservableObject {
             if status == "waiting", !added.contains(where: { $0.tab == id }) {
                 events.append(.status("waiting", tab: tab, reply: Workspace.main?.remoteLastReply(id)))
             }
-            if status == "idle" { events.append(.status("done", tab: tab, reply: Workspace.main?.remoteLastReply(id))) }
+            if status == "idle" {
+                events.append(.status("done", tab: tab, reply: Workspace.main?.remoteLastReply(id),
+                                      took: busySince[id].map { Int(t.timeIntervalSince($0)) }))
+            }
         }
         lastStatus = now
-        guard !events.isEmpty, let host, push.configured || host.relayCanPush else { return }
+        guard !events.isEmpty, let host else { return }
+        events.forEach(host.alert)
+        guard push.configured || host.relayCanPush else { return }
         let away = phones.filter { !host.watchingPhones.contains($0.id) }
         guard !away.isEmpty else { return }
         if !push.configured {
             // ключа Firebase на Mac нет: отправляет ретранслятор. Паузу по вкладке держит Mac, предел в час ретранслятор
-            let t = Date()
             for e in events {
                 let fresh = away.filter { p in relayPushed["\(p.id)/\(e.quietKey)"].map { t.timeIntervalSince($0) >= RemotePush.quiet } ?? true }
                 for p in fresh { relayPushed["\(p.id)/\(e.quietKey)"] = t }

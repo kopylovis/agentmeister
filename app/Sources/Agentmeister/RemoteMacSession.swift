@@ -39,6 +39,8 @@ final class RemoteMacSession: ObservableObject {
     @Published private(set) var hello = RemoteMacHello()
 
     let mac: RemoteMac
+    /// Событие того Mac для уведомления.
+    var onAlert: ([String: Any]) -> Void = { _ in }
     private let keys: RemoteMacKeys
     private let dial: RelayDialer
     private let now: () -> Date
@@ -177,6 +179,8 @@ final class RemoteMacSession: ObservableObject {
         case "approval-needed":
             guard let a = (message["approval"] as? [String: Any]).flatMap(RemoteApproval.init(wire:)) else { return }
             approvals = approvals.filter { $0.rid != a.rid } + [a]
+        case "alert":
+            onAlert(message)
         case "approval-gone":
             approvals.removeAll { $0.rid == message["rid"] as? String }
         default:
@@ -264,6 +268,9 @@ final class RemoteMacSession: ObservableObject {
         guard let text = try await ask("queue-edit", ["tab": tab])["text"] as? String else { throw RemoteMacError.broken("no text") }
         return text
     }
+
+    /// Открытый ключ, с которым этот Mac будет слушать уведомления. nil: больше не будет, тот Mac ключ забывает.
+    func registerAlerts(_ pub: Data?) async throws { _ = try await ask("alerts", ["pub": pub?.b64u ?? ""]) }
 
     /// Клавиша из списка RemoteInput.keys.
     func key(_ tab: String, _ key: String) async throws { _ = try await ask("key", ["tab": tab, "key": key]) }

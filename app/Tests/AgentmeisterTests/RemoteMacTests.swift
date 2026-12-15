@@ -149,8 +149,15 @@ private final class FakeKeys: RemoteMacKeys {
         return (SoftwareNoiseKey(key), .init(kind: "test", data: key.rawRepresentation.b64u))
     }
 
+    func createAlert() throws -> (key: NoiseKey, stored: RemoteMac.StoredKey) {
+        var made = try create()
+        made.stored.kind = "alert"
+        return made
+    }
+
     func open(_ stored: RemoteMac.StoredKey) throws -> NoiseKey {
-        guard stored.kind == "test", let raw = Data(b64u: stored.data),
+        if stored.kind == "test", !open { throw RemoteMacError.locked }
+        guard ["test", "alert"].contains(stored.kind), let raw = Data(b64u: stored.data),
               let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: raw) else { throw RemoteMacError.keyLost }
         return SoftwareNoiseKey(key)
     }
@@ -620,6 +627,180 @@ private final class RealHost {
 private func mode(_ net: Net, _ keys: FakeKeys) -> RemoteMacMode {
     RemoteMacMode(store: RemoteMacStore(dir: NSTemporaryDirectory() + "remote-mac-mode-" + UUID().uuidString), keys: keys,
                   dial: { net.dial($0) }, now: { net.t })
+}
+
+// MARK: уведомления
+
+private let tabA = "5F0C7A52-3B1E-4C4E-9B5A-2D9F1C0E7A11", tabB = "6F0C7A52-3B1E-4C4E-9B5A-2D9F1C0E7A12"
+
+/// Режим с сохраненным Mac и баннерами, которые складываются в список.
+@MainActor
+private final class AlertRig {
+    let net = Net(), keys = FakeKeys()
+    let mode: RemoteMacMode
+    let mac: RemoteMac
+    var shown: [RemoteMacAlert] = []
+
+    init() async throws {
+        let net = self.net
+        net.tabs.tabs = [(tabA, "idle"), (tabB, "busy")].map { id, status in
+            RemoteTab(id: id, title: "Вебхуки", project: "ledger", agent: "claude", status: status, direct: false,
+                      subscription: nil, exit: "KZ", strict: false, readOnly: false)
+        }
+        mode = RemoteMacMode(store: RemoteMacStore(dir: NSTemporaryDirectory() + "remote-mac-alerts-" + UUID().uuidString), keys: keys,
+                             dial: { net.dial($0) }, now: { net.t }, defaults: UserDefaults(suiteName: "alerts-" + UUID().uuidString)!, timing: .fast)
+        mac = try await paired(net, keys)
+        mode.windowFront = { false }
+        mode.alerts.show = { [unowned self] _, alert in self.shown.append(alert) }
+        try mode.save(mac)
+    }
+
+    /// Первый переход к Mac отдает ему ключ уведомлений, потом окно возвращается.
+    func visit() async throws {
+        mode.enter(mac)
+        try await until("ключ уведомлений") { mode.macs.first?.alertKey != nil && net.phones.first?.alertPub != nil }
+        mode.leave()
+        try await listening()
+    }
+
+    func listening() async throws { try await until("канал уведомлений") { mode.alerts.states[mac.id] == .listening } }
+
+    func event(_ kind: String, _ tab: String, after: Double, rid: String? = nil) -> RemotePushEvent {
+        RemotePushEvent(kind: kind, tab: tab, title: "Вебхуки", project: "ledger", text: "текст", at: net.t.timeIntervalSince1970 + after,
+                        rid: rid, took: 90)
+    }
+
+    func end() { try? mode.forget(mac) }
+}
+
+@MainActor
+@Test func remoteAlertsComeWhileTheWindowShowsThisMac() async throws {
+    let rig = try await AlertRig(), net = rig.net, m = rig.mode
+    defer { rig.end() }
+    #expect(m.alerts.states.isEmpty)  // до первого перехода тот Mac ключа не знает
+    try await rig.visit()
+    // ключ канала заперт, Touch ID второй раз не спрашивали, а «на связи» на том Mac пусто
+    let asked = rig.keys.asked
+    #expect(net.host.liveCount == 0 && net.live.count == 1)
+
+    net.host.alert(rig.event("done", tabA, after: 1))
+    try await until("баннер") { rig.shown.count == 1 }
+    #expect(rig.shown[0].kind == "done" && rig.shown[0].tab == tabA && rig.shown[0].took == 90 && rig.shown[0].project == "ledger")
+    #expect(m.alerts.unseen == [rig.mac.id] && rig.keys.asked == asked)
+    // тот же вид по той же вкладке чаще раза в минуту не приходит
+    net.host.alert(rig.event("done", tabA, after: 20))
+    net.host.alert(rig.event("waiting", tabB, after: 21))
+    try await until("второй баннер") { rig.shown.count == 2 }
+    #expect(rig.shown.map(\.kind) == ["done", "waiting"])
+
+    // нажатие на баннер: в ссылке id строчными. Канал уведомлений закрыт, событие идет по каналу окна
+    m.open(phoneId: rig.mac.phoneId, tab: tabB.lowercased())
+    try await until("вкладка из баннера") { m.connected && m.selected == tabB }
+    #expect(m.alerts.unseen.isEmpty && m.alerts.states.isEmpty && net.live.count == 1 && net.host.liveCount == 1)
+    m.windowFront = { true }
+    net.host.alert(rig.event("waiting", tabB, after: 100))  // эта вкладка перед глазами
+    net.host.alert(rig.event("waiting", tabA, after: 101))
+    try await until("баннер о другой вкладке") { rig.shown.count == 3 }
+    #expect(rig.shown[2].tab == tabA)
+
+    // экран заблокировали: окно заперто, а уведомления идут
+    m.screenLocked()
+    try await rig.listening()
+    net.host.alert(rig.event("approval", tabB, after: 102, rid: "0123456789abcdef"))
+    try await until("баннер на заблокированном экране") { rig.shown.count == 4 }
+    #expect(rig.keys.asked == asked + 1)
+}
+
+/// Ключ уведомлений лежит без Touch ID, поэтому открыть им что-нибудь, кроме событий, нельзя.
+@MainActor
+@Test func remoteAlertKeyOpensNothingButAlerts() async throws {
+    let rig = try await AlertRig(), net = rig.net
+    defer { rig.end() }
+    try await rig.visit()
+    let stored = try #require(rig.mode.macs.first?.alertKey)
+    rig.mode.alerts.sync([], busy: nil)  // свой канал закрыть: второй с тем же ключом вытеснил бы этот
+    var seen: [String] = []
+    let link = try await RemoteMacLink.connect(rig.mac, key: try rig.keys.open(stored), dial: { net.dial($0) }, now: { net.t }) {
+        seen.append($0["t"] as? String ?? "")
+    }
+    net.approvals.list = [approval("0123456789abcdef")]
+    let typed = net.tabs.typed.count, phone = net.phones
+    for type in ["tabs", "screen", "send", "key", "file", "approvals", "approval", "new", "close", "projects", "sessions", "history", "commands",
+                 "notes", "translate", "queue-edit", "restart", "push", "alerts", "rekey", "web-open", "choice-key", "card-key"] {
+        await #expect(throws: RemoteMacError.refused("not-allowed"), "\(type)") {
+            try await link.request(type, ["tab": tabA, "text": "ls", "key": "enter", "rid": "0123456789abcdef", "decision": "allow", "pub": "", "token": ""])
+        }
+    }
+    #expect(net.tabs.typed.count == typed && net.approvals.answered.isEmpty && net.phones == phone)
+    // и вкладки по нему сами не приходят
+    net.tabs.tabs[0].status = "busy"
+    net.host.refreshTabs()
+    net.host.approvalsChanged(added: [approval("fedcba9876543210")], gone: [])
+    try await link.request("hello")
+    #expect(Set(seen) == ["hello", "error"])
+    link.close()
+}
+
+@MainActor
+@Test func remoteAlertsCatchUpOnWhatStillMatters() async throws {
+    let rig = try await AlertRig(), net = rig.net
+    defer { rig.end() }
+    try await rig.visit()
+    net.up = false
+    net.drop(4404)
+    try await until("нет связи") { rig.mode.alerts.states[rig.mac.id] == .offline(noAccess: true) }
+    net.approvals.list = [approval("0123456789abcdef")]
+    net.tabs.tabs[0].status = "waiting"
+    net.host.alert(rig.event("done", tabA, after: 1))      // потом агент спросил
+    net.host.alert(rig.event("waiting", tabA, after: 2))
+    net.host.alert(rig.event("done", tabB, after: 3))      // вкладка снова занята
+    net.host.alert(rig.event("approval", tabB, after: 4, rid: "0123456789abcdef"))
+    net.host.alert(rig.event("approval", tabB, after: 5, rid: "fedcba9876543210"))  // уже ответили
+    net.up = true
+    try await rig.listening()
+    try await until("пропущенное") { rig.shown.count == 2 }
+    #expect(rig.shown.map(\.kind) == ["waiting", "approval"])
+    // второй раз после обрыва то же самое не приходит
+    net.drop()
+    try await until("обрыв") { net.live.isEmpty }
+    try await until("связь вернулась") { net.live.count == 1 && rig.mode.alerts.states[rig.mac.id] == .listening }
+    net.host.alert(rig.event("waiting", tabB, after: 6))
+    try await until("новое") { rig.shown.count == 3 }
+    #expect(rig.shown.last?.tab == tabB)
+}
+
+@MainActor
+@Test func remoteAlertsStopWhenTurnedOffForgottenOrRevoked() async throws {
+    let rig = try await AlertRig(), net = rig.net, m = rig.mode
+    try await rig.visit()
+    let key = m.macs[0].alertKey
+    m.setAlerts(m.macs[0], on: false)
+    // ключ без Touch ID у выключенных уведомлений не остается: здесь сразу, на том Mac с первым переходом
+    #expect(m.alerts.states.isEmpty && net.live.isEmpty && !m.macs[0].alertsOn && m.macs[0].alertKey == nil)
+    #expect(net.phones.first?.alertPub != nil)
+    m.enter(m.macs[0])
+    try await until("ключ отозван") { m.connected && net.phones.first?.alertPub == nil }
+    // включили и выключили, пока окно там: остается последнее
+    m.setAlerts(m.macs[0], on: true)
+    m.setAlerts(m.macs[0], on: false)
+    m.setAlerts(m.macs[0], on: true)
+    try await until("новый ключ") { m.macs[0].alertKey != nil && net.phones.first?.alertPub != nil }
+    let fresh = m.macs[0].alertKey
+    #expect(fresh != key)
+    m.leave()
+    try await rig.listening()
+    // еще один переход ключ не меняет
+    m.enter(m.macs[0])
+    try await until("связь") { m.connected }
+    m.leave()
+    try await rig.listening()
+    #expect(m.macs[0].alertKey == fresh)
+
+    net.host.update(phones: [])
+    try await until("доступ отозван") { m.alerts.states[rig.mac.id] == .offline(noAccess: true) }
+    try m.forget(m.macs[0])
+    #expect(m.alerts.states.isEmpty && m.macs.isEmpty)
+    #expect((1...9).map(RemoteMacAlerts.backoff) == [1, 2, 4, 8, 16, 32, 64, 120, 120])
 }
 
 /// Окно управляет другим Mac, а под ним осталась открытая вкладка этого. Ни одна команда меню до нее не доходит.

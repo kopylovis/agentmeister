@@ -44,6 +44,7 @@ final class RemoteMacMode: ObservableObject {
     private let now: () -> Date
     private let defaults: UserDefaults
     private(set) var keys: RemoteMacKeys
+    let alerts: RemoteMacAlerts
     private var watch: Set<AnyCancellable> = []
     private var known: [RemoteTab] = []
     /// Вкладка, которую только что открыли отсюда: список с ней приходит позже ответа.
@@ -58,14 +59,16 @@ final class RemoteMacMode: ObservableObject {
 
     init(store: RemoteMacStore = RemoteMacStore(), keys: RemoteMacKeys? = nil,
          dial: @escaping RelayDialer = { URLRelaySocket($0) }, now: @escaping () -> Date = Date.init,
-         defaults: UserDefaults = .standard) {
+         defaults: UserDefaults = .standard, timing: RemoteMacSession.Timing = .init()) {
         self.store = store
         self.defaults = defaults
         self.now = now
         self.dial = dial
-        self.keys = keys ?? EnclaveMacKeys(reason: {
+        let keys = keys ?? EnclaveMacKeys(reason: {
             L(UserDefaults.standard.string(forKey: "lastLang") ?? "en").t("управлять другим Mac", "control another Mac")
         })
+        self.keys = keys
+        alerts = RemoteMacAlerts(keys: keys, dial: dial, now: now, defaults: defaults, timing: timing)
         reload()
         observeSystem()
     }
@@ -78,7 +81,12 @@ final class RemoteMacMode: ObservableObject {
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.screenLocked() } }.store(in: &watch)
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.session?.retryNow() } }.store(in: &watch)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.woke() } }.store(in: &watch)
+    }
+
+    private func woke() {
+        session?.retryNow()
+        alerts.retryNow(macs, busy: busy)
     }
 
     func screenLocked() {
@@ -97,6 +105,7 @@ final class RemoteMacMode: ObservableObject {
             macs = []
             listBroken = true
         }
+        alerts.sync(macs, busy: busy)
     }
 
     func save(_ mac: RemoteMac) throws {
@@ -108,6 +117,7 @@ final class RemoteMacMode: ObservableObject {
     func forget(_ mac: RemoteMac) throws {
         if self.mac?.id == mac.id { leave() }
         defaults.removeObject(forKey: Self.seenKey(mac))
+        alerts.forget(mac)
         try store.forget(mac.id)
         reload()
     }
@@ -139,16 +149,98 @@ final class RemoteMacMode: ObservableObject {
     private func attach(_ s: RemoteMacSession) {
         detach()
         session = s
+        s.onAlert = { [weak self, weak s] message in
+            guard let self, let s else { return }
+            let mac = self.fresh(s.mac)
+            self.alerts.receive(message, from: mac) { self.looking(mac, $0.tab) }
+        }
         // до сопряжения заметки копились без этого Mac, новыми они не считаются
         notesSeen = max(Int(s.mac.pairedAt), defaults.integer(forKey: Self.seenKey(s.mac)))
         s.$tabs.sink { [weak self] in self?.tabsChanged($0) }.store(in: &sessionWatch)
-        s.$connection.map { $0 == .online }.removeDuplicates().sink { [weak self] in self?.connected = $0 }.store(in: &sessionWatch)
+        s.$connection.map { $0 == .online }.removeDuplicates().sink { [weak self] in
+            self?.connected = $0
+            if $0 { self?.online() }
+        }.store(in: &sessionWatch)
+        // заперто или на паузе: сеанса нет, уведомления снова идут своим каналом
+        s.$connection.map(Self.holds).removeDuplicates().sink { [weak self] in
+            guard let self else { return }
+            self.busy = $0 ? self.mac?.id : nil
+            self.alerts.sync(self.macs, busy: self.busy)
+        }.store(in: &sessionWatch)
+    }
+
+    // MARK: уведомления
+
+    /// Mac, с которым держит связь сеанс окна: отдельный канал уведомлений к нему не нужен.
+    private var busy: String?
+
+    private static func holds(_ c: RemoteMacSession.Connection) -> Bool {
+        switch c {
+        case .connecting, .online, .offline: true
+        case .paused, .locked, .keyLost: false
+        }
+    }
+
+    /// Окно впереди, и в нем эта вкладка того Mac: о ней уведомлять незачем.
+    private func looking(_ mac: RemoteMac, _ tab: String?) -> Bool {
+        windowFront() && self.mac?.id == mac.id && connected && tab != nil && tab?.lowercased() == selected?.lowercased()
+    }
+
+    var windowFront: () -> Bool = { NSApp?.isActive == true }
+
+    private func online() {
+        guard let s = session, !Demo.active else { return }
+        alerts.seen(s.mac, at: s.hello.at)
+        registerAlerts(s)
+    }
+
+    private func registerAlerts(_ s: RemoteMacSession) {
+        let before = registering
+        // по очереди: выключили и сразу включили, и последним на тот Mac должно уйти последнее
+        registering = Task { [weak self] in
+            await before?.value
+            guard let self, let stored = await self.alerts.register(s, self.fresh(s.mac)) else { return }
+            // пока ключ шел, уведомления выключили: следующий в очереди его отзовет
+            self.update(s.mac) { if $0.alertsOn { $0.alertKey = stored } }
+        }
+    }
+
+    private var registering: Task<Void, Never>?
+
+    private func fresh(_ mac: RemoteMac) -> RemoteMac { macs.first { $0.id == mac.id && $0.phoneId == mac.phoneId } ?? mac }
+
+    /// Поменять запись Mac, если она еще от того же сопряжения.
+    private func update(_ mac: RemoteMac, _ change: (inout RemoteMac) -> Void) {
+        guard var fresh = (try? store.load())?.first(where: { $0.id == mac.id && $0.phoneId == mac.phoneId }) else { return }
+        change(&fresh)
+        try? save(fresh)
+    }
+
+    /// Ключ уведомлений работает без Touch ID, поэтому у выключенных его здесь нет. На том Mac он отзывается сразу, если
+    /// окно им управляет, иначе при следующем переходе. Включенные начнутся тогда же: новый ключ надо передать.
+    func setAlerts(_ mac: RemoteMac, on: Bool) {
+        update(mac) {
+            $0.alerts = on ? nil : false
+            if !on { $0.alertKey = nil }
+        }
+        if let s = session, connected, s.mac.phoneId == mac.phoneId { registerAlerts(s) }
+    }
+
+    /// Нажали на уведомление: перейти к тому Mac и открыть вкладку. Touch ID спросит переход.
+    func open(phoneId: String, tab: String?) {
+        guard let mac = macs.first(where: { $0.phoneId == phoneId }) else { return }
+        enter(mac)
+        // экран блокировали: сеанс есть, но заперт
+        session?.start()
+        // тот Mac пишет id заглавными, а в ссылку они идут строчными
+        if let tab { opened(UUID(uuidString: tab)?.uuidString ?? tab) }
     }
 
     private var sessionWatch: Set<AnyCancellable> = []
 
     private func detach() {
         sessionWatch = []
+        session?.onAlert = { _ in }
         feed?.stop()
         feed = nil
         session = nil
@@ -164,6 +256,8 @@ final class RemoteMacMode: ObservableObject {
         showNotes = false
         showPalette = false
         newSessionProject = nil
+        busy = nil
+        alerts.sync(macs, busy: nil)
     }
 
     // MARK: заметки

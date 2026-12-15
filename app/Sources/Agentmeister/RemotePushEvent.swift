@@ -16,6 +16,8 @@ struct RemotePushEvent: Equatable {
     var at = Date().timeIntervalSince1970
     /// Запрос разрешения: у разных запросов одной вкладки своя пауза.
     var rid: String?
+    /// Сколько секунд шел законченный ход. Только для другого Mac: там свой порог «уведомлять о ходе дольше».
+    var took: Int?
 
     /// Пауза держится по этому ключу на каждый телефон: один вид по одной вкладке (или одному запросу) раз в минуту.
     var quietKey: String { kind + "/" + (rid ?? tab ?? "") }
@@ -25,6 +27,16 @@ struct RemotePushEvent: Equatable {
                                   "text": Self.clip(text, Self.textLimit), "at": Int(at)]
         if let tab { out["tab"] = tab }
         if let ask { out["ask"] = ask }
+        return out
+    }
+
+    /// Сообщение `alert` другому Mac по каналу: те же поля, что внутри box, время точное, по нему досылают пропущенное.
+    var alert: [String: Any] {
+        var out = json
+        out["t"] = "alert"
+        out["kind"] = kind
+        out["at"] = at
+        if let took { out["took"] = took }
         return out
     }
 
@@ -74,9 +86,9 @@ struct RemotePushEvent: Equatable {
     }
 
     /// Агент ждет ответа или закончил ход. reply: начало его последнего ответа, чтобы было видно, чем кончился ход.
-    static func status(_ kind: String, tab: RemoteTab, reply: String? = nil) -> RemotePushEvent {
+    static func status(_ kind: String, tab: RemoteTab, reply: String? = nil, took: Int? = nil) -> RemotePushEvent {
         RemotePushEvent(kind: kind, tab: tab.id, title: tab.title, project: tab.project, agent: tab.agent,
-                        text: reply.map { clipMarkdown($0) } ?? "")
+                        text: reply.map { clipMarkdown($0) } ?? "", took: took)
     }
 
     /// Ответ агента для уведомления: без жирного и заголовков markdown, строки через пробел.
