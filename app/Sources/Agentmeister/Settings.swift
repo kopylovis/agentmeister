@@ -347,7 +347,7 @@ struct SettingsView: View {
             .onAppear {
                 // settings-agents так же прокручивает к карточкам агентов
                 let target = ["settings-notify-phone": "phone-channels", "settings-agents": "agent-cards", "settings-terminal-lower": "terminal-groups",
-                              "settings-usage-lower": "usage-sessions", "settings-proxy-lower": "proxy-protection", "settings-remote-keys": "relay-keys"][Demo.scene]
+                              "settings-usage-lower": "usage-sessions", "settings-proxy-lower": "proxy-protection", "settings-remote-keys": "relay-keys", "settings-remote-key-new": "relay-keys"][Demo.scene]
                 guard let target else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { scroller.scrollTo(target, anchor: .top) }
             }

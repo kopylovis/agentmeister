@@ -311,6 +311,7 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(c.recv(), (1, b"ready"))
 
     def test_dead_clients_give_up_their_places(self):
+        self.relay.open_hosts = False
         h, tok = self.host(), token()
         self.add_token(h, tok)
         self.connected(h, tok)[0].stay_alive()
@@ -319,6 +320,7 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(dead.recv(), (8, rl.OFFLINE))
 
     def test_client_limit(self):
+        self.relay.open_hosts = False   # хозяин открытого ретранслятора без предела: test_admin_key_is_as_good_as_the_token
         h, tok = self.host(), token()
         self.add_token(h, tok)
         self.connected(h, tok)[0].stay_alive()
@@ -481,9 +483,77 @@ class KeysTest(RelayTest):
         self.assertEqual(self.claim(MBX, got["key"]).recv(), (8, rl.NO_KEY))
         self.assertEqual(self.admin(op="revoke", id=got["id"])[0], 404)
 
-    def test_macs_per_key(self):
-        self.relay.max_mailboxes_per_key = 1
+    def test_admin_key_is_as_good_as_the_token(self):
+        self.relay.max_mailboxes = self.relay.max_clients = 1
+        got = self.admin(op="add", name="Мой", role="admin")[1]
+        self.assertTrue(got["key"].startswith("ama_"))
+        self.assertEqual(self.admin(auth=got["key"], op="keys")[1]["keys"][0]["role"], "admin")
+        macs = []
+        for mbx in ("a" * 23, "b" * 23, "c" * 23):      # мест на ретрансляторе одно, администратору хватает
+            h = self.ws(f"/v1/mailbox/{mbx}/host")
+            h.json({"admin": got["key"]})
+            self.assertEqual(h.recv()[0], 2)
+            macs.append(h)
+        tok = token()
+        self.add_token(macs[0], tok)
+        for _ in range(3):
+            c = self.client(tok, "a" * 23)
+            self.assertEqual(c.recv(), (1, b"ready"))
+            c.stay_alive()
+        item = self.admin(op="keys")[1]["keys"][0]
+        self.assertEqual((item["online"], item["onlinePhones"]), (3, 3))
+        self.assertIsNone(self.relay.mailboxes["a" * 23].meter)
+        self.assertEqual(self.admin(auth=got["key"], op="revoke", id=got["id"])[0], 200)
+        self.assertEqual(macs[1].recv(), (8, rl.NO_KEY))
+        self.assertEqual(self.admin(auth=got["key"], op="keys")[0], 401)
+        h = self.ws(f"/v1/mailbox/{'a' * 23}/host")
+        h.json({"admin": got["key"]})
+        self.assertEqual(h.recv(), (8, rl.NO_KEY))
+
+    def test_user_key_is_not_an_admin(self):
         key = self.admin(op="add", name="A")[1]["key"]
+        self.assertEqual(self.admin(auth=key, op="keys")[0], 401)
+        h = self.ws(f"/v1/mailbox/{MBX}/host")
+        h.json({"admin": key})
+        self.assertEqual(h.recv(), (8, rl.BAD_AUTH))
+
+    def test_limits_belong_to_the_key(self):
+        status, got = self.admin(op="add", name="A", macs=2, phones=1, rate=5000)
+        self.assertEqual(status, 200)
+        tok = token()
+        for mbx in ("a" * 23, "b" * 23):
+            h = self.claim(mbx, got["key"])
+            self.assertEqual(h.recv()[0], 2)
+            self.add_token(h, tok)
+        self.assertIs(self.relay.mailboxes["a" * 23].meter, self.relay.mailboxes["b" * 23].meter)  # скорость на двоих
+        time.sleep(0.1)
+        c = self.client(tok, "a" * 23)
+        self.assertEqual(c.recv(), (1, b"ready"))
+        c.stay_alive()
+        self.assertEqual(self.client(tok, "b" * 23).recv(), (8, rl.LIMIT))     # телефоны считаются на ключ
+        self.assertEqual(self.admin(op="set", id=got["id"], phones=0, rate=0, name="Б")[0], 200)
+        self.assertEqual(self.client(tok, "b" * 23).recv(), (1, b"ready"))
+        self.assertIsNone(self.relay.mailboxes["a" * 23].meter)
+        item = rl.Keys(self.path).items[0]
+        self.assertEqual((item["name"], item["macs"], item["phones"], item["rate"]), ("Б", 2, 0, 0))
+
+    def test_bad_limits(self):
+        for bad in ({"macs": -1}, {"macs": "3"}, {"phones": True}, {"rate": 1.5}, {"rate": 10 ** 12}, {"role": "root"},
+                    {"role": "admin", "macs": 1}):
+            self.assertEqual(self.admin(op="add", name="A", **bad)[0], 400, bad)
+        got = self.admin(op="add", name="A", role="admin")[1]
+        self.assertEqual(self.admin(op="set", id=got["id"], rate=1)[0], 400)
+        self.assertEqual(self.admin(op="set", id=got["id"], name="")[0], 400)
+        self.assertEqual(self.admin(op="set", id="zz", name="B")[0], 404)
+
+    def test_keys_from_the_first_version_get_the_defaults(self):
+        with open(self.path, "w") as f:
+            json.dump({"keys": [{"id": "a", "name": "A", "sha256": "00", "added": 1, "seen": 0}]}, f)
+        item = rl.Keys(self.path, macs=5, phones=6, rate=7).items[0]
+        self.assertEqual((item["role"], item["macs"], item["phones"], item["rate"]), ("user", 5, 6, 7))
+
+    def test_macs_per_key(self):
+        key = self.admin(op="add", name="A", macs=1)[1]["key"]
         self.assertEqual(self.claim("a" * 23, key).recv()[0], 2)
         self.assertEqual(self.claim("b" * 23, key).recv(), (8, rl.LIMIT))
         self.assertNotIn("b" * 23, self.relay.owners)

@@ -79,15 +79,15 @@ struct RemotePane: View {
                         .buttonStyle(PillStyle(prominent: true))
                     }
                 }
-                row(l.t("Ключ или токен ретранслятора", "Relay key or token"),
-                    r.token ? l.t("Токен администратора сохранен, сессиям в песочнице proxy не виден", "Admin token saved, invisible to proxied sessions")
-                        : r.accessKey == true ? l.t("Ключ доступа сохранен, сессиям в песочнице proxy не виден", "Access key saved, invisible to proxied sessions")
-                        : l.t("Для чужого ретранслятора вставь ключ доступа от его хозяина, для своего токен администратора",
-                              "For someone else's relay paste the access key from its owner, for your own the admin token")) {
+                row(l.t("Ключ ретранслятора", "Relay key"),
+                    r.token ? l.t("Ключ администратора сохранен, сессиям в песочнице proxy не виден", "Admin key saved, invisible to proxied sessions")
+                        : r.accessKey == true ? l.t("Ключ пользователя сохранен, сессиям в песочнице proxy не виден", "User key saved, invisible to proxied sessions")
+                        : l.t("Ключ выдает хозяин ретранслятора. Для своего ретранслятора вставь токен администратора",
+                              "The relay's owner issues the key. For your own relay paste the admin token")) {
                     Button(r.token || r.accessKey == true ? l.t("Заменить…", "Replace…") : l.t("Задать…", "Set…")) {
-                        secret = SecretRequest(title: l.t("Ключ или токен ретранслятора", "Relay key or token"),
-                                               prompt: l.t("Ключ доступа (начинается с amr_) или токен администратора из файла admin-token на своем ретрансляторе. Он уходит в agentmeister remote token через stdin.",
-                                                           "The access key (starts with amr_) or the admin token from the admin-token file on your own relay. It goes to agentmeister remote token via stdin."),
+                        secret = SecretRequest(title: l.t("Ключ ретранслятора", "Relay key"),
+                                               prompt: l.t("Ключ от хозяина ретранслятора (начинается с amr_ или ama_) или токен из файла admin-token на своем ретрансляторе. Он уходит в agentmeister remote token через stdin.",
+                                                           "The key from the relay's owner (starts with amr_ or ama_), or the token from the admin-token file on your own relay. It goes to agentmeister remote token via stdin."),
                                                args: ["remote", "token"])
                     }
                     .buttonStyle(PillStyle(small: true))
@@ -122,7 +122,7 @@ struct RemotePane: View {
             }
             phones(r)
             OtherMacsSection(l: l)
-            // токен администратора есть только у хозяина ретранслятора
+            // выдавать ключи может только токен или ключ администратора
             if r.token, let relay = r.relay { RelayKeysSection(l: l, relay: relay, shared: r.shared == true).id("relay-keys") }
             Note(text: l.t("Запросы разрешения Claude Code приходят и на телефон, пока он сопряжен. Засчитывается первый ответ: в терминале, на телефоне или в Telegram. Ответ телефона Mac записывает в папку, закрытую для сессий в песочнице proxy, и подписывает тем, что показал, так что агент не ответит за тебя.",
                            "Claude Code permission requests also go to the phone while one is paired. The first answer counts: in the terminal, on the phone or in Telegram. The Mac writes the phone's answer to a folder proxied sessions can't write to and binds it to what it showed, so the agent can't answer for you."))
@@ -202,9 +202,9 @@ struct RemotePane: View {
         case .offline(let code?) where code == 4409:
             return l.t("Ящик уже занят другим подключением этого Mac. Связь восстановится сама.", "The mailbox is held by another connection of this Mac. It reconnects by itself.")
         case .offline(let code?) where code == 4403:
-            return data?.remote?.accessKey == true
-                ? l.t("Ключ доступа не подошел или отозван. Новый выдает хозяин ретранслятора.", "The access key is wrong or revoked. The relay's owner issues a new one.")
-                : l.t("Этому ретранслятору нужен ключ доступа от его хозяина. Вставь его ниже.", "This relay needs an access key from its owner. Paste it below.")
+            return data?.remote?.accessKey == true || data?.remote?.token == true
+                ? l.t("Ключ не подошел или отозван. Новый выдает хозяин ретранслятора.", "The key is wrong or revoked. The relay's owner issues a new one.")
+                : l.t("Этому ретранслятору нужен ключ от его хозяина. Вставь его ниже.", "This relay needs a key from its owner. Paste it below.")
         case .offline(let code?) where code == 4429:
             return l.t("На ретрансляторе нет мест или с этим ключом подключено слишком много Mac", "The relay is full, or too many Macs use this key")
         case .offline(let code?) where code == 4401:
