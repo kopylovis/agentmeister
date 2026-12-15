@@ -169,7 +169,7 @@ struct RemotePane: View {
         }) {
             RemotePairSheet(bridge: bridge, l: l)
         }
-        .confirmationDialog(l.t("Отозвать телефон?", "Revoke the phone?"), isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
+        .confirmationDialog(l.t("Отозвать доступ?", "Revoke access?"), isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
                             presenting: revoking) { p in
             Button(l.t("Отозвать", "Revoke"), role: .destructive) { run(["remote", "forget", p.id]) }
         } message: { p in
@@ -240,6 +240,14 @@ struct RemotePairSheet: View {
                     QRCode(text: link).frame(width: 220, height: 220)
                     Spacer()
                 }
+                Text(l.t("Не закрывай это окно: ссылка действует, пока оно открыто, и сюда же вводится код с экрана устройства.",
+                         "Keep this window open: the link works only while it's open, and this is where you type the code from the device's screen."))
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text2).fixedSize(horizontal: false, vertical: true)
+                if bridge.status != .online, !Demo.active {
+                    Label(l.t("Нет связи с ретранслятором, подключаюсь снова. Ссылка заработает, когда связь вернется.",
+                              "No relay connection, reconnecting. The link will work once it's back."), systemImage: "wifi.exclamationmark")
+                        .font(.system(size: 12)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     Countdown(until: expires, l: l)
                     Spacer()
@@ -306,7 +314,7 @@ struct RemotePairSheet: View {
     private func reason(_ f: RemotePairing.Failure) -> String {
         switch f {
         case .relayDropped: return l.t("Связь с ретранслятором прервалась", "The relay connection dropped")
-        case .phoneLeft: return l.t("Телефон отключился до подтверждения", "The phone disconnected before confirmation")
+        case .phoneLeft: return l.t("Устройство отключилось до подтверждения", "The device disconnected before confirmation")
         case .timedOut: return l.t("Две минуты прошли, QR больше не действует", "Two minutes passed, the QR code no longer works")
         case .wrongCode: return l.t("Код трижды не совпал, сопряжение отменено", "The code didn't match three times, pairing cancelled")
         }

@@ -82,6 +82,9 @@ final class RemoteBridge: ObservableObject {
     private var stamps: [String: Date?] = [:]
     private var retry: TimeInterval = 2
     private var retryAt: Date?
+    /// Когда последний раз проверяли связь и ждем ли ответа.
+    private var probedAt = Date.distantPast
+    private var probing = false
     /// Номер подключения: ответы старого WebSocket после переподключения не трогают новое.
     private var generation = 0
 
@@ -118,6 +121,7 @@ final class RemoteBridge: ObservableObject {
             host?.approvalsChanged(added: changes.added, gone: changes.gone)
             if on { wake(added: changes.added) }
         }
+        if Date().timeIntervalSince(probedAt) >= 30 { probe() }
         if task == nil, host != nil, let at = retryAt, Date() >= at { connect() }
     }
 
@@ -181,6 +185,7 @@ final class RemoteBridge: ObservableObject {
         let gen = generation
         let task = session.webSocketTask(with: url)
         self.task = task
+        probing = false
         status = .connecting
         task.resume()
         // токен первым сообщением, как у телефона: так ретранслятор одинаково принимает обе стороны
@@ -207,6 +212,32 @@ final class RemoteBridge: ObservableObject {
                         self.lost(task)
                     }
                 }
+            }
+        }
+    }
+
+    /// Соединение может умереть молча (сон, смена сети): Mac тогда считает себя в сети, а ретранслятор его уже забыл.
+    /// Ping раз в 30 секунд и перед выдачей QR; нет ответа за 10 секунд (перед QR за 5), подключаемся заново. QR это переживает:
+    /// после READY его токен уходит ретранслятору снова.
+    private func probe(timeout: TimeInterval = 10) {
+        guard status == .online, !probing, let task else { return }
+        let gen = generation
+        probing = true
+        probedAt = Date()
+        task.sendPing { [weak self] error in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, gen == self.generation, error == nil else { return }
+                    self.probing = false
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, gen == self.generation, self.probing, self.task === task else { return }
+                task.cancel(with: .goingAway, reason: nil)
+                self.lost(task)
+                self.connect()
             }
         }
     }
@@ -310,6 +341,7 @@ final class RemoteBridge: ObservableObject {
     func startPairing() {
         if Demo.active { return }
         _ = host?.startPairing()
+        probe(timeout: 5)
     }
     func cancelPairing() { host?.cancelPairing() }
     func confirm(code: String, name: String = "") { host?.confirm(code: code, name: name) }

@@ -277,6 +277,11 @@ class RelayTest(unittest.TestCase):
         self.connected(h, tok)
         self.connected(h, tok)
         self.assertEqual(self.client(tok).recv(), (8, rl.LIMIT))
+        # одноразовый токен отказ по пределу не тратит
+        once = token()
+        h.send(2, bytes([rl.TOKEN_ADD]) + rl.digest(once) + b"\x01" + struct.pack("!Q", int(time.time()) + 60))
+        self.assertEqual(self.client(once).recv(), (8, rl.LIMIT))
+        self.assertIn(rl.digest(once), self.relay.mailboxes[MBX].tokens)
 
     def test_protocol_violations(self):
         h, tok = self.host(), token()

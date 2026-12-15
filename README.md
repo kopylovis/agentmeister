@@ -1445,7 +1445,7 @@ the key is erased here, and the other Mac forgets it the next time the window sw
 
 1. On the Mac you want to control: Settings › Remote access, Pair a phone or a Mac, Copy link. Access must be on there.
 2. On this Mac: the switcher, Connect another Mac, paste the link, and type the six digits it shows on the other Mac.
-   Do it while both Macs are near you, the link works for two minutes.
+   Keep the QR window open there until you've typed them: the link works only while it's open, for up to two minutes.
 
 You see the tabs and their screens, send prompts, answer questions, plans and permission requests, and open, resume and
 close sessions. Files up to 100 MB go with the prompt: paste them with ⌘V, drop them on the tab or use the paperclip. The

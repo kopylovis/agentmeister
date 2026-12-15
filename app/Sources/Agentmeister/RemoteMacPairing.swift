@@ -17,10 +17,12 @@ final class RemoteMacPairing: ObservableObject {
         case badCode(RemotePairingCode.Problem)
         /// Вставили код этого же Mac.
         case thisMac
-        /// Код уже использован или просрочен, либо тот Mac не в сети: ретранслятор их не различает.
+        /// Окно с QR на том Mac закрыли, код уже использован или тот Mac не в сети: ретранслятор их не различает.
         case codeRejected
-        /// Рукопожатие не сошлось: код не от этого Mac или подменен.
+        /// Рукопожатие не сошлось: код не от этого Mac, подменен или часы двух Mac расходятся больше чем на две минуты.
         case handshake
+        /// К тому Mac уже подключено столько устройств, сколько пускает ретранслятор.
+        case busy
         /// На том Mac нажали «Отклонить», трижды ошиблись в коде или вышло время.
         case macClosed
         case timeout, network
@@ -127,8 +129,10 @@ final class RemoteMacPairing: ObservableObject {
         case is NoiseError: return .handshake
         case RemoteMacError.locked, RemoteMacError.keyLost: return .locked
         case RemoteMacError.timeout: return .timeout
-        // код закрытия 0: пропала сеть, а не тот Mac решил
-        case RemoteMacError.closed(let code) where code > 0: return waiting ? .macClosed : .codeRejected
+        // 4404 до кода: нет доступа. 4429: мест нет. 1000: тот Mac сам закрыл канал. Остальное: пропала сеть
+        case RemoteMacError.closed(4404): return waiting ? .macClosed : .codeRejected
+        case RemoteMacError.closed(4429): return .busy
+        case RemoteMacError.closed(1000): return waiting ? .macClosed : .handshake
         case RemoteMacError.broken: return .handshake
         default: return .network
         }

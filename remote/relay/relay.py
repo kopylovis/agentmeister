@@ -145,14 +145,17 @@ class Mailbox:
         self.clients = {}  # номер потока -> Client
         self.next_sid = 1
 
-    def take_token(self, token):
+    def knows(self, token):
+        return self.take_token(token, keep=True)
+
+    def take_token(self, token, keep=False):
         h = digest(token)
         for known in list(self.tokens):
             exp, once = self.tokens[known]
             if exp and exp < time.time():
                 del self.tokens[known]
             elif hmac.compare_digest(known, h):
-                if once:
+                if once and not keep:
                     del self.tokens[known]
                 return True
         return False
@@ -473,10 +476,11 @@ class Relay:
         token = auth.get("token")
         box = self.mailboxes.get(mid)
         # ящика нет, Mac не в сети или токен чужой: телефону одно и то же, без подсказки, что именно
-        if not isinstance(token, str) or not TOKEN_RE.match(token) or box is None or not box.take_token(token):
+        if not isinstance(token, str) or not TOKEN_RE.match(token) or box is None or not box.knows(token):
             return await self.reject(ws, OFFLINE)
         if len(box.clients) >= self.max_clients:
-            return await ws.close(LIMIT)
+            return await ws.close(LIMIT)  # одноразовый токен при этом остается
+        box.take_token(token)
         sid = box.next_sid
         box.next_sid += 1
         client = box.clients[sid] = Client(ws, sid)

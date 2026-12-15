@@ -2241,7 +2241,7 @@ extension InfoBar {
                 }
                 .buttonStyle(ChipStyle(on: phoneOn, iconOnly: true))
                 .accessibilityLabel(l.t("Телефон", "Phone"))
-                .help(l.t("Телефон для этой вкладки: Agentmeister или Claude Remote Control", "Phone for this tab: Agentmeister or Claude Remote Control")
+                .help(l.t("Телефон или другой Mac для этой вкладки: Agentmeister или Claude Remote Control", "Phone or another Mac for this tab: Agentmeister or Claude Remote Control")
                       + (tab.spec.agent == .claude && !tab.spec.terminal ? ". Remote Control. " + remoteControlHelp : ""))
                 .accessibilityAddTraits(phoneOn ? .isSelected : [])
                 .popover(isPresented: $phoneOpen, arrowEdge: .bottom) {

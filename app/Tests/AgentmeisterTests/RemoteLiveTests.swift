@@ -120,3 +120,46 @@ func remoteLivePairingThroughTheRealRelay() async throws {
     bridge.poll()
     #expect(bridge.status == .off)
 }
+
+/// Второй Mac через тот же настоящий ретранслятор: RemoteMacPairing на URLRelaySocket, как в окне «Подключить другой Mac».
+@MainActor
+@Test(.enabled(if: FileManager.default.fileExists(atPath: liveFlag)))
+func remoteLiveMacPairingThroughTheRealRelay() async throws {
+    let real = (AppDirs.config as NSString).appendingPathComponent("remote")
+    let realRelay = try JSONDecoder().decode(RemoteStore.Relay.self,
+                                            from: try #require(FileManager.default.contents(atPath: real + "/relay.json")))
+    let relayURL = try #require(realRelay.url)
+    let token = String(decoding: try #require(FileManager.default.contents(atPath: real + "/admin-token")), as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let mailbox = "live-test-" + Data.random(16).b64u
+
+    let wss = "wss://" + relayURL.dropFirst("https://".count) + "/v1/mailbox/" + mailbox + "/host"
+    let task = URLSession(configuration: .ephemeral).webSocketTask(with: URL(string: wss)!)
+    task.resume()
+    defer { task.cancel(with: .goingAway, reason: nil) }
+    try await task.send(.string(#"{"admin":"\#(token)"}"#))
+    var state = RemotePairing.idle
+    let host = RemoteHost(macKey: SoftwareNoiseKey(), mailbox: mailbox, relayURL: relayURL, pageURL: realRelay.page ?? relayURL,
+                          phones: []) { frame in task.send(.data(frame)) { _ in } }
+    host.onPairing = { state = $0 }
+    let pump = Task { @MainActor in
+        while let m = try? await task.receive() { if case .data(let d) = m { host.receive(d) } }
+    }
+    defer { pump.cancel() }
+    try await waitFor("online") { host.connected }
+
+    host.startPairing()
+    guard case .waiting(let link, _) = state else { Issue.record("no pairing link"); return }
+    var saved: RemoteMac?
+    let pairing = RemoteMacPairing(keys: FakeKeys(), save: { saved = $0 }, ownMailbox: { nil })
+    pairing.start(link)
+    try await waitFor("код на этом Mac и вопрос на том") {
+        if case .failed(let f) = pairing.step { Issue.record("pairing failed: \(f)"); return true }
+        if case .confirm = state, case .confirm = pairing.step { return true }
+        return false
+    }
+    guard case .confirm(let sas, _) = pairing.step else { return }
+    host.confirm(code: sas)
+    try await waitFor("сопряжено") { if case .paired = pairing.step { return true } else { return false } }
+    #expect(saved?.mailbox == mailbox)
+}
