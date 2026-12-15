@@ -84,6 +84,8 @@ enum RemoteRefusal: String, Error {
     case noKey = "no-key"
     /// В поле ввода Claude Code на Mac уже есть текст: сообщение из очереди встало бы к нему, а очистка стерла бы его.
     case draft
+    /// Агент ждет ответа на вопрос или разрешение: текст попал бы в этот диалог.
+    case waiting
     /// Папка проекта не в git: изменений у нее нет.
     case noGit = "no-git"
     /// Mac не смог это сделать, причины у него нет.
@@ -234,6 +236,9 @@ protocol RemoteTabSource: AnyObject {
     func remoteCommands(_ id: String) -> Result<[RemoteCommand], RemoteRefusal>
     /// Подробности подзадачи вкладки: kind agent или shell. gone: такой подзадачи уже нет.
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal>
+    /// Остановить подзадачу вкладки. Команду Mac останавливает сам, false. Фонового агента просит остановить сессию, true:
+    /// он закончится, когда сессия дойдет до этой просьбы.
+    func remoteSubtaskStop(_ id: String, kind: String, item: String) async -> Result<Bool, RemoteRefusal>
     /// «Не спать» и строгий режим вкладки, как в ее меню на Mac. Строгий режим перезапускает ту же сессию.
     func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal?
     /// Сообщения из очереди Claude Code на правку, как ↑ в пустом поле на Mac: они уходят из очереди, поле на Mac
@@ -262,6 +267,7 @@ extension RemoteTabSource {
     func remoteCanTranslate() -> Bool { false }
     func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal? { .noKey }
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> { .failure(.noTab) }
+    func remoteSubtaskStop(_ id: String, kind: String, item: String) async -> Result<Bool, RemoteRefusal> { .failure(.noTab) }
     func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal? { .noTab }
     func remoteQueueEdit(_ id: String, done: @escaping @MainActor (Result<String, RemoteRefusal>) -> Void) -> RemoteRefusal? { .noTab }
     func remoteProject(_ id: String) async -> Result<RemoteProjectInfo, RemoteRefusal> { .failure(.noProject) }
@@ -1062,6 +1068,33 @@ extension Workspace: RemoteTabSource {
         case "shell":
             guard let shell = t.shells.first(where: { $0.id == item }) else { return .failure(.gone) }
             return .success(RemoteSubtasks.shellDetail(shell, output: shell.output.flatMap { RemoteSubtasks.tail($0) }))
+        default:
+            return .failure(.gone)
+        }
+    }
+
+    func remoteSubtaskStop(_ id: String, kind: String, item: String) async -> Result<Bool, RemoteRefusal> {
+        let t: TerminalTab
+        switch agentTab(id) {
+        case .failure(let r): return .failure(r)
+        case .success(let tab): t = tab
+        }
+        switch kind {
+        case "shell":
+            guard let shell = t.shells.first(where: { $0.id == item }), shell.status == nil else { return .failure(.gone) }
+            let stopped = await Task.detached(priority: .userInitiated) { BackgroundShells.stop(shell) }.value
+            await trackSubtasks()?.value
+            return stopped ? .success(false) : .failure(.gone)
+        case "agent":
+            guard let agent = t.agents.first(where: { $0.id == item }), !agent.finished else { return .failure(.gone) }
+            // сессия занята, просьба стоит в ее очереди: второе нажатие не пишет ее еще раз
+            if let asked = agentStopsAsked[item], Date().timeIntervalSince(asked) < 120 { return .success(true) }
+            if t.status == "waiting" { return .failure(.waiting) }
+            // недописанный текст человека ушел бы вместе с просьбой
+            if remoteScreen(id, from: nil, to: nil)?.draft != nil { return .failure(.draft) }
+            if let refusal = remoteSend(id, text: RemoteSubtasks.stopRequest(agent), now: false) { return .failure(refusal) }
+            agentStopsAsked[item] = Date()
+            return .success(true)
         default:
             return .failure(.gone)
         }

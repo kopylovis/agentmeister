@@ -14,6 +14,7 @@ enum RemoteMacText {
         case "too-long": l.t("Запрос слишком длинный для одного сообщения", "The prompt is too long for one message")
         case "gone": l.t("Этого на том Mac уже нет", "That's already gone on the other Mac")
         case "live": l.t("Эта сессия уже идет в другом окне того Mac", "That session is already running in another window of that Mac")
+        case "waiting": l.t("Агент ждет ответа. Ответь ему и повтори", "The agent is waiting for an answer. Answer it and try again")
         case "no-git": l.t("Папка не в git", "The folder isn't in git")
         case "failed": l.t("Тот Mac не смог это сделать", "The other Mac couldn't do that")
         case "running": l.t("В этой ветке еще работает агент, сначала закрой его вкладку", "An agent is still running in this branch, close its tab first")

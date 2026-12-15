@@ -20,7 +20,7 @@ enum SubtaskSound {
                                   newShells: [BackgroundShell], now: Date = Date()) -> Bool {
         // агент без метки окончания через 10 минут тишины тоже считается законченным, но это брошенный, а не готовый
         let agentDone = newAgents.contains { a in
-            a.finished && now.timeIntervalSince(a.modified) < 10 * 60 && oldAgents.contains { $0.id == a.id && !$0.finished }
+            a.finished && !a.stopped && now.timeIntervalSince(a.modified) < 10 * 60 && oldAgents.contains { $0.id == a.id && !$0.finished }
         }
         let shellDone = newShells.contains { s in
             guard let status = s.status, status != "killed", !BackgroundShells.stoppedFromApp(s.id) else { return false }

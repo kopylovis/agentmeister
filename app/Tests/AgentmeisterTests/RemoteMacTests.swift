@@ -422,6 +422,11 @@ private func approval(_ rid: String) -> RemoteApproval {
     let shell = try await s.subtask("a", kind: "shell", item: "2")
     #expect(shell.state == "failed" && shell.code == 1 && shell.command == "npm run lint" && shell.output == "ошибка")
     await #expect(throws: RemoteMacError.refused("gone")) { try await s.subtask("a", kind: "shell", item: "9") }
+    // остановка: команду сразу, агента просьбой его сессии
+    #expect(s.hello.canStopSubtasks)
+    let asked = try await [s.stopSubtask("a", kind: "shell", item: "2"), s.stopSubtask("a", kind: "agent", item: "1")]
+    #expect(asked == [false, true] && net.tabs.stopCalls == ["shell 2", "agent 1"])
+    await #expect(throws: RemoteMacError.refused("gone")) { try await s.stopSubtask("a", kind: "shell", item: "9") }
 
     // переключатель меняется сразу, не дожидаясь опроса того Mac
     m.perform { try await $0.set("a", awake: true) }
@@ -1037,7 +1042,7 @@ private final class AlertRig {
     net.approvals.list = [approval("0123456789abcdef")]
     let typed = net.tabs.typed.count, phone = net.phones
     for type in ["tabs", "screen", "send", "key", "file", "approvals", "approval", "new", "close", "projects", "sessions", "history", "commands",
-                 "notes", "notes-read", "translate", "queue-edit", "restart", "push", "alerts", "rekey", "web-open", "choice-key", "card-key"] {
+                 "notes", "notes-read", "subtask-stop", "translate", "queue-edit", "restart", "push", "alerts", "rekey", "web-open", "choice-key", "card-key"] {
         await #expect(throws: RemoteMacError.refused("not-allowed"), "\(type)") {
             try await link.request(type, ["tab": tabA, "text": "ls", "key": "enter", "rid": "0123456789abcdef", "decision": "allow", "pub": "", "token": ""])
         }

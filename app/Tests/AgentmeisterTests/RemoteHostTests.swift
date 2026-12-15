@@ -334,6 +334,13 @@ final class FakeTabs: RemoteTabSource {
         if let awake { tabs[tabs.firstIndex { $0.id == id }!].awake = awake }
         return nil
     }
+    var stopCalls: [String] = []
+    func remoteSubtaskStop(_ id: String, kind: String, item: String) async -> Result<Bool, RemoteRefusal> {
+        guard tabs.contains(where: { $0.id == id }) else { return .failure(.noTab) }
+        guard item != "9" else { return .failure(.gone) }
+        stopCalls.append(kind + " " + item)
+        return .success(kind == "agent")
+    }
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> {
         guard tabs.contains(where: { $0.id == id }) else { return .failure(.noTab) }
         switch (kind, item) {

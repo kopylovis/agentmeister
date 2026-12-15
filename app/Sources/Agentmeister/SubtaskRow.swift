@@ -190,8 +190,8 @@ struct Closed: Identifiable {
     init(agent: SubAgent, l: L) {
         id = agent.id
         title = agent.description
-        kind = .ok
-        outcome = l.ago(agent.modified.timeIntervalSince1970)
+        kind = agent.stopped ? .bad : .ok
+        outcome = agent.stopped ? l.t("остановлен", "stopped") : l.ago(agent.modified.timeIntervalSince1970)
         at = agent.modified
         self.agent = agent
     }

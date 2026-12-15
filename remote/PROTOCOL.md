@@ -220,7 +220,7 @@ Mac добавляет тот же токен снова с прежним ср�
 
 | Запрос | Ответ | Что делает |
 |---|---|---|
-| `hello` | `hello {v, name?, translate?, restart?, queueEdit?, notesRead?, changes?, parallel?, search?, screenEvents?, agents?, oriModel?}` | проверка канала; `name` имя Mac, телефон ставит его вместо имени по умолчанию; `translate: true`, если на Mac есть ключ перевода (ниже); `restart: true`, если Mac понимает `app-restart`; `queueEdit: true`, если Mac понимает `queue-edit`; `notesRead: true`, если понимает `notes-read`; `changes: true`, если понимает `project`, `changes` и `diff`; `parallel: true`, если понимает `parallel-…`; `search: true`, если понимает `search` и `read`; `screenEvents: true`, если понимает `screen-watch`; `agents` агенты, которые стоят на Mac (`claude`, `codex`, `agy`, `ori`): новую сессию телефон предлагает только с ними, без поля Mac старее Ori Code; `oriModel` модель Ori Code по умолчанию на Mac |
+| `hello` | `hello {v, name?, translate?, restart?, queueEdit?, notesRead?, subtaskStop?, changes?, parallel?, search?, screenEvents?, agents?, oriModel?}` | проверка канала; `name` имя Mac, телефон ставит его вместо имени по умолчанию; `translate: true`, если на Mac есть ключ перевода (ниже); `restart: true`, если Mac понимает `app-restart`; `queueEdit: true`, если Mac понимает `queue-edit`; `notesRead: true`, если понимает `notes-read`; `subtaskStop: true`, если понимает `subtask-stop`; `changes: true`, если понимает `project`, `changes` и `diff`; `parallel: true`, если понимает `parallel-…`; `search: true`, если понимает `search` и `read`; `screenEvents: true`, если понимает `screen-watch`; `agents` агенты, которые стоят на Mac (`claude`, `codex`, `agy`, `ori`): новую сессию телефон предлагает только с ними, без поля Mac старее Ori Code; `oriModel` модель Ori Code по умолчанию на Mac |
 | `tabs` | `tabs {tabs}` | список вкладок; после него Mac сам присылает `tabs` без `id`, когда список меняется |
 | `screen {tab, from?, to?}` | `screen {tab, lines, runs, suggestion?, draft?, meter?, first?, oldest?, card?, fills?, prompts?, choice?}` | видимый экран вкладки строками, верх срезан, если не влезает в 48 000 байт; с `from` и `to` кусок истории над экраном |
 | `send {tab, text, req, now?}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке. `now: true` у Claude Code вместо Enter жмет «отправить сразу» (Ctrl+Enter, аккорд Ctrl+X Ctrl+S): занятый агент получает запрос сейчас, а не в очереди |
@@ -395,6 +395,13 @@ Mac добавляет тот же токен снова с прежним ср�
 - `subtask {tab, kind, item}` → `subtask {tab, kind, id, …}`: подробности подзадачи. У `agent` задание `prompt`, итоговый
   отчет `report` (или последний текст агента), `calls`, `tokens`, `model?`, `seconds?`, `done`; у `shell` `command`,
   `state`, `code?` и хвост вывода `output` до 16 КБ. Подзадачи уже нет, `gone`.
+- `stopped: true` у агента и команды в `subtasks` и `subtask`: ее остановили, а не сама закончилась. У такой команды `state`
+  это `failed`, а `code` нет.
+- `subtask-stop {tab, kind, item}` → `ok {asked}`: остановить идущую подзадачу. Команду (`shell`) Mac останавливает сам,
+  `asked: false`. Фоновый агент (`agent`) живет внутри Claude Code, и Mac пишет в сессию просьбу остановить его,
+  `asked: true`: он закончится, когда сессия до нее дойдет; повтор за две минуты второй раз не пишет. Отказы: `gone`
+  (уже не идет), у агента еще `waiting` (сессия ждет ответа на вопрос или разрешение) и `draft` (в ее поле есть текст).
+  Параллельную задачу закрывает обычный `close` ее вкладки.
 - `web-open {via?}` → `web {sid, zone?, language?, exit?}`: новый поток до порта маршрута. `via` подписка (вкладки,
   из которой открыли, или выбор в листе «Новая»), `""` или неизвестная каскад, без нее маршрут браузера по умолчанию. `zone` и `language` страны выхода: телефон
   подменяет пояс в страницах, как встроенное окно браузера на Mac. Отказы: `web-off`, `no-proxy`, `busy` (больше

@@ -36,6 +36,7 @@ extension RemoteMacMode {
         hello.agents = ["claude", "codex"]
         hello.canTranslate = true
         hello.canQueueEdit = true
+        hello.canStopSubtasks = true
         hello.canReview = true
         hello.canParallel = true
         hello.canSearch = true
@@ -54,7 +55,7 @@ extension RemoteMacMode {
              ],
              screen: Self.demoScreen(l, queued: scene == "remote-mac-composer"))
         session?.demoSubtask = RemoteSubtaskDetail(
-            text: l.t("Найти все вызовы send без повтора", "Find every send without a retry"), state: "ok", type: "Explore",
+            text: l.t("Найти все вызовы send без повтора", "Find every send without a retry"), state: "running", type: "Explore",
             prompt: l.t("Найди в src/ все места, где send(event) вызывается без withRetry. Верни файл и строку.",
                         "Find every place in src/ that calls send(event) without withRetry. Return file and line."),
             report: l.t("Нашел три места:\n- `src/webhooks/retry.ts:12`\n- `src/webhooks/replay.ts:48`\n- `src/billing/notify.ts:31`\n\nВ **notify.ts** повтор опасен: у запроса нет ключа идемпотентности.",
@@ -161,8 +162,8 @@ extension RemoteMacMode {
         s.oldest = 0
         s.subtasks = RemoteSubtasks(
             tabs: [.init(id: "p", title: l.t("Тесты на повторы", "Retry tests"), branch: "par/retry-tests", running: true, status: "busy")],
-            agents: [.init(id: "1", text: l.t("Найти все вызовы send без повтора", "Find every send without a retry"), type: "Explore", done: true, at: 1_765_500_000),
-                     .init(id: "2", text: l.t("Проверить лимиты провайдера", "Check the provider's limits"), type: "general-purpose", done: false, at: 1_765_500_600)],
+            agents: [.init(id: "1", text: l.t("Найти все вызовы send без повтора", "Find every send without a retry"), type: "Explore", done: false, at: 1_765_500_600),
+                     .init(id: "2", text: l.t("Проверить лимиты провайдера", "Check the provider's limits"), type: "general-purpose", done: true, at: 1_765_500_000)],
             shells: [.init(id: "3", text: "npm run test -- --watch webhooks", command: "npm run test -- --watch webhooks", state: "running", code: nil, at: 1_765_500_500),
                      .init(id: "4", text: "npm run lint", command: "npm run lint", state: "failed", code: 1, at: 1_765_500_400)])
         if queued {

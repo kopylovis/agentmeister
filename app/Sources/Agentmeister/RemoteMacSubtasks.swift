@@ -34,13 +34,13 @@ struct RemoteSubtask: Identifiable, Equatable {
 
     static func all(_ s: RemoteSubtasks?) -> [RemoteSubtask] {
         guard let s else { return [] }
-        return s.agents.map { .init(kind: .agent, id: $0.id, text: $0.text, state: $0.done ? "ok" : "running", at: $0.at) }
+        return s.agents.map { .init(kind: .agent, id: $0.id, text: $0.text, state: $0.stopped ? "failed" : $0.done ? "ok" : "running", at: $0.at) }
             + s.shells.map { .init(kind: .shell, id: $0.id, text: $0.text.isEmpty ? $0.command : $0.text, state: $0.state, code: $0.code, at: $0.at) }
     }
 }
 
 /// Ряд подзадач открытой вкладки другого Mac, как SubtaskRow у своих: параллельные задачи и то, что идет, лентой,
-/// закончившееся за счетчиками. Остановить их отсюда нельзя, только посмотреть.
+/// закончившееся за счетчиками. Идущее можно остановить из меню чипа или в листе подробностей.
 struct RemoteSubtaskRow: View {
     @ObservedObject var session: RemoteMacSession
     let tab: RemoteTab
@@ -65,9 +65,7 @@ struct RemoteSubtaskRow: View {
                 HStack(spacing: 4) {
                     ForEach(subtasks.tabs, id: \.id) { t in tabChip(t) }
                     ForEach(running) { item in
-                        chip(item.kind == .agent ? "sparkles" : "terminal", item.text, status: "busy",
-                             help: item.kind == .agent ? l.t("Фоновый агент. Клик показывает, что он делает", "A background agent. Click to see what it's doing")
-                                 : l.t("Фоновая команда. Клик показывает ее вывод", "A background command. Click to see its output")) { opened = item }
+                        itemChip(item)
                     }
                 }
             }
@@ -79,10 +77,31 @@ struct RemoteSubtaskRow: View {
         .sheet(item: $opened) { RemoteSubtaskSheet(session: session, tab: tab.id, item: $0, l: l) }
     }
 
+    private func itemChip(_ item: RemoteSubtask) -> some View {
+        chip(item.kind == .agent ? "sparkles" : "terminal", item.text, status: "busy",
+             help: item.kind == .agent ? l.t("Фоновый агент. Клик показывает, что он делает", "A background agent. Click to see what it's doing")
+                 : l.t("Фоновая команда. Клик показывает ее вывод", "A background command. Click to see its output")) { opened = item }
+            .contextMenu {
+                Button(item.kind == .agent ? l.t("Что он делает", "See what it's doing") : l.t("Открыть вывод", "Open output")) { opened = item }
+                if session.hello.canStopSubtasks {
+                    Button(l.t("Остановить", "Stop")) {
+                        RemoteMacMode.shared.perform { _ = try await $0.stopSubtask(tab.id, kind: item.kind.rawValue, item: item.id) }
+                    }
+                    .disabled(session.connection != .online || tab.status == "exited")
+                }
+            }
+    }
+
     private func tabChip(_ t: RemoteSubtasks.Tab) -> some View {
         chip("arrow.triangle.branch", t.branch ?? t.title, status: t.running ? t.status : nil,
              help: t.title + "\n" + l.t("Параллельная задача. Клик открывает ее вкладку", "A parallel task. Click to open its tab")) {
             RemoteMacMode.shared.select(t.id)
+        }
+        .contextMenu {
+            Button(l.t("Открыть вкладку", "Open the tab")) { RemoteMacMode.shared.select(t.id) }
+            if let tab = session.tabs.first(where: { $0.id == t.id }) {
+                Button(l.closeTab + "…") { RemoteMacMode.shared.closing = tab }.disabled(session.connection != .online)
+            }
         }
     }
 
@@ -159,6 +178,10 @@ struct RemoteSubtaskSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var detail: RemoteSubtaskDetail?
     @State private var error: String?
+    /// Остановка: stopping, пока тот Mac останавливает команду, asked, когда о ней попросили сессию агента.
+    @State private var stop: String?
+    /// Почему остановить не вышло. Отдельно от error: тот стирает следующий удачный опрос.
+    @State private var stopError: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -177,9 +200,10 @@ struct RemoteSubtaskSheet: View {
                     if let detail { stats(detail) }
                 }
                 Spacer()
+                if let detail, detail.running, session.hello.canStopSubtasks { stopButton }
             }
             .padding(14)
-            if let error {
+            if let error = error ?? stopError {
                 Text(RemoteMacText.refusal(error, l)).font(.system(size: 12)).foregroundStyle(Ink.amber)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 10)
             }
@@ -207,6 +231,34 @@ struct RemoteSubtaskSheet: View {
                 }
                 try? await Task.sleep(for: .seconds(2))
             }
+        }
+    }
+
+    private var stopButton: some View {
+        HStack(spacing: 8) {
+            if stop == "asked" {
+                Text(l.t("Просьба отправлена сессии", "The session was asked to")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+            }
+            Button(stop == "stopping" ? l.t("Останавливаю…", "Stopping…") : l.t("Остановить", "Stop")) {
+                stop = "stopping"
+                stopError = nil
+                Task {
+                    do {
+                        // команда кончится сама к следующему опросу, до него кнопка остается занятой
+                        if try await session.stopSubtask(tab, kind: item.kind.rawValue, item: item.id) { stop = "asked" }
+                    } catch {
+                        stop = nil
+                        if case RemoteMacError.refused(let code) = error { stopError = code } else { stopError = "link" }
+                    }
+                }
+            }
+            .buttonStyle(PillStyle())
+            .disabled(stop != nil || session.connection != .online)
+            .help(item.kind == .agent
+                ? l.t("Попросить сессию остановить этого агента. Он закончится, когда она дойдет до просьбы.",
+                      "Ask the session to stop this agent. It ends when the session gets to the request.")
+                : l.t("Остановить команду. Агенту придет уведомление, а в ее выводе будет строка, что остановил ты и перезапускать не надо.",
+                      "Stop the command. The agent gets a notice, and the output says you stopped it and it shouldn't be rerun."))
         }
     }
 
