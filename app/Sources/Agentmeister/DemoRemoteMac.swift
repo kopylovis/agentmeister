@@ -53,7 +53,7 @@ extension RemoteMacMode {
                 .init(id: "3", tag: "Heads up", headline: l.t("Снимок экрана оплаты снят до смены шрифта", "The checkout snapshot predates the font change"),
                       project: "storefront", tab: "c", at: 1_764_900_000, detail: nil, read: false, times: 1),
              ],
-             screen: Self.demoScreen(l, queued: scene == "remote-mac-composer"))
+             screen: Self.demoScreen(l, queued: scene == "remote-mac-composer", long: scene == "remote-mac-prompts"))
         session?.demoSubtask = RemoteSubtaskDetail(
             text: l.t("Найти все вызовы send без повтора", "Find every send without a retry"), state: "running", type: "Explore",
             prompt: l.t("Найди в src/ все места, где send(event) вызывается без withRetry. Верни файл и строку.",
@@ -132,6 +132,9 @@ extension RemoteMacMode {
                 self.feed?.find.findTerm = "send"
                 self.feed?.find.find(.showFindInterface)
             }
+        case "remote-mac-prompts":
+            // от низа два раза вверх: к началу последнего ответа и к запросу перед ним
+            for delay in [1.5, 2.0] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.feed?.prompts.jump(forward: false) } }
         case "remote-mac-return": DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.leave() }
         case "remote-mac-alert":
             alerts.demo(states: [mac.id: .listening], unseen: [mac.id])
@@ -140,7 +143,7 @@ extension RemoteMacMode {
         }
     }
 
-    private static func demoScreen(_ l: L, queued: Bool) -> RemoteScreen {
+    private static func demoScreen(_ l: L, queued: Bool, long: Bool) -> RemoteScreen {
         func run(_ text: String, _ part: String, _ color: String?, _ flags: Int = 0) -> RemoteScreen.Run {
             let r = (text as NSString).range(of: part)
             return .init(start: r.location, length: r.length, color: color, flags: flags)
@@ -158,7 +161,19 @@ extension RemoteMacMode {
             [run(work, work, "#d77757")], [], [run(rule, rule, nil, 2)],
         ], suggestion: nil, meter: nil)
         s.fills = [nil, nil, nil, nil, nil, nil, "#5a2a30", "#234a30", nil, nil, nil, nil]
-        s.rows = Array(0..<lines.count)
+        if long {
+            let asks = [l.t("Где у нас отправка вебхуков?", "Where do we send webhooks?"), l.t("Покажи, что сейчас при ответе 500", "Show what happens on a 500 now"),
+                        l.t("Напиши план повторов", "Write a plan for the retries")]
+            for (i, text) in asks.enumerated().reversed() {
+                let answer = (1...18).map { "  \($0). " + l.t("Шаг ответа номер \(i + 1)", "A step of answer \(i + 1)") }
+                let block = ["> " + text, ""] + answer + [""]
+                s.lines = block + s.lines
+                s.runs = [[run(block[0], block[0], nil, 1)]] + block.dropFirst().map { _ in [] } + s.runs
+                s.fills = block.map { _ in nil } + s.fills
+            }
+            s.prompts = s.lines.indices.filter { s.lines[$0].hasPrefix("> ") }.map { PromptMark(row: $0, text: String(s.lines[$0].dropFirst(2))) }
+        }
+        s.rows = Array(0..<s.lines.count)
         s.oldest = 0
         s.subtasks = RemoteSubtasks(
             tabs: [.init(id: "p", title: l.t("Тесты на повторы", "Retry tests"), branch: "par/retry-tests", running: true, status: "busy")],

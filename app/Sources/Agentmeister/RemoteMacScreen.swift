@@ -190,6 +190,7 @@ struct RemoteScreenView: NSViewRepresentable {
     let style: String
     let canLoadEarlier: Bool
     let find: RemoteMacFind
+    let prompts: RemoteMacPrompts
     let onTop: () -> Void
 
     @MainActor
@@ -205,6 +206,7 @@ struct RemoteScreenView: NSViewRepresentable {
         var follow = true
         var updating = false
         weak var scroll: NSScrollView?
+        weak var prompts: RemoteMacPrompts?
         /// Нарисовать заново в нынешнюю ширину.
         var render: () -> Void = {}
 
@@ -215,11 +217,21 @@ struct RemoteScreenView: NSViewRepresentable {
             guard !updating, let scroll, let view = scroll.documentView else { return }
             let clip = scroll.contentView.bounds
             follow = clip.maxY >= view.bounds.height - 24
+            prompts?.moved()
             if clip.minY < 200, canLoadEarlier, view.bounds.height > clip.height { onTop() }
         }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// Полоса с запросом смотрит, что у верхнего края, и просит встать на строку.
+    private func connect(_ prompts: RemoteMacPrompts, _ c: Coordinator) {
+        c.prompts = prompts
+        prompts.edge = { [weak c] in c?.edge() }
+        prompts.first = { [weak c] in c?.shown.first?.row }
+        prompts.reveal = { [weak c] row in c?.reveal(row) }
+        prompts.toBottom = { [weak c] in c?.scroll?.documentView?.scroll(NSPoint(x: 0, y: CGFloat.greatestFiniteMagnitude)) }
+    }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -246,6 +258,7 @@ struct RemoteScreenView: NSViewRepresentable {
         scroll.contentView.postsBoundsChangedNotifications = true
         scroll.contentView.postsFrameChangedNotifications = true
         context.coordinator.scroll = scroll
+        connect(prompts, context.coordinator)
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.resized),
                                                name: NSView.frameDidChangeNotification, object: scroll.contentView)
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.scrolled),
@@ -259,6 +272,7 @@ struct RemoteScreenView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
+        if c.prompts !== prompts { connect(prompts, c) }
         c.onTop = onTop
         c.canLoadEarlier = canLoadEarlier
         c.render = { [weak scroll, weak c] in
@@ -307,10 +321,51 @@ struct RemoteScreenView: NSViewRepresentable {
             scroll.contentView.scroll(to: NSPoint(x: 0, y: view.bounds.height - fromBottom))
             scroll.reflectScrolledClipView(scroll.contentView)
         }
+        // вне обновления вида: полоса меняет свое состояние
+        DispatchQueue.main.async { [weak prompts] in
+            prompts?.arrive()
+            prompts?.moved()
+        }
         // экран того Mac ниже этого окна: прокручивать нечего, и до истории было бы не добраться
         if c.canLoadEarlier, view.bounds.height < scroll.contentSize.height * 1.5 {
             DispatchQueue.main.async { [onTop = c.onTop] in onTop() }
         }
+    }
+}
+
+extension RemoteScreenView.Coordinator {
+    private var text: RemoteTextView? { scroll?.documentView as? RemoteTextView }
+
+    /// Строка экрана на высоте [y] от верха окна и высота ее ряда.
+    private func line(at y: CGFloat) -> (index: Int, height: CGFloat)? {
+        guard let scroll, let view = text, let manager = view.layoutManager, let container = view.textContainer,
+              manager.numberOfGlyphs > 0, !shown.isEmpty else { return nil }
+        let point = NSPoint(x: 0, y: max(0, scroll.contentView.bounds.minY + y - view.textContainerOrigin.y))
+        let glyph = manager.glyphIndex(for: point, in: container)
+        let char = manager.characterIndexForGlyph(at: glyph)
+        var end = 0
+        for (i, length) in lengths.enumerated() {
+            end += length
+            if char < end { return (i, manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).height) }
+        }
+        return (shown.count - 1, 0)
+    }
+
+    func edge() -> RemoteMacPrompts.Edge? {
+        guard let top = line(at: 1) else { return nil }
+        // закрыта та строка, чья середина под полосой
+        let covered = line(at: TerminalTab.stickyHeight - top.height / 2) ?? top
+        return .init(top: shown[top.index].row, covered: shown[covered.index].row)
+    }
+
+    /// Строка встает первой, под полосу, а ответ начинается под ней.
+    func reveal(_ row: Int) {
+        guard let view = text, let manager = view.layoutManager, !shown.isEmpty else { return }
+        let i = shown.lastIndex { $0.row <= row } ?? 0
+        let char = lengths.prefix(i).reduce(0, +)
+        let rect = manager.lineFragmentRect(forGlyphAt: manager.glyphIndexForCharacter(at: char), effectiveRange: nil)
+        follow = false
+        view.scroll(NSPoint(x: 0, y: i == 0 ? 0 : rect.minY + view.textContainerOrigin.y))
     }
 }
 
