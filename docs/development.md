@@ -2,7 +2,9 @@
 
 [Русский](ru/development.md)
 
-## From source, for development
+Running agentmeister from a checkout, and the steps of a release.
+
+## Running from source
 
 ```bash
 git clone https://github.com/kopylovis/agentmeister ~/Developer/agentmeister
@@ -13,7 +15,7 @@ agentmeister setup
 
 `make install` puts a symlink to the checkout into `~/.local/bin`, so edits take effect without reinstalling.
 It adds `am` next to it unless `~/.local/bin/am` already belongs to another program.
-`make uninstall` removes it, `make test` runs the checks.
+`make uninstall` removes it, and `make test` runs the checks.
 
 ## Releasing
 

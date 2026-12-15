@@ -46,8 +46,9 @@ co-author trailers.
 
 - A feature starts with `/speckit-specify` when it touches more than one command or file area;
   small fixes go straight to code.
-- README.md and README.ru.md MUST be updated in the same PR when a command, flag or menu item
-  changes.
+- The page in `docs/` and its copy in `docs/ru/` MUST be updated in the same PR when a command, flag
+  or menu item changes. README.md and README.ru.md are a short overview, and they change only when
+  the overview does.
 - Merge with `gh pr merge --merge --delete-branch`, following the merge commits already in `main`.
 
 ## Governance

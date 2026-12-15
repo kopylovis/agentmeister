@@ -2,7 +2,10 @@
 
 [English](../development.md)
 
-## Из исходников, для разработки
+Как поставить agentmeister из исходников и как выпустить новую версию. Сборка десктопного приложения описана в
+[app/README.md](../../app/README.md).
+
+## Установка из исходников
 
 ```bash
 git clone https://github.com/kopylovis/agentmeister ~/Developer/agentmeister
@@ -11,8 +14,9 @@ make install
 agentmeister setup
 ```
 
-`make install` кладёт в `~/.local/bin` символическую ссылку на проект, поэтому правки работают без
-переустановки. Рядом появляется `am`, если `~/.local/bin/am` не занят другой программой. Для удаления есть `make uninstall`, для проверки `make test`.
+`make install` кладет в `~/.local/bin` символическую ссылку на проект, поэтому правки работают без переустановки.
+Рядом появляется `am`, если `~/.local/bin/am` не занят другой программой. Для удаления есть `make uninstall`, для
+проверки `make test`.
 
 ## Выпуск новой версии
 
