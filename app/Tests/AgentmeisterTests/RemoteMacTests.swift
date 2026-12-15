@@ -636,7 +636,7 @@ private func mode(_ net: Net, _ keys: FakeKeys) -> RemoteMacMode {
     for action in ShortcutAction.allCases where action != .closeTab && action != .newSession && action != .newTab {
         #expect(m.run(action) == !same.contains(action), "\(action)")
     }
-    for action in [ShortcutAction.restart, .newTerminal, .parallel, .ask, .shot, .editInput, .translateInput, .palette, .browser] {
+    for action in [ShortcutAction.restart, .newTerminal, .parallel, .ask, .shot, .editInput, .palette, .browser] {
         #expect(m.disabled(action), "\(action)")
     }
     m.select("a")
@@ -704,6 +704,117 @@ private func mode(_ net: Net, _ keys: FakeKeys) -> RemoteMacMode {
     // вкладку сменили: прежняя лента больше не опрашивает
     m.select("t")
     #expect(m.feed !== feed && m.feed?.tab == "t")
+}
+
+// MARK: файлы, перевод, очередь
+
+@MainActor
+private func uploadsDir(_ net: Net) -> String {
+    let dir = NSTemporaryDirectory() + "remote-mac-uploads-" + UUID().uuidString
+    net.host.uploads.dir = dir
+    return dir
+}
+
+@MainActor
+@Test func remoteMacUploadsAFileInPartsAndSurvivesADrop() async throws {
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys), dir = uploadsDir(net)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    s.start()
+    defer { s.stop() }
+    try await until("связь") { s.connection == .online }
+    // срез с ненулевым началом: индексы частей не должны считаться от нуля
+    let data = Data((0..<(RemoteUploads.partSize * 3 + 7)).map { UInt8($0 % 251) }).dropFirst(3)
+    var seen: [Double] = []
+    let path = try await s.upload("a", name: "снимок экрана.png", data: data) { part in
+        seen.append(part)
+        // ответ на вторую часть пришел, и связь пропала
+        if seen.count == 2 { net.drop() }
+    }
+    #expect(path.hasPrefix(dir) && path.hasSuffix("снимок_экрана.png"))
+    #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == data)
+    #expect(seen.count == 4 && seen.last == 1 && net.dials == 3)
+    await #expect(throws: RemoteMacError.refused("read-only")) { try await s.upload("t", name: "a.txt", data: Data([1])) }
+}
+
+@MainActor
+@Test func remoteAttachmentsGoOneByOneAndTellWhatFailed() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys), dir = uploadsDir(net)
+    let here = URL(fileURLWithPath: NSTemporaryDirectory() + "remote-mac-files-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: here, withIntermediateDirectories: true)
+    defer { [dir, here.path].forEach { try? FileManager.default.removeItem(atPath: $0) } }
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("вкладки") { m.connected && m.selected == "a" }
+    let log = here.appendingPathComponent("a.log"), empty = here.appendingPathComponent("empty.txt")
+    try Data("лог".utf8).write(to: log)
+    try Data().write(to: empty)
+    let files = m.attachments("a", try #require(m.session))
+    files.add([log, empty, here, log, here.appendingPathComponent("нет.txt")])
+    #expect(files.items.count == 4 && !files.allReady)
+    try await until("файлы") { files.items.allSatisfy { if case .ready = $0.state { true } else if case .failed = $0.state { true } else { false } } }
+    #expect(files.paths.count == 1 && files.items.dropFirst().map(\.state) == [.failed("empty-file"), .failed("folder"), .failed("unreadable")])
+    #expect(try String(contentsOfFile: files.paths[0], encoding: .utf8) == "лог")
+
+    // не ушедший файл не дает отправить запрос без него, а после исправления уходит
+    try Data("уже не пустой".utf8).write(to: empty)
+    files.retry(files.items[1].id)
+    files.remove(Set(files.items.suffix(2).map(\.id)))
+    try await until("повтор") { files.allReady }
+    #expect(files.items.count == 2 && files.paths.count == 2)
+
+    // вкладку сменили и вернулись: файлы те же; ушли с того Mac: их больше нет
+    #expect(m.attachments("a", try #require(m.session)) === files)
+    m.leave()
+    #expect(files.items.isEmpty)
+    #expect(RemoteAttachments.compose(" смотри \n", paths: ["/a", "/b"]) == "смотри\n\n/a\n/b")
+    #expect(RemoteAttachments.compose("", paths: ["/a"]) == "/a" && RemoteAttachments.compose(" как есть ", paths: []) == " как есть ")
+}
+
+@Test func remoteAttachmentsTakeFilesAndImagesButLeaveText() throws {
+    let board = NSPasteboard(name: .init("agentmeister-test-" + UUID().uuidString))
+    defer { board.releaseGlobally() }
+    board.clearContents()
+    board.setString("просто текст", forType: .string)
+    #expect(RemoteAttachments.files(in: board) == nil)
+    let url = URL(fileURLWithPath: "/tmp/report.pdf")
+    board.clearContents()
+    board.writeObjects([url as NSURL])
+    #expect(RemoteAttachments.files(in: board)?.map(\.path) == ["/tmp/report.pdf"])
+}
+
+@MainActor
+@Test func remoteMacTranslatesAndTakesTheQueueBack() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("вкладки") { m.connected && m.selected == "a" }
+    let s = try #require(m.session)
+    #expect(try await s.translate("проверь тесты").text == "check the tests")
+    let slash = try await s.translate("/compact")
+    #expect(slash.text == nil && slash.reason == "слэш-команда")
+    #expect(!m.disabled(.translateInput) && m.run(.translateInput) && m.translateRequests == 1)
+    m.select("t")
+    #expect(m.disabled(.translateInput) && m.run(.translateInput) && m.translateRequests == 1)
+    net.tabs.translateKey = false
+    await #expect(throws: RemoteMacError.refused("no-key")) { _ = try await s.translate("проверь") }
+
+    // текст из очереди встает в черновик своей вкладки, даже если открыта уже другая
+    m.drafts["a"] = "и еще"
+    m.insert(try await s.queueEdit("a"), into: "a", first: true)
+    #expect(m.drafts["a"] == "fix the flaky test\nи еще" && m.draftPushes == 1)
+    await #expect(throws: RemoteMacError.refused("gone")) { _ = try await s.queueEdit("a") }
+    m.insert("конец", into: "a")
+    #expect(m.drafts["a"] == "fix the flaky test\nи еще\nконец")
+}
+
+@Test func remoteQueueReadsMessagesAboveTheirMarks() {
+    let screen = ["⏺ Делаю", "", "❯ первое сообщение, которое", "  перенеслось", "  ⎿  Queued · ctrl+x ctrl+s to send now", "",
+                  "❯ второе", "  ⎿  ctrl+x ctrl+s to send now", "", "❯ Press up to edit queued messages"]
+    #expect(RemoteQueue.queued(screen))
+    #expect(RemoteQueue.messages(screen) == ["первое сообщение, которое перенеслось", "второе"])
+    // верх сообщения ушел за край экрана: без текста, но очередь видна
+    #expect(RemoteQueue.messages(["  хвост", "  ⎿  Queued · ctrl+x ctrl+s to send now"]).isEmpty)
+    #expect(!RemoteQueue.queued(["❯ обычный запрос", "", "⏺ ответ"]))
 }
 
 @MainActor

@@ -199,8 +199,18 @@ final class RemoteMacSession: ObservableObject {
         }
     }
 
-    private func ask(_ type: String, _ fields: [String: Any] = [:]) async throws -> [String: Any] {
-        try await online().request(type, fields, timeout: timing.request)
+    private func ask(_ type: String, _ fields: [String: Any] = [:], extra: TimeInterval = 0) async throws -> [String: Any] {
+        try await online().request(type, fields, timeout: timing.request + extra)
+    }
+
+    /// Запрос с номером req: связь оборвалась посередине, он уходит еще раз, и тот Mac узнает повтор.
+    private func repeating(_ type: String, _ fields: [String: Any], tries: Int) async throws -> [String: Any] {
+        for _ in 1..<tries {
+            do {
+                return try await ask(type, fields)
+            } catch RemoteMacError.closed, RemoteMacError.timeout {}
+        }
+        return try await ask(type, fields)
     }
 
     /// Видимый экран вкладки.
@@ -216,14 +226,34 @@ final class RemoteMacSession: ObservableObject {
     func send(_ tab: String, text: String, now: Bool = false) async throws {
         var fields: [String: Any] = ["tab": tab, "text": text, "req": UUID().uuidString]
         if now { fields["now"] = true }
-        do {
-            _ = try await ask("send", fields)
-        } catch let e as RemoteMacError {
-            switch e {
-            case .closed, .timeout: _ = try await ask("send", fields)
-            default: throw e
-            }
+        _ = try await repeating("send", fields, tries: 2)
+    }
+
+    /// Файл для агента частями по порядку. Возвращает путь на том Mac, он встает в запрос.
+    func upload(_ tab: String, name: String, data: Data, progress: (Double) -> Void = { _ in }) async throws -> String {
+        let size = RemoteUploads.partSize, parts = (data.count + size - 1) / size, req = UUID().uuidString
+        for part in 0..<parts {
+            let from = data.startIndex + part * size
+            let chunk = data[from..<min(from + size, data.endIndex)]
+            let reply = try await repeating("file", ["tab": tab, "req": req, "name": name, "size": data.count, "part": part,
+                                                     "parts": parts, "data": chunk.base64EncodedString()], tries: 4)
+            progress(Double(part + 1) / Double(parts))
+            if part == parts - 1, let path = reply["path"] as? String, !path.isEmpty { return path }
         }
+        throw RemoteMacError.broken("no path")
+    }
+
+    /// Перевод запроса на английский ключом того Mac. Без text в reason причина для человека.
+    func translate(_ text: String) async throws -> (text: String?, reason: String?) {
+        // у провайдера до 14 секунд, а обычный запрос ждет 15
+        let reply = try await ask("translate", ["text": text], extra: 10)
+        return (reply["text"] as? String, reply["reason"] as? String)
+    }
+
+    /// Забрать сообщения из очереди Claude Code на правку: там они исчезают. Очереди уже нет, отказ gone.
+    func queueEdit(_ tab: String) async throws -> String {
+        guard let text = try await ask("queue-edit", ["tab": tab])["text"] as? String else { throw RemoteMacError.broken("no text") }
+        return text
     }
 
     /// Клавиша из списка RemoteInput.keys.
