@@ -59,6 +59,8 @@ final class RemoteHost {
         var nextWeb = 1
         /// Ответы, которые еще готовятся: git и agentmeister работают не мгновенно.
         var pending = 0
+        /// Поиск по перепискам: новый запрос снимает прошлый, иначе по мере набора они шли бы все разом.
+        var search: Task<Void, Never>?
         init(sid: UInt32) { self.sid = sid }
     }
 
@@ -315,11 +317,15 @@ final class RemoteHost {
         }
         func refuse(_ error: String) { answer(["t": "error", "error": error]) }
         /// Ответ, который готовится в фоне. За это время канал мог закрыться или смениться.
-        func later(_ work: @escaping @MainActor () async -> Result<[String: Any], RemoteRefusal>) {
-            guard ch.pending < Self.pendingLimit else { return refuse("busy") }
+        @discardableResult
+        func later(_ work: @escaping @MainActor () async -> Result<[String: Any], RemoteRefusal>) -> Task<Void, Never>? {
+            guard ch.pending < Self.pendingLimit else {
+                refuse("busy")
+                return nil
+            }
             ch.pending += 1
             let sid = ch.sid
-            Task { [weak self] in
+            return Task { [weak self] in
                 let result = await work()
                 ch.pending -= 1
                 guard let self, self.channels[sid] === ch else { return }
@@ -353,6 +359,8 @@ final class RemoteHost {
             if source != nil { out["changes"] = true }
             // параллельные задачи (parallel-new, parallel-open, parallel-finish, parallel-runs)
             if source != nil { out["parallel"] = true }
+            // поиск по перепискам и их чтение (search, read)
+            if source != nil { out["search"] = true }
             // агенты на Mac: телефон показывает в новой сессии только их, а Ori только Mac, который его знает
             if let agents = source?.remoteAgents(), !agents.isEmpty { out["agents"] = agents }
             if let model = source?.remoteOriModel() { out["oriModel"] = model }
@@ -570,6 +578,18 @@ final class RemoteHost {
             case .failure(let r): refuse(r.rawValue)
             case .success(let runs): answer(["t": "parallel-runs", "items": runs.map(\.json)])
             }
+        case "search":
+            guard let source else { return refuse("unsupported") }
+            let text = (msg["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.count <= RemoteSearchResults.maxQuery, !text.unicodeScalars.contains(where: { $0.value < 0x20 }) else { return refuse("bad-text") }
+            ch.search?.cancel()
+            ch.search = later { await source.remoteSearch(text).map(\.json) }
+        case "read":
+            guard let source else { return refuse("unsupported") }
+            guard let session = msg["session"] as? String, session.range(of: "^[A-Za-z0-9-]{8,64}$", options: .regularExpression) != nil else {
+                return refuse("bad-request")
+            }
+            later { await source.remoteRead(session).map(\.json) }
         case "icon":
             // иконка проекта по id из списка вкладок; телефон хранит ее у себя и просит один раз
             guard let source else { return refuse("unsupported") }

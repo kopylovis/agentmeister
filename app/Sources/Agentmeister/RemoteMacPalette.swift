@@ -11,7 +11,7 @@ struct RemoteMacPalette: View {
     @State private var commands: [RemoteCommand] = []
 
     var body: some View {
-        PaletteShell(query: $query, cursor: $cursor, list: Self.filter(items, query), searching: false, newTab: false,
+        PaletteShell(query: $query, cursor: $cursor, list: list, searching: false, newTab: false,
                      prompt: l.t("Вкладка, проект или команда на \(session.mac.name)", "Tab, project or command on \(session.mac.name)"), l: l)
             .task { if let found = try? await session.projects() { projects = found.projects } }
             .task {
@@ -21,6 +21,15 @@ struct RemoteMacPalette: View {
             .onAppear {
                 if Demo.active, let q = UserDefaults.standard.string(forKey: "demo.paletteQuery") { query = q }
             }
+    }
+
+    /// Последней всегда идет строка поиска по перепискам с тем, что набрано.
+    private var list: [PaletteItem] {
+        let text = query.trimmingCharacters(in: .whitespaces), found = Self.filter(items, query)
+        guard session.hello.canSearch, text.count >= 2 else { return found }
+        return found + [PaletteItem(id: "search", group: .found, title: l.t("Искать «\(text)» в переписках", "Search conversations for \"\(text)\""), detail: session.mac.name) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { mode.askSearch(text) }
+        }]
     }
 
     /// Без запроса хватит вкладок и действий: команд у агента до трех сотен.
@@ -56,6 +65,9 @@ struct RemoteMacPalette: View {
         if session.hello.canParallel {
             tool("parallel", l.t("Параллельная задача", "Parallel task"), l.t("в своей ветке и worktree", "in its own branch and worktree"),
                  label(.parallel), sheet: true) { mode.askParallel() }
+        }
+        if session.hello.canSearch {
+            tool("conversations", l.t("Найти в переписках", "Search conversations"), session.mac.name, sheet: true) { mode.askSearch() }
         }
         if session.tabs.contains(where: { $0.status == "waiting" }) {
             tool("waiting", l.t("К вкладке, которая ждет ответа", "Go to the tab waiting for you"), "", label(.waitingTab)) { mode.selectWaiting() }

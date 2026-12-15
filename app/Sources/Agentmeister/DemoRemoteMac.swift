@@ -36,6 +36,7 @@ extension RemoteMacMode {
         hello.canQueueEdit = true
         hello.canReview = true
         hello.canParallel = true
+        hello.canSearch = true
         demo(mac: mac, connection: connection, hello: hello, tabs: tabs, approvals: approvals,
              projects: [.init(id: "1", name: "ledger-api", icon: "ledger-api"), .init(id: "2", name: "storefront", icon: "storefront"), .init(id: "3", name: "infra", icon: "infra")],
              notes: [
@@ -90,6 +91,20 @@ extension RemoteMacMode {
         +export const pause = (n: number) => Math.min(60_000, 500 * 2 ** n)
         """)
         switch scene {
+        case "remote-mac-search":
+            session?.demoFound = RemoteSearchResults(items: [
+                .init(id: "s1", title: l.t("Повторы платежных вебхуков", "Payment webhook retries"), agent: "claude", folder: "ledger-api", project: "1",
+                      at: Int(Date().timeIntervalSince1970) - 86_400 * 2, count: 6,
+                      hits: [.init(role: "claude", text: l.t("таймаут доставки 30 секунд, после него повтор с той же подписью", "the delivery timeout is 30 seconds, then a retry with the same signature"))]),
+                .init(id: "s2", title: l.t("Экран оплаты падает на медленной сети", "Checkout breaks on a slow network"), agent: "codex", folder: "storefront", project: "2",
+                      at: Int(Date().timeIntervalSince1970) - 3600, count: 2,
+                      hits: [.init(role: "codex", text: l.t("таймаут клиента меньше серверного, поэтому запрос уходит дважды", "the client timeout is shorter than the server's, so the request goes out twice"))], tab: "c")])
+            session?.demoTranscript = RemoteTranscript(title: "", total: 48, messages: [
+                .init(n: 45, role: "user", at: nil, text: l.t("Почему вебхук приходит дважды?", "Why does the webhook arrive twice?")),
+                .init(n: 46, role: "tool", at: nil, text: "rg -n \"timeout\" src/webhooks"),
+                .init(n: 47, role: "claude", at: nil, text: l.t("Таймаут доставки **30 секунд**, а обработчик отвечает за 34. Поставил ответ `202` до обработки и ключ `delivery_id`, чтобы повтор ничего не менял.",
+                                                                "The delivery timeout is **30 seconds** and the handler takes 34. It now answers `202` before processing and keeps a `delivery_id` key, so a repeat changes nothing."))])
+            askSearch(l.t("таймаут", "timeout"))
         case "remote-mac-project": review = .project("1")
         case "remote-mac-parallel":
             review = .project("1")

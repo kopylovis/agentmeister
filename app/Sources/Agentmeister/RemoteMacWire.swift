@@ -210,6 +210,32 @@ extension RemoteParallelRun {
     }
 }
 
+extension RemoteSearchResults {
+    init(wire o: [String: Any]) {
+        var seen = Set<String>()
+        items = objects(o["items"]).compactMap { r in
+            guard let id = filled(r["id"]), seen.insert(id).inserted else { return nil }
+            return RemoteFound(id: id, title: r["title"] as? String ?? "", agent: r["agent"] as? String ?? "claude", folder: r["folder"] as? String ?? "",
+                               project: filled(r["project"]), at: int(r["at"]) ?? 0, count: int(r["count"]) ?? 0,
+                               hits: objects(r["hits"]).map { .init(role: $0["role"] as? String ?? "", text: $0["text"] as? String ?? "") },
+                               tab: filled(r["tab"]), elsewhere: r["elsewhere"] as? Bool ?? false)
+        }
+        exact = o["exact"] as? Bool ?? true
+    }
+}
+
+extension RemoteTranscript {
+    init(wire o: [String: Any]) {
+        var seen = Set<Int>()
+        messages = objects(o["messages"]).compactMap { m in
+            guard let n = int(m["n"]), let text = m["text"] as? String, seen.insert(n).inserted else { return nil }
+            return Message(n: n, role: m["role"] as? String ?? "", at: int(m["at"]), text: text)
+        }
+        title = o["title"] as? String ?? ""
+        total = max(messages.count, int(o["total"]) ?? 0)
+    }
+}
+
 extension RemoteChanges {
     init(wire o: [String: Any]) {
         var seen = Set<String>()

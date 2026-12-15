@@ -24,6 +24,9 @@ final class RemoteMacMode: ObservableObject {
     /// Ветка параллельной задачи, в которой откроется новая сессия.
     @Published var newSessionBranch: String?
     @Published var showParallel = false
+    @Published var showSearch = false
+    /// С каким запросом откроется поиск по перепискам.
+    private(set) var searchQuery = ""
     /// Вкладка, которую просят закрыть: агент на том Mac завершится, поэтому сначала вопрос.
     @Published var closing: RemoteTab?
     /// Экран проекта или изменений вкладки вместо самой вкладки.
@@ -62,7 +65,7 @@ final class RemoteMacMode: ObservableObject {
     var active: Bool { session != nil }
     var mac: RemoteMac? { session?.mac }
     /// Поверх открытого листа SwiftUI второй не покажет.
-    var sheetOpen: Bool { showPairing || showNewSession || showParallel || showNotes || showPalette }
+    var sheetOpen: Bool { showPairing || showNewSession || showParallel || showSearch || showNotes || showPalette }
     var canFind: Bool { feed != nil && review == nil && session?.shownTabs.isEmpty == false }
     var tab: RemoteTab? { session?.tabs.first { $0.id == selected } }
 
@@ -266,6 +269,8 @@ final class RemoteMacMode: ObservableObject {
         failure = nil
         showNewSession = false
         showParallel = false
+        showSearch = false
+        searchQuery = ""
         showNotes = false
         showPalette = false
         newSessionProject = nil
@@ -400,6 +405,13 @@ final class RemoteMacMode: ObservableObject {
         newSessionProject = project
         newSessionBranch = branch
         showNewSession = true
+    }
+
+    /// Поиск по перепискам того Mac.
+    func askSearch(_ query: String = "") {
+        guard connected, session?.hello.canSearch == true else { return }
+        searchQuery = query
+        showSearch = true
     }
 
     /// Новая параллельная задача. Проекта не назвали: того, что открыт на экране, или проекта вкладки.

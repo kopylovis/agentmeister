@@ -532,6 +532,48 @@ private func repository(_ files: [String: String]) throws -> String {
     #expect(net.tabs.finished == ["pr par/x", "drop par/x force"] && model.runs["par/live"] == nil)
 }
 
+@MainActor
+@Test func remoteMacSearchesConversations() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("вкладки") { m.connected && m.selected == "a" }
+    let s = try #require(m.session)
+    #expect(s.hello.canSearch)
+    let found = try await s.search("таймаут")
+    let there = try await net.tabs.remoteSearch("таймаут").get()
+    #expect(found == there && found.items.first?.tab == "a" && !found.exact)
+    let transcript = try await s.read("0c1d2e3f-4a5b"), same = try await net.tabs.remoteRead("0c1d2e3f-4a5b").get()
+    #expect(transcript == same)
+    await #expect(throws: RemoteMacError.refused("gone")) { try await s.read("ffffffff-4a5b") }
+    // похожее на ключ или путь до agentmeister не доходит
+    for bad in ["--all", "../../etc/passwd", "", "a"] { await #expect(throws: RemoteMacError.refused("bad-request")) { try await s.read(bad) } }
+    await #expect(throws: RemoteMacError.refused("bad-text")) { try await s.search(String(repeating: "x", count: 201)) }
+
+    // дописали слово: прошлый поиск на том Mac снимается
+    net.tabs.slowSearch = true
+    let old = Task { try await s.search("веб") }
+    try await until("первый поиск") { net.tabs.searched.last == "веб" }
+    net.tabs.slowSearch = false
+    #expect(try await s.search("вебхук").items.first?.hits.first?.text == "вебхук")
+    await #expect(throws: RemoteMacError.refused("failed")) { try await old.value }
+    #expect(net.tabs.cancelled == ["веб"])
+
+    m.askSearch("вебхук")
+    #expect(m.showSearch && m.sheetOpen && m.searchQuery == "вебхук")
+}
+
+@Test func remoteSearchFitsIntoOneMessage() throws {
+    let long = RemoteFound(id: "x", title: "\"т\"", agent: "claude", folder: "f", at: 0, count: 1, hits: [.init(role: "user", text: String(repeating: "\\ж", count: 4000))])
+    let fit = RemoteSearchResults(items: Array(repeating: long, count: 30)).fit()
+    #expect(!fit.items.isEmpty && fit.items.count < 30)
+    #expect(try JSONSerialization.data(withJSONObject: fit.json).count < 60_000)
+    let t = RemoteTranscript(title: "", total: 30, messages: (0..<30).map { .init(n: $0, role: "user", at: nil, text: String(repeating: "\n", count: 700)) }).fit()
+    // остаются последние
+    #expect(t.messages.last?.n == 29 && t.messages.count < 30)
+    #expect(try JSONSerialization.data(withJSONObject: t.json).count < 60_000)
+}
+
 @Test func parallelFinishKeepsTheBranchAnArgument() {
     #expect(ParallelFinish.args("drop", branch: "par/x", path: "/p", force: true) == ["parallel", "drop", "par/x", "-p", "/p", "--force"])
     #expect(ParallelFinish.matches(["parallel", "drop", "par/x", "-p", "/p", "--force"], path: "/p", branch: "par/x"))

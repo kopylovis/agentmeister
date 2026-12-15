@@ -214,7 +214,7 @@
 
 | Запрос | Ответ | Что делает |
 |---|---|---|
-| `hello` | `hello {v, name?, translate?, restart?, queueEdit?, changes?, parallel?, agents?, oriModel?}` | проверка канала; `name` имя Mac, телефон ставит его вместо имени по умолчанию; `translate: true`, если на Mac есть ключ перевода (ниже); `restart: true`, если Mac понимает `app-restart`; `queueEdit: true`, если Mac понимает `queue-edit`; `changes: true`, если понимает `project`, `changes` и `diff`; `parallel: true`, если понимает `parallel-…`; `agents` агенты, которые стоят на Mac (`claude`, `codex`, `agy`, `ori`): новую сессию телефон предлагает только с ними, без поля Mac старее Ori Code; `oriModel` модель Ori Code по умолчанию на Mac |
+| `hello` | `hello {v, name?, translate?, restart?, queueEdit?, changes?, parallel?, search?, agents?, oriModel?}` | проверка канала; `name` имя Mac, телефон ставит его вместо имени по умолчанию; `translate: true`, если на Mac есть ключ перевода (ниже); `restart: true`, если Mac понимает `app-restart`; `queueEdit: true`, если Mac понимает `queue-edit`; `changes: true`, если понимает `project`, `changes` и `diff`; `parallel: true`, если понимает `parallel-…`; `search: true`, если понимает `search` и `read`; `agents` агенты, которые стоят на Mac (`claude`, `codex`, `agy`, `ori`): новую сессию телефон предлагает только с ними, без поля Mac старее Ori Code; `oriModel` модель Ori Code по умолчанию на Mac |
 | `tabs` | `tabs {tabs}` | список вкладок; после него Mac сам присылает `tabs` без `id`, когда список меняется |
 | `screen {tab, from?, to?}` | `screen {tab, lines, runs, suggestion?, draft?, meter?, first?, oldest?, card?, fills?, prompts?, choice?}` | видимый экран вкладки строками, верх срезан, если не влезает в 48 000 байт; с `from` и `to` кусок истории над экраном |
 | `send {tab, text, req, now?}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке. `now: true` у Claude Code вместо Enter жмет «отправить сразу» (Ctrl+Enter, аккорд Ctrl+X Ctrl+S): занятый агент получает запрос сейчас, а не в очереди |
@@ -239,6 +239,8 @@
 | `parallel-open {project, branch, agent, text?, via?, model?}` | `opened {tab}` или `opened {reason}` | агент в worktree задачи, поля как у `new`; уже открытая вкладка отвечает собой. Ветки нет, `gone`; агент идет в другом окне, `live` |
 | `parallel-finish {project, branch, action, force?}` | `ok` | завершить задачу: `pr` (запушить, дождаться CI, слить), `merge` (влить локально) или `drop` (выбросить). Ответ приходит сразу, ход дела в `parallel-runs` |
 | `parallel-runs {project}` | `parallel-runs {items}` | завершения задач проекта: `{branch, action, phase, text}`, `phase` это `running`, `done` или `failed` |
+| `search {text}` | `found {items, exact}` | поиск по всем перепискам Claude Code и Codex (ниже) |
+| `read {session}` | `transcript {title, total, messages}` | последние сообщения сессии `{n, role, at?, text}` по полному id, `total` сколько их всего. Такой нет, `gone` |
 | `icon {icon}` | `icon {icon, png}` | иконка проекта по id из списка вкладок: квадратный PNG 96 px (шумная 64 px) в base64, до 40 КБ; нет такой, `no-icon` |
 | `file {tab, req, name, size, part, parts, data}` | `file-part {req, part}`, на последней части `file {req, path}` | файл для агента частями, путь телефон вставляет в запрос |
 
@@ -317,7 +319,11 @@
 - `parallel-finish`: пока в ветке работает агент, `running`, пока идет прошлое завершение, `busy`. `drop` без `force`
   не тронет ветку с незакоммиченным или невлитым, причина придет в `parallel-runs`. `text` там последняя строка вывода, а
   у `failed` его конец.
-- Ответы `project`, `changes`, `diff`, `parallel-new` и `parallel-open` готовятся в фоне и могут прийти не по порядку. Больше 32 таких запросов разом у
+- `search`: до 200 знаков без переводов строк. Сессия это `{id, title, agent, folder, project?, at, count, hits, tab?,
+  elsewhere?}`, `hits` до трех мест `{role, text}`. С `project` ее можно продолжить через `new` с `resume`, `tab` и
+  `elsewhere` как в `sessions`. `exact: false`, если нашлось только похожее. Новый `search` снимает прошлый, тот
+  отвечает `failed`. Сессий скрытых вкладок нет ни в `search`, ни в `read`. Оба ответа до 48 000 байт.
+- Ответы `project`, `changes`, `diff`, `parallel-new`, `parallel-open`, `search` и `read` готовятся в фоне и могут прийти не по порядку. Больше 32 таких запросов разом у
   одного канала Mac не берет, `busy`.
 - Терминальные и служебные вкладки только для чтения: `send`, `key`, `file` и `close` получают `read-only`.
 - `routes` в ответе `projects` (нет, если proxy не настроен): `subs` подписки на выбор `{name, exit?}` (пусто, если
