@@ -872,9 +872,33 @@ enum RemoteInput {
             parts.append(body)
         }
         while parts.last?.isEmpty == true { parts.removeLast() }
-        let text = parts.joined(separator: "\n")
+        let text = unwrap(parts, cols: screen.cols)
         guard plain, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return String(text.prefix(maxText))
+    }
+
+    /// Строки поля ввода одним текстом. Длинную строку Claude Code переносит по ширине терминала, и от набранного
+    /// переноса это отличает только ширина: следующее слово в строку уже не влезло бы. Слово длиннее строки он режет.
+    static func unwrap(_ parts: [String], cols: Int?) -> String {
+        // слева в поле два знака под "❯ ", справа до трех свободных
+        guard let cols, cols > 20, var last = parts.first else { return parts.joined(separator: "\n") }
+        let width = cols - 5
+        var text = last
+        for part in parts.dropFirst() {
+            defer { last = part }
+            let item = part.range(of: #"^([-*+•>#]|\d{1,3}[.)])\s"#, options: .regularExpression) != nil
+            let head = part.prefix { !$0.isWhitespace }.count, tail = last.reversed().prefix { !$0.isWhitespace }.count
+            if last.isEmpty || part.isEmpty || part.hasPrefix("  ") || item {
+                text += "\n" + part
+            } else if head > 0, last.count >= width, tail + head >= width {
+                text += part
+            } else if last.count + 1 + head >= width {
+                text += (part.hasPrefix(" ") ? "" : " ") + part
+            } else {
+                text += "\n" + part
+            }
+        }
+        return text
     }
 
     /// Серый цвет: 8 и оттенки 240–250 палитры или #rrggbb с почти равными каналами в середине яркости.
