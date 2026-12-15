@@ -22,7 +22,9 @@ extension RemoteMacMode {
         var approvals: [RemoteApproval] = []
         if scene == "remote-mac-question" {
             let options = [["label": l.t("Экспоненциальная пауза", "Exponential backoff")], ["label": l.t("Каждые 30 секунд", "Every 30 seconds")]]
-            let question: [[String: Any]] = [["question": l.t("Как повторять вебхук?", "How should the webhook retry?"), "options": options]]
+            let alerts = [["label": l.t("В журнал", "Log")], ["label": "Slack"], ["label": l.t("Почта", "Email")]]
+            let question: [[String: Any]] = [["question": l.t("Как повторять вебхук?", "How should the webhook retry?"), "options": options],
+                                             ["question": l.t("Куда сообщать о неудаче?", "Where should failures go?"), "options": alerts, "multiSelect": true]]
             let text = (try? JSONSerialization.data(withJSONObject: question)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
             approvals = [RemoteApproval(rid: "1", sid: "", tool: "AskUserQuestion", text: text, note: "", cut: false, warning: "",
                                         project: "ledger-api", title: tabs[0].title, agent: "claude", at: 0, tab: "a")]

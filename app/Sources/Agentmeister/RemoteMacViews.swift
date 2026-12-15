@@ -872,6 +872,13 @@ struct RemoteApprovalCard: View {
     private var questions: [RemoteQuestion] { RemoteQuestion.parse(approval.text) }
 
     var body: some View {
+        card.onAppear {
+            guard Demo.active else { return }
+            for (i, q) in questions.enumerated() { picked[i] = Set(q.options.prefix(q.multiSelect ? 2 : 1).map(\.label)) }
+        }
+    }
+
+    private var card: some View {
         RemoteCardFrame {
             HStack(spacing: 8) {
                 SessionDot(status: "waiting")
@@ -934,17 +941,26 @@ struct RemoteApprovalCard: View {
         let answers = RemoteQuestion.answers(questions, picked: picked, own: own)
         ForEach(Array(questions.enumerated()), id: \.offset) { i, q in
             VStack(alignment: .leading, spacing: 6) {
-                Text(q.question).font(.system(size: 13)).foregroundStyle(Ink.text).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(q.question).font(.system(size: 13)).foregroundStyle(Ink.text).textSelection(.enabled)
+                    if q.multiSelect, q.options.count > 1 {
+                        Text(l.t("Можно выбрать несколько", "You can pick several")).font(.system(size: 11)).foregroundStyle(Ink.muted)
+                    }
+                }
                 FlowLayout {
                     ForEach(q.options, id: \.label) { o in
                         let on = picked[i]?.contains(o.label) == true
-                        Button(o.label) {
+                        Button {
                             if q.multiSelect {
                                 picked[i, default: []].formSymmetricDifference([o.label])
                             } else {
                                 picked[i] = on ? [] : [o.label]
                                 own[i] = nil
                             }
+                        } label: {
+                            // квадрат с галочкой: можно несколько, круг: один
+                            Label(o.label, systemImage: q.multiSelect ? (on ? "checkmark.square.fill" : "square")
+                                                                      : (on ? "largecircle.fill.circle" : "circle"))
                         }
                         .buttonStyle(ChipStyle(on: on))
                         .help(o.description)
