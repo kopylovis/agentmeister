@@ -1350,7 +1350,7 @@ struct TabStrip: View {
                             .background(GeometryReader { proxy in
                                 Color.clear.preference(key: TabFramesKey.self, value: [tab.id: proxy.frame(in: .named("tabstrip"))])
                             })
-                            .background { SubAgentPoller(root: tab, demo: tab.id == current) }
+                            .background { DemoSubtasks(root: tab, selected: tab.id == current) }
                             .offset(x: isDragged ? dragOffset : 0)
                             .zIndex(isDragged ? 1 : 0)
                             // место под курсором вкладка меняет без анимации, иначе она уезжала бы из-под него
@@ -1730,38 +1730,17 @@ struct SubtaskRowHost: View {
     }
 }
 
-/// Опрос фоновых агентов сессии. Висит на фоне каждой вкладки в полосе: кольцо подзадач нужно видеть и
-/// у невыбранных. Агентов перечитывает раз в 3 секунды из папки переписки сессии.
-struct SubAgentPoller: View {
+/// Выдуманные фоновые агенты и команды для снимков, только у выбранной вкладки. Настоящие ведет
+/// Workspace.trackSubtasks: они нужны и без полосы вкладок на экране.
+struct DemoSubtasks: View {
     @ObservedObject var root: TerminalTab
-    /// В демо фоновые агенты и команды только у выбранной вкладки.
-    var demo = true
+    let selected: Bool
 
     var body: some View {
         Color.clear.task(id: root.sessionId) {
-            if Demo.subtasks {
-                root.agents = demo ? Demo.subAgents() : []
-                root.shells = demo ? Demo.shells() : []
-                return
-            }
-            guard let sid = root.sessionId, root.spec.agent == .claude, root.spec.utility == nil else {
-                root.agents = []
-                root.shells = []
-                return
-            }
-            while !Task.isCancelled {
-                let (agents, shells) = await Task.detached(priority: .utility) { (SubAgents.list(sid), BackgroundShells.list(sid)) }.value
-                // первый опрос сессии сравнивать не с чем: то, что закончилось до него, не звучит
-                if root.sessionId == sid, SubtaskSound.ended(oldAgents: root.agents, newAgents: agents,
-                                                            oldShells: root.shells, newShells: shells) {
-                    // пока главный агент работает, его вкладка не закончила: звонок будет, когда закончит он
-                    if root.idle { root.markCompletion() }
-                    SubtaskSound.play()
-                }
-                if root.agents != agents { root.agents = agents }
-                if root.shells != shells { root.shells = shells }
-                try? await Task.sleep(for: .seconds(3))
-            }
+            guard Demo.subtasks else { return }
+            root.agents = selected ? Demo.subAgents() : []
+            root.shells = selected ? Demo.shells() : []
         }
     }
 }

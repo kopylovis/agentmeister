@@ -1196,7 +1196,10 @@ final class Workspace: ObservableObject {
     /// Единственное окно с вкладками: делегат приложения спрашивает у него, есть ли работающие агенты.
     static weak var main: Workspace?
 
-    init() { Workspace.main = self }
+    init() {
+        Workspace.main = self
+        startTrackingSubtasks()
+    }
 
     @Published var tabs: [TerminalTab] = [] { didSet { save() } }
     @Published var selected: UUID? {
@@ -1671,6 +1674,55 @@ final class Workspace: ObservableObject {
                     tab.status = status
                 }
                 DockAttention.update(waiting: self.tabs.filter { $0.running && $0.status == "waiting" }.count)
+            }
+        }
+    }
+
+    private var subtaskTimer: Timer?
+    private var subtaskPolling = false
+
+    /// Следить за фоновыми агентами и командами сессий раз в 3 секунды. Свой таймер, а не .task вида: телефон и другой
+    /// Mac смотрят на подзадачи и тогда, когда полосы вкладок на экране нет, окно показывает другой Mac или закрыто.
+    func startTrackingSubtasks() {
+        guard subtaskTimer == nil, !Demo.active else { return }
+        let t = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { _ = self?.trackSubtasks() }
+        }
+        t.tolerance = 0.5
+        RunLoop.main.add(t, forMode: .common)
+        subtaskTimer = t
+        trackSubtasks()
+    }
+
+    /// Один опрос: прочитать переписки сессий вне главного потока и разложить найденное по вкладкам.
+    @discardableResult
+    func trackSubtasks(_ list: @escaping @Sendable (String) -> ([SubAgent], [BackgroundShell]) = { (SubAgents.list($0), BackgroundShells.list($0)) }) -> Task<Void, Never>? {
+        var asks: [(id: UUID, sid: String)] = []
+        for tab in roots {
+            if let sid = tab.sessionId, tab.spec.agent == .claude, tab.spec.utility == nil {
+                asks.append((tab.id, sid))
+            } else {
+                if !tab.agents.isEmpty { tab.agents = [] }
+                if !tab.shells.isEmpty { tab.shells = [] }
+            }
+        }
+        guard !asks.isEmpty, !subtaskPolling else { return nil }
+        subtaskPolling = true
+        let sessions = asks
+        return Task {
+            let found = await Task.detached(priority: .utility) { sessions.map { list($0.sid) } }.value
+            subtaskPolling = false
+            for (ask, (agents, shells)) in zip(sessions, found) {
+                // пока читали, вкладку закрыли или она перешла на другую сессию
+                guard let tab = tabs.first(where: { $0.id == ask.id }), tab.sessionId == ask.sid else { continue }
+                // первый опрос сессии сравнивать не с чем: то, что закончилось до него, не звучит
+                if SubtaskSound.ended(oldAgents: tab.agents, newAgents: agents, oldShells: tab.shells, newShells: shells) {
+                    // пока главный агент работает, его вкладка не закончила: звонок будет, когда закончит он
+                    if tab.idle { tab.markCompletion() }
+                    SubtaskSound.play()
+                }
+                if tab.agents != agents { tab.agents = agents }
+                if tab.shells != shells { tab.shells = shells }
             }
         }
     }

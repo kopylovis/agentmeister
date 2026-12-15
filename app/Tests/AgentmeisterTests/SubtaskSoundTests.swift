@@ -36,3 +36,30 @@ private func shell(_ id: String, _ status: String?) -> BackgroundShell {
 @Test func subtaskSoundSilentForKilledShell() {
     #expect(!SubtaskSound.ended(oldAgents: [], newAgents: [], oldShells: [shell("s", nil)], newShells: [shell("s", "killed")], now: now))
 }
+
+/// Подзадачи читаются без окна: телефон и другой Mac видят, что команда закончилась, даже если полосы вкладок на
+/// экране нет.
+@MainActor
+@Test func subtasksAreTrackedWithoutAWindow() async throws {
+    let workspace = Workspace()
+    let tab = TerminalTab(spec: LaunchSpec(projectName: "test", projectPath: "/tmp", demoScreen: "/dev/null"))
+    workspace.tabs = [tab]
+    tab.sessionId = "subtasks-test"
+    func state() -> [String] { workspace.remoteTabs().first?.ring.map(\.state) ?? [] }
+    let running = BackgroundShell(id: "s", description: "Build", command: "make", output: nil, started: Date(), status: nil, exitCode: nil, finishedAt: nil)
+
+    await workspace.trackSubtasks { _ in ([], [running]) }?.value
+    #expect(state() == ["running"] && workspace.remoteTabs().first?.working == 1)
+    let killed = running.finished("killed", code: nil, at: Date())
+    await workspace.trackSubtasks { _ in ([], [killed]) }?.value
+    #expect(state() == ["failed"] && workspace.remoteTabs().first?.working == 0)
+
+    // пока читали, вкладка перешла на другую сессию: чужое не берем
+    let late = workspace.trackSubtasks { _ in ([], [running]) }
+    tab.sessionId = "other"
+    await late?.value
+    #expect(tab.shells == [killed])
+    // сессии больше нет: и подзадач тоже
+    tab.sessionId = nil
+    #expect(workspace.trackSubtasks { _ in ([], [running]) } == nil && tab.shells.isEmpty)
+}
