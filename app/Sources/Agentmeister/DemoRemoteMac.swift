@@ -8,12 +8,13 @@ extension RemoteMacMode {
                       exit: "KZ", strict: false, readOnly: agent == "terminal", cascade: sub == nil)
         }
         let mac = RemoteMac(name: "Mac mini", relay: "https://relay.example.com", mailbox: "demo", macKey: "", token: "", phoneId: "demo",
-                            pairedAt: 1_765_000_000, key: .init(kind: "demo", data: ""), alertKey: .init(kind: "demo", data: ""))
+                            pairedAt: Date().timeIntervalSince1970 - 86_400 * 9, key: .init(kind: "demo", data: ""), alertKey: .init(kind: "demo", data: ""))
         var tabs = [tab("a", l.t("Повтор вебхуков при 5xx", "Retry webhooks on 5xx"), "ledger-api", "claude", "busy"),
                     tab("b", l.t("Миграция схемы счетов", "Invoice schema migration"), "ledger-api", "codex", "idle"),
                     tab("c", l.t("Экран оплаты", "Checkout screen"), "storefront", "claude", "waiting"),
                     tab("d", "zsh", "storefront", "terminal", "unknown")]
-        for i in tabs.indices { tabs[i].icon = tabs[i].project }
+        let icons = ["storefront": "atlas-web"]
+        for i in tabs.indices { tabs[i].icon = icons[tabs[i].project] ?? tabs[i].project }
         tabs[0].awake = true
         tabs[0].canStrict = true
         tabs[0].ring = [.init(id: "1", state: "running"), .init(id: "2", state: "done")]
@@ -41,7 +42,7 @@ extension RemoteMacMode {
         hello.canParallel = true
         hello.canSearch = true
         demo(mac: mac, connection: connection, hello: hello, tabs: tabs, approvals: approvals,
-             projects: [.init(id: "1", name: "ledger-api", icon: "ledger-api"), .init(id: "2", name: "storefront", icon: "storefront"), .init(id: "3", name: "infra", icon: "infra")],
+             projects: [.init(id: "1", name: "ledger-api", icon: "ledger-api"), .init(id: "2", name: "storefront", icon: "atlas-web"), .init(id: "3", name: "infra", icon: "infra")],
              notes: [
                 .init(id: "1", tag: "Heads up", headline: l.t("Повтор без ключа идемпотентности спишет деньги дважды, если первый ответ потерялся",
                                                               "A retry without an idempotency key charges twice if the first answer was lost"),
@@ -53,7 +54,7 @@ extension RemoteMacMode {
                 .init(id: "3", tag: "Heads up", headline: l.t("Снимок экрана оплаты снят до смены шрифта", "The checkout snapshot predates the font change"),
                       project: "storefront", tab: "c", at: 1_764_900_000, detail: nil, read: false, times: 1),
              ],
-             screen: Self.demoScreen(l, queued: scene == "remote-mac-composer", long: scene == "remote-mac-prompts"))
+             screen: Self.demoScreen(l, queued: scene == "remote-mac-composer", long: scene == "remote-mac-prompts", full: scene == "remote-mac"))
         session?.demoSubtask = RemoteSubtaskDetail(
             text: l.t("Найти все вызовы send без повтора", "Find every send without a retry"), state: "running", type: "Explore",
             prompt: l.t("Найди в src/ все места, где send(event) вызывается без withRetry. Верни файл и строку.",
@@ -153,7 +154,7 @@ extension RemoteMacMode {
         }
     }
 
-    private static func demoScreen(_ l: L, queued: Bool, long: Bool) -> RemoteScreen {
+    private static func demoScreen(_ l: L, queued: Bool, long: Bool, full: Bool = false) -> RemoteScreen {
         func run(_ text: String, _ part: String, _ color: String?, _ flags: Int = 0) -> RemoteScreen.Run {
             let r = (text as NSString).range(of: part)
             return .init(start: r.location, length: r.length, color: color, flags: flags)
@@ -175,6 +176,29 @@ extension RemoteMacMode {
             [run(work, work, "#d77757")], [], [run(rule, rule, nil, 2)],
         ], suggestion: nil, meter: nil)
         s.fills = [nil, nil, nil, nil, nil, nil, nil, "#5a2a30", "#234a30", nil, nil, nil, nil]
+        if UserDefaults.standard.string(forKey: "appearance") == "light" { s.fills = s.fills.map { $0.map { $0 == "#5a2a30" ? "#ffdfe1" : "#d3f2db" } } }
+        if full {
+            // снимок для README: разговор до правки и тесты после нее
+            let first = "> " + l.t("Где у нас отправка вебхуков?", "Where do we send webhooks?")
+            let search = "⏺ Search(pattern: \"send\\(event\\)\", path: \"src\")"
+            let found = "⏺ " + l.t("Вебхуки отправляет deliver() в src/webhooks/retry.ts. Ответ 500 только пишется в журнал,", "deliver() in src/webhooks/retry.ts sends them. A 500 is only written to the log,")
+            let before = [first, "", search, "  ⎿  Found 3 files", "", found,
+                          "  " + l.t("и событие теряется. Так же отправляют еще два места:", "so the event is lost. Two more places send the same way:"), "",
+                          "  - src/webhooks/replay.ts, " + l.t("повторная доставка из админки", "redelivery from the admin page"),
+                          "  - src/billing/notify.ts, " + l.t("ему без ключа идемпотентности повтор опасен", "where a retry is risky without an idempotency key"), ""]
+            let bash = "⏺ Bash(npm run test -- webhooks)"
+            let after = [bash, "  ⎿  ✓ retries five times, then gives up (41 ms)", "     ✓ doubles the pause after each failure (12 ms)",
+                         "     ✓ keeps the delivery id across retries (9 ms)", ""]
+            let at = s.lines.count - 3
+            s.lines.insert(contentsOf: after, at: at)
+            s.runs.insert(contentsOf: [[run(bash, "⏺", "a2"), run(bash, "Bash", nil, 1)]] + after.dropFirst().map { $0.contains("✓") ? [run($0, "✓", "a2")] : [] }, at: at)
+            s.fills.insert(contentsOf: after.map { _ in nil }, at: at)
+            s.lines = before + s.lines
+            s.runs = before.map { line in
+                line == first ? [run(line, line, nil, 1)] : line == search ? [run(line, "⏺", "a2"), run(line, "Search", nil, 1)] : line == found ? [run(line, "⏺", "a15")] : []
+            } + s.runs
+            s.fills = before.map { _ in nil } + s.fills
+        }
         if long {
             let asks = [l.t("Где у нас отправка вебхуков?", "Where do we send webhooks?"), l.t("Покажи, что сейчас при ответе 500", "Show what happens on a 500 now"),
                         l.t("Напиши план повторов", "Write a plan for the retries")]
