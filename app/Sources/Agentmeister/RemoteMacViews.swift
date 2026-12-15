@@ -57,17 +57,20 @@ enum RemoteMacText {
 struct MacSwitcher: View {
     @EnvironmentObject var backend: Backend
     @ObservedObject private var mode = RemoteMacMode.shared
+    @ObservedObject private var alerts = RemoteMacMode.shared.alerts
     /// В узкой рельсе только значок.
     var compact = false
     var l: L { L(backend.state.lang) }
 
     private var name: String { mode.mac?.name ?? l.t("Этот Mac", "This Mac") }
+    /// На Mac, который окно сейчас не показывает, что-то случилось.
+    private var fresh: Bool { mode.macs.contains { $0.id != mode.mac?.id && alerts.unseen.contains($0.id) } }
 
     var body: some View {
         Menu {
             Toggle(l.t("Этот Mac", "This Mac"), isOn: Binding(get: { !mode.active }, set: { _ in mode.leave() }))
             ForEach(mode.macs) { mac in
-                Toggle(mac.name, isOn: Binding(get: { mode.mac?.id == mac.id }, set: { _ in mode.enter(mac) }))
+                Toggle(alerts.unseen.contains(mac.id) ? l.t("\(mac.name) · есть новое", "\(mac.name) · new activity") : mac.name, isOn: Binding(get: { mode.mac?.id == mac.id }, set: { _ in mode.enter(mac) }))
             }
             Divider()
             Button(l.t("Подключить другой Mac…", "Connect another Mac…")) { mode.showPairing = true }
@@ -82,12 +85,14 @@ struct MacSwitcher: View {
                     .overlay(alignment: .bottomTrailing) {
                         if let s = mode.session { RemoteLinkDot(session: s, size: 8).offset(x: 2, y: 2) }
                     }
+                    .overlay(alignment: .topTrailing) { if fresh { GlowDot(color: Ink.amberDot, size: 8).offset(x: 2, y: -2) } }
             } else {
                 HStack(spacing: 8) {
                     Image(systemName: mode.active ? "display" : "laptopcomputer").font(.system(size: 12, weight: .medium))
                         .frame(width: 18)
                     Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
+                    if fresh { GlowDot(color: Ink.amberDot, size: 7) }
                     if let s = mode.session { RemoteLinkDot(session: s) }
                     Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.faint)
                 }
@@ -104,7 +109,7 @@ struct MacSwitcher: View {
         .buttonStyle(.hover(10, .overlay))
         .help(mode.active ? l.t("Окно управляет \(name). Агенты этого Mac работают дальше", "The window controls \(name). This Mac's agents keep running")
               : l.t("Каким Mac управляет окно", "Which Mac this window controls"))
-        .accessibilityLabel(l.t("Окно управляет: \(name)", "The window controls: \(name)"))
+        .accessibilityLabel(l.t("Окно управляет: \(name)", "The window controls: \(name)") + (fresh ? l.t(", на другом Mac есть новое", ", new activity on another Mac") : ""))
     }
 }
 

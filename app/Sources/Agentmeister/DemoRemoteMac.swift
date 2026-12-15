@@ -8,7 +8,7 @@ extension RemoteMacMode {
                       exit: "KZ", strict: false, readOnly: agent == "terminal", cascade: sub == nil)
         }
         let mac = RemoteMac(name: "Mac mini", relay: "https://relay.example.com", mailbox: "demo", macKey: "", token: "", phoneId: "demo",
-                            pairedAt: 1_765_000_000, key: .init(kind: "demo", data: ""))
+                            pairedAt: 1_765_000_000, key: .init(kind: "demo", data: ""), alertKey: .init(kind: "demo", data: ""))
         var tabs = [tab("a", l.t("Повтор вебхуков при 5xx", "Retry webhooks on 5xx"), "ledger-api", "claude", "busy"),
                     tab("b", l.t("Миграция схемы счетов", "Invoice schema migration"), "ledger-api", "codex", "idle"),
                     tab("c", l.t("Экран оплаты", "Checkout screen"), "storefront", "claude", "waiting"),
@@ -67,6 +67,9 @@ extension RemoteMacMode {
                 self.feed?.find.find(.showFindInterface)
             }
         case "remote-mac-return": DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.leave() }
+        case "remote-mac-alert":
+            alerts.demo(states: [mac.id: .listening], unseen: [mac.id])
+            leave()
         default: break
         }
     }

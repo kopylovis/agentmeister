@@ -6,6 +6,10 @@ struct RemoteMacHello: Equatable {
     var canTranslate = false
     var canRestart = false
     var canQueueEdit = false
+    /// Тот Mac умеет слать уведомления другому Mac.
+    var canAlert = false
+    /// Его часы в момент ответа.
+    var at: Double?
     /// Агенты, которые стоят на том Mac: claude, codex, agy, ori.
     var agents: [String] = []
     var oriModel: String?
@@ -15,6 +19,8 @@ struct RemoteMacHello: Equatable {
         canTranslate = o["translate"] as? Bool ?? false
         canRestart = o["restart"] as? Bool ?? false
         canQueueEdit = o["queueEdit"] as? Bool ?? false
+        canAlert = o["alerts"] as? Bool ?? false
+        at = (o["at"] as? NSNumber)?.doubleValue
         agents = (o["agents"] as? [Any] ?? []).compactMap { $0 as? String }.filter { $0.count <= 16 }
         oriModel = (o["oriModel"] as? String).flatMap { $0.isEmpty || $0.count > 200 ? nil : $0 }
     }
@@ -85,7 +91,7 @@ final class RemoteMacLink {
     /// Обычный сеанс (PROTOCOL.md, раздел 5): IK с сохраненным ключом Mac. Первое сообщение собирается до
     /// подключения: если ключ заперт, сеть не трогаем.
     static func connect(_ mac: RemoteMac, key: NoiseKey, dial: RelayDialer, now: () -> Date = Date.init,
-                        timeout: TimeInterval = requestTimeout,
+                        timeout: TimeInterval = requestTimeout, hello fields: [String: Any] = [:],
                         onMessage: @escaping ([String: Any]) -> Void = { _ in }) async throws -> RemoteMacLink {
         let hs = try NoiseHandshake(pattern: .ik, initiator: true, mailbox: mac.mailbox, s: key, remoteStatic: Data(b64u: mac.macKey))
         let msg1 = try await RemoteMacHandshake.write(hs, ["ts": Int(now().timeIntervalSince1970)])
@@ -97,7 +103,7 @@ final class RemoteMacLink {
             let link = RemoteMacLink(channel, send: ciphers.send, recv: ciphers.recv, onMessage: onMessage)
             Task { await link.readLoop() }
             // сеанс живой только после первого сообщения этой стороны, до него тот Mac ничего не шлет
-            let reply = try await link.request("hello", timeout: timeout)
+            let reply = try await link.request("hello", fields, timeout: timeout)
             guard reply["t"] as? String == "hello" else { throw RemoteMacError.broken("unexpected hello") }
             link.hello = RemoteMacHello(reply)
             return link

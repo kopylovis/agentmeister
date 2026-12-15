@@ -52,6 +52,8 @@ final class RemoteHost {
         var sas = ""
         /// Телефон спросил список вкладок: дальше Mac сам присылает его, когда он меняется.
         var watching = false
+        /// Вошли ключом уведомлений: канал только слушает события (`alert`).
+        var alertsOnly = false
         /// Потоки браузера телефона этого канала (web-open): номер → соединение с mihomo.
         var web: [Int: RemoteWebStream] = [:]
         var nextWeb = 1
@@ -92,6 +94,10 @@ final class RemoteHost {
     private var lastNotes: [RemoteNote]?
     /// Номера недавних запросов send: повтор после обрыва связи не отправит запрос агенту второй раз.
     private var seenRequests: [String] = []
+    /// Последние события для других Mac: после сна и обрыва связи досылаем те, что еще в силе.
+    private var recentAlerts: [RemotePushEvent] = []
+    static let alertsKept = 50
+    static let alertLifetime: TimeInterval = 3600
     /// Файлы с телефона, которые еще собираются по частям.
     var uploads = RemoteUploads()
     static let screenLimit = 48_000
@@ -123,7 +129,8 @@ final class RemoteHost {
         self.sendFrame = send
     }
 
-    var liveCount: Int { channels.values.filter { $0.phase == .live }.count }
+    /// Каналы уведомлений не в счет: они открыты всегда, а число говорит, кто сейчас управляет.
+    var liveCount: Int { channels.values.filter { $0.phase == .live && !$0.alertsOnly }.count }
     /// Телефоны, которые сейчас смотрят вкладки или запросы: им push не нужен.
     var watchingPhones: Set<String> {
         Set(channels.values.filter { $0.watching && $0.phase == .live }.compactMap(\.phoneId))
@@ -213,6 +220,16 @@ final class RemoteHost {
             }
             return answer(ch, hs)
         }
+        // ключ уведомлений другого Mac: он работает без Touch ID, поэтому канал с ним ничего, кроме событий, не дает
+        if phones.contains(where: { $0.alertPub != nil }),
+           let hs = try? NoiseHandshake(pattern: .ik, initiator: false, mailbox: mailbox, s: macKey),
+           let payload = try? hs.read(msg1), let rs = hs.remoteStatic,
+           let phone = phones.first(where: { $0.alertPub.flatMap { Data(b64u: $0) } == rs }), fresh(payload, t) {
+            seenEphemeral[e] = t
+            ch.phoneId = phone.id
+            ch.alertsOnly = true
+            return answer(ch, hs)
+        }
         if let offer, offer.sid == nil, t < offer.expires,
            let hs = try? NoiseHandshake(pattern: .ikpsk1, initiator: false, mailbox: mailbox, s: macKey, psk: offer.psk),
            let payload = try? hs.read(msg1), let rs = hs.remoteStatic, fresh(payload, t) {
@@ -271,6 +288,8 @@ final class RemoteHost {
                 guard let offer, offer.sid == ch.sid else { return drop(ch.sid, tellRelay: true) }
                 return onPairing(.confirm(device: ch.device, attemptsLeft: offer.attempts, expires: offer.expires))
             }
+            // после сна того Mac прежний канал еще числится живым и занимает место на ретрансляторе
+            if ch.alertsOnly { dropAlerts(of: ch.phoneId, except: ch.sid) }
             onLiveChanged(liveCount)
         }
         if ch.pairing && ch.phoneId == nil { return }  // пока код не введен, канал пропускает только ожидание
@@ -292,6 +311,12 @@ final class RemoteHost {
             reply(ch, out)
         }
         func refuse(_ error: String) { answer(["t": "error", "error": error]) }
+        if ch.alertsOnly {
+            guard msg["t"] as? String == "hello" else { return refuse("not-allowed") }
+            answer(["t": "hello", "v": 1, "name": Self.macName, "alerts": true, "at": now().timeIntervalSince1970])
+            if let since = (msg["since"] as? NSNumber)?.doubleValue { missedAlerts(since).forEach { reply(ch, $0.alert) } }
+            return
+        }
         let tab = msg["tab"] as? String ?? ""
         switch msg["t"] as? String {
         case "hello":
@@ -301,6 +326,9 @@ final class RemoteHost {
             if source?.remoteCanTranslate() == true { out["translate"] = true }
             // кнопка перезапуска Agentmeister на главной телефона
             if source != nil { out["restart"] = true }
+            // уведомления для другого Mac; at: время этого Mac, раньше него пропущенного нет
+            out["alerts"] = true
+            out["at"] = now().timeIntervalSince1970
             // плашка «В очереди» с правкой сообщения на телефоне
             if source != nil { out["queueEdit"] = true }
             // агенты на Mac: телефон показывает в новой сессии только их, а Ori только Mac, который его знает
@@ -498,11 +526,27 @@ final class RemoteHost {
                 onPhonesChanged(phones)
             }
             answer(["t": "ok"])
+        case "alerts":
+            // ключ уведомлений другого Mac, пустая строка его убирает
+            guard let phoneId = ch.phoneId, let i = phones.firstIndex(where: { $0.id == phoneId }), let pub = msg["pub"] as? String
+            else { return refuse("bad-request") }
+            if !pub.isEmpty {
+                guard pub.count == 87, let raw = Data(b64u: pub), (try? NoiseP256.peer(raw)) != nil,
+                      !phones.contains(where: { $0.pub == pub || $0.next == pub || ($0.id != phoneId && $0.alertPub == pub) })
+                else { return refuse("bad-request") }
+            }
+            let next = pub.isEmpty ? nil : pub
+            if phones[i].alertPub != next {
+                phones[i].alertPub = next
+                dropAlerts(of: phoneId)
+                onPhonesChanged(phones)
+            }
+            answer(["t": "ok"])
         case "rekey":
             // новый постоянный ключ телефона (P-256, 65 байт base64url); старый работает, пока телефон не войдет новым
             guard let phoneId = ch.phoneId, let i = phones.firstIndex(where: { $0.id == phoneId }),
                   let pub = msg["pub"] as? String, pub.count == 87, let raw = Data(b64u: pub), (try? NoiseP256.peer(raw)) != nil,
-                  !phones.contains(where: { $0.pub == pub }) else { return refuse("bad-request") }
+                  !phones.contains(where: { $0.pub == pub || $0.alertPub == pub }) else { return refuse("bad-request") }
             if phones[i].next != pub {
                 phones[i].next = pub
                 onPhonesChanged(phones)
@@ -575,6 +619,42 @@ final class RemoteHost {
                 sendFrame(Data([RelayFrame.push, UInt8(code)]) + token)
             }
         }
+    }
+
+    // MARK: уведомления другому Mac
+
+    /// Событие другим Mac, которые прислали ключ уведомлений: по каналу уведомлений или по обычному, если тот Mac
+    /// сейчас управляет этим. Паузу на вид и вкладку держим как у push.
+    func alert(_ event: RemotePushEvent) {
+        let t = now()
+        recentAlerts.removeAll { t.timeIntervalSince1970 - $0.at > Self.alertLifetime }
+        guard phones.contains(where: { $0.alertPub != nil }), RemotePush.kinds.contains(event.kind),
+              !recentAlerts.contains(where: { $0.quietKey == event.quietKey && event.at - $0.at < RemotePush.quiet }) else { return }
+        recentAlerts = (recentAlerts + [event]).suffix(Self.alertsKept)
+        for ch in channels.values where ch.phase == .live && (ch.alertsOnly || ch.watching) {
+            if phones.contains(where: { $0.id == ch.phoneId && $0.alertPub != nil }) { reply(ch, event.alert) }
+        }
+    }
+
+    /// Что случилось после этого времени и еще в силе: запрос ждет ответа, агент все еще ждет или не начал новый ход.
+    /// У вкладки берем только последнее событие.
+    private func missedAlerts(_ since: Double) -> [RemotePushEvent] {
+        let t = now().timeIntervalSince1970
+        let fresh = recentAlerts.filter { $0.at > since && t - $0.at <= Self.alertLifetime }
+        guard !fresh.isEmpty else { return [] }
+        let rids = Set((approvals?.remoteApprovals() ?? []).map(\.rid))
+        let status = Dictionary((source?.remoteTabs() ?? []).map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a })
+        let valid = fresh.filter { e in
+            if let rid = e.rid { return rids.contains(rid) }
+            return e.tab.flatMap { status[$0] } == (e.kind == "done" ? "idle" : "waiting")
+        }
+        return valid.enumerated().filter { i, e in
+            e.rid != nil || !valid[(i + 1)...].contains { $0.rid == nil && $0.tab == e.tab }
+        }.map(\.element)
+    }
+
+    private func dropAlerts(of phoneId: String?, except sid: UInt32? = nil) {
+        for ch in channels.values where ch.alertsOnly && ch.phoneId == phoneId && ch.sid != sid { drop(ch.sid, tellRelay: true) }
     }
 
     /// Новые и закрытые запросы разрешения: телефонам, которые смотрят вкладки или запросы.

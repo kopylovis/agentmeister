@@ -716,6 +716,7 @@ struct RemoteNewSessionSheet: View {
 /// Другие Mac, которыми управляет этот.
 struct OtherMacsSection: View {
     @ObservedObject private var mode = RemoteMacMode.shared
+    @ObservedObject private var alerts = RemoteMacMode.shared.alerts
     @Environment(\.openWindow) private var openWindow
     let l: L
     @State private var forgetting: RemoteMac?
@@ -725,6 +726,21 @@ struct OtherMacsSection: View {
     private func showMain() {
         openWindow(id: "main")
         Workspace.bringMainWindowForward()
+    }
+
+    /// Почему уведомления с этого Mac придут или не придут.
+    private func alertText(_ mac: RemoteMac) -> String {
+        if !mac.alertsOn { return l.t("уведомления выключены", "notifications off") }
+        if alerts.outdated.contains(mac.id) { return l.t("для уведомлений обнови Agentmeister на нем", "update Agentmeister there to get notifications") }
+        if mac.alertKey == nil { return l.t("уведомления включатся, когда окно перейдет к нему", "notifications start once the window switches to it") }
+        if mode.mac?.id == mac.id { return l.t("окно управляет им сейчас", "the window controls it now") }
+        switch alerts.states[mac.id] {
+        case .listening: return l.t("уведомления приходят", "notifications are coming")
+        case .offline(noAccess: true): return l.t("выключен, спит или отозвал доступ", "off, asleep or access revoked")
+        case .offline: return l.t("нет связи, повтор через пару минут", "no connection, retrying in a couple of minutes")
+        case .keyLost: return l.t("ключ уведомлений не открывается, перейди к нему еще раз", "the notification key doesn't open, switch to it again")
+        case .connecting, nil: return l.t("подключается", "connecting")
+        }
     }
 
     var body: some View {
@@ -753,8 +769,15 @@ struct OtherMacsSection: View {
                         Text(mac.name).font(.system(size: 13, weight: .medium))
                         Text(l.t("с ", "since ") + Date(timeIntervalSince1970: mac.pairedAt).formatted(.dateTime.day().month().year().locale(l.locale)))
                             .font(.system(size: 11)).foregroundStyle(Ink.muted)
+                        Text(alertText(mac)).font(.system(size: 11)).foregroundStyle(Ink.muted)
                     }
                     Spacer()
+                    Toggle(l.t("Уведомления", "Notifications"), isOn: Binding(get: { mac.alertsOn }, set: { mode.setAlerts(mac, on: $0) }))
+                        .toggleStyle(.switch).controlSize(.mini).font(.system(size: 12))
+                        .help(l.t("Показывать здесь, когда агенту на \(mac.name) нужен ответ или он закончил",
+                                  "Show here when an agent on \(mac.name) needs an answer or is done")
+                              + l.t(". Ключ уведомлений работает без Touch ID: их текст могут прочитать и агенты этого Mac, запущенные без песочницы",
+                                    ". The notification key works without Touch ID: agents on this Mac that run outside the sandbox can read the text too"))
                     Button(l.t("Забыть", "Forget")) { forgetting = mac }.buttonStyle(PillStyle(small: true))
                     Button(l.t("Управлять", "Control")) {
                         mode.enter(mac)

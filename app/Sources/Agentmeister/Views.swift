@@ -174,6 +174,7 @@ struct MainView: View {
                         ? .waiting(link: "https://phone.example/#amr1:eyJ2IjoxLCJyIjoiaHR0cHM6Ly9yZWxheS5leGFtcGxlIiwibSI6ImRlbW8iLCJrIjoiQkRlbW8iLCJwIjoiZGVtbyIsInQiOiJkZW1vIiwieCI6MH0", expires: expires)
                         : Demo.scene == "remote-pair-confirm" ? .confirm(device: "Pixel 10 Pro", attemptsLeft: 3, expires: expires) : .idle
                     RemoteBridge.shared.demo(status: .online, pairing: pairing, live: 1, keyKind: "enclave")
+                    if Demo.scene == "settings-remote" { RemoteMacMode.shared.demo(scene: "remote-mac-alert", l: l) }
                 }
                 // settings-buildlog и settings-lid открывают режимы с выбранной карточкой
                 if let mode = ["settings-buildlog": "buildlog", "settings-lid": "lid", "settings-humanize": "humanize", "settings-guard": "guard"][Demo.scene] {
@@ -405,6 +406,15 @@ struct MainView: View {
                    let project = backend.state.project(containing: (raw as NSString).expandingTildeInPath) {
                     ui.sessionPreview = nil
                     ui.projectScreen = project.path
+                }
+                Workspace.bringMainWindowForward()
+                return
+            }
+            // agentmeister://mac?id=<id>&tab=<id> из клика по уведомлению другого Mac: окно переходит к нему
+            if url.host() == "mac" {
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                if let id = items?.first(where: { $0.name == "id" })?.value {
+                    RemoteMacMode.shared.open(phoneId: id, tab: items?.first { $0.name == "tab" }?.value)
                 }
                 Workspace.bringMainWindowForward()
                 return

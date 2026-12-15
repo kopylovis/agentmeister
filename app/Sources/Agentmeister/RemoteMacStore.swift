@@ -22,7 +22,12 @@ struct RemoteMac: Codable, Equatable, Identifiable, CustomStringConvertible {
     var phoneId: String
     var pairedAt: Double
     var key: StoredKey
+    /// Ключ только для уведомлений, без Touch ID (RemoteMacAlerts). nil: тот Mac его еще не получил.
+    var alertKey: StoredKey?
+    /// Уведомления с того Mac, nil включены.
+    var alerts: Bool?
 
+    var alertsOn: Bool { alerts != false }
     var id: String { mailbox }
     var description: String { "RemoteMac(\(name), \(relay), \(phoneId))" }
 }
@@ -64,6 +69,8 @@ protocol RemoteMacKeys: AnyObject {
     /// Забыть проверку: следующий unlock спросит снова.
     func lock()
     func create() throws -> (key: NoiseKey, stored: RemoteMac.StoredKey)
+    /// Ключ уведомлений: открывается без человека, в том числе на заблокированном экране.
+    func createAlert() throws -> (key: NoiseKey, stored: RemoteMac.StoredKey)
     /// Ключ из записи. Не открывается на этом Mac, RemoteMacError.keyLost.
     func open(_ stored: RemoteMac.StoredKey) throws -> NoiseKey
 }
@@ -120,7 +127,23 @@ final class EnclaveMacKeys: RemoteMacKeys {
         return (EnclaveNoiseKey(key: key), .init(kind: "enclave", data: key.dataRepresentation.b64u))
     }
 
+    /// Тот Mac по этому ключу только шлет события, поэтому проверка человека ему не нужна.
+    func createAlert() throws -> (key: NoiseKey, stored: RemoteMac.StoredKey) {
+        guard SecureEnclave.isAvailable,
+              let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, .privateKeyUsage, nil)
+        else { throw RemoteMacError.keyLost }
+        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
+        return (EnclaveNoiseKey(key: key), .init(kind: Self.alertKind, data: key.dataRepresentation.b64u))
+    }
+
+    private static let alertKind = "enclave-alert"
+
     func open(_ stored: RemoteMac.StoredKey) throws -> NoiseKey {
+        if stored.kind == Self.alertKind {
+            guard let raw = Data(b64u: stored.data), let key = try? SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: raw)
+            else { throw RemoteMacError.keyLost }
+            return EnclaveNoiseKey(key: key)
+        }
         guard stored.kind == "enclave", let raw = Data(b64u: stored.data),
               let key = try? SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: raw, authenticationContext: context)
         else { throw RemoteMacError.keyLost }
