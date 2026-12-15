@@ -10,6 +10,8 @@ struct RemoteMacHello: Equatable {
     var canReview = false
     /// Параллельные задачи.
     var canParallel = false
+    /// Поиск по перепискам.
+    var canSearch = false
     /// Тот Mac умеет слать уведомления другому Mac.
     var canAlert = false
     /// Его часы в момент ответа.
@@ -25,6 +27,7 @@ struct RemoteMacHello: Equatable {
         canQueueEdit = o["queueEdit"] as? Bool ?? false
         canReview = o["changes"] as? Bool ?? false
         canParallel = o["parallel"] as? Bool ?? false
+        canSearch = o["search"] as? Bool ?? false
         canAlert = o["alerts"] as? Bool ?? false
         at = (o["at"] as? NSNumber)?.doubleValue
         agents = (o["agents"] as? [Any] ?? []).compactMap { $0 as? String }.filter { $0.count <= 16 }

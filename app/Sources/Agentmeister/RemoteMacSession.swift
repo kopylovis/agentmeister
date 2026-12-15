@@ -203,6 +203,8 @@ final class RemoteMacSession: ObservableObject {
     var demoSubtask: RemoteSubtaskDetail?
     var demoProject: RemoteProjectInfo?
     var demoRuns: [RemoteParallelRun]?
+    var demoFound: RemoteSearchResults?
+    var demoTranscript: RemoteTranscript?
     var demoChanges: RemoteChanges?
     var demoDiff: RemoteDiff?
 
@@ -395,6 +397,18 @@ final class RemoteMacSession: ObservableObject {
     func parallelRuns(project: String) async throws -> [RemoteParallelRun] {
         if let demoRuns { return demoRuns }
         return (try await ask("parallel-runs", ["project": project])["items"] as? [[String: Any]] ?? []).compactMap(RemoteParallelRun.init(wire:))
+    }
+
+    /// Поиск по всем перепискам того Mac. Первый после перерыва обновляет там индекс и идет дольше.
+    func search(_ text: String) async throws -> RemoteSearchResults {
+        if let demoFound { return demoFound }
+        return RemoteSearchResults(wire: try await ask("search", ["text": text], extra: 45))
+    }
+
+    /// Последние сообщения сессии.
+    func read(_ session: String) async throws -> RemoteTranscript {
+        if let demoTranscript { return demoTranscript }
+        return RemoteTranscript(wire: try await ask("read", ["session": session], extra: 45))
     }
 
     /// Незакоммиченные изменения.

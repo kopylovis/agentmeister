@@ -248,6 +248,10 @@ protocol RemoteTabSource: AnyObject {
     /// Завершить задачу: pr, merge или drop. Идет в фоне, как именно, говорит remoteParallelRuns.
     func remoteParallelFinish(project: String, branch: String, action: String, force: Bool) -> RemoteRefusal?
     func remoteParallelRuns(project: String) -> Result<[RemoteParallelRun], RemoteRefusal>
+    /// Поиск по всем перепискам, кроме скрытых вкладок.
+    func remoteSearch(_ query: String) async -> Result<RemoteSearchResults, RemoteRefusal>
+    /// Конец переписки по полному id сессии.
+    func remoteRead(_ session: String) async -> Result<RemoteTranscript, RemoteRefusal>
 }
 
 extension RemoteTabSource {
@@ -263,6 +267,8 @@ extension RemoteTabSource {
     func remoteParallelOpen(project: String, branch: String, agent: String, prompt: String?, via: String?, model: String?) async -> Result<RemoteOpened, RemoteRefusal> { .failure(.noProject) }
     func remoteParallelFinish(project: String, branch: String, action: String, force: Bool) -> RemoteRefusal? { .noProject }
     func remoteParallelRuns(project: String) -> Result<[RemoteParallelRun], RemoteRefusal> { .failure(.noProject) }
+    func remoteSearch(_ query: String) async -> Result<RemoteSearchResults, RemoteRefusal> { .failure(.failed) }
+    func remoteRead(_ session: String) async -> Result<RemoteTranscript, RemoteRefusal> { .failure(.gone) }
 }
 
 /// Карточка заметки плагина you-should-know на экране Claude Code: тег, заголовок, пояснение (после Learn more) и
@@ -1080,7 +1086,7 @@ extension Workspace: RemoteTabSource {
     }
 
     /// Сессии во вкладках, видных телефону: id сессии -> id вкладки.
-    private var remoteSessionTabs: [String: String] {
+    var remoteSessionTabs: [String: String] {
         let hidden = RemoteBridge.shared.hiddenTabs
         var out: [String: String] = [:]
         for t in tabs where t.running && !hidden.contains(t.id.uuidString) {
@@ -1090,7 +1096,7 @@ extension Workspace: RemoteTabSource {
     }
 
     /// Сессии, которые идут не во вкладках, видных телефону: в другом окне, в терминале, в скрытой вкладке.
-    private var remoteSessionsElsewhere: Set<String> {
+    var remoteSessionsElsewhere: Set<String> {
         let hidden = RemoteBridge.shared.hiddenTabs
         return liveElsewhere.union(tabs.filter { $0.running && hidden.contains($0.id.uuidString) }.compactMap(\.sessionId))
     }

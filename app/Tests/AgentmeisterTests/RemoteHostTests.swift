@@ -360,6 +360,25 @@ final class FakeTabs: RemoteTabSource {
         return nil
     }
     func remoteParallelRuns(project: String) -> Result<[RemoteParallelRun], RemoteRefusal> { .success(runs) }
+    var searched: [String] = [], cancelled: [String] = []
+    /// Ответ на поиск ждет этого: так проверяется, что новый запрос снимает прошлый.
+    var slowSearch = false
+    func remoteSearch(_ query: String) async -> Result<RemoteSearchResults, RemoteRefusal> {
+        searched.append(query)
+        if slowSearch {
+            try? await Task.sleep(for: .seconds(20))
+            if Task.isCancelled {
+                cancelled.append(query)
+                return .failure(.failed)
+            }
+        }
+        return .success(.init(items: [.init(id: "0c1d2e3f-4a5b", title: "Вебхуки", agent: "codex", folder: "ledger", project: "p", at: 5, count: 2,
+                                            hits: [.init(role: "user", text: query)], tab: "a")], exact: false))
+    }
+    func remoteRead(_ session: String) async -> Result<RemoteTranscript, RemoteRefusal> {
+        guard session == "0c1d2e3f-4a5b" else { return .failure(.gone) }
+        return .success(.init(title: "Вебхуки", total: 9, messages: [.init(n: 7, role: "user", at: 5, text: "почему дважды?"), .init(n: 8, role: "codex", at: nil, text: "таймаут")]))
+    }
     /// Папка git для changes и diff.
     var repo: String?
     func remoteProject(_ id: String) async -> Result<RemoteProjectInfo, RemoteRefusal> {

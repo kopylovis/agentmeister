@@ -203,6 +203,13 @@ struct RemoteMacHeader: View {
             .fixedSize()
             .padding(.horizontal, 6)
             Spacer(minLength: 12)
+            if session.hello.canSearch {
+                Chip(action: { RemoteMacMode.shared.askSearch() }) { Image(systemName: "magnifyingglass") }
+                    .fixedSize()
+                    .help(l.t("Найти в переписках на \(session.mac.name)", "Search conversations on \(session.mac.name)"))
+                    .accessibilityLabel(l.t("Найти в переписках", "Search conversations"))
+                    .disabled(session.connection != .online)
+            }
             if !session.shownNotes.isEmpty { RemoteNotesChip(session: session) }
             Button(l.t("Вернуться на этот Mac", "Back to this Mac")) { RemoteMacMode.shared.leave() }
                 .buttonStyle(PillStyle(small: true))

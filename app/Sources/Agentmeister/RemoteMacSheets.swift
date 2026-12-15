@@ -376,6 +376,9 @@ struct RemoteMacSheets: ViewModifier {
             .sheet(isPresented: $mode.showNewSession) {
                 if let session = mode.session { RemoteNewSessionSheet(session: session, initialProject: mode.newSessionProject, branch: mode.newSessionBranch, l: l) }
             }
+            .sheet(isPresented: $mode.showSearch) {
+                if let session = mode.session { RemoteSearchSheet(session: session, query: mode.searchQuery, l: l) }
+            }
             .sheet(isPresented: $mode.showParallel) {
                 if let session = mode.session { RemoteParallelSheet(session: session, initialProject: mode.newSessionProject, l: l) }
             }
