@@ -573,9 +573,11 @@ enum RemoteInput {
         return nil
     }
 
-    /// Строка "❯" поля, которое начинается чертой [composer]: сразу под чертой или под хвостом ее переноса.
+    /// Строка "❯" поля, которое начинается чертой [composer]: сразу под чертой или под хвостом ее переноса. Поля нет
+    /// (composerStart вернул lines.count: вкладка запускается, диалог на месте поля): nil.
     static func promptLine(_ lines: [String], composer start: Int) -> Int? {
-        (start + 1..<min(start + 3, lines.count)).first { lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("❯") }
+        guard start + 1 < lines.count else { return nil }
+        return (start + 1..<min(start + 3, lines.count)).first { lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("❯") }
     }
 
     static func composerStart(_ lines: [String], agent: String) -> Int {
