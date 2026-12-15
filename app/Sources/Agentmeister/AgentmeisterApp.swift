@@ -375,7 +375,7 @@ struct AppCommands: Commands {
                 if ui.composerShown { ui.translateComposer += 1 } else { workspace.current?.translateInput() }
             }
             .shortcut(.translateInput)
-            .disabled(!ui.composerShown && !(workspace.current?.canTranslateInput ?? false))
+            .disabled(mode.active ? mode.disabled(.translateInput) : !ui.composerShown && !(workspace.current?.canTranslateInput ?? false))
             // строка ввода Claude Code или Codex в окне с обычным редактором, вставки в нем раскрыты целиком
             Button(l.t("Править ввод в окне", "Edit the input in a window")) { if !mode.run(.editInput) { workspace.current?.editInput() } }
                 .shortcut(.editInput)

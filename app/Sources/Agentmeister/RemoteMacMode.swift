@@ -29,6 +29,11 @@ final class RemoteMacMode: ObservableObject {
 
     /// Неотправленные запросы, у каждой вкладки свой. Не @Published: иначе каждая буква перерисовывала бы окно.
     var drafts: [String: String] = [:]
+    /// Черновик поменяли не из поля: оно берет его заново.
+    @Published private(set) var draftPushes = 0
+    /// ⌘⇧T в меню: перевести то, что в поле запроса.
+    @Published private(set) var translateRequests = 0
+    private var files: [String: RemoteAttachments] = [:]
 
     private let store: RemoteMacStore
     private let dial: RelayDialer
@@ -138,6 +143,8 @@ final class RemoteMacMode: ObservableObject {
         selected = nil
         known = []
         drafts = [:]
+        files.values.forEach { $0.stop() }
+        files = [:]
         opening = nil
         closing = nil
         showNewSession = false
@@ -210,6 +217,24 @@ final class RemoteMacMode: ObservableObject {
         if let t = known.first(where: { $0.status == "waiting" }) { select(t.id) }
     }
 
+    /// Вписать текст в поле запроса вкладки, не отправляя. first: перед тем, что там уже набрано. Поля в этот момент
+    /// может и не быть: вкладку переключили, пока тот Mac отвечал.
+    func insert(_ text: String, into tab: String, first: Bool = false) {
+        guard active, !text.isEmpty else { return }
+        let old = drafts[tab] ?? ""
+        drafts[tab] = old.isEmpty ? text : first ? text + "\n" + old : old + (old.last?.isWhitespace == true ? "" : "\n") + text
+        draftPushes += 1
+    }
+
+    /// Файлы к запросу этой вкладки.
+    func attachments(_ tab: String, _ session: RemoteMacSession) -> RemoteAttachments {
+        if let a = files[tab] { return a }
+        let a = RemoteAttachments(session: session, tab: tab)
+        // чужой сеанс: вид еще рисуется, а окно уже ушло от этого Mac
+        if session === self.session { files[tab] = a }
+        return a
+    }
+
     func askNewSession(project: String? = nil) {
         guard connected else { return }
         newSessionProject = project
@@ -229,11 +254,11 @@ final class RemoteMacMode: ObservableObject {
     /// Перечислены все действия: новое не соберется, пока для него не решено, можно ли его на другом Mac.
     static func command(_ action: ShortcutAction) -> Command {
         switch action {
-        case .newSession, .newTab, .closeTab, .nextTab, .previousTab, .waitingTab: .there
+        case .newSession, .newTab, .closeTab, .nextTab, .previousTab, .waitingTab, .translateInput: .there
         // боковая панель есть в обоих режимах, остальные открывают свои окна этого Mac
         case .sidebar, .library, .usage, .showApp: .same
-        case .newTerminal, .previousPrompt, .nextPrompt, .restart, .parallel, .palette, .ask, .shot, .translateInput,
-             .editInput, .inspector, .browser: .off
+        case .newTerminal, .previousPrompt, .nextPrompt, .restart, .parallel, .palette, .ask, .shot, .editInput,
+             .inspector, .browser: .off
         }
     }
 
@@ -242,7 +267,13 @@ final class RemoteMacMode: ObservableObject {
         switch Self.command(action) {
         case .same: return false
         case .off: return true
-        case .there: return !connected || action == .closeTab && tab?.readOnly != false
+        case .there:
+            guard connected else { return true }
+            return switch action {
+            case .closeTab: tab?.readOnly != false
+            case .translateInput: tab?.readOnly != false || session?.hello.canTranslate != true
+            default: false
+            }
         }
     }
 
@@ -257,6 +288,7 @@ final class RemoteMacMode: ObservableObject {
         case .nextTab: selectNeighbor(1)
         case .previousTab: selectNeighbor(-1)
         case .waitingTab: selectWaiting()
+        case .translateInput: translateRequests += 1
         default: break
         }
         return true

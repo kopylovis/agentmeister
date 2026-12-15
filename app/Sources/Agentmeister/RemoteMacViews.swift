@@ -19,6 +19,15 @@ enum RemoteMacText {
         case "route": l.t("Отсюда сессии открываются только через proxy. Выбери маршрут через proxy",
                           "Sessions open only via proxy from here. Pick a proxy route")
         case "no-model": l.t("На том Mac не выбрана модель для Ori", "No Ori model is chosen on the other Mac")
+        case "no-key": l.t("На том Mac нет ключа для перевода", "The other Mac has no translation key")
+        case "draft": l.t("На том Mac в поле уже есть текст, очередь осталась на месте", "The prompt on that Mac already has text, the queue is untouched")
+        case "bad-file": l.t("Тот Mac не принял файл: передача прервалась или файл для него велик",
+                             "The other Mac didn't take the file: the transfer broke off or the file is too big for it")
+        case "too-big": l.t("Файл больше 100 МБ", "The file is larger than 100 MB")
+        case "empty-file": l.t("Файл пустой", "The file is empty")
+        case "folder": l.t("Это папка, а передать можно только файлы", "That's a folder, only files can be sent")
+        case "cut-off": l.t("Связь с тем Mac прервалась, файл не дошел", "The link to the other Mac dropped, the file didn't get there")
+        case "unreadable": l.t("Файл не читается", "The file can't be read")
         case "link": l.t("Нет связи с тем Mac, запрос не подтвержден", "No link to the other Mac, the request isn't confirmed")
         case "unsupported": l.t("На том Mac старая версия Agentmeister, она этого не умеет",
                                 "The other Mac runs an older Agentmeister that can't do this")
@@ -617,6 +626,7 @@ struct RemoteTabBody: View {
     @ObservedObject var feed: RemoteMacFeed
     @AppStorage(TerminalPrefs.fontKey) private var fontName = "SF Mono"
     @AppStorage(TerminalPrefs.sizeKey) private var fontSize = 13.0
+    @State private var dropping = false
     var l: L { L(backend.state.lang) }
 
     private var online: Bool { session.connection == .online }
@@ -654,7 +664,18 @@ struct RemoteTabBody: View {
                 Text(l.t("Терминал: отсюда его можно только смотреть", "A terminal: view only from here"))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.bottom, 6)
             } else {
-                RemoteComposer(session: session, tab: tab, feed: feed, l: l)
+                RemoteComposer(session: session, tab: tab, feed: feed, files: RemoteMacMode.shared.attachments(tab.id, session), l: l)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let urls = urls.filter(\.isFileURL)
+            guard !tab.readOnly, !urls.isEmpty else { return false }
+            RemoteMacMode.shared.attachments(tab.id, session).add(urls)
+            return true
+        } isTargeted: { dropping = $0 }
+        .overlay {
+            if dropping && !tab.readOnly {
+                RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
             }
         }
     }

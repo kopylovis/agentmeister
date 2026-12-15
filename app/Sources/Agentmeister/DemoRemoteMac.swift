@@ -29,10 +29,21 @@ extension RemoteMacMode {
         }
         var hello = RemoteMacHello()
         hello.agents = ["claude", "codex"]
+        hello.canTranslate = true
+        hello.canQueueEdit = true
         demo(mac: mac, connection: connection, hello: hello, tabs: tabs, approvals: approvals,
              projects: [.init(id: "1", name: "ledger-api", icon: nil), .init(id: "2", name: "storefront", icon: nil), .init(id: "3", name: "infra", icon: nil)],
-             screen: Self.demoScreen(l))
+             screen: Self.demoScreen(l, queued: scene == "remote-mac-composer"))
         switch scene {
+        case "remote-mac-composer":
+            insert(l.t("Сверь с логом и снимком", "Check it against the log and the screenshot"), into: "a")
+            func file(_ name: String, _ state: RemoteAttachments.State) -> RemoteAttachments.Item {
+                .init(url: URL(fileURLWithPath: "/tmp/" + name), state: state)
+            }
+            if let session {
+                attachments("a", session).demo([file("webhooks.log", .ready("/x")), file("checkout.png", .sending(0.4)),
+                                                file("crash.ips", .failed("cut-off"))])
+            }
         case "remote-mac-pair":
             leave()
             showPairing = true
@@ -42,7 +53,7 @@ extension RemoteMacMode {
         }
     }
 
-    private static func demoScreen(_ l: L) -> RemoteScreen {
+    private static func demoScreen(_ l: L, queued: Bool) -> RemoteScreen {
         func run(_ text: String, _ part: String, _ color: String?, _ flags: Int = 0) -> RemoteScreen.Run {
             let r = (text as NSString).range(of: part)
             return .init(start: r.location, length: r.length, color: color, flags: flags)
@@ -62,6 +73,13 @@ extension RemoteMacMode {
         s.fills = [nil, nil, nil, nil, nil, nil, "#5a2a30", "#234a30", nil, nil, nil, nil]
         s.rows = Array(0..<lines.count)
         s.oldest = 0
+        if queued {
+            let more = ["", "❯ " + l.t("Потом прогони весь набор тестов", "Then run the whole test suite"), "  ⎿  Queued · ctrl+x ctrl+s to send now"]
+            s.lines += more
+            s.runs += more.map { _ in [] }
+            s.fills += more.map { _ in nil }
+            s.rows = Array(0..<s.lines.count)
+        }
         var meter = RemoteMeter()
         meter.context = .init(used: 84_000, size: 200_000)
         meter.limits = [.init(kind: "five_hour", used: 41, resets: 0), .init(kind: "seven_day", used: 63, resets: 0)]

@@ -374,6 +374,23 @@ enum RemoteQueue {
         }
     }
 
+    /// Сообщения очереди в порядке экрана: запрос "❯ …" над строкой "to send now", с переносами одной строкой.
+    static func messages(_ lines: [String]) -> [String] {
+        let lines = lines.map { $0.trimmingCharacters(in: .whitespaces) }
+        return lines.indices.compactMap { i in
+            guard lines[i].hasPrefix("⎿") || lines[i].hasPrefix("Queued"), lines[i].hasSuffix("to send now") else { return nil }
+            var text: [String] = []
+            for line in lines[..<i].reversed() {
+                if line.isEmpty { return nil }
+                if let mark = ["❯ ", "> "].first(where: line.hasPrefix) {
+                    return ([String(line.dropFirst(mark.count))] + text).joined(separator: " ")
+                }
+                text.insert(line, at: 0)
+            }
+            return nil
+        }
+    }
+
     /// ↑ выделил сообщение очереди, Enter откроет его для правки.
     static func selecting(_ lines: [String]) -> Bool {
         lines.contains { $0.contains("Press Enter to edit the selected message") }

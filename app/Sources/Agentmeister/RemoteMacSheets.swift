@@ -8,21 +8,35 @@ struct RemoteComposer: View {
     @ObservedObject var session: RemoteMacSession
     let tab: RemoteTab
     @ObservedObject var feed: RemoteMacFeed
+    @ObservedObject var files: RemoteAttachments
+    @ObservedObject private var mode = RemoteMacMode.shared
     let l: L
     @State private var text: String
+    @State private var translating = false
+    /// Почему перевода нет: слова того Mac или код отказа уже текстом.
+    @State private var translateError: String?
     @State private var height: CGFloat = 22
     @State private var history = RemotePromptHistory()
 
-    init(session: RemoteMacSession, tab: RemoteTab, feed: RemoteMacFeed, l: L) {
+    init(session: RemoteMacSession, tab: RemoteTab, feed: RemoteMacFeed, files: RemoteAttachments, l: L) {
         self.session = session
         self.tab = tab
         self.feed = feed
+        self.files = files
         self.l = l
         _text = State(initialValue: RemoteMacMode.shared.drafts[tab.id] ?? "")
     }
 
     private var ready: Bool {
-        session.connection == .online && !feed.sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        session.connection == .online && !feed.sending && !translating && files.allReady
+            && (!files.items.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    /// Экран с очередью Claude Code, которую можно забрать на правку.
+    private var queue: [String]? {
+        guard session.connection == .online, session.hello.canQueueEdit, tab.agent == "claude", let lines = feed.screen?.lines,
+              RemoteQueue.queued(lines) else { return nil }
+        return RemoteQueue.messages(lines)
     }
 
     var body: some View {
@@ -32,7 +46,9 @@ struct RemoteComposer: View {
                 Text(l.t("На том Mac в поле уже есть текст, запрос уйдет вместе с ним: ", "The prompt on that Mac already has text, yours is sent along with it: ") + draft)
                     .font(.system(size: 11)).foregroundStyle(Ink.muted).lineLimit(1)
             }
-            RemotePromptField(text: $text, height: $height, onSend: send, onHistory: browse, onTab: takeSuggestion)
+            if let queue { queueRow(queue) }
+            RemoteAttachmentStrip(files: files, l: l)
+            RemotePromptField(text: $text, height: $height, onSend: send, onHistory: browse, onTab: takeSuggestion, onFiles: files.add)
                 .frame(height: min(max(height, 22), 160))
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
@@ -49,6 +65,15 @@ struct RemoteComposer: View {
                 keyChip("enter", "↩", l.t("Enter в терминале", "Enter in the terminal"))
                 keyChip("tab", "⇥", l.t("Tab в терминале", "Tab in the terminal"))
                 Spacer(minLength: 8)
+                Button { files.pick(l) } label: { Label(l.t("Приложить файлы", "Attach files"), systemImage: "paperclip") }
+                    .buttonStyle(ChipStyle(iconOnly: true))
+                    .help(l.t("Приложить файлы к запросу. Можно вставить по ⌘V или перетащить на вкладку", "Attach files to the prompt. You can also paste them with ⌘V or drop them on the tab"))
+                if session.hello.canTranslate {
+                    Button(action: translate) { Label(l.t("Перевести на английский", "Translate to English"), systemImage: "character.bubble") }
+                        .buttonStyle(ChipStyle(iconOnly: true))
+                        .disabled(translating || session.connection != .online || !TranslateFieldButton.needsTranslation(text))
+                        .shortcutHelp(l.t("Перевести запрос на английский ключом того Mac", "Translate the prompt to English with that Mac's key"), .translateInput)
+                }
                 // сразу умеет только Claude Code, у остальных агентов запрос встал бы в очередь
                 if tab.status == "busy" && tab.agent == "claude" {
                     Button(l.t("Сразу  ⌘↩", "Now  ⌘↩")) { send(now: true) }
@@ -61,11 +86,63 @@ struct RemoteComposer: View {
             if let error = feed.actionError {
                 Text(RemoteMacText.refusal(error, l)).font(.system(size: 12)).foregroundStyle(Ink.red)
             }
+            if translating {
+                Text(l.t("Перевожу…", "Translating…")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+            } else if let translateError {
+                Text(translateError).font(.system(size: 12)).foregroundStyle(Ink.amber)
+            }
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Ink.card))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Ink.modeOnBorder))
-        .onChange(of: text) { RemoteMacMode.shared.drafts[tab.id] = text.isEmpty ? nil : text }
+        .onChange(of: text) {
+            mode.drafts[tab.id] = text.isEmpty ? nil : text
+            translateError = nil
+        }
+        .onChange(of: mode.draftPushes) { text = mode.drafts[tab.id] ?? "" }
+        .onChange(of: mode.translateRequests) { translate() }
+    }
+
+    private func queueRow(_ messages: [String]) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "clock").font(.system(size: 11)).foregroundStyle(Ink.muted)
+            Text(l.t("В очереди", "Queued") + (messages.first.map { ": " + $0 } ?? "") + (messages.count > 1 ? " +\(messages.count - 1)" : ""))
+                .font(.system(size: 12)).foregroundStyle(Ink.text2).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 8)
+            Button(l.t("Править", "Edit")) {
+                Task {
+                    await feed.act { session in
+                        // из очереди текст уже забран: в черновик вкладки он встает, даже если открыли другую
+                        mode.insert(try await session.queueEdit(tab.id), into: tab.id, first: true)
+                    }
+                }
+            }
+            .buttonStyle(PillStyle(small: true))
+            .disabled(feed.sending)
+            .help(l.t("Забрать сообщения из очереди в поле запроса", "Take the queued messages back into the prompt"))
+        }
+    }
+
+    private func translate() {
+        let source = text
+        guard !translating, session.connection == .online, TranslateFieldButton.needsTranslation(source) else { return }
+        translating = true
+        translateError = nil
+        Task {
+            defer { translating = false }
+            do {
+                let r = try await session.translate(source)
+                // пока шел перевод, текст поправили: перевод старого текста не ставим
+                guard text == source else { return }
+                if let english = r.text, !english.isEmpty { text = english } else {
+                    translateError = r.reason.flatMap { $0.isEmpty ? nil : $0 } ?? l.t("Перевод не удался", "Translation failed")
+                }
+            } catch RemoteMacError.refused(let code) {
+                translateError = RemoteMacText.refusal(code, l)
+            } catch {
+                translateError = l.t("Перевод не пришел: нет связи с тем Mac", "No translation: can't reach the other Mac")
+            }
+        }
     }
 
     private func keyChip(_ key: String, _ label: String, _ help: String) -> some View {
@@ -79,9 +156,10 @@ struct RemoteComposer: View {
     private func send(now: Bool) {
         guard ready else { return }
         let now = now && tab.agent == "claude"
-        let sent = text
+        let sent = text, attached = Set(files.items.map(\.id)), prompt = RemoteAttachments.compose(text, paths: files.paths)
         Task {
-            guard await feed.act({ try await $0.send(tab.id, text: sent, now: now) }) else { return }
+            guard await feed.act({ try await $0.send(tab.id, text: prompt, now: now) }) else { return }
+            files.remove(attached)
             history.reset()
             // пока запрос шел, могли дописать еще
             if text == sent { text = "" }
@@ -147,9 +225,36 @@ struct RemotePromptField: NSViewRepresentable {
     let onSend: (_ now: Bool) -> Void
     let onHistory: (_ older: Bool) -> Bool
     let onTab: () -> Bool
+    let onFiles: ([URL]) -> Void
 
     final class Field: NSTextView {
         var onCommandReturn: () -> Void = {}
+        var onFiles: ([URL]) -> Void = { _ in }
+
+        // ⌘V забирает PromptPaste, сюда приходит пункт меню «Вставить»
+        override func paste(_ sender: Any?) {
+            if let urls = RemoteAttachments.files(in: .general) { onFiles(urls) } else { super.paste(sender) }
+        }
+
+        // без этого NSTextView вписал бы путь на этом Mac, а на том такого файла нет
+        private func dragged(_ info: NSDraggingInfo) -> [URL] {
+            info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        }
+
+        override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+            dragged(sender).isEmpty ? super.draggingEntered(sender) : .copy
+        }
+
+        override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+            dragged(sender).isEmpty ? super.draggingUpdated(sender) : .copy
+        }
+
+        override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            let urls = dragged(sender)
+            guard !urls.isEmpty else { return super.performDragOperation(sender) }
+            onFiles(urls)
+            return true
+        }
 
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -164,6 +269,7 @@ struct RemotePromptField: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: RemotePromptField
+        let pasteId = UUID()
         init(_ parent: RemotePromptField) { self.parent = parent }
 
         func textDidChange(_ note: Notification) {
@@ -225,11 +331,18 @@ struct RemotePromptField: NSViewRepresentable {
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         view.string = text
         scroll.documentView = view
+        let coordinator = context.coordinator
+        view.onFiles = { [weak coordinator] in coordinator?.parent.onFiles($0) }
+        PromptPaste.fields[coordinator.pasteId] = .init(anchor: view, add: { _ in }, files: view.onFiles)
         DispatchQueue.main.async {
             view.window?.makeFirstResponder(view)
             context.coordinator.measure(view)
         }
         return scroll
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        PromptPaste.fields[coordinator.pasteId] = nil
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {

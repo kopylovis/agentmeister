@@ -14,6 +14,8 @@ enum PromptPaste {
     struct Field {
         weak var anchor: NSView?
         let add: (URL) -> Void
+        /// Поле берет любые файлы, а не только картинки.
+        var files: (([URL]) -> Void)?
     }
 
     static var fields: [UUID: Field] = [:]
@@ -42,6 +44,11 @@ enum PromptPaste {
                 log.notice("⌘V with an image but no prompt field under \(responder, privacy: .public), \(fields.count) fields")
             }
             return false
+        }
+        if let files = field.files {
+            guard let urls = RemoteAttachments.files(in: board) else { return false }
+            files(urls)
+            return true
         }
         // текст из буфера (и буфер без картинок) вставляет само поле
         guard let pasted = ImageFiles.read(board) else { return false }

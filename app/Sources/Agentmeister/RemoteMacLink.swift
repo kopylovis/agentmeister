@@ -58,7 +58,7 @@ enum RemoteMacHandshake {
 /// события. Все на главном потоке: шифрование и отправка идут подряд, и порядок кадров совпадает с порядком nonce.
 @MainActor
 final class RemoteMacLink {
-    static let requestTimeout: TimeInterval = 15
+    nonisolated static let requestTimeout: TimeInterval = 15
 
     private let channel: RelayChannel
     private let sendCipher: NoiseCipher
