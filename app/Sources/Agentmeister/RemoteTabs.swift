@@ -190,6 +190,8 @@ protocol RemoteTabSource: AnyObject {
     /// Видимый экран вкладки текстом, строки без хвостовых пробелов. nil: такой вкладки нет.
     /// Видимый экран вкладки. С [to]: только строки истории [from, to) без обрезки поля ввода (кусок над экраном).
     func remoteScreen(_ id: String, from: Int?, to: Int?) -> RemoteScreen?
+    /// Звать handler с потока терминала на каждый вывод вкладки, nil: больше не звать. false: такой вкладки нет.
+    func remoteOutput(_ id: String, _ handler: (@Sendable () -> Void)?) -> Bool
     /// now: отправить сразу, как Ctrl+Enter в Claude Code (пока агент занят, Enter ставит запрос в очередь).
     func remoteSend(_ id: String, text: String, now: Bool) -> RemoteRefusal?
     func remoteKey(_ id: String, key: String) -> RemoteRefusal?
@@ -268,6 +270,7 @@ extension RemoteTabSource {
     func remoteParallelFinish(project: String, branch: String, action: String, force: Bool) -> RemoteRefusal? { .noProject }
     func remoteParallelRuns(project: String) -> Result<[RemoteParallelRun], RemoteRefusal> { .failure(.noProject) }
     func remoteSearch(_ query: String) async -> Result<RemoteSearchResults, RemoteRefusal> { .failure(.failed) }
+    func remoteOutput(_ id: String, _ handler: (@Sendable () -> Void)?) -> Bool { false }
     func remoteRead(_ session: String) async -> Result<RemoteTranscript, RemoteRefusal> { .failure(.gone) }
 }
 

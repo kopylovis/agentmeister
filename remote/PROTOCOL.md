@@ -214,7 +214,7 @@
 
 | Запрос | Ответ | Что делает |
 |---|---|---|
-| `hello` | `hello {v, name?, translate?, restart?, queueEdit?, changes?, parallel?, search?, agents?, oriModel?}` | проверка канала; `name` имя Mac, телефон ставит его вместо имени по умолчанию; `translate: true`, если на Mac есть ключ перевода (ниже); `restart: true`, если Mac понимает `app-restart`; `queueEdit: true`, если Mac понимает `queue-edit`; `changes: true`, если понимает `project`, `changes` и `diff`; `parallel: true`, если понимает `parallel-…`; `search: true`, если понимает `search` и `read`; `agents` агенты, которые стоят на Mac (`claude`, `codex`, `agy`, `ori`): новую сессию телефон предлагает только с ними, без поля Mac старее Ori Code; `oriModel` модель Ori Code по умолчанию на Mac |
+| `hello` | `hello {v, name?, translate?, restart?, queueEdit?, changes?, parallel?, search?, screenEvents?, agents?, oriModel?}` | проверка канала; `name` имя Mac, телефон ставит его вместо имени по умолчанию; `translate: true`, если на Mac есть ключ перевода (ниже); `restart: true`, если Mac понимает `app-restart`; `queueEdit: true`, если Mac понимает `queue-edit`; `changes: true`, если понимает `project`, `changes` и `diff`; `parallel: true`, если понимает `parallel-…`; `search: true`, если понимает `search` и `read`; `screenEvents: true`, если понимает `screen-watch`; `agents` агенты, которые стоят на Mac (`claude`, `codex`, `agy`, `ori`): новую сессию телефон предлагает только с ними, без поля Mac старее Ori Code; `oriModel` модель Ori Code по умолчанию на Mac |
 | `tabs` | `tabs {tabs}` | список вкладок; после него Mac сам присылает `tabs` без `id`, когда список меняется |
 | `screen {tab, from?, to?}` | `screen {tab, lines, runs, suggestion?, draft?, meter?, first?, oldest?, card?, fills?, prompts?, choice?}` | видимый экран вкладки строками, верх срезан, если не влезает в 48 000 байт; с `from` и `to` кусок истории над экраном |
 | `send {tab, text, req, now?}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке. `now: true` у Claude Code вместо Enter жмет «отправить сразу» (Ctrl+Enter, аккорд Ctrl+X Ctrl+S): занятый агент получает запрос сейчас, а не в очереди |
@@ -241,6 +241,7 @@
 | `parallel-runs {project}` | `parallel-runs {items}` | завершения задач проекта: `{branch, action, phase, text}`, `phase` это `running`, `done` или `failed` |
 | `search {text}` | `found {items, exact}` | поиск по всем перепискам Claude Code и Codex (ниже) |
 | `read {session}` | `transcript {title, total, messages}` | последние сообщения сессии `{n, role, at?, text}` по полному id, `total` сколько их всего. Такой нет, `gone` |
+| `screen-watch {tab?}` | `ok` | сообщать об изменениях экрана этой вкладки событием `screen-changed` (ниже). Вкладка у канала одна, без `tab` сообщений больше нет |
 | `icon {icon}` | `icon {icon, png}` | иконка проекта по id из списка вкладок: квадратный PNG 96 px (шумная 64 px) в base64, до 40 КБ; нет такой, `no-icon` |
 | `file {tab, req, name, size, part, parts, data}` | `file-part {req, part}`, на последней части `file {req, path}` | файл для агента частями, путь телефон вставляет в запрос |
 
@@ -319,6 +320,9 @@
 - `parallel-finish`: пока в ветке работает агент, `running`, пока идет прошлое завершение, `busy`. `drop` без `force`
   не тронет ветку с незакоммиченным или невлитым, причина придет в `parallel-runs`. `text` там последняя строка вывода, а
   у `failed` его конец.
+- `screen-changed {tab}`: событие без `id`, вкладка что-то вывела. Не чаще четырех раз в секунду, и следующее придет
+  только после того, как клиент взял `screen` этой вкладки, поэтому медленную связь события не забивают. Лимиты и
+  подзадачи меняются без вывода, за ними клиент изредка просит `screen` сам. Новому каналу просить заново.
 - `search`: до 200 знаков без переводов строк. Сессия это `{id, title, agent, folder, project?, at, count, hits, tab?,
   elsewhere?}`, `hits` до трех мест `{role, text}`. С `project` ее можно продолжить через `new` с `resume`, `tab` и
   `elsewhere` как в `sessions`. `exact: false`, если нашлось только похожее. Новый `search` снимает прошлый, тот

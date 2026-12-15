@@ -1457,7 +1457,8 @@ The row under the tabs shows the agent's subtasks: click a background agent for 
 output. Click a project to see its uncommitted changes with the diff of every file, parallel tasks, backlog and recent
 commits; the Changes chip of a tab shows the diff of the folder that tab works in. Parallel tasks can be started there, opened in
 a tab and finished through a PR, by a local merge or by dropping them. The magnifier in the header searches every
-conversation on that Mac, shows how the found one ended and resumes it. The tab's menu has Stay awake and Strict mode, and the switcher's menu can restart Agentmeister on the other Mac.
+conversation on that Mac, shows how the found one ended and resumes it. The screen refreshes as soon as the agent prints
+something. The tab's menu has Stay awake and Strict mode, and the switcher's menu can restart Agentmeister on the other Mac.
 
 The key lives in the Secure Enclave and works after Touch ID or your password: when you switch to the other Mac and again
 after the screen locks. To close access, revoke this Mac in the other one's settings. It counts towards the same limit of 3 devices as phones.

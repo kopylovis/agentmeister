@@ -231,13 +231,24 @@ final class FakeTabs: RemoteTabSource {
     var typed: [(String, String)] = []
 
     func remoteTabs() -> [RemoteTab] { tabs }
+    /// Кто слушает вывод вкладок.
+    var outputs: [String: @Sendable () -> Void] = [:]
+    var screensAsked = 0
+    var suggestion: String?
+    func remoteOutput(_ id: String, _ handler: (@Sendable () -> Void)?) -> Bool {
+        guard handler == nil || tabs.contains(where: { $0.id == id }) else { return false }
+        outputs[id] = handler
+        return true
+    }
     func remoteScreen(_ id: String, from: Int?, to: Int?) -> RemoteScreen? {
         guard tabs.contains(where: { $0.id == id }) else { return nil }
+        screensAsked += 1
         let start = from ?? 1000, count = max(0, min(4000, (to ?? start + 4000) - start))
         var s = RemoteScreen(lines: (0..<count).map { "строка \($0)" })
         s.rows = Array(start..<(start + count))
         s.oldest = 10
         s.prompts = [PromptMark(row: 1200, text: "проверь все")]
+        s.suggestion = suggestion
         return s
     }
     var sentNow: [Bool] = []

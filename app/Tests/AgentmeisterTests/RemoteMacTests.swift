@@ -1090,6 +1090,81 @@ private final class AlertRig {
 }
 
 @MainActor
+@Test func remoteFeedFollowsScreenEvents() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("экран") { m.feed?.lines.isEmpty == false }
+    let feed = try #require(m.feed)
+    feed.active = { true }
+    feed.poke()
+    #expect(net.tabs.outputs.keys.sorted() == ["a"])
+    try await Task.sleep(for: .milliseconds(100))
+    // вывод пришел с потока терминала: снимок берется сразу, а не через паузу опроса
+    let before = net.tabs.screensAsked, hit = try #require(net.tabs.outputs["a"]), start = Date()
+    net.tabs.suggestion = "дальше"
+    await Task.detached { for _ in 0..<100 { hit() } }.value
+    try await until("свежий экран") { feed.screen?.suggestion == "дальше" }
+    #expect(Date().timeIntervalSince(start) < RemoteMacFeed.calm)
+    // сто кусков вывода это один снимок
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(net.tabs.screensAsked - before <= 2)
+    // перешли к другой вкладке: эту больше не слушаем
+    m.select("t")
+    try await until("другая вкладка") { net.tabs.outputs.keys.sorted() == ["t"] }
+    // связь оборвалась: новый канал просит заново, и вывод снова обновляет экран
+    net.drop()
+    try await until("обрыв") { !m.connected }
+    try await until("снова на связи") { m.connected }
+    m.feed?.active = { true }
+    m.feed?.poke()
+    try await Task.sleep(for: .milliseconds(200))
+    net.tabs.suggestion = "после обрыва"
+    let again = try #require(net.tabs.outputs["t"]), resumed = Date()
+    again()
+    try await until("экран после обрыва") { m.feed?.screen?.suggestion == "после обрыва" }
+    #expect(Date().timeIntervalSince(resumed) < RemoteMacFeed.calm)
+}
+
+/// Настоящий терминал: обработчик вывода срабатывает, когда текст уже на экране.
+@MainActor
+@Test func terminalOutputReachesTheWatcher() async throws {
+    let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 400))
+    var seen: [String] = []
+    let signal = RemoteOutputSignal { seen.append(view.terminalContentSnapshot(region: .viewport).map { RemoteInput.screen($0.rows).lines.joined(separator: "\n") } ?? "") }
+    view.setProcessOutputHandler { signal.hit() }
+    view.startProcess(executable: "/bin/sh", args: ["-c", "echo первая; sleep 0.6; echo вторая"])
+    try await until("вывод") { seen.last?.contains("вторая") == true }
+    #expect(seen.first?.contains("первая") == true && seen.first?.contains("вторая") == false)
+}
+
+@MainActor
+@Test func remoteHostTellsAboutAScreenOnceUntilItIsRead() async throws {
+    let net = Net(), keys = FakeKeys(), mac = try await paired(net, keys)
+    let s = session(net, mac, keys)
+    var told = 0
+    s.onScreen = { if $0 == "a" { told += 1 } }
+    s.start()
+    defer { s.stop() }
+    try await until("связь") { s.connection == .online }
+    #expect(try await s.watchScreen("a"))
+    #expect(try await !s.watchScreen("нет такой"))
+    // отказ снял прежнюю подписку, следующий раз просим снова
+    #expect(try await s.watchScreen("a"))
+    let hit = try #require(net.tabs.outputs["a"])
+    hit()
+    try await until("сообщение") { told == 1 }
+    try await Task.sleep(for: .milliseconds(300))
+    hit()
+    try await Task.sleep(for: .milliseconds(400))
+    // экран еще не взяли: второе сообщение ничего не добавит
+    #expect(told == 1)
+    _ = try await s.screen("a")
+    hit()
+    try await until("второе сообщение") { told == 2 }
+}
+
+@MainActor
 @Test func remoteFeedShowsTheScreenAndReportsARefusal() async throws {
     let net = Net(), keys = FakeKeys(), m = mode(net, keys)
     m.enter(try await paired(net, keys))

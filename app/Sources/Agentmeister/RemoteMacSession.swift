@@ -41,6 +41,10 @@ final class RemoteMacSession: ObservableObject {
     let mac: RemoteMac
     /// Событие того Mac для уведомления.
     var onAlert: ([String: Any]) -> Void = { _ in }
+    /// Экран этой вкладки на том Mac изменился.
+    var onScreen: (String) -> Void = { _ in }
+    /// Канал и вкладка, о которой просили сообщать. У нового канала просить надо заново.
+    private var watching: (link: ObjectIdentifier, tab: String)?
     private let keys: RemoteMacKeys
     private let dial: RelayDialer
     private let now: () -> Date
@@ -161,6 +165,7 @@ final class RemoteMacSession: ObservableObject {
         watch.cancel()
         if gen == generation {
             link = nil
+            watching = nil
             approvals = []
         }
         return reason
@@ -181,6 +186,8 @@ final class RemoteMacSession: ObservableObject {
             approvals = approvals.filter { $0.rid != a.rid } + [a]
         case "alert":
             onAlert(message)
+        case "screen-changed":
+            if let tab = message["tab"] as? String { onScreen(tab) }
         case "approval-gone":
             approvals.removeAll { $0.rid == message["rid"] as? String }
         default:
@@ -231,6 +238,22 @@ final class RemoteMacSession: ObservableObject {
             } catch RemoteMacError.closed, RemoteMacError.timeout {}
         }
         return try await ask(type, fields)
+    }
+
+    /// Просить тот Mac сообщать об изменениях экрана. false: не умеет или такой вкладки нет, остается опрос.
+    func watchScreen(_ tab: String) async throws -> Bool {
+        guard hello.canWatch, let link else { return false }
+        let id = ObjectIdentifier(link)
+        if let watching, watching == (id, tab) { return true }
+        do {
+            _ = try await ask("screen-watch", ["tab": tab])
+            watching = (id, tab)
+            return true
+        } catch RemoteMacError.refused {
+            // прежнюю подписку тот Mac при этом снял
+            watching = nil
+            return false
+        }
     }
 
     /// Видимый экран вкладки.
