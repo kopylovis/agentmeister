@@ -954,7 +954,10 @@ extension Workspace: RemoteTabSource {
                                          })
         }
         if agent == "claude" {
-            if composer == screen.lines.count, !viaSheet { screen.choice = RemoteInput.dialogChoice(screen.lines) }
+            let dialog = composer == screen.lines.count && !viaSheet ? RemoteInput.dialogChoice(screen.lines) : nil
+            let verdict = RemoteBridge.shared.dialogs.check(id, dialog)
+            if verdict == .started { RemoteBridge.shared.expectApproval(id) }
+            if composer == screen.lines.count { screen.choice = verdict == .show ? dialog : nil }
             else if composer < screen.lines.count {
                 let above = Array(screen.lines.prefix(composer))
                 screen.choice = RemoteInput.surveyChoice(above) ?? RemoteInput.noteFeedback(above)

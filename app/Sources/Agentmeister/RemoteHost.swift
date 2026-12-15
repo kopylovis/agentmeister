@@ -801,7 +801,7 @@ final class RemoteHost {
         return { signal.hit() }
     }
 
-    private func screenChanged(_ tab: String) {
+    func screenChanged(_ tab: String) {
         dropWatches()
         for ch in channels.values where ch.screenTab == tab && !ch.screenTold && ch.phase == .live && ch.phoneId != nil {
             ch.screenTold = true

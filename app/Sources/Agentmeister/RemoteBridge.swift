@@ -69,6 +69,7 @@ final class RemoteBridge: ObservableObject {
     private var config: RemoteStore.Relay?
     let approvals = RemoteApprovals()
     let push = RemotePush()
+    var dialogs = RemoteDialogWait()
     /// Статусы вкладок с прошлого опроса: переходы будят телефон push без содержимого.
     private var lastStatus: [String: String] = [:]
     /// Когда начался ход, который идет сейчас.
@@ -117,12 +118,29 @@ final class RemoteBridge: ObservableObject {
             relayPush = host?.relayCanPush ?? false
             let pushed = on && (push.configured || relayPush) ? phones.filter { !($0.fcm ?? "").isEmpty }.count : 0
             approvals.writeState(on: on, phones: on ? phones.count : 0, push: pushed)
-            let changes = approvals.scan()
-            host?.approvalsChanged(added: changes.added, gone: changes.gone)
-            if on { wake(added: changes.added) }
+            checkApprovals()
         }
         if Date().timeIntervalSince(probedAt) >= 30 { probe() }
         if task == nil, host != nil, let at = retryAt, Date() >= at { connect() }
+    }
+
+    private func checkApprovals() {
+        let changes = approvals.scan()
+        host?.approvalsChanged(added: changes.added, gone: changes.gone)
+        if config?.enabled == true, host != nil { wake(added: changes.added) }
+    }
+
+    /// На экране вкладки появился диалог: запрос от хука вот-вот ляжет в папку, раз в 2 секунды его ждать долго.
+    /// Не пришел за RemoteDialogWait.limit, значит, хук тут ни при чем, и вкладка покажет диалог кнопками.
+    func expectApproval(_ tab: String) {
+        for after in [0, 0.2, 0.5, 0.9, RemoteDialogWait.limit] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in
+                MainActor.assumeIsolated { self?.checkApprovals() }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + RemoteDialogWait.limit + 0.05) { [weak self] in
+            MainActor.assumeIsolated { self?.host?.screenChanged(tab) }
+        }
     }
 
     /// Адреса, ящик или включатель поменялись: старое подключение закрыть, новое по новым настройкам.
