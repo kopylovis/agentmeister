@@ -113,7 +113,8 @@ struct MainView: View {
             }
             try? await Task.sleep(for: .seconds(1))
             switch Demo.scene {
-            case "new-session":
+            case "new-session", "new-session-ori":
+                if Demo.scene == "new-session-ori" { ui.newSessionAgent = .ori }
                 ui.newSessionProject = workspace.current?.spec.projectPath
                 ui.showNewSession = true
             case "new-tab":
@@ -162,9 +163,9 @@ struct MainView: View {
                 ui.sidebarCollapsed = false
             case "project":
                 ui.projectScreen = workspace.current.flatMap { backend.state.project(containing: $0.spec.projectPath)?.path }
-            case "settings", "settings-modes", "settings-notify", "settings-remote", "remote-pair", "remote-pair-confirm", "settings-notify-phone", "settings-notify-add", "settings-general", "settings-buildlog", "settings-lid", "settings-humanize", "settings-guard", "settings-setup-steps", "settings-agents", "settings-agents-progress", "settings-agents-codex", "settings-terminal", "settings-terminal-lower", "settings-theme-editor", "settings-doctor", "settings-doctor-toggle", "settings-doctor-fixing", "settings-doctor-failed", "settings-doctor-fixed", "settings-usage", "settings-usage-lower", "settings-proxy-lower", "headsup", "command-running", "command-done", "command-failed", "proxy-change", "proxy-add", "proxy-edit", "telegram-token", "telegram-wait", "telegram-shared":
+            case "settings", "settings-modes", "settings-notify", "settings-remote", "remote-pair", "remote-pair-confirm", "settings-notify-phone", "settings-notify-add", "settings-general", "settings-buildlog", "settings-lid", "settings-humanize", "settings-guard", "settings-setup-steps", "settings-agents", "settings-agents-progress", "settings-agents-codex", "settings-agents-agy", "settings-terminal", "settings-terminal-lower", "settings-theme-editor", "settings-doctor", "settings-doctor-toggle", "settings-doctor-fixing", "settings-doctor-failed", "settings-doctor-fixed", "settings-usage", "settings-usage-lower", "settings-proxy-lower", "headsup", "command-running", "command-done", "command-failed", "proxy-change", "proxy-add", "proxy-edit", "telegram-token", "telegram-wait", "telegram-shared":
                 // settings-modes: раздел режимов; settings-notify: уведомления; headsup: раздел агентов с историей заметок Heads up под карточками
-                let section = ["settings-remote": "remote", "remote-pair": "remote", "remote-pair-confirm": "remote", "settings-modes": "modes", "settings-notify": "notify", "settings-notify-phone": "notify", "settings-notify-add": "notify", "settings-general": "general", "settings-buildlog": "modes", "settings-lid": "modes", "settings-humanize": "modes", "settings-guard": "modes", "settings-setup-steps": "agents", "settings-agents": "agents", "settings-agents-progress": "agents", "settings-agents-codex": "agents", "settings-terminal": "terminal", "settings-terminal-lower": "terminal", "settings-theme-editor": "terminal", "settings-doctor": "doctor", "settings-doctor-toggle": "doctor", "settings-doctor-fixing": "doctor", "settings-doctor-failed": "doctor", "settings-doctor-fixed": "doctor", "settings-usage": "usage", "settings-usage-lower": "usage", "headsup": "agents", "command-failed": "agents", "telegram-token": "notify", "telegram-wait": "notify", "telegram-shared": "notify"][Demo.scene] ?? "proxy"
+                let section = ["settings-remote": "remote", "remote-pair": "remote", "remote-pair-confirm": "remote", "settings-modes": "modes", "settings-notify": "notify", "settings-notify-phone": "notify", "settings-notify-add": "notify", "settings-general": "general", "settings-buildlog": "modes", "settings-lid": "modes", "settings-humanize": "modes", "settings-guard": "modes", "settings-setup-steps": "agents", "settings-agents": "agents", "settings-agents-progress": "agents", "settings-agents-codex": "agents", "settings-agents-agy": "agents", "settings-terminal": "terminal", "settings-terminal-lower": "terminal", "settings-theme-editor": "terminal", "settings-doctor": "doctor", "settings-doctor-toggle": "doctor", "settings-doctor-fixing": "doctor", "settings-doctor-failed": "doctor", "settings-doctor-fixed": "doctor", "settings-usage": "usage", "settings-usage-lower": "usage", "headsup": "agents", "command-failed": "agents", "telegram-token": "notify", "telegram-wait": "notify", "telegram-shared": "notify"][Demo.scene] ?? "proxy"
                 UserDefaults.standard.set(section, forKey: "settingsSection")
                 if Demo.scene == "settings-agents-progress" { AgentUpdateRunner.shared.demo() }
                 // удаленный доступ: мост на связи с одним телефоном; QR сопряжения или ввод кода с телефона
@@ -3388,6 +3389,12 @@ struct NewSessionSheet: View {
                     }), options: backend.state.availableAgents.map { ($0.rawValue, $0.shortName, nil) } + [("terminal", l.t("Терминал", "Terminal"), nil)],
                     compact: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !terminal, agent.experimental {
+                    GridRow {
+                        Text("")
+                        Note(text: ExperimentalMark.note(agent, l)).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 if backend.state.askRoute(routeTarget) {
                     // "спрашивать каждый раз": маршрут не выбран, пока не нажмешь

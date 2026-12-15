@@ -208,6 +208,30 @@ struct GlowDot: View {
     }
 }
 
+/// Пометка у агента, который еще не проверен как следует.
+struct ExperimentalMark: View {
+    let agent: LaunchSpec.Agent
+    let l: L
+
+    static func note(_ agent: LaunchSpec.Agent, _ l: L) -> String {
+        l.t("\(agent.name) подключен экспериментально: он мало проверен, что-то может не работать.",
+            "\(agent.name) support is experimental: it's had little testing, and some things may not work.")
+    }
+
+    var body: some View {
+        if agent.experimental {
+            Text("experimental")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Ink.amber)
+                .padding(.horizontal, 6)
+                .frame(height: 16)
+                .background(Capsule().fill(Ink.warnChip))
+                .fixedSize()
+                .help(Self.note(agent, l))
+        }
+    }
+}
+
 /// Капсула-чип высотой 26 из строки сессии.
 struct Chip<Content: View>: View {
     var background: Color = Ink.chip

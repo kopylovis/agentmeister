@@ -10,7 +10,8 @@
 Agentmeister is a macOS app for AI coding agents. Claude Code, Codex and Antigravity run in tabs grouped by
 project, and every tab has its own route: direct, or through your proxy in a sandbox, so the agent goes online only
 from the exit you chose. Around the terminal the app keeps what the agents don't: sessions to resume, notes, usage
-and limits, the backlog, notifications and a phone app. The `agentmeister` command line tool comes with it.
+and limits, the backlog, notifications and a phone app. The `agentmeister` command line tool comes with it. Support for Antigravity and Ori
+Code is experimental: both have had little testing so far.
 
 <p align="center">
   <img src="docs/screenshots/subtasks-dark.png#gh-dark-mode-only" width="900" alt="Agentmeister with Claude Code, Codex and terminal tabs, each through its own proxy subscription, and the agent's subtasks under the tabs"><img src="docs/screenshots/subtasks-light.png#gh-light-mode-only" width="900" alt="Agentmeister with Claude Code, Codex and terminal tabs, each through its own proxy subscription, and the agent's subtasks under the tabs">
@@ -139,10 +140,10 @@ English. `agentmeister lang ru` or `agentmeister lang en` fixes the language.
 agentmeister                menu: sessions, mode switches, proxy, install
 
 # Codex from the shell
-agentmeister --harness agy . -d          launch Antigravity CLI in the current folder
+agentmeister --harness agy . -d          launch Antigravity CLI in the current folder (experimental)
 agentmeister --harness agy install      install Antigravity CLI with Homebrew
 agentmeister --harness agy setup        install hooks, MCP and the status line in agy
-agentmeister --harness ori . -x          launch Ori Code (OpenRouter's agent) in the current folder
+agentmeister --harness ori . -x          launch Ori Code (OpenRouter's agent) in the current folder (experimental)
 agentmeister --harness ori install      install ori with the OpenRouter installer
 agentmeister --harness ori setup        add the agentmeister MCP to Ori Code
 agentmeister --harness ori logout       sign out of OpenRouter (ori logout outside the proxy sandbox)
@@ -459,13 +460,13 @@ is limited to the local mihomo TCP port. Git can sign through the Unix socket na
 `SSH_AUTH_SOCK` if it belongs to the current user. In either profile, commands that apply a
 second macOS sandbox can fail with `sandbox_apply: Operation not permitted`.
 
-Antigravity CLI (`agentmeister --harness agy -x`) runs without agentmeister's sandbox: it has its own
+Antigravity CLI (`agentmeister --harness agy -x`, experimental) runs without agentmeister's sandbox: it has its own
 terminal sandbox, and macOS doesn't allow one inside another. The proxy variables send agy and the commands it
 runs through mihomo. Its sandboxed commands write only to the project, temporary folders and build caches and
 have no network. A command agy runs outside its sandbox reaches mihomo only if it reads the proxy variables,
 so a program that ignores them, or `curl --noproxy '*'`, goes out directly.
 
-Ori Code (`agentmeister --harness ori -x`) runs in the strict profile like Codex. Ori Code is a client and a
+Ori Code (`agentmeister --harness ori -x`, experimental) runs in the strict profile like Codex. Ori Code is a client and a
 server: the server makes the model calls and runs the tools, and it outlives the tab. Each route therefore gets its
 own session store and server in `~/.ori/agent/am/<route>/`, started inside that route's proxy and sandbox, and the
 strict profile opens Unix sockets only in that folder. The tab sets the session id itself (`--session`), so a

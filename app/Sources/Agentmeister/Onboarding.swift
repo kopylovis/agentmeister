@@ -268,7 +268,10 @@ struct OnboardingView: View {
             HStack(spacing: 12) {
                 AgentBadge(agent: agent, size: 36)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(agent.name).font(.system(size: 14, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Text(agent.name).font(.system(size: 14, weight: .semibold))
+                        ExperimentalMark(agent: agent, l: l)
+                    }
                     if data == nil {
                         ProgressView().controlSize(.small)
                     } else if let info, info.installed {
@@ -397,7 +400,10 @@ struct OnboardingView: View {
             HStack(spacing: 12) {
                 AgentBadge(agent: agent, size: 36)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(agent.name).font(.system(size: 14, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Text(agent.name).font(.system(size: 14, weight: .semibold))
+                        ExperimentalMark(agent: agent, l: l)
+                    }
                     if data == nil {
                         ProgressView().controlSize(.small)
                     } else if let info, info.installed {

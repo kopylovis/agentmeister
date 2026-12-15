@@ -460,7 +460,7 @@ def session_step(argv):
 
 def launch(argv):
     args, forwarded = launch_args(argv, harness="ori",
-                                  description=tr("Запуск Ori Code в папке проекта.", "Launch Ori Code in a project folder."))
+                                  description=tr("Запуск Ori Code в папке проекта (экспериментально).", "Launch Ori Code in a project folder (experimental)."))
     ori = executable()
     if not ori:
         raise ValueError(tr("Команда ori не найдена. Установи ее: agentmeister --harness ori install.",
@@ -632,7 +632,7 @@ def configure_mcp(remove):
 
 def setup(argv):
     parser = argparse.ArgumentParser(prog="agentmeister --harness ori setup",
-                                     description=tr("MCP agentmeister в Ori Code.", "The agentmeister MCP in Ori Code."))
+                                     description=tr("MCP agentmeister в Ori Code (экспериментально).", "The agentmeister MCP in Ori Code (experimental)."))
     parser.add_argument("--remove", action="store_true")
     remove = parser.parse_args(argv).remove
     configure_mcp(remove)
