@@ -1,0 +1,118 @@
+# Установка и обновление
+
+[English](../install.md)
+
+Как поставить приложение или только командную строку, что `agentmeister setup` меняет на Mac, как проверить,
+обновить и удалить установку.
+
+## Требования
+
+Нужны macOS, bash и `/usr/bin/python3` из Xcode Command Line Tools (`xcode-select --install`). Для уведомлений нужен
+`swiftc` оттуда же, для `agentmeister -x` нужен mihomo. Десктопному приложению нужна macOS 26 на Apple Silicon или
+Intel.
+
+## Десктопное приложение
+
+Скачай `Agentmeister-<версия>.dmg` из [последнего
+релиза](https://github.com/kopylovis/agentmeister/releases/latest), открой его и перетащи Agentmeister в
+"Программы". Приложение подписано Developer ID и нотаризовано. Что оно умеет и как его собрать, описано в
+[app/README.md](../../app/README.md).
+
+CLI `agentmeister` и promptsill лежат внутри приложения. Если приложение запущено из "Программ", оно ставит ссылки
+`~/.local/bin/agentmeister` и `~/.local/bin/promptsill` на них, когда этих команд еще нет, так что Homebrew не
+обязателен. Если в PATH есть CLI новее или git-копия этого репозитория той же версии, приложение берет его.
+
+### Обновление приложения
+
+Приложение обновляется через Sparkle. Раз в день оно читает `appcast.xml` из последнего релиза на GitHub, скачивает
+новую версию и ставит ее при выходе, чтобы не остановить агентов в открытых вкладках. Пункт "Перезапустить и
+обновить до <версия>" в меню Agentmeister ставит скачанное обновление сразу и открывает вкладки снова.
+
+Если agentmeister или promptsill стоят из Homebrew, после обновления приложение в фоне запускает для них
+`brew update` и `brew upgrade`, чтобы терминал и строка состояния тоже перешли на новую версию. Лог лежит в
+`~/Library/Logs/Agentmeister/brew-upgrade.log`.
+
+### Цвета терминала
+
+Вкладки терминала по умолчанию берут цвета окна. В Настройки › Терминал › Цветовая тема режим "Как у окна" дает
+светлому и темному окну по своей теме, а "Одна тема" оставляет одну. В сетке есть Agentmeister Dark и Light,
+Catppuccin Mocha и Latte, Tokyo Night, Nord, One Dark, Rosé Pine и Rosé Pine Dawn, Kanagawa, Everforest Dark, GitHub
+Dark и Light, Gruvbox Dark и Light, Solarized Dark и Light, Tomorrow Night и Dracula.
+
+Импорт темы читает файл `.itermcolors` из iTerm2 или тему Ghostty (строки `background`, `foreground` и
+`palette = N=#rrggbb`), свою тему удаляет правый клик по ней. Свои темы лежат в
+`~/.config/agentmeister/terminal-themes/`.
+
+## Только командная строка
+
+```bash
+brew install kopylovis/tap/agentmeister
+agentmeister
+```
+
+Формула ставит заодно mihomo для `agentmeister -x` и `am`, короткое имя для `agentmeister`. `am` без аргументов
+открывает то же меню, `am kcalm`, `am ps`, `am proxy` работают так же. Если `am` нет, его ставит
+`agentmeister alias on` или пункт "Короткое имя am" в меню. Чужой `am` они не трогают, `agentmeister alias off`
+убирает только свой.
+
+## Настройка через setup
+
+Запусти `agentmeister setup`. Он кладет команды `/restart`, `/forget`, `/slim` и другие в `~/.claude/commands` (свою
+команду с тем же именем не трогает), хуки в `~/.claude/settings.json`, хук zsh в `~/.zshrc` и регистрирует
+MCP-сервер `agentmeister`. Читающие MCP-инструменты (`session_search`, `session_read`, `usage_report` и другие) он
+разрешает сразу в `permissions.allow` в `~/.claude/settings.json`. Если прокси еще не настроен, setup спрашивает,
+настроить ли его сейчас (`--country KZ` сразу задает страну выхода). Если нет строки состояния
+[promptsill](https://github.com/kopylovis/promptsill), предлагает поставить ее через Homebrew. Что делают команды,
+описано в [claude-code.md](claude-code.md).
+
+<img src="../screenshots/ru/settings-agents-dark.png#gh-dark-mode-only" width="900" alt="Агенты в настройках с хуками и обновлениями"><img src="../screenshots/ru/settings-agents-light.png#gh-light-mode-only" width="900" alt="Агенты в настройках с хуками и обновлениями">
+
+Claude Code удаляет переписки старше `cleanupPeriodDays`, по умолчанию через 30 дней, и вместе с ними пропадает все,
+что могли найти `session_search` и `/resume`. setup ставит 365, если у тебя нет своего значения.
+
+Какие шаги сделаны, setup записывает в `~/.config/agentmeister/claude-setup.json`. Если `agentmeister` запустить до
+setup или после обновления, в котором в setup появился новый шаг, он перечислит ненастроенное и предложит настроить.
+После "Не предлагать" он больше не спрашивает про эти шаги, но `agentmeister setup` все равно их настроит.
+
+`agentmeister setup --steps hooks,commands` ставит только перечисленные шаги (commands, hooks, zsh, mcp, notify-app,
+proxy, promptsill), остальные не трогает. Тот же список с галочками есть в Настройки › Агенты › Хуки и MCP.
+
+Настройка Codex и Antigravity описана в [codex.md](codex.md).
+
+## Проверка установки
+
+`agentmeister doctor` проверяет Claude Code в PATH, команды и совпадают ли они с этой версией, хуки, срок хранения
+переписок, строку состояния, ответ MCP-сервера на `tools/list`, хук zsh, приложение уведомлений, прокси, режим
+крышки и какие режимы включены. Если в хуках есть интеграция iTerm2 со старым `cc-status`, предупреждает, что с
+iTerm2 3.7.7 ее стоит переустановить на `it2 handle-agent-hook`. Если что-то сломано, выходит с кодом 1 и пишет, что
+это исправит.
+
+Для Codex диагностика проверяет версию CLI, ответ MCP, навык `$agentmeister` и поля строки состояния, а для каждого
+включенного режима доверие к хукам нужных событий. Выключенные режимы видны отдельно. Проверка крышки находится в
+разделе Mac.
+
+## Обновление и удаление
+
+Из Homebrew обновляет `brew upgrade agentmeister`. Открытые сессии подхватят новую версию сами. Перед каждым
+запросом MCP-сервер проверяет, не сменился ли его код (`brew upgrade` или `git pull` в папке проекта), и если
+сменился, заменяет себя новым на том же соединении, не теряя запрос.
+
+`agentmeister setup --remove` убирает agentmeister из Claude Code, `brew uninstall agentmeister` удаляет программу.
+
+## Папки с проектами
+
+Проекты лежат в папках с проектами, по умолчанию это `~/Developer`. Проектом считается каждая подпапка. Еще одну
+папку добавляет `agentmeister projects-dir add <папка>`, убирает `remove`, список показывает `projects-dir`. Он же
+хранится в `~/.config/agentmeister/config` строкой `projects=<папка>[:<папка>...]`, `AGENTMEISTER_PROJECTS` его
+перекрывает. Одноименные проекты из разных папок видны оба, с папкой в имени, например `backend · Work`. Десктопное
+приложение спрашивает папки при первом запуске.
+
+## Переменные и папки настроек
+
+Переменные, которые задаешь сам, называются `AGENTMEISTER_*` (`AGENTMEISTER_PROJECTS`, `AGENTMEISTER_NO_MENU`,
+`AGENTMEISTER_PLAIN_MENU`), старые имена `MNRH_*` тоже работают.
+
+Настройки, кеш и состояние лежат в `~/.config/agentmeister`, `~/.cache/agentmeister` и
+`~/.local/state/agentmeister`. Старые установки держали их в папках `mnrh` и работают с ними, пока не выполнить
+`agentmeister migrate` в обычном терминале, закрыв proxy-сессии, исполнитель host-run и приложение (`--dry-run`
+покажет, что переедет). Пока используются старые папки, об этом напоминает `agentmeister doctor`.

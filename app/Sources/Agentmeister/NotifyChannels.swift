@@ -30,7 +30,7 @@ enum PhoneChannel: String, CaseIterable, Identifiable {
         case .ntfy: ("binwiederhier/ntfy", "https://github.com/binwiederhier/ntfy")
         case .bark: ("Finb/Bark", "https://github.com/Finb/Bark")
         case .gotify: ("gotify/server", "https://github.com/gotify/server")
-        case .webhook: ("POST JSON", "https://github.com/kopylovis/agentmeister#notifications-when-claude-is-waiting-for-you")
+        case .webhook: ("POST JSON", "https://github.com/kopylovis/agentmeister/blob/main/docs/notifications.md#webhook")
         case .pushover: ("pushover.net/api", "https://pushover.net/api")
         case .apprise: ("caronc/apprise", "https://github.com/caronc/apprise")
         }
