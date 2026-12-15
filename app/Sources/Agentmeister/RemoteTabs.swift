@@ -1155,6 +1155,8 @@ extension Workspace: RemoteTabSource {
             // в поле ввода на Mac уже есть текст (заметка после Chat in main session): запрос идет после него абзацем
             let typed = remoteScreen(id, from: nil, to: nil)?.draft == nil ? clean : "\n\n" + clean
             t.view.send(txt: RemoteInput.typed(typed))
+            // /exit с телефона: вкладка закроется, когда агент завершится
+            if TypedLine.asksToExit(typed, terminal: t.spec.terminal) { t.exitAskedAt = Date() }
             let sendNow = now && RouteTarget(t.spec.agent).rawValue == "claude"
             DispatchQueue.main.asyncAfter(deadline: .now() + RemoteInput.enterDelay(typed)) { [weak t] in
                 guard let t, t.running else { return }

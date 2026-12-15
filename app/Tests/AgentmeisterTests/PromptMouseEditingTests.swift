@@ -306,11 +306,6 @@ private func redrawn(_ above: String, input: String) -> String {
 }
 
 @MainActor @Test func commandXCutsTheHighlightedInput() async throws {
-    let saved = NSPasteboard.general.string(forType: .string)
-    defer {
-        NSPasteboard.general.clearContents()
-        if let saved { NSPasteboard.general.setString(saved, forType: .string) }
-    }
     let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m first row\r\n  second")
     defer { codex.close() }
     try await wait(0.3)
@@ -322,13 +317,12 @@ private func redrawn(_ above: String, input: String) -> String {
     var sent = ""
     codex.view.onPress = { sent += $0 }
     #expect(AppTerminalView.handleTerminalKey(cut) == nil)
-    #expect(NSPasteboard.general.string(forType: .string) == "first row\nsecond")
+    #expect(codex.view.pasteboard.string(forType: .string) == "first row\nsecond")
     #expect(sent.hasSuffix("\u{1b}[3~"))
     #expect(!codex.view.selectionActive)
 }
 
 @MainActor @Test func cutKeepsAnInputWhosePastedTextIsNotOnTheScreen() async throws {
-    let before = NSPasteboard.general.changeCount
     let codex = try CodexPrompt("answer text\r\n\u{1b}[1m›\u{1b}[0m look at [Pasted Content 2048 chars] here")
     defer { codex.close() }
     try await wait(0.3)
@@ -337,7 +331,7 @@ private func redrawn(_ above: String, input: String) -> String {
     codex.view.onPress = { sent += $0 }
     #expect(AppTerminalView.handleTerminalKey(try codex.key("x", modifiers: .command)) == nil)
     #expect(sent.isEmpty)
-    #expect(NSPasteboard.general.changeCount == before)
+    #expect(codex.view.pasteboard.string(forType: .string) == nil)
 }
 
 @MainActor @Test func cutJoinsTheRowsTheAgentWrappedItself() throws {
@@ -347,6 +341,34 @@ private func redrawn(_ above: String, input: String) -> String {
     let line = try #require(PromptMouseLine(try promptScreen("──────────────\r\n❯ \(long)\r\n  wrapped\r\n  new line"), agent: .claude))
     #expect(line.text(in: 0..<line.length) == long + " wrapped\nnew line")
     #expect(line.text(in: (long.count - 1)..<(long.count + 3)) == "a wr")
+}
+
+@MainActor @Test func exitTypedIntoTheInputIsRememberedUntilTheAgentQuits() async throws {
+    func enter(_ tab: CodexPrompt) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                      windowNumber: tab.window.windowNumber, context: nil, characters: "\r",
+                                      charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+    }
+    // набрано быстрее, чем агент перерисовал поле
+    let typed = try CodexPrompt("\u{1b}[1m›\u{1b}[0m ")
+    defer { typed.close() }
+    for c in "/quit" { #expect(AppTerminalView.handleTerminalKey(try typed.key(String(c), modifiers: [])) != nil) }
+    #expect(typed.tab.exitAskedAt == nil)
+    #expect(AppTerminalView.handleTerminalKey(try enter(typed)) != nil)
+    #expect(typed.tab.exitAskedAt != nil)
+    // вставлено или взято из истории: видно только на экране
+    let recalled = try CodexPrompt("answer\r\n\u{1b}[1m›\u{1b}[0m /exit")
+    defer { recalled.close() }
+    #expect(AppTerminalView.handleTerminalKey(try recalled.arrow(126, [])) != nil)
+    #expect(AppTerminalView.handleTerminalKey(try enter(recalled)) != nil)
+    #expect(recalled.tab.exitAskedAt != nil)
+    // процесс завершился: строки "[exit 0]" нет, вкладка закрывается
+    recalled.tab.processTerminated(source: recalled.view, exitCode: 0)
+    #expect(recalled.tab.exitAskedAt == nil)
+    let asking = try CodexPrompt("\u{1b}[1m›\u{1b}[0m how to exit")
+    defer { asking.close() }
+    #expect(AppTerminalView.handleTerminalKey(try enter(asking)) != nil)
+    #expect(asking.tab.exitAskedAt == nil)
 }
 
 @MainActor private struct CodexPrompt {
@@ -361,12 +383,14 @@ private func redrawn(_ above: String, input: String) -> String {
         window = NSWindow(contentRect: tab.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = tab.view
         window.makeFirstResponder(tab.view)
+        tab.view.pasteboard = .withUniqueName()
         tab.view.feed(text: screen)
     }
 
     func close() {
         tab.terminate()
         window.orderOut(nil)
+        view.pasteboard.releaseGlobally()
     }
 
     func mouse(_ type: NSEvent.EventType, _ at: (column: Int, row: Int), clicks: Int) throws -> NSEvent {
