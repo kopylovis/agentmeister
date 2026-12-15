@@ -68,6 +68,8 @@ final class RemoteBridge: ObservableObject {
     }
 
     private var config: RemoteStore.Relay?
+    /// Чем Mac входит в ящик. Сменили ключ или токен, подключаемся заново.
+    private var login: [String: String]?
     let approvals = RemoteApprovals()
     let push = RemotePush()
     var dialogs = RemoteDialogWait()
@@ -120,7 +122,7 @@ final class RemoteBridge: ObservableObject {
 
     /// Таймер зовет раз в 2 секунды; живой тест зовет сам.
     func poll() {
-        if changed("relay.json") || changed("admin-token") || changed("mailbox-secret") { reconfigure() }
+        if changed("relay.json") || changed("admin-token") || changed("access-key") || changed("mailbox-secret") { reconfigure() }
         if changed("phones.json") {
             phones = RemoteStore.phones()
             host?.update(phones: phones)
@@ -161,13 +163,15 @@ final class RemoteBridge: ObservableObject {
     /// Адреса, ящик или включатель поменялись: старое подключение закрыть, новое по новым настройкам.
     private func reconfigure() {
         let next = RemoteStore.relay()
-        guard next != config || host == nil || Self.auth() == nil else { return }
+        let login = Self.login()
+        guard next != config || host == nil || login == nil || login != self.login else { return }
         config = next
+        self.login = login
         disconnect()
         host = nil
         pairing = .idle
         guard let c = next, c.enabled == true else { status = .off; return }
-        guard c.ready, Self.auth() != nil, let mailbox = c.mailbox, let url = c.url, let page = c.page else {
+        guard c.ready, login != nil, let mailbox = c.mailbox, let url = c.url, let page = c.page else {
             status = .incomplete
             return
         }
@@ -198,10 +202,16 @@ final class RemoteBridge: ObservableObject {
         connect()
     }
 
-    /// Вход в ящик: токен администратора своего ретранслятора или, без него, секрет ящика (открытый ретранслятор).
-    private static func auth() -> [String: String]? {
-        if let token = RemoteStore.adminToken() { return ["admin": token] }
-        return RemoteStore.claimSecret().map { ["claim": $0] }
+    /// Вход в ящик: токен администратора своего ретранслятора или, без него, секрет ящика (открытый ретранслятор)
+    /// и ключ доступа, если хозяин ретранслятора его выдал.
+    static func auth(admin: String?, claim: String?, key: String?) -> [String: String]? {
+        if let admin { return ["admin": admin] }
+        guard let claim else { return nil }
+        return key.map { ["claim": claim, "key": $0] } ?? ["claim": claim]
+    }
+
+    private static func login() -> [String: String]? {
+        auth(admin: RemoteStore.adminToken(), claim: RemoteStore.claimSecret(), key: RemoteStore.accessKey())
     }
 
     private static func hostURL(_ relay: String, _ mailbox: String) -> URL? {
@@ -212,7 +222,7 @@ final class RemoteBridge: ObservableObject {
     private func connect() {
         retryAt = nil
         guard let c = config, let mailbox = c.mailbox, let relay = c.url, let url = Self.hostURL(relay, mailbox),
-              let fields = Self.auth(),
+              let fields = login,
               let auth = try? JSONSerialization.data(withJSONObject: fields) else { return }
         generation += 1
         let gen = generation

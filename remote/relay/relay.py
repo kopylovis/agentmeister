@@ -15,6 +15,9 @@ Mac и телефоном, поэтому ретранслятор ничего 
 кто пришел с ящиком, становится его хозяином, дальше в ящик пускают только с тем же секретом. Так одним
 ретранслятором пользуются разные люди. Ящиков на адрес не больше --max-mailboxes-per-ip, хозяева забываются
 через 30 дней без подключений.
+
+Ключи доступа (--keys-file): хозяин ретранслятора выдает их людям через POST /v1/admin со своим токеном, Mac
+присылает ключ вместе с секретом ящика. С --require-key без ключа занять ящик нельзя. На диске только хеши ключей.
 """
 from __future__ import annotations
 
@@ -27,6 +30,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import struct
 import sys
 import time
@@ -38,6 +42,12 @@ AUTH_LIMIT = 512
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{22,64}$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 OWNER_TTL = 30 * 86400
+KEY_RE = re.compile(r"^amr_[A-Za-z0-9_-]{43}$")
+MAX_KEYS = 1000
+MAX_BODY = 4096
+CLOSE_WAIT = 5.0
+ADMIN_SPARE = 8         # места сверх --max-mailboxes для Mac с токеном администратора на открытом ретрансляторе
+MAX_QUEUED = 32 << 20   # столько байт ждут все медленные телефоны вместе, дальше отключается самый отставший
 
 # кадры почтового ящика между ретранслятором и Mac: тип (1 байт), номер потока (4 байта), данные
 READY, DATA, OPEN, CLOSE = 0x00, 0x01, 0x02, 0x03
@@ -55,7 +65,7 @@ PUSH_BOX_RE = re.compile(r"^[A-Za-z0-9_-]{40,2048}$")
 PUSH_PER_HOUR = 60      # на ящик
 
 # коды закрытия WebSocket
-BAD_AUTH, OFFLINE, BUSY, LIMIT, AUTH_TIMEOUT = 4401, 4404, 4409, 4429, 4408
+BAD_AUTH, NO_KEY, OFFLINE, BUSY, LIMIT, AUTH_TIMEOUT = 4401, 4403, 4404, 4409, 4429, 4408
 
 
 class Closed(Exception):
@@ -147,15 +157,89 @@ class WebSocket:
             pass
         self.closed = True
         self.writer.close()
+        # та сторона не читает: закрытие ждало бы отправки буфера без конца, и соединение осталось бы в памяти
+        asyncio.get_running_loop().call_later(CLOSE_WAIT, self.writer.transport.abort)
 
 
 def digest(token):
     return hashlib.sha256(token.encode()).digest()
 
 
+class Keys:
+    """Ключи доступа: {"keys": [{"id", "name", "sha256", "added", "seen"}]} в файле с правами 600. Сам ключ
+    виден один раз, в ответе на выдачу."""
+
+    def __init__(self, path):
+        self.path, self.items = path, []
+        try:
+            with open(path, encoding="utf-8") as f:
+                self.items = json.load(f)["keys"]
+        except FileNotFoundError:
+            self.save()     # нет прав на папку: узнать при запуске, а не при первой выдаче
+
+    def save(self):
+        tmp = f"{self.path}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"keys": self.items}, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.path)
+
+    def add(self, name):
+        key = "amr_" + secrets.token_urlsafe(32)
+        item = {"id": secrets.token_hex(4), "name": name, "sha256": digest(key).hex(), "added": int(time.time()), "seen": 0}
+        self.items.append(item)
+        try:
+            self.save()
+        except OSError:
+            self.items.remove(item)
+            raise
+        return item, key
+
+    def revoke(self, kid):
+        left = [k for k in self.items if k["id"] != kid]
+        if len(left) == len(self.items):
+            return False
+        self.items = left
+        self.save()
+        return True
+
+    def find(self, key):
+        if not isinstance(key, str) or not KEY_RE.match(key):
+            return None
+        h = digest(key).hex()
+        return next((k for k in self.items if hmac.compare_digest(k["sha256"], h)), None)
+
+    def touch(self, item):
+        now = int(time.time())
+        if now - item["seen"] < 3600:
+            return
+        item["seen"] = now
+        try:
+            self.save()
+        except OSError as e:    # когда подключался, не важнее самой связи
+            print(f"keys not saved: {type(e).__name__}", file=sys.stderr, flush=True)
+
+
+class Meter:
+    """Предел скорости: занимает в долг и говорит, сколько подождать. Секунда простоя копит секунду трафика."""
+
+    def __init__(self, rate):
+        self.rate, self.left, self.at = rate, float(rate), time.monotonic()
+
+    def wait(self, n):
+        now = time.monotonic()
+        self.left = min(self.rate, self.left + (now - self.at) * self.rate) - n
+        self.at = now
+        return max(0.0, -self.left / self.rate)
+
+
 class Mailbox:
     def __init__(self, mid, host):
         self.id, self.host = mid, host
+        self.key = None     # id ключа доступа
+        self.meter = None   # Meter, у Mac с токеном администратора предела нет
         self.tokens = {}  # sha256 токена -> (истекает в, одноразовый)
         self.clients = {}  # номер потока -> Client
         self.next_sid = 1
@@ -180,12 +264,14 @@ class Client:
     def __init__(self, ws, sid):
         self.ws, self.sid = ws, sid
         self.queue = asyncio.Queue(maxsize=64)
+        self.queued = 0     # байт в очереди
 
 
 class Relay:
     def __init__(self, admin_hash, origins=(), max_mailboxes=8, max_clients=4, per_ip=32,
                  trusted_proxies=(), auth_timeout=10.0, idle_timeout=50.0, ping_every=20.0, probe_wait=3.0,
-                 open_hosts=False, max_mailboxes_per_ip=4, max_owners=None):
+                 open_hosts=False, max_mailboxes_per_ip=4, max_owners=None, keys=None, require_key=False,
+                 max_mailboxes_per_key=3, max_rate=0, max_queued=MAX_QUEUED):
         self.admin_hash, self.origins = admin_hash, set(origins)
         self.open_hosts, self.max_mailboxes_per_ip = open_hosts, max_mailboxes_per_ip
         self.max_owners = max_owners or max_mailboxes * 4
@@ -199,6 +285,10 @@ class Relay:
         self.probe_wait = probe_wait  # сколько ждать ответа от старого соединения, прежде чем отдать его место
         self.mailboxes = {}
         self.conns = {}  # адрес -> число открытых соединений
+        self.keys, self.require_key, self.max_mailboxes_per_key = keys, require_key, max_mailboxes_per_key
+        self.max_rate, self.max_queued, self.queued = max_rate, max_queued, 0
+        self.meters = {}  # id ключа -> Meter, один на все Mac этого ключа
+        self.closing = set()
 
     # --- HTTP ---
 
@@ -254,10 +344,10 @@ class Relay:
             return headers["x-forwarded-for"].split(",")[-1].strip()
         return peer
 
-    async def respond(self, writer, status, body=b""):
-        reason = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
-                  426: "Upgrade Required", 429: "Too Many Requests"}.get(status, "Error")
-        head = [f"HTTP/1.1 {status} {reason}", "Content-Type: text/plain; charset=utf-8",
+    async def respond(self, writer, status, body=b"", kind="text/plain"):
+        reason = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+                  405: "Method Not Allowed", 413: "Content Too Large", 500: "Internal Server Error", 426: "Upgrade Required", 429: "Too Many Requests"}.get(status, "Error")
+        head = [f"HTTP/1.1 {status} {reason}", f"Content-Type: {kind}; charset=utf-8",
                 f"Content-Length: {len(body)}", "Cache-Control: no-store", "X-Content-Type-Options: nosniff",
                 "Connection: close"]
         writer.write(("\r\n".join(head) + "\r\n\r\n").encode() + body)
@@ -272,12 +362,85 @@ class Relay:
             return await self.respond(writer, 400, b"no query strings\n")
         if target == "/healthz":
             return await self.respond(writer, 200, b"ok\n")
+        if target == "/v1/admin" and self.keys is not None:
+            return await self.admin(reader, writer, method, headers)
         m = re.match(r"^/v1/mailbox/([^/]+)/(host|client)$", target)
         if m:
             if method != "GET":
                 return await self.respond(writer, 405)
             return await self.upgrade(reader, writer, headers, m.group(1), m.group(2), ip)
         return await self.respond(writer, 404, b"not found\n")
+
+    async def body(self, reader, writer, headers):
+        """Тело запроса или None, если ответ уже отправлен."""
+        n = headers.get("content-length", "")
+        if not re.match(r"^[0-9]{1,9}$", n):
+            await self.respond(writer, 400, b"content-length required\n")
+            return None
+        if int(n) > MAX_BODY:
+            await self.respond(writer, 413, b"too large\n")
+            return None
+        try:
+            return await asyncio.wait_for(reader.readexactly(int(n)), self.auth_timeout)
+        except asyncio.TimeoutError:
+            return None
+
+    async def admin(self, reader, writer, method, headers):
+        """Выдать, показать и отозвать ключи: POST с Authorization: Bearer <токен администратора> и {"op": ...}."""
+        if method != "POST":
+            return await self.respond(writer, 405)
+        scheme, _, token = headers.get("authorization", "").partition(" ")
+        # Origin есть только у браузера, а страницам здесь делать нечего
+        if headers.get("origin") is not None or scheme.lower() != "bearer" \
+                or not hmac.compare_digest(digest(token.strip()), self.admin_hash):
+            await asyncio.sleep(0.5)
+            return await self.respond(writer, 401, b"unauthorized\n")
+        raw = await self.body(reader, writer, headers)
+        if raw is None:
+            return
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            msg = None
+        try:
+            status, out = await self.admin_op(msg if isinstance(msg, dict) else {})
+        except OSError as e:
+            print(f"keys not saved: {type(e).__name__}", file=sys.stderr, flush=True)
+            status, out = 500, {"error": "not saved"}
+        await self.respond(writer, status, json.dumps(out, ensure_ascii=False).encode() + b"\n", "application/json")
+
+    async def admin_op(self, msg):
+        op = msg.get("op")
+        if op == "keys":
+            online = {}
+            for b in self.mailboxes.values():
+                online[b.key] = online.get(b.key, 0) + 1
+            return 200, {"required": self.require_key,
+                         "keys": [{**{f: k[f] for f in ("id", "name", "added", "seen")}, "online": online.get(k["id"], 0)}
+                                  for k in self.keys.items]}
+        if op == "add":
+            name = msg.get("name")
+            name = " ".join(name.split())[:80] if isinstance(name, str) else ""
+            if not name:
+                return 400, {"error": "name"}
+            if len(self.keys.items) >= MAX_KEYS:
+                return 429, {"error": "limit"}
+            item, key = self.keys.add(name)
+            return 200, {"id": item["id"], "name": name, "key": key}
+        if op == "revoke":
+            if not self.keys.revoke(msg.get("id")):
+                return 404, {"error": "id"}
+            self.meters.pop(msg["id"], None)
+            for b in [b for b in self.mailboxes.values() if b.key == msg["id"]]:
+                self.drop(b.host, NO_KEY)
+            return 200, {"ok": True}
+        return 400, {"error": "op"}
+
+    def drop(self, ws, code):
+        """Закрыть чужое соединение, не дожидаясь: та сторона может и не читать."""
+        task = asyncio.ensure_future(ws.close(code))
+        self.closing.add(task)
+        task.add_done_callback(self.closing.discard)
 
     async def upgrade(self, reader, writer, headers, mid, role, ip=None):
         key = headers.get("sec-websocket-key", "")
@@ -323,7 +486,11 @@ class Relay:
                 if time.monotonic() - ws.last_seen > self.idle_timeout:
                     await ws.close(1001)
                     return
-                await ws.send(9, b"")
+                try:
+                    await asyncio.wait_for(ws.send(9, b""), self.idle_timeout)
+                except asyncio.TimeoutError:
+                    await ws.close(1001)  # за все это время не прочитано ничего
+                    return
         except (Closed, ConnectionError):
             pass
 
@@ -376,13 +543,18 @@ class Relay:
         return None
 
     async def serve_host(self, ws, mid, auth, ip=None):
-        admin = auth.get("admin")
+        admin, key = auth.get("admin"), None
         if isinstance(admin, str):
             if not hmac.compare_digest(digest(admin), self.admin_hash):
                 return await self.reject(ws, BAD_AUTH)
         elif self.open_hosts and "claim" in auth:
             if mid in self.mailboxes and mid not in self.owners:
                 return await ws.close(BUSY)  # ящик занят Mac с токеном администратора
+            key = self.keys.find(auth.get("key")) if self.keys else None
+            if key is None and self.require_key:
+                return await self.reject(ws, NO_KEY)
+            if key and sum(1 for b in self.mailboxes.values() if b.key == key["id"] and b.id != mid) >= self.max_mailboxes_per_key:
+                return await ws.close(LIMIT)
             code = self.claim(mid, auth.get("claim"), ip)
             if code == BAD_AUTH:
                 return await self.reject(ws, BAD_AUTH)
@@ -398,19 +570,56 @@ class Relay:
             await asyncio.gather(old.host.close(1001), self.evict(old))
             if mid in self.mailboxes:
                 return await ws.close(BUSY)
-        if len(self.mailboxes) >= self.max_mailboxes:
+        spare = ADMIN_SPARE if isinstance(admin, str) and self.open_hosts else 0
+        if len(self.mailboxes) >= self.max_mailboxes + spare:
             return await ws.close(LIMIT)
+        if key and key not in self.keys.items:
+            return await ws.close(NO_KEY)  # отозвали, пока ждали прежнее соединение
         box = self.mailboxes[mid] = Mailbox(mid, ws)
         box.ip = ip
+        if key:
+            box.key = key["id"]
+            self.keys.touch(key)
+        if self.max_rate and not isinstance(admin, str):
+            box.meter = self.meters.setdefault(box.key, Meter(self.max_rate)) if key else Meter(self.max_rate)
         try:
             await ws.send(2, bytes([READY, (READY_PUSH | READY_PUSH_BOX) if self.fcm else 0]))
             while True:
                 op, data = await ws.recv()
                 if op != 2 or not data:
                     raise Closed(1003)
+                await self.pace(box, len(data))
                 await self.host_frame(box, data)
         finally:
             await self.evict(box)
+
+    @staticmethod
+    async def pace(box, n):
+        """Лишнее ждет в сокете отправителя: он сам притормозит, ничего не теряется."""
+        wait = box.meter.wait(n) if box.meter else 0
+        if wait:
+            await asyncio.sleep(wait)
+
+    def enqueue(self, box, client, data):
+        try:
+            client.queue.put_nowait(data)
+        except asyncio.QueueFull:
+            return self.shed(box, client)  # телефон не успевает читать
+        client.queued += len(data)
+        self.queued += len(data)
+        if self.queued > self.max_queued:
+            self.shed(*max(((b, c) for b in self.mailboxes.values() for c in b.clients.values()), key=lambda x: x[1].queued))
+
+    def shed(self, box, client):
+        box.clients.pop(client.sid, None)
+        self.forget_queue(client)
+        self.drop(client.ws, 1008)
+
+    def forget_queue(self, client):
+        self.queued -= client.queued
+        client.queued = 0
+        while not client.queue.empty():
+            client.queue.get_nowait()
 
     async def evict(self, box):
         if self.mailboxes.get(box.id) is box:
@@ -431,10 +640,7 @@ class Relay:
             elif len(body) - 4 > MAX_NOISE:
                 raise Closed(1009)
             else:
-                try:
-                    client.queue.put_nowait(body[4:])
-                except asyncio.QueueFull:
-                    await client.ws.close(1008)  # телефон не успевает читать
+                self.enqueue(box, client, body[4:])
         elif kind == TOKEN_ADD:
             if len(body) != 41:
                 raise Closed(1002)
@@ -527,10 +733,12 @@ class Relay:
                     raise Closed(1003)
                 if box.host.closed:
                     raise Closed(OFFLINE)
+                await self.pace(box, len(data))
                 await box.host.send(2, struct.pack("!BI", DATA, sid) + data)
         finally:
             writer.cancel()
             box.clients.pop(sid, None)
+            self.forget_queue(client)
             if not box.host.closed:
                 try:
                     await box.host.send(2, struct.pack("!BI", CLOSE, sid))
@@ -540,7 +748,10 @@ class Relay:
     async def client_writer(self, client):
         try:
             while True:
-                await client.ws.send(2, await client.queue.get())
+                data = await client.queue.get()
+                client.queued -= len(data)
+                self.queued -= len(data)
+                await client.ws.send(2, data)
         except (Closed, ConnectionError):
             await client.ws.close(1001)
 
@@ -639,10 +850,18 @@ def main(argv=None):
     ap.add_argument("--trusted-proxy", action="append", default=[], help="сеть обратного proxy для X-Forwarded-For")
     ap.add_argument("--max-mailboxes", type=int, default=8)
     ap.add_argument("--max-clients", type=int, default=4)
+    ap.add_argument("--keys-file", help="ключи доступа, которые выдает администратор; папка должна быть доступна для записи")
+    ap.add_argument("--require-key", action="store_true", help="с --open: занять ящик можно только с ключом доступа")
+    ap.add_argument("--max-mailboxes-per-key", type=int, default=3)
+    ap.add_argument("--max-rate", type=int, default=0, help="байт в секунду на ключ (без ключа на ящик), 0 без предела")
     a = ap.parse_args(argv)
+    if a.require_key and not (a.open and a.keys_file):
+        ap.error("--require-key нужен вместе с --open и --keys-file")
     host, _, port = a.listen.rpartition(":")
     relay = Relay(digest(read_token(a.admin_token_file)), a.origin, a.max_mailboxes, a.max_clients,
-                  trusted_proxies=a.trusted_proxy, open_hosts=a.open, max_mailboxes_per_ip=a.max_mailboxes_per_ip)
+                  trusted_proxies=a.trusted_proxy, open_hosts=a.open, max_mailboxes_per_ip=a.max_mailboxes_per_ip,
+                  keys=Keys(a.keys_file) if a.keys_file else None, require_key=a.require_key,
+                  max_mailboxes_per_key=a.max_mailboxes_per_key, max_rate=a.max_rate)
     if a.fcm_key_file:
         relay.fcm = Fcm(a.fcm_key_file)
     try:

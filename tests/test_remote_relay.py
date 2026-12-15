@@ -3,10 +3,12 @@
 import asyncio
 import base64
 import hashlib
+import json
 import os
 import socket
 import struct
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -375,6 +377,14 @@ class OpenRelayTest(RelayTest):
         h.json({"claim": secret})
         return h
 
+    def test_mailbox_limit(self):
+        """Чужие Mac занимают все места, для Mac с токеном администратора остается запас."""
+        self.relay.max_mailboxes = 1
+        self.assertEqual(self.claim("a" * 23, "A" * 43).recv()[0], 2)
+        self.relay.max_mailboxes_per_ip = 4
+        self.assertEqual(self.claim("b" * 23, "B" * 43).recv(), (8, rl.LIMIT))
+        self.host("c" * 23)
+
     def test_first_claim_owns_the_mailbox(self):
         a, b = "A" * 43, "B" * 43
         h = self.claim(MBX, a)
@@ -404,6 +414,131 @@ class OpenRelayTest(RelayTest):
         self.relay.owners["x" * 22] = [rl.digest("A" * 43), time.time() - rl.OWNER_TTL - 1]
         self.assertIsNone(self.relay.claim("y" * 22, "B" * 43, "1.2.3.4"))
         self.assertNotIn("x" * 22, self.relay.owners)
+
+
+class KeysTest(RelayTest):
+    """Ключи доступа открытого ретранслятора: выдача, вход, отзыв и пределы."""
+
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = os.path.join(self.dir.name, "keys.json")
+        self.relay.keys = rl.Keys(self.path)
+        self.relay.open_hosts = self.relay.require_key = True
+        self.relay.max_mailboxes = 5
+
+    def test_mailbox_limit(self):
+        self.relay.max_mailboxes = 1
+        key = self.admin(op="add", name="A")[1]["key"]
+        self.assertEqual(self.claim("a" * 23, key).recv()[0], 2)
+        self.assertEqual(self.claim("b" * 23, key).recv(), (8, rl.LIMIT))
+        self.host("c" * 23)  # для хозяина ретранслятора место есть и тогда
+
+    def admin(self, auth=ADMIN, extra="", raw=None, **msg):
+        body = json.dumps(msg).encode() if raw is None else raw
+        out = http(self.port, f"POST /v1/admin HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {auth}\r\n{extra}"
+                              f"Content-Length: {len(body)}\r\n\r\n" + body.decode())
+        head, _, data = out.partition(b"\r\n\r\n")
+        status = int(head.split(b" ")[1])
+        return status, json.loads(data) if b"application/json" in head else data
+
+    def claim(self, mbx, key=None, secret="A" * 43):
+        h = self.ws(f"/v1/mailbox/{mbx}/host")
+        h.json({"claim": secret} if key is None else {"claim": secret, "key": key})
+        return h
+
+    def test_key_opens_a_mailbox_and_nothing_else_does(self):
+        status, got = self.admin(op="add", name="  Иван   Петров ")
+        self.assertEqual((status, got["name"]), (200, "Иван Петров"))
+        for bad in (None, "", 5, "amr_" + "x" * 43, got["key"][:-1]):
+            self.assertEqual(self.claim(MBX, bad).recv(), (8, rl.NO_KEY))
+        self.assertEqual(self.relay.owners, {})
+        self.assertEqual(self.claim(MBX, got["key"]).recv()[0], 2)
+        item = self.admin(op="keys")[1]["keys"][0]
+        self.assertEqual((item["id"], item["online"]), (got["id"], 1))
+        self.assertGreater(item["seen"], 0)
+
+    def test_without_require_key_old_macs_still_enter(self):
+        self.relay.require_key = False
+        self.assertEqual(self.claim(MBX).recv()[0], 2)
+
+    def test_file_keeps_hashes_only_and_survives_restart(self):
+        key = self.admin(op="add", name="A")[1]["key"]
+        with open(self.path) as f:
+            self.assertNotIn(key, f.read())
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        self.assertNotIn("sha256", self.admin(op="keys")[1]["keys"][0])
+        self.assertEqual(rl.Keys(self.path).find(key)["name"], "A")
+
+    def test_revoke_drops_the_mac_at_once(self):
+        got = self.admin(op="add", name="A")[1]
+        h = self.claim(MBX, got["key"])
+        self.assertEqual(h.recv()[0], 2)
+        self.assertEqual(self.admin(op="revoke", id=got["id"])[0], 200)
+        self.assertEqual(h.recv(), (8, rl.NO_KEY))
+        self.assertEqual(self.claim(MBX, got["key"]).recv(), (8, rl.NO_KEY))
+        self.assertEqual(self.admin(op="revoke", id=got["id"])[0], 404)
+
+    def test_macs_per_key(self):
+        self.relay.max_mailboxes_per_key = 1
+        key = self.admin(op="add", name="A")[1]["key"]
+        self.assertEqual(self.claim("a" * 23, key).recv()[0], 2)
+        self.assertEqual(self.claim("b" * 23, key).recv(), (8, rl.LIMIT))
+        self.assertNotIn("b" * 23, self.relay.owners)
+
+    def test_admin_requests_are_checked(self):
+        self.assertEqual(self.admin(auth="b" * 40, op="keys")[0], 401)
+        self.assertEqual(self.admin(extra="Origin: https://evil.example\r\n", op="keys")[0], 401)
+        self.assertEqual(self.admin(op="add", name=" ")[0], 400)
+        self.assertEqual(self.admin(op="add", name=["x"])[0], 400)
+        self.assertEqual(self.admin(op="revoke", id={})[0], 404)
+        self.assertEqual(self.admin(raw=b"[1]")[0], 400)
+        self.assertEqual(self.admin(raw=b"{")[0], 400)
+        self.assertEqual(self.admin(raw=b" " * (rl.MAX_BODY + 1))[0], 413)
+        self.assertIn(b" 405 ", http(self.port, "GET /v1/admin HTTP/1.1\r\nHost: x\r\n\r\n"))
+        self.relay.keys = None
+        self.assertEqual(self.admin(op="keys")[0], 404)
+
+
+class LimitsTest(RelayTest):
+    def test_slowest_phone_gives_way_when_memory_runs_out(self):
+        self.relay.max_queued = 600_000
+        h, tok = self.host(), token()
+        self.add_token(h, tok)
+        slow, slow_sid = self.connected(h, tok)
+        fast, fast_sid = self.connected(h, tok)
+        fast.stay_alive()
+        box = self.relay.mailboxes[MBX]
+        sent = 0
+        while slow_sid in box.clients and sent < 400:
+            h.send(2, bytes([rl.DATA]) + struct.pack("!I", slow_sid) + bytes(60_000))
+            h.send(2, bytes([rl.DATA]) + struct.pack("!I", fast_sid) + b"tick")
+            sent += 1
+            time.sleep(0.005)
+        self.assertNotIn(slow_sid, box.clients)
+        self.assertIn(fast_sid, box.clients)
+        time.sleep(0.2)
+        self.assertLess(self.relay.queued, 1000)
+
+    def test_meter_lets_a_burst_through_and_then_slows_down(self):
+        m = rl.Meter(1000)
+        self.assertEqual(m.wait(1000), 0)
+        self.assertAlmostEqual(m.wait(500), 0.5, delta=0.05)
+
+    def test_rate_limit_is_for_everyone_but_the_admin(self):
+        self.relay.max_rate, self.relay.open_hosts = 100_000, True
+        self.host()
+        self.assertIsNone(self.relay.mailboxes[MBX].meter)
+        h = self.ws(f"/v1/mailbox/{'m' * 23}/host")
+        h.json({"claim": "A" * 43})
+        self.assertEqual(h.recv()[0], 2)
+        started = time.monotonic()
+        for _ in range(3):
+            h.send(2, bytes([rl.DATA]) + struct.pack("!I", 99) + bytes(50_000))
+        h.send(2, bytes([0x7f]))  # ответ на этот кадр придет, когда пройдут все прежние
+        self.assertEqual(h.recv(), (8, 1002))
+        self.assertGreater(time.monotonic() - started, 0.4)
 
 
 class PushTest(RelayTest):

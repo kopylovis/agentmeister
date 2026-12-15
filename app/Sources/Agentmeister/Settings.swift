@@ -226,7 +226,9 @@ struct SettingsData: Decodable {
         var page: String? = nil
         let enabled: Bool
         let token: Bool
-        /// Общий ретранслятор Agentmeister (relay.monoroh.com): токен администратора не нужен.
+        /// Есть ключ доступа к чужому ретранслятору.
+        var accessKey: Bool? = nil
+        /// Общий ретранслятор Agentmeister (relay.monoroh.com).
         var shared: Bool? = nil
         var key: String? = nil
         /// Проект Firebase, если ключ для push задан.
@@ -345,7 +347,7 @@ struct SettingsView: View {
             .onAppear {
                 // settings-agents так же прокручивает к карточкам агентов
                 let target = ["settings-notify-phone": "phone-channels", "settings-agents": "agent-cards", "settings-terminal-lower": "terminal-groups",
-                              "settings-usage-lower": "usage-sessions", "settings-proxy-lower": "proxy-protection"][Demo.scene]
+                              "settings-usage-lower": "usage-sessions", "settings-proxy-lower": "proxy-protection", "settings-remote-keys": "relay-keys"][Demo.scene]
                 guard let target else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { scroller.scrollTo(target, anchor: .top) }
             }

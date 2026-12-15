@@ -7,6 +7,7 @@
 
     relay.json   {"url", "page", "mailbox", "enabled"}
     admin-token  токен администратора ретранслятора
+    access-key   ключ доступа к чужому ретранслятору, его выдает хозяин ретранслятора
     phones.json  {"phones": [{"id", "name", "device", "pub", "token_sha256", "added"}]}: открытые ключи
                  телефонов и хеши их токенов, сами токены только на телефонах
     mac-key      постоянный ключ Mac, его создает приложение (Secure Enclave или программный)
@@ -28,6 +29,8 @@ PHONES = os.path.join(REMOTE_DIR, "phones.json")
 MAC_KEY = os.path.join(REMOTE_DIR, "mac-key")
 # секрет, которым Mac занимает свой ящик на открытом ретрансляторе (relay.py --open) без токена администратора
 CLAIM = os.path.join(REMOTE_DIR, "mailbox-secret")
+ACCESS = os.path.join(REMOTE_DIR, "access-key")
+ACCESS_RE = re.compile(r"^amr_[A-Za-z0-9_-]{43}$")
 # общий ретранслятор Agentmeister и его страница установки
 DEFAULT_RELAY, DEFAULT_PAGE = "https://relay.monoroh.com", "https://remote.monoroh.com"
 URL_RE = re.compile(r"^https://[a-z0-9.-]+(:\d{1,5})?$")
@@ -116,16 +119,94 @@ def has_token():
         return False
 
 
+def has_access_key():
+    return os.path.exists(ACCESS)
+
+
 def set_token(text):
+    """Токен администратора или ключ доступа: ключ узнается по началу amr_. Хранится что-то одно, чтобы токен
+    своего ретранслятора не ушел чужому. True, если это ключ."""
     token = (text or "").strip()
+    key = token.startswith("amr_")
+    if key and not ACCESS_RE.match(token):
+        raise RemoteError(tr("Ключ доступа скопирован не целиком: нужно 47 символов, начиная с amr_",
+                             "The access key is incomplete: it takes 47 characters starting with amr_"))
     if not TOKEN_RE.match(token):
         raise RemoteError(tr("Токен: от 32 видимых символов без пробелов", "Token: 32 or more visible characters, no spaces"))
     ensure_dir()
-    tmp = f"{TOKEN}.{os.getpid()}.tmp"
+    path, other = (ACCESS, TOKEN) if key else (TOKEN, ACCESS)
+    tmp = f"{path}.{os.getpid()}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(token + "\n")
-    os.replace(tmp, TOKEN)
+    os.replace(tmp, path)
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(other)
+    return key
+
+
+def admin(**msg):
+    """Запрос администратора к своему ретранслятору. Токен только в заголовке: ни в адресе, ни в аргументах."""
+    import urllib.error
+    import urllib.request
+    url = relay()["url"]
+    try:
+        with open(TOKEN, encoding="utf-8") as f:
+            token = f.read().strip()
+    except FileNotFoundError:
+        token = ""
+    if not url or not token:
+        raise RemoteError(tr("Ключи выдает хозяин ретранслятора: нужны его адрес и токен администратора",
+                             "Keys are issued by the relay's owner: set its address and admin token first"))
+    req = urllib.request.Request(url + "/v1/admin", data=json.dumps(msg).encode(), method="POST",
+                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json",
+                                          "User-Agent": "agentmeister"})
+    try:
+        with _no_redirects().open(req, timeout=15) as r:
+            got = json.loads(r.read(1 << 20))
+    except urllib.error.HTTPError as e:
+        raise RemoteError({401: tr("Ретранслятор не принял токен администратора", "The relay rejected the admin token"),
+                           404: tr("Не нашлось: нет такого ключа или ретранслятор запущен без --keys-file",
+                                   "Not found: no such key, or the relay runs without --keys-file"),
+                           429: tr("На ретрансляторе слишком много ключей", "Too many keys on the relay")}
+                          .get(e.code, tr(f"Ретранслятор ответил {e.code}", f"The relay answered {e.code}")))
+    except (OSError, ValueError) as e:
+        raise RemoteError(tr(f"Ретранслятор недоступен: {e}", f"The relay is unreachable: {e}"))
+    if not isinstance(got, dict):
+        raise RemoteError(tr("Непонятный ответ ретранслятора", "Unexpected answer from the relay"))
+    return got
+
+
+def keys_cli(args):
+    if not args or args == ["--json"]:
+        got = admin(op="keys")
+        if args:
+            print(json.dumps(got, ensure_ascii=False))
+            return
+        if not got["keys"]:
+            print(tr("ключей нет", "no keys"))
+        for k in got["keys"]:
+            seen = time.strftime("%Y-%m-%d", time.localtime(k["seen"])) if k["seen"] else tr("не подключался", "never connected")
+            print(f"{k['id']}  {k['name']}  {seen}" + (tr("  на связи", "  online") if k["online"] else ""))
+        if not got.get("required"):
+            print(tr("Ретранслятор пока пускает и без ключа (нет --require-key)", "The relay still lets Macs in without a key (no --require-key)"))
+    elif args[0] == "add" and len(args) > 1:
+        # сам ключ последней строкой и только сейчас: на ретрансляторе остается его хеш
+        print(admin(op="add", name=" ".join(args[1:]))["key"])
+    elif args[0] == "revoke" and len(args) == 2:
+        admin(op="revoke", id=args[1])
+        print(tr("✓ ключ отозван", "✓ key revoked"))
+    else:
+        raise RemoteError(USAGE)
+
+
+def _no_redirects():
+    import urllib.request
+
+    class Same(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a):
+            return None     # urllib повторил бы токен по новому адресу
+    return urllib.request.build_opener(Same)
 
 
 def phones():
@@ -187,7 +268,7 @@ def state():
     """Для окна настроек: без секретов, только есть ли они."""
     r = relay()
     return {"relay": r["url"], "page": r["page"], "enabled": r["enabled"], "mailbox": bool(r["mailbox"]),
-            "token": has_token(), "key": mac_key_kind(), "shared": r["url"] == DEFAULT_RELAY, "push": push_project(),
+            "token": has_token(), "accessKey": has_access_key(), "key": mac_key_kind(), "shared": r["url"] == DEFAULT_RELAY, "push": push_project(),
             "phones": [{"id": p["id"], "name": p.get("name") or "", "device": p.get("device") or "",
                         "added": p.get("added") or 0,
                         # push: none, plain (без текста) или text (телефон прислал ключ push)
@@ -202,6 +283,7 @@ def show():
     print(tr("  ретранслятор  ", "  relay         ") + (s["relay"] or "—"))
     print(tr("  страница      ", "  phone page    ") + (s["page"] or "—"))
     print(tr("  токен         ", "  token         ") + (yes if s["token"] else no))
+    print(tr("  ключ доступа  ", "  access key    ") + (yes if s["accessKey"] else no))
     print(tr("  ключ Mac      ", "  Mac key       ") + (s["key"] or no))
     print(tr("  push          ", "  push          ") + (s["push"] or no))
     if not s["phones"]:
@@ -215,14 +297,20 @@ def show():
 USAGE = tr("""agentmeister remote                       состояние
 agentmeister remote relay default         общий ретранслятор Agentmeister (relay.monoroh.com)
 agentmeister remote relay <url> --page <url>  свой ретранслятор и адрес ссылки в QR
-agentmeister remote token                 токен администратора своего ретранслятора из stdin (для общего не нужен)
+agentmeister remote token                 из stdin: ключ доступа к чужому ретранслятору или токен администратора своего
+agentmeister remote keys                  ключи доступа к своему ретранслятору
+agentmeister remote keys add <имя>        выдать ключ, он показывается один раз
+agentmeister remote keys revoke <id>      отозвать ключ, Mac с ним отключатся сразу
 agentmeister remote on|off                включить или выключить
 agentmeister remote forget <id>           отозвать телефон
 agentmeister remote push <файл>|off       ключ сервисного аккаунта Firebase для push без содержимого
 agentmeister remote state                 JSON для приложения""", """agentmeister remote                       status
 agentmeister remote relay default         the shared Agentmeister relay (relay.monoroh.com)
 agentmeister remote relay <url> --page <url>  your own relay and the QR link address
-agentmeister remote token                 admin token of your own relay from stdin (the shared one needs none)
+agentmeister remote token                 from stdin: the access key to someone's relay or the admin token of your own
+agentmeister remote keys                  access keys to your own relay
+agentmeister remote keys add <name>       issue a key, shown once
+agentmeister remote keys revoke <id>      revoke a key, its Macs disconnect at once
 agentmeister remote on|off                turn on or off
 agentmeister remote forget <id>           revoke a phone
 agentmeister remote push <file>|off       Firebase service account key for content-free push
@@ -250,8 +338,10 @@ def main(argv):
             if sys.stdin.isatty():
                 raise RemoteError(tr("Токен читается из stdin, чтобы не оставаться в истории: … | agentmeister remote token",
                                      "The token is read from stdin so it stays out of history: … | agentmeister remote token"))
-            set_token(sys.stdin.read())
-            print(tr("✓ токен сохранен", "✓ token saved"))
+            print(tr("✓ ключ доступа сохранен", "✓ access key saved") if set_token(sys.stdin.read())
+                  else tr("✓ токен сохранен", "✓ token saved"))
+        elif cmd == "keys":
+            keys_cli(args)
         elif cmd in ("on", "off"):
             set_enabled(cmd == "on")
             print(tr("✓ включен", "✓ on") if cmd == "on" else tr("✓ выключен", "✓ off"))
