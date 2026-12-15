@@ -1713,6 +1713,21 @@ private func screen(_ rows: Range<Int>, oldest: Int = 0) -> RemoteScreen {
     #expect(s.matches("/").count == 4)
 }
 
+/// Кадры анимации Claude Code и знаки вроде ⚠ рисуются текстом, а эмодзи остаются цветными.
+@MainActor
+@Test func remoteScreenDrawsSymbolsAsText() {
+    let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    func drawn(_ s: String) -> [String] { RemoteMacPaint.symbols(s, font: font).map { (s as NSString).substring(with: $0.0) } }
+    #expect(drawn("🧪 ✳ Lollygagging… ✻ ✢ ⚠ ⏸ готово") == ["✳", "✻", "✢", "⚠", "⏸"])
+    #expect(drawn("✅ 🧪 ⚠\u{FE0F} ─ обычный текст 12%").isEmpty)
+    // что выбрала бы сама система для каждого знака после разметки
+    let paint = RemoteMacPaint(theme: TerminalThemes.resolve(TerminalPrefs.colors, windowDark: true), font: font, bold: font, columns: 0)
+    let line = paint.attributed(RemoteLine(row: 0, text: "✳ Думаю", runs: [.init(start: 0, length: 7, color: "#d97757", flags: 1)], fill: nil))
+    let storage = NSTextStorage(attributedString: line)
+    storage.fixAttributes(in: NSRange(location: 0, length: storage.length))
+    #expect((storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.fontName == "Menlo-Regular")
+}
+
 /// Нажатия уходят по порядку, даже когда их больше, чем успевает подтвердить тот Mac.
 @MainActor
 @Test func remoteFeedSendsEveryKeyInOrder() async throws {

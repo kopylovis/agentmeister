@@ -140,6 +140,31 @@ struct RemoteMacPaint {
         return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
+    /// Знаки, которых нет в шрифте терминала и которые macOS взяла бы из Apple Color Emoji: "✳" из анимации Claude Code
+    /// становился зеленым смайликом. Им и соседним кадрам анимации ставим шрифт, где они обычный текст. Настоящие эмодзи
+    /// и знаки с U+FE0F остаются цветными.
+    static func symbols(_ text: String, font: NSFont) -> [(NSRange, NSFont)] {
+        guard text.unicodeScalars.contains(where: { $0.value >= 0x2100 }) else { return [] }
+        var out: [(NSRange, NSFont)] = []
+        var at = 0
+        let scalars = Array(text.unicodeScalars)
+        for (i, u) in scalars.enumerated() {
+            let length = u.value > 0xFFFF ? 2 : 1
+            defer { at += length }
+            let p = u.properties
+            guard u.value >= 0x2100, !p.isEmojiPresentation, p.isEmoji || (0x2700...0x27BF).contains(u.value),
+                  !(i + 1 < scalars.count && scalars[i + 1].value == 0xFE0F), !has(font, u) else { continue }
+            for name in ["Menlo-Regular", "STIXTwoMath-Regular", "AppleSymbols"] {
+                guard let symbol = NSFont(name: name, size: font.pointSize), has(symbol, u) else { continue }
+                out.append((NSRange(location: at, length: length), symbol))
+                break
+            }
+        }
+        return out
+    }
+
+    private static func has(_ font: NSFont, _ u: Unicode.Scalar) -> Bool { font.coveredCharacterSet.contains(u) }
+
     func attributed(_ line: RemoteLine) -> NSMutableAttributedString {
         let cut = columns > 0 && Self.isRule(line.text) && line.text.count > columns
         // ⏺ у Claude Code NSTextView рисует цветным эмодзи; ● той же длины, и отрезки раскраски не сдвигаются
@@ -155,6 +180,8 @@ struct RemoteMacPaint {
             if r.flags & 1 != 0 { out.addAttribute(.font, value: bold, range: range) }
             if r.flags & 4 != 0 { out.addAttribute(.obliqueness, value: 0.15, range: range) }
         }
+        // после раскраски: жирный отрезок поставил бы свой шрифт
+        for (range, symbol) in Self.symbols(text, font: font) { out.addAttribute(.font, value: symbol, range: range) }
         for link in RemoteLinks.all(text, line.runs) { out.addAttribute(.link, value: link.url, range: link.range) }
         if let fill {
             out.addAttribute(RemoteTextView.fillKey, value: fill, range: NSRange(location: 0, length: out.length))
