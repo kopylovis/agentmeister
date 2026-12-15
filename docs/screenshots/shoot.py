@@ -2,8 +2,9 @@
 [--lang en|ru|both] [--out папка] [сцена ...]. Без сцен снимаются README_SCENES, без --theme и --lang обе темы
 и оба языка. Русские снимки ложатся в подпапку ru.
 Сначала собрать приложение (swift build в app/ или host-run agentmeister-app-build) и данные (make_demo.py,
-draw_icons.py). Скрипт запускает отладочную сборку с --demo для каждой сцены, снимает ее окно по pid процесса
-(настоящее приложение рядом не мешает) и кладет <сцена>-<тема>.png в docs/screenshots или в --out."""
+draw_icons.py), поставить pngquant (brew install pngquant). Скрипт запускает отладочную сборку с --demo для
+каждой сцены, снимает ее окно по pid процесса (настоящее приложение рядом не мешает) и кладет <сцена>-<тема>.png
+в docs/screenshots или в --out."""
 import argparse
 import json
 import os
@@ -95,6 +96,9 @@ def shoot(scene, theme, out_dir, lang="en"):
                 break
             subprocess.run(["osascript", "-l", "JavaScript", "-e", ACTIVATE_JS, str(proc.pid)], capture_output=True)
             time.sleep(2)
+        # git хранит каждую версию снимка, а PNG окна весит около мегабайта: с палитрой он меньше раза в четыре.
+        subprocess.run(["pngquant", "--quality", "85-98", "--speed", "1", "--strip", "--skip-if-larger", "--force",
+                        "--output", out, out])
         # у неактивного окна не только серые кнопки, но и тень меньше и выделение бледнее. Такой снимок не
         # перекрашиваем, а снимаем сцену заново
         active = colors == "3" or (kind == "sheet" and colors == "2")
