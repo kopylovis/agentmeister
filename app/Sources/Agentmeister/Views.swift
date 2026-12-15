@@ -3789,21 +3789,35 @@ struct ParallelJob: Decodable {
 }
 
 extension Workspace {
-    /// Параллельная задача: ветку и worktree делает agentmeister parallel --prepare, вкладку с задачей открываем
-    /// сами. Задача из вкладки этого же проекта встает подзадачей ее агента. Возвращает текст ошибки.
-    func openParallel(_ spec: LaunchSpec, project: AppState.Project, task: String, forkSid: String? = nil,
-                      state: AppState, l: L) async -> String? {
+    /// Почему ветки и worktree нет, словами agentmeister.
+    struct ParallelError: Error { let text: String }
+
+    /// Ветка, worktree и вкладка для задачи: их делает agentmeister parallel --prepare, открывает ее тот, кто просил.
+    func prepareParallel(_ spec: LaunchSpec, project: AppState.Project, task: String, forkSid: String? = nil,
+                         l: L) async -> Result<LaunchSpec, ParallelError> {
         var args = ["parallel", task, "-p", project.path, "--prepare"]
         if let forkSid { args += ["--fork-sid", forkSid] }
         let job: ParallelJob? = await Backend.json(args)
         guard let job, job.error == nil, let path = job.path else {
-            return job?.error ?? l.t("Не получилось сделать worktree", "Couldn't create the worktree")
+            return .failure(.init(text: job?.error ?? l.t("Не получилось сделать worktree", "Couldn't create the worktree")))
         }
         var parallel = spec
         parallel.projectName = project.name + " · " + (job.branch ?? "")
         parallel.projectPath = path
         parallel.firstPrompt = job.prompt ?? task
         parallel.extraFlags = job.flags ?? []
+        return .success(parallel)
+    }
+
+    /// Параллельная задача в новой вкладке. Задача из вкладки этого же проекта встает подзадачей ее агента.
+    /// Возвращает текст ошибки.
+    func openParallel(_ spec: LaunchSpec, project: AppState.Project, task: String, forkSid: String? = nil,
+                      state: AppState, l: L) async -> String? {
+        var parallel: LaunchSpec
+        switch await prepareParallel(spec, project: project, task: task, forkSid: forkSid, l: l) {
+        case .failure(let e): return e.text
+        case .success(let ready): parallel = ready
+        }
         if let current, current.spec.utility == nil, state.project(containing: current.spec.projectPath)?.path == project.path {
             parallel.parent = root(of: current).id
         }

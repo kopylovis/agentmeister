@@ -35,6 +35,7 @@ extension RemoteMacMode {
         hello.canTranslate = true
         hello.canQueueEdit = true
         hello.canReview = true
+        hello.canParallel = true
         demo(mac: mac, connection: connection, hello: hello, tabs: tabs, approvals: approvals,
              projects: [.init(id: "1", name: "ledger-api", icon: "ledger-api"), .init(id: "2", name: "storefront", icon: "storefront"), .init(id: "3", name: "infra", icon: "infra")],
              notes: [
@@ -63,7 +64,11 @@ extension RemoteMacMode {
         project.todos = [.init(text: l.t("Ключ идемпотентности для платежей", "Idempotency key for payments"), done: false),
                          .init(text: l.t("Лимит попыток в настройки", "Move the retry limit to settings"), done: false),
                          .init(text: l.t("Описать повторы в docs", "Describe retries in docs"), done: true)]
-        project.parallel = [.init(branch: "par/retry-tests", task: l.t("Тесты на повторы вебхуков", "Tests for webhook retries"), ahead: 2, dirty: 1, running: true, tab: "a")]
+        project.parallel = [.init(branch: "par/retry-tests", task: l.t("Тесты на повторы вебхуков", "Tests for webhook retries"), ahead: 2, dirty: 1, running: true, tab: "a"),
+                            .init(branch: "par/openapi", task: l.t("Описать вебхуки в OpenAPI", "Describe webhooks in OpenAPI"), ahead: 3, dirty: 0, running: false, tab: nil)]
+        session?.demoRuns = [.init(branch: "par/openapi", action: "merge", phase: "failed",
+                                   text: l.t("Основная папка сейчас на ветке fix-rates, а задача ответвлена от main. Переключись на нее.",
+                                             "The main folder is on the branch fix-rates, but the task branched from main. Switch to it."))]
         session?.demoProject = project
         func changed(_ path: String, _ code: String, _ added: Int?, _ removed: Int?) -> RemoteChanges.File {
             .init(change: GitChange(path: path, code: code, added: added, removed: removed), key: path)
@@ -86,6 +91,9 @@ extension RemoteMacMode {
         """)
         switch scene {
         case "remote-mac-project": review = .project("1")
+        case "remote-mac-parallel":
+            review = .project("1")
+            askParallel()
         case "remote-mac-composer":
             insert(l.t("Сверь с логом и снимком", "Check it against the log and the screenshot"), into: "a")
             func file(_ name: String, _ state: RemoteAttachments.State) -> RemoteAttachments.Item {

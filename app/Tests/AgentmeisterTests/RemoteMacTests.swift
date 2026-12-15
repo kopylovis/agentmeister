@@ -500,6 +500,49 @@ private func repository(_ files: [String: String]) throws -> String {
 }
 
 @MainActor
+@Test func remoteMacRunsParallelTasks() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("вкладки") { m.connected && m.selected == "a" }
+    let s = try #require(m.session), project = net.tabs.remoteProjects()[0].id
+    #expect(s.hello.canParallel)
+    #expect(try await s.parallel(.init(project: project, text: "без git")) == .reason("not a git repository"))
+    let task = RemoteParallelTask(project: project, text: "тесты", via: "", from: "a", fork: true)
+    let opened = try await s.parallel(task)
+    #expect(opened == .tab("par") && net.tabs.parallel == [task])
+    // новая вкладка приходит сразу, а не со следующим опросом
+    m.opened("par")
+    try await until("вкладка задачи") { m.selected == "par" && m.tab?.parent == "a" }
+    #expect(try await s.openParallel(project: project, branch: "par/x", agent: "claude") == .tab("a"))
+    await #expect(throws: RemoteMacError.refused("gone")) { try await s.openParallel(project: project, branch: "par/нет", agent: "claude") }
+
+    let model = RemoteReview(.project(project), session: s)
+    await model.loadInfo()
+    try await model.finish("par/x", "pr", force: false)
+    #expect(model.finishing)
+    await model.loadRuns()
+    #expect(model.runs["par/x"]?.text == "Запушил" && model.finishing)
+    net.tabs.runs[0].phase = "failed"
+    net.tabs.runs[0].text = "CI упал"
+    await model.loadRuns()
+    #expect(!model.finishing && model.runs["par/x"]?.text == "CI упал")
+    try await model.finish("par/x", "drop", force: true)
+    await #expect(throws: RemoteMacError.refused("running")) { try await model.finish("par/live", "merge", force: false) }
+    #expect(net.tabs.finished == ["pr par/x", "drop par/x force"] && model.runs["par/live"] == nil)
+}
+
+@Test func parallelFinishKeepsTheBranchAnArgument() {
+    #expect(ParallelFinish.args("drop", branch: "par/x", path: "/p", force: true) == ["parallel", "drop", "par/x", "-p", "/p", "--force"])
+    #expect(ParallelFinish.matches(["parallel", "drop", "par/x", "-p", "/p", "--force"], path: "/p", branch: "par/x"))
+    // подготовка новой задачи той же формы завершением не считается
+    #expect(!ParallelFinish.matches(["parallel", "par/x", "-p", "/p", "--prepare"], path: "/p"))
+    #expect(!ParallelFinish.matches(["parallel", "pr", "par/x", "-p", "/q"], path: "/p", branch: "par/x"))
+    for bad in ["", "--force", "-p", "a b", "a\nb"] { #expect(!ParallelFinish.valid(bad), "\(bad)") }
+    #expect(ParallelFinish.valid("parallel/fix-login"))
+}
+
+@MainActor
 @Test func remoteReviewCoversTheTabAndGivesWayToIt() async throws {
     let net = Net(), keys = FakeKeys(), m = mode(net, keys)
     m.enter(try await paired(net, keys))
@@ -952,7 +995,7 @@ private final class AlertRig {
     for action in ShortcutAction.allCases where action != .closeTab && action != .newSession && action != .newTab {
         #expect(m.run(action) == !same.contains(action), "\(action)")
     }
-    for action in [ShortcutAction.restart, .newTerminal, .parallel, .ask, .shot, .editInput, .browser] {
+    for action in [ShortcutAction.restart, .newTerminal, .ask, .shot, .editInput, .browser] {
         #expect(m.disabled(action), "\(action)")
     }
     m.select("a")
@@ -962,7 +1005,7 @@ private final class AlertRig {
     m.select("t")
     #expect(m.disabled(.closeTab) && m.run(.closeTab) && m.closing == nil)
     #expect(m.run(.newSession) && m.showNewSession)
-    #expect(m.showPalette && m.sheetOpen)
+    #expect(m.showPalette && m.showParallel && m.sheetOpen)
 }
 
 @MainActor

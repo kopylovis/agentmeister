@@ -374,7 +374,10 @@ struct RemoteMacSheets: ViewModifier {
                 RemoteMacPairSheet(pairing: mode.pairing(), l: l)
             }
             .sheet(isPresented: $mode.showNewSession) {
-                if let session = mode.session { RemoteNewSessionSheet(session: session, initialProject: mode.newSessionProject, l: l) }
+                if let session = mode.session { RemoteNewSessionSheet(session: session, initialProject: mode.newSessionProject, branch: mode.newSessionBranch, l: l) }
+            }
+            .sheet(isPresented: $mode.showParallel) {
+                if let session = mode.session { RemoteParallelSheet(session: session, initialProject: mode.newSessionProject, l: l) }
             }
             .sheet(isPresented: $mode.showNotes, onDismiss: { mode.notesShown() }) {
                 if let session = mode.session { RemoteNotesSheet(session: session, l: l) }
@@ -515,6 +518,8 @@ struct RemoteNewSessionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var session: RemoteMacSession
     let initialProject: String?
+    /// Ветка параллельной задачи: агент откроется в ее worktree.
+    var branch: String?
     let l: L
     @State private var projects: [RemoteProject]?
     @State private var routes: RemoteRoutes?
@@ -555,16 +560,20 @@ struct RemoteNewSessionSheet: View {
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 14) {
                     GridRow {
                         Text(l.project).foregroundStyle(Ink.muted).frame(width: 104, alignment: .leading)
-                        Picker(l.project, selection: $project) {
-                            ForEach(projects, id: \.id) { Text($0.name).tag($0.id) }
+                        if let branch {
+                            Text((projects.first { $0.id == project }?.name ?? "") + " · " + branch).lineLimit(1).truncationMode(.middle)
+                        } else {
+                            Picker(l.project, selection: $project) {
+                                ForEach(projects, id: \.id) { Text($0.name).tag($0.id) }
+                            }
+                            .labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    GridRow {
+                    if branch == nil { GridRow {
                         Text(l.start).foregroundStyle(Ink.muted)
                         SegmentedCapsule(selection: $resuming, options: [(false, l.startNew, nil), (true, l.resume, nil)])
                             .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    } }
                     if !resuming {
                         GridRow {
                             Text(l.agent).foregroundStyle(Ink.muted)
@@ -695,6 +704,14 @@ struct RemoteNewSessionSheet: View {
                 if resuming, let chosen {
                     // уже открытая вкладка отвечает собой, новый процесс не нужен
                     if let open = chosen.tab { tab = open } else { tab = try await session.resume(project: project, session: chosen, via: via) }
+                } else if let branch {
+                    switch try await session.openParallel(project: project, branch: branch, agent: agent, text: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                          via: via, model: agent == "ori" ? model : nil) {
+                    case .tab(let id): tab = id
+                    case .reason(let why):
+                        error = why
+                        return
+                    }
                 } else {
                     tab = try await session.open(project: project, agent: agent, text: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
                                                  via: via, model: agent == "ori" ? model : nil)

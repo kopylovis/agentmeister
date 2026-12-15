@@ -679,16 +679,13 @@ struct ProjectView: View {
 
     /// Последняя команда parallel этой ветки этого проекта.
     private func finishing(_ branch: String) -> CommandRun? {
-        runs.latest { $0.count == 5 && $0[0] == "parallel" && $0[2] == branch && $0[4] == path }
+        runs.latest { ParallelFinish.matches($0, path: path, branch: branch) }
     }
 
     /// Завершить параллельную задачу без вкладки терминала. PR ждет CI минутами, его вывод идет в лист,
     /// слияние и выброс короткие и показывают себя прямо в строке задачи.
     private func finish(_ action: String, _ branch: String) {
-        let title = ["pr": l.t("Через PR, дождаться CI и слить", "Through a PR, wait for CI and merge"),
-                     "merge": l.t("Вливаю локально", "Merging locally"),
-                     "drop": l.t("Выбрасываю", "Dropping")][action] ?? action
-        CommandRuns.shared.start(["parallel", action, branch, "-p", path], title: title, icon: "arrow.triangle.merge",
+        CommandRuns.shared.start(ParallelFinish.args(action, branch: branch, path: path), title: ParallelFinish.title(action, l), icon: "arrow.triangle.merge",
                                  host: .main, sheet: action == "pr") { await reload() }
     }
 

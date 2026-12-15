@@ -88,6 +88,10 @@ enum RemoteRefusal: String, Error {
     case noGit = "no-git"
     /// Mac не смог это сделать, причины у него нет.
     case failed
+    /// Это уже делается.
+    case busy
+    /// В ветке задачи еще работает агент.
+    case running
     /// Ori Code с телефона без модели: ни своей в запросе, ни модели по умолчанию на Mac. Ori взял бы
     /// openrouter/auto, где модель под каждый запрос выбирает OpenRouter.
     case noModel = "no-model"
@@ -237,6 +241,13 @@ protocol RemoteTabSource: AnyObject {
     func remoteChanges(project: String?, tab: String?) async -> Result<RemoteChanges, RemoteRefusal>
     /// Дифф файла из этих изменений, строки с [from].
     func remoteDiff(project: String?, tab: String?, path: String, from: Int) async -> Result<RemoteDiff, RemoteRefusal>
+    /// Новая параллельная задача в своей ветке и worktree.
+    func remoteParallelNew(_ task: RemoteParallelTask) async -> Result<RemoteOpened, RemoteRefusal>
+    /// Агент в worktree задачи, у которой вкладки нет.
+    func remoteParallelOpen(project: String, branch: String, agent: String, prompt: String?, via: String?, model: String?) async -> Result<RemoteOpened, RemoteRefusal>
+    /// Завершить задачу: pr, merge или drop. Идет в фоне, как именно, говорит remoteParallelRuns.
+    func remoteParallelFinish(project: String, branch: String, action: String, force: Bool) -> RemoteRefusal?
+    func remoteParallelRuns(project: String) -> Result<[RemoteParallelRun], RemoteRefusal>
 }
 
 extension RemoteTabSource {
@@ -248,6 +259,10 @@ extension RemoteTabSource {
     func remoteProject(_ id: String) async -> Result<RemoteProjectInfo, RemoteRefusal> { .failure(.noProject) }
     func remoteChanges(project: String?, tab: String?) async -> Result<RemoteChanges, RemoteRefusal> { .failure(.noProject) }
     func remoteDiff(project: String?, tab: String?, path: String, from: Int) async -> Result<RemoteDiff, RemoteRefusal> { .failure(.noProject) }
+    func remoteParallelNew(_ task: RemoteParallelTask) async -> Result<RemoteOpened, RemoteRefusal> { .failure(.noProject) }
+    func remoteParallelOpen(project: String, branch: String, agent: String, prompt: String?, via: String?, model: String?) async -> Result<RemoteOpened, RemoteRefusal> { .failure(.noProject) }
+    func remoteParallelFinish(project: String, branch: String, action: String, force: Bool) -> RemoteRefusal? { .noProject }
+    func remoteParallelRuns(project: String) -> Result<[RemoteParallelRun], RemoteRefusal> { .failure(.noProject) }
 }
 
 /// Карточка заметки плагина you-should-know на экране Claude Code: тег, заголовок, пояснение (после Learn more) и
@@ -1021,15 +1036,20 @@ extension Workspace: RemoteTabSource {
     }
 
     func remoteOpen(project: String, agent: String, prompt: String?, via: String?, model: String?) -> Result<String, RemoteRefusal> {
-        guard let state = Backend.main?.state,
-              let p = state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
+        guard let p = Backend.main?.state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
+        return remoteStart(name: p.name, path: p.path, agent: agent, prompt: prompt, via: via, model: model)
+    }
+
+    /// Новый агент в этой папке.
+    func remoteStart(name: String, path: String, agent: String, prompt: String?, via: String?, model: String?) -> Result<String, RemoteRefusal> {
+        guard let state = Backend.main?.state else { return .failure(.noProject) }
         guard let a = LaunchSpec.Agent(rawValue: agent) else { return .failure(.badAgent) }
         let subscription: String?
         switch remoteSubscription(state, target: RouteTarget(a), via: via) {
         case .failure(let r): return .failure(r)
         case .success(let s): subscription = s
         }
-        var spec = LaunchSpec(projectName: p.name, projectPath: p.path, agent: a, direct: false, subscription: subscription)
+        var spec = LaunchSpec(projectName: name, projectPath: path, agent: a, direct: false, subscription: subscription)
         if a == .ori, let model {
             guard Self.validOriModel(model) else { return .failure(.badText) }
             spec.oriModel = model
@@ -1042,13 +1062,13 @@ extension Workspace: RemoteTabSource {
             spec.firstPrompt = clean
         }
         open(spec, select: false)
-        guard let tab = tabs.last(where: { $0.spec.projectPath == p.path && $0.spec.agent == a }) else { return .failure(.noProject) }
+        guard let tab = tabs.last(where: { $0.spec.projectPath == path && $0.spec.agent == a }) else { return .failure(.noProject) }
         return .success(tab.id.uuidString)
     }
 
     /// Подписка новой сессии с телефона. [via] nil: маршрутом агента по умолчанию, только если он через proxy;
     /// "" каскад, иначе эта подписка. nil в ответе: каскад. Напрямую с телефона никогда.
-    private func remoteSubscription(_ state: AppState, target: RouteTarget, via: String?) -> Result<String?, RemoteRefusal> {
+    func remoteSubscription(_ state: AppState, target: RouteTarget, via: String?) -> Result<String?, RemoteRefusal> {
         guard let via else {
             return state.route(for: target).hasPrefix("vps") ? .success(state.defaultSubscription(target)) : .failure(.route)
         }

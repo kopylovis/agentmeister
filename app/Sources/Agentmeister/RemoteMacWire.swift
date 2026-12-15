@@ -203,6 +203,13 @@ extension RemoteProjectInfo {
     }
 }
 
+extension RemoteParallelRun {
+    init?(wire o: [String: Any]) {
+        guard let branch = filled(o["branch"]), let phase = filled(o["phase"]) else { return nil }
+        self.init(branch: branch, action: o["action"] as? String ?? "", phase: phase, text: o["text"] as? String ?? "")
+    }
+}
+
 extension RemoteChanges {
     init(wire o: [String: Any]) {
         var seen = Set<String>()
