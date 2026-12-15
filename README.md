@@ -1455,6 +1455,9 @@ takes messages back from the Claude Code queue. The bulb in the header opens tha
 straight into the prompt of its tab. ⌘F searches the tab's screen and its history, ⌘K opens that Mac's tabs, projects and
 slash commands. Sessions open only through that Mac's proxy. Terminal tabs are view-only.
 
+Esc and ⌃C in the prompt field go to the agent, as in its terminal. While the field is empty and the agent shows a menu, so do
+the up and down arrows, Enter and Tab.
+
 The row under the tabs shows the agent's subtasks: click a background agent for its task and report, or a command for its
 output. Click a project to see its uncommitted changes with the diff of every file, parallel tasks, backlog and recent
 commits; the Changes chip of a tab shows the diff of the folder that tab works in. Parallel tasks can be started there, opened in

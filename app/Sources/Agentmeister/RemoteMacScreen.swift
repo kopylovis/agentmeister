@@ -168,6 +168,16 @@ final class RemoteTextView: NSTextView {
     static let fillKey = NSAttributedString.Key("agentmeister.lineFill")
     var onLink: (URL) -> Void = { _ in }
 
+    /// После клика по тексту печатают дальше: набор и Esc идут в поле запроса, как в терминале. Себе текст оставляет
+    /// прокрутку и сочетания с ⌘.
+    override func keyDown(with event: NSEvent) {
+        let scrolling: Set<UInt16> = [115, 116, 119, 121]  // Home, Page Up, End, Page Down
+        guard !event.modifierFlags.contains(.command), !scrolling.contains(event.keyCode),
+              let field = RemotePromptField.Field.current, let window, field.window === window else { return super.keyDown(with: event) }
+        window.makeFirstResponder(field)
+        field.keyDown(with: event)
+    }
+
     /// Ссылка открывается через proxy того Mac. Системный браузер, куда ее отдал бы NSTextView, пошел бы мимо.
     override func clicked(onLink link: Any, at charIndex: Int) {
         if let url = link as? URL { onLink(url) }

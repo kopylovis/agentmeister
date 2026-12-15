@@ -48,7 +48,7 @@ struct RemoteComposer: View {
             }
             if let queue { queueRow(queue) }
             RemoteAttachmentStrip(files: files, l: l)
-            RemotePromptField(text: $text, height: $height, onSend: send, onHistory: browse, onTab: takeSuggestion, onFiles: files.add)
+            RemotePromptField(text: $text, height: $height, onSend: send, onHistory: browse, onTab: takeSuggestion, onKey: press, onFiles: files.add)
                 .frame(height: min(max(height, 22), 160))
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
@@ -58,12 +58,6 @@ struct RemoteComposer: View {
                     }
                 }
             HStack(spacing: 6) {
-                keyChip("esc", "Esc", l.t("Прервать агента или закрыть диалог", "Stop the agent or close the dialog"))
-                keyChip("ctrl-c", "⌃C", "Ctrl+C")
-                keyChip("up", "↑", l.t("Стрелка вверх в терминале", "Arrow up in the terminal"))
-                keyChip("down", "↓", l.t("Стрелка вниз в терминале", "Arrow down in the terminal"))
-                keyChip("enter", "↩", l.t("Enter в терминале", "Enter in the terminal"))
-                keyChip("tab", "⇥", l.t("Tab в терминале", "Tab in the terminal"))
                 Spacer(minLength: 8)
                 Button { files.pick(l) } label: { Label(l.t("Приложить файлы", "Attach files"), systemImage: "paperclip") }
                     .buttonStyle(ChipStyle(iconOnly: true))
@@ -145,12 +139,11 @@ struct RemoteComposer: View {
         }
     }
 
-    private func keyChip(_ key: String, _ label: String, _ help: String) -> some View {
-        Button(label) { Task { await feed.act { try await $0.key(tab.id, key) } } }
-            .buttonStyle(ChipStyle())
-            .disabled(session.connection != .online || feed.sending)
-            .help(help)
-            .accessibilityLabel(help)
+    /// Клавиша из поля. true: она ушла агенту, поле ее не обрабатывает.
+    private func press(_ key: String) -> Bool {
+        guard RemoteTyping.forAgent(key, empty: text.isEmpty && files.items.isEmpty, screen: feed.screen) else { return false }
+        if session.connection == .online { feed.press(key) }
+        return true
     }
 
     private func send(now: Bool) {
@@ -190,6 +183,31 @@ struct RemoteComposer: View {
     }
 }
 
+/// Какие клавиши поля запроса уходят агенту на том Mac, как если бы их нажали в его терминале.
+enum RemoteTyping {
+    /// Подсказка внизу меню и диалогов: "Enter to confirm · Esc to cancel". У работающего агента и поля ввода они другие
+    /// ("esc to interrupt", "Enter to steer").
+    private static let hint = try! NSRegularExpression(
+        pattern: #"\b(enter|return|esc|escape)\b to (confirm|cancel|exit|close|go back|select|continue|dismiss|submit|set|save|skip|return|view|open|apply|choose)\b"#,
+        options: .caseInsensitive)
+
+    /// На экране меню или диалог, по которому ходят стрелками.
+    static func menu(_ screen: RemoteScreen) -> Bool {
+        if screen.choice?.kind == "dialog" { return true }
+        return screen.lines.reversed().lazy.filter { !$0.allSatisfy(\.isWhitespace) }.prefix(6).contains {
+            hint.firstMatch(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length)) != nil
+        }
+    }
+
+    /// Esc и ⌃C уходят всегда. Стрелки, Enter и Tab нужны самому полю, агенту они идут из пустого, когда у него открыто
+    /// меню. Enter еще отправляет текст, который уже стоит в поле на том Mac.
+    static func forAgent(_ key: String, empty: Bool, screen: RemoteScreen?) -> Bool {
+        if key == "esc" || key == "ctrl-c" { return true }
+        guard empty, let screen else { return false }
+        return menu(screen) || (key == "enter" && screen.draft != nil)
+    }
+}
+
 /// Прошлые запросы вкладки, новые первыми, и место в них.
 struct RemotePromptHistory {
     var items: [String]?
@@ -225,12 +243,21 @@ struct RemotePromptField: NSViewRepresentable {
     let onSend: (_ now: Bool) -> Void
     let onHistory: (_ older: Bool) -> Bool
     let onTab: () -> Bool
+    /// Клавиша для агента: esc, ctrl-c, up, down, enter, tab. false: ее обработает само поле.
+    let onKey: (String) -> Bool
     let onFiles: ([URL]) -> Void
 
     final class Field: NSTextView {
         /// Поле открытой вкладки: сюда возвращается курсор, когда закрыли поиск.
         static weak var current: Field?
         var onCommandReturn: () -> Void = {}
+        var onKey: (String) -> Bool = { _ in false }
+
+        // по коду клавиши: в русской раскладке на ней буква с
+        override func keyDown(with event: NSEvent) {
+            if event.keyCode == 8, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .control, onKey("ctrl-c") { return }
+            super.keyDown(with: event)
+        }
         var onFiles: ([URL]) -> Void = { _ in }
 
         // ⌘V забирает PromptPaste, сюда приходит пункт меню «Вставить»
@@ -292,13 +319,14 @@ struct RemotePromptField: NSViewRepresentable {
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
                 if NSApp.currentEvent?.modifierFlags.contains(.shift) == true { return false }
-                parent.onSend(false)
+                if !parent.onKey("enter") { parent.onSend(false) }
                 return true
-            case #selector(NSResponder.insertTab(_:)): return parent.onTab()
+            case #selector(NSResponder.cancelOperation(_:)): return parent.onKey("esc")
+            case #selector(NSResponder.insertTab(_:)): return parent.onKey("tab") || parent.onTab()
             case #selector(NSResponder.moveUp(_:)):
-                return range.length == 0 && !all.substring(to: range.location).contains("\n") && parent.onHistory(true)
+                return range.length == 0 && !all.substring(to: range.location).contains("\n") && (parent.onKey("up") || parent.onHistory(true))
             case #selector(NSResponder.moveDown(_:)):
-                return range.length == 0 && !all.substring(from: range.location).contains("\n") && parent.onHistory(false)
+                return range.length == 0 && !all.substring(from: range.location).contains("\n") && (parent.onKey("down") || parent.onHistory(false))
             default: return false
             }
         }
@@ -351,6 +379,7 @@ struct RemotePromptField: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let view = scroll.documentView as? Field else { return }
+        view.onKey = { context.coordinator.parent.onKey($0) }
         view.onCommandReturn = { context.coordinator.parent.onSend(true) }
         if view.string != text {
             view.string = text
