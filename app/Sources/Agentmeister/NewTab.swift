@@ -115,14 +115,20 @@ struct NewTabSheet: View {
                 Text(choice.map(name) ?? l.t("Терминал", "Terminal"))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Ink.text)
-                Text(detail(choice))
-                    .font(.system(size: 11))
-                    .foregroundStyle(Ink.muted)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                if let choice, choice.experimental {
+                    ExperimentalMark(agent: choice, l: l)
+                } else {
+                    Text(detail(choice))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Ink.muted)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 8)
             .frame(maxWidth: .infinity)
             .frame(height: 132)
             .background(RoundedRectangle(cornerRadius: 16).fill(on ? Color.accentColor.opacity(0.22) : Ink.card))

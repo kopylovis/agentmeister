@@ -160,8 +160,8 @@ def configure_statusline(remove):
 
 def setup(argv):
     parser = argparse.ArgumentParser(prog="agentmeister --harness agy setup",
-                                     description=tr("Хуки agentmeister, MCP и строка состояния в Antigravity CLI.",
-                                                    "agentmeister hooks, MCP and the status line in Antigravity CLI."))
+                                     description=tr("Хуки agentmeister, MCP и строка состояния в Antigravity CLI (экспериментально).",
+                                                    "agentmeister hooks, MCP and the status line in Antigravity CLI (experimental)."))
     parser.add_argument("--remove", action="store_true")
     remove = parser.parse_args(argv).remove
     configure_hooks(remove)
@@ -223,8 +223,8 @@ def main(argv):
         return 0
     try:
         args, forwarded = launch_args(argv, harness="agy",
-                                     description=tr("Запуск Antigravity CLI в папке проекта.",
-                                                    "Launch Antigravity CLI in a project folder."))
+                                     description=tr("Запуск Antigravity CLI в папке проекта (экспериментально).",
+                                                    "Launch Antigravity CLI in a project folder (experimental)."))
         agy = executable()
         if not agy:
             print(tr("Команда agy не найдена. Установи Antigravity CLI: agentmeister --harness agy install.",

@@ -282,7 +282,7 @@ struct ProjectView: View {
     private var agentMenu: some View {
         Menu {
             ForEach(backend.state.availableAgents, id: \.self) { item in
-                Button(item.name) { agent = item; terminal = false; if item != .claude { asParallel = false } }
+                Button(item.name + (item.experimental ? " (experimental)" : "")) { agent = item; terminal = false; if item != .claude { asParallel = false } }
             }
             Button(l.t("Терминал", "Terminal")) { terminal = true; asParallel = false }
         } label: {

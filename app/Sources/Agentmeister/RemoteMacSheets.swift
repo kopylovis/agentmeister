@@ -589,6 +589,12 @@ struct RemoteNewSessionSheet: View {
                             }, compact: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        if let picked = LaunchSpec.Agent(rawValue: agent), picked.experimental {
+                            GridRow {
+                                Text("")
+                                Note(text: ExperimentalMark.note(picked, l)).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
                     }
                     if let routes {
                         GridRow {

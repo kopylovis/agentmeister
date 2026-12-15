@@ -61,6 +61,9 @@ struct LaunchSpec: Hashable {
             }
         }
 
+        /// Работает, но еще не проверен как следует: у выбора и настроек такого агента стоит пометка.
+        var experimental: Bool { self == .agy || self == .ori }
+
         /// Имя в переключателях, где мало места: Ori без Code.
         var shortName: String { self == .ori ? "Ori" : name }
     }

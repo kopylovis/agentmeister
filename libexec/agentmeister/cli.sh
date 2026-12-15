@@ -59,9 +59,9 @@ Start
   agentmeister                     menu (AGENTMEISTER_NO_MENU=1 goes straight to the project picker)
   agentmeister open                pick a project in the projects folder
   agentmeister <name>              open a project right away (the start of the name is enough) or a folder by path
-  agentmeister --harness agy [project]   launch Antigravity CLI in the project folder
+  agentmeister --harness agy [project]   launch Antigravity CLI in the project folder (experimental)
   agentmeister --harness agy setup       hooks, MCP and the status line in Antigravity CLI
-  agentmeister --harness ori [project]   launch Ori Code (OpenRouter) in the project folder
+  agentmeister --harness ori [project]   launch Ori Code (OpenRouter) in the project folder (experimental)
   agentmeister --harness ori setup       the agentmeister MCP in Ori Code
   agentmeister --harness codex     run Codex or set it up with setup
   agentmeister --harness claude status   Claude Code version and open sessions
@@ -138,9 +138,9 @@ EOF
   agentmeister                     меню (AGENTMEISTER_NO_MENU=1 сразу к выбору проекта)
   agentmeister open                выбрать проект в папке проектов
   agentmeister <имя>               сразу в проекте (начала имени хватит) или в папке по пути
-  agentmeister --harness agy [проект]    запустить Antigravity CLI в папке проекта
+  agentmeister --harness agy [проект]    запустить Antigravity CLI в папке проекта (экспериментально)
   agentmeister --harness agy setup       хуки, MCP и строка состояния в Antigravity CLI
-  agentmeister --harness ori [проект]    запустить Ori Code (OpenRouter) в папке проекта
+  agentmeister --harness ori [проект]    запустить Ori Code (OpenRouter) в папке проекта (экспериментально)
   agentmeister --harness ori setup       MCP agentmeister в Ori Code
   agentmeister --harness codex     запустить Codex или настроить его через setup
   agentmeister --harness claude status   версия и открытые сессии Claude Code

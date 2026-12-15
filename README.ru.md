@@ -11,7 +11,7 @@ Agentmeister — приложение для macOS для ИИ-агентов, �
 вкладках по проектам, и у каждой вкладки свой маршрут: напрямую или через твой proxy в песочнице, так что агент
 выходит в сеть только через выбранный выход. Вокруг терминала приложение держит то, чего нет у самих агентов:
 сессии, к которым можно вернуться, заметки, статистику и лимиты, бэклог, уведомления и приложение на телефоне. Команда
-`agentmeister` идет вместе с ним.
+`agentmeister` идет вместе с ним. Antigravity и Ori Code подключены экспериментально, их пока мало проверяли.
 
 <p align="center">
   <img src="docs/screenshots/ru/subtasks-dark.png#gh-dark-mode-only" width="900" alt="Agentmeister с вкладками Claude Code, Codex и терминала, каждая через свою подписку proxy, и подзадачи агента под вкладками"><img src="docs/screenshots/ru/subtasks-light.png#gh-light-mode-only" width="900" alt="Agentmeister с вкладками Claude Code, Codex и терминала, каждая через свою подписку proxy, и подзадачи агента под вкладками">
@@ -140,10 +140,10 @@ Claude. Раздел «Агенты» ставит, обновляет и под
 agentmeister                меню: сессии, переключатели режимов, прокси, установка
 
 # Codex из терминала
-agentmeister --harness agy . -d          запустить Antigravity CLI в текущей папке
+agentmeister --harness agy . -d          запустить Antigravity CLI в текущей папке (экспериментально)
 agentmeister --harness agy install      установить Antigravity CLI через Homebrew
 agentmeister --harness agy setup        установить хуки, MCP и строку состояния в agy
-agentmeister --harness ori . -x          запустить Ori Code (агент OpenRouter) в текущей папке
+agentmeister --harness ori . -x          запустить Ori Code (агент OpenRouter) в текущей папке (экспериментально)
 agentmeister --harness ori install      установить ori установщиком OpenRouter
 agentmeister --harness ori setup        добавить MCP agentmeister в Ori Code
 agentmeister --harness ori logout       выйти из OpenRouter (ori logout вне песочницы proxy)
@@ -460,13 +460,13 @@ Claude отправляет запросы к API Anthropic через лока�
 `SSH_AUTH_SOCK`, если он принадлежит текущему пользователю. В обоих режимах команда со своей
 песочницей macOS может завершиться с ошибкой `sandbox_apply: Operation not permitted`.
 
-Antigravity CLI (`agentmeister --harness agy -x`) идет без песочницы agentmeister. У него своя песочница для
+Antigravity CLI (`agentmeister --harness agy -x`, экспериментально) идет без песочницы agentmeister. У него своя песочница для
 команд терминала, а вложить одну песочницу macOS в другую нельзя. Переменные proxy ведут через mihomo сам agy
 и его команды. Команды в его песочнице пишут только в проект, временные папки и кэши сборки, сети у них нет.
 Команда, которую agy запускает вне своей песочницы, идет через mihomo, только если читает переменные proxy.
 Программа, которая их не читает, или `curl --noproxy '*'` выходит напрямую.
 
-Ori Code (`agentmeister --harness ori -x`) идет в строгом профиле, как Codex. Ori Code устроен как клиент и сервер:
+Ori Code (`agentmeister --harness ori -x`, экспериментально) идет в строгом профиле, как Codex. Ori Code устроен как клиент и сервер:
 сервер вызывает модель и выполняет инструменты, и он живет дольше вкладки. Поэтому у каждого маршрута свои
 хранилище сессий и сервер в `~/.ori/agent/am/<маршрут>/`. Сервер запускается внутри proxy и песочницы этого
 маршрута, а строгий профиль разрешает unix-сокеты только в этой папке. id сессии задает сама вкладка (`--session`),

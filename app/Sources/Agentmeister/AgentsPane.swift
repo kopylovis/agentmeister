@@ -92,7 +92,7 @@ struct AgentsPane: View {
 
     /// В демо панель берется из сцены, а не из настроек пользователя.
     private var current: LaunchSpec.Agent {
-        if Demo.active { return Demo.scene == "settings-agents-codex" ? .codex : .claude }
+        if Demo.active { return ["settings-agents-codex": .codex, "settings-agents-agy": .agy][Demo.scene] ?? .claude }
         return LaunchSpec.Agent(rawValue: selected) ?? .claude
     }
 
@@ -159,8 +159,17 @@ struct AgentsPane: View {
                     HStack(spacing: 10) {
                         AgentBadge(agent: agent, size: 28)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(agent.name).font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(picked ? Color.white : Ink.text)
+                            HStack(spacing: 6) {
+                                Text(agent.name).font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(picked ? Color.white : Ink.text)
+                                    .lineLimit(1)
+                                // слово сюда не помещается, оно стоит в шапке справа
+                                if agent.experimental {
+                                    Image(systemName: "flask").font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(picked ? Color.white.opacity(0.85) : Ink.amber)
+                                        .help(ExperimentalMark.note(agent, l))
+                                }
+                            }
                             Text(subtitle(agent))
                                 .font(.system(size: 11))
                                 .foregroundStyle(picked ? Color.white.opacity(0.85) : Ink.muted)
@@ -177,7 +186,7 @@ struct AgentsPane: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.hover(10))
-                .accessibilityLabel(agent.name + ", " + subtitle(agent))
+                .accessibilityLabel(agent.name + (agent.experimental ? ", experimental, " : ", ") + subtitle(agent))
                 .accessibilityAddTraits(picked ? .isSelected : [])
             }
         }
@@ -245,6 +254,7 @@ struct AgentDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
+            if agent.experimental { Note(text: ExperimentalMark.note(agent, l)) }
             if runner.state(agent) == .running {
                 AgentUpdateBar(progress: runner.progress[agent]).padding(.top, -6)
             }
@@ -301,6 +311,7 @@ struct AgentDetail: View {
                     if let version = info?.version {
                         Text(version).font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.muted)
                     }
+                    ExperimentalMark(agent: agent, l: l)
                 }
                 .lineLimit(1)
                 status.font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
