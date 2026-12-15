@@ -138,7 +138,8 @@ class Store(unittest.TestCase):
 
         def admin(**msg):
             asked.append(msg)
-            return {"keys": {"required": False, "keys": [{"id": "aa", "name": "Anna", "added": 1, "seen": 0, "online": 0}]},
+            return {"keys": {"required": False, "keys": [{"id": "aa", "name": "Anna", "added": 1, "seen": 0, "online": 0}],
+                             "requests": [{"id": "cc", "email": "max@example.com", "about": "Kotlin", "at": 1}]},
                     "add": {"id": "bb", "name": "Max", "key": "amr_x"}, "revoke": {"ok": True}}[msg["op"]]
         with mock.patch.object(remote, "admin", admin):
             out = self.run_cli("keys")[1]
@@ -146,6 +147,11 @@ class Store(unittest.TestCase):
             self.assertIn("without a key", out)
             self.assertEqual(json.loads(self.run_cli("keys", "--json")[1])["keys"][0]["id"], "aa")
             self.assertEqual(self.run_cli("keys", "add", "Max", "B")[1], "amr_x\n")
+            self.assertIn("request cc  max@example.com", out)
+            self.assertEqual(self.run_cli("keys", "approve", "cc")[1], "amr_x\n")
+            self.assertEqual(asked[-1], {"op": "add", "name": "max@example.com", "request": "cc"})
+            self.assertEqual(self.run_cli("keys", "approve", "zz")[0], 1)
+            self.run_cli("keys", "add", "Max", "B")
             self.assertEqual(self.run_cli("keys", "revoke", "aa")[0], 0)
             self.assertEqual(self.run_cli("keys", "nonsense")[0], 1)
         self.assertEqual(asked[-2:], [{"op": "add", "name": "Max B"}, {"op": "revoke", "id": "aa"}])

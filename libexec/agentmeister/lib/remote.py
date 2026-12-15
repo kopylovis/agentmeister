@@ -188,11 +188,22 @@ def keys_cli(args):
         for k in got["keys"]:
             seen = time.strftime("%Y-%m-%d", time.localtime(k["seen"])) if k["seen"] else tr("не подключался", "never connected")
             print(f"{k['id']}  {k['name']}  {seen}" + (tr("  на связи", "  online") if k["online"] else ""))
+        for r in got.get("requests", []):
+            when = time.strftime("%Y-%m-%d", time.localtime(r["at"]))
+            print(tr("заявка ", "request ") + f"{r['id']}  {r['email']}  {when}" + (f"\n    {r['about']}" if r["about"] else ""))
         if not got.get("required"):
             print(tr("Ретранслятор пока пускает и без ключа (нет --require-key)", "The relay still lets Macs in without a key (no --require-key)"))
     elif args[0] == "add" and len(args) > 1:
         # сам ключ последней строкой и только сейчас: на ретрансляторе остается его хеш
         print(admin(op="add", name=" ".join(args[1:]))["key"])
+    elif args[0] == "approve" and len(args) == 2:
+        email = next((r["email"] for r in admin(op="keys").get("requests", []) if r["id"] == args[1]), None)
+        if not email:
+            raise RemoteError(tr(f"Заявки {args[1]} нет", f"No request {args[1]}"))
+        print(admin(op="add", name=email, request=args[1])["key"])
+    elif args[0] == "dismiss" and len(args) == 2:
+        admin(op="dismiss", id=args[1])
+        print(tr("✓ заявка удалена", "✓ request removed"))
     elif args[0] == "revoke" and len(args) == 2:
         admin(op="revoke", id=args[1])
         print(tr("✓ ключ отозван", "✓ key revoked"))
@@ -301,6 +312,8 @@ agentmeister remote token                 из stdin: ключ доступа к
 agentmeister remote keys                  ключи доступа к своему ретранслятору
 agentmeister remote keys add <имя>        выдать ключ, он показывается один раз
 agentmeister remote keys revoke <id>      отозвать ключ, Mac с ним отключатся сразу
+agentmeister remote keys approve <id>     выдать ключ по заявке с сайта
+agentmeister remote keys dismiss <id>     удалить заявку
 agentmeister remote on|off                включить или выключить
 agentmeister remote forget <id>           отозвать телефон
 agentmeister remote push <файл>|off       ключ сервисного аккаунта Firebase для push без содержимого
@@ -311,6 +324,8 @@ agentmeister remote token                 from stdin: the access key to someone'
 agentmeister remote keys                  access keys to your own relay
 agentmeister remote keys add <name>       issue a key, shown once
 agentmeister remote keys revoke <id>      revoke a key, its Macs disconnect at once
+agentmeister remote keys approve <id>     issue a key for a request from the site
+agentmeister remote keys dismiss <id>     remove a request
 agentmeister remote on|off                turn on or off
 agentmeister remote forget <id>           revoke a phone
 agentmeister remote push <file>|off       Firebase service account key for content-free push

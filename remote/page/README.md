@@ -3,6 +3,11 @@
 The page a pairing QR link opens when the Agentmeister app isn't on the phone, plus Android App Links
 (`.well-known/assetlinks.json`). Static, no scripts: English at `/`, Russian at `/ru/`.
 
+`/access/` (and `/ru/access/`) is the form that asks for a key to the shared relay. It posts straight to the relay
+(`POST /v1/request`, `relay.py --requests-page https://remote.monoroh.com`), which answers with a redirect to
+`/access/sent/` or `/access/error/`. nginx has to allow it: `form-action 'self' https://relay.monoroh.com` in the
+Content-Security-Policy.
+
 It is served by nginx in the relay container (CT 120, `/var/www/phone`, config in the homelab repo). To update:
 
 ```sh

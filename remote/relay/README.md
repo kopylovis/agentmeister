@@ -75,6 +75,21 @@ agentmeister remote keys revoke <id>     # Mac с этим ключом откл
 больше 3 Mac на связи (`--max-mailboxes-per-key`), `--max-rate` ограничивает скорость на ключ в байтах в секунду.
 В файле лежат только имена и хеши ключей.
 
+### Заявки с сайта
+
+С `--requests-page https://phone.example` люди могут попросить ключ сами. Форма лежит на этом сайте в `/access/`
+(пример в `remote/page/access`, адрес ретранслятора в ней свой), заявка приходит на `POST /v1/request`. Заявки видны
+там же, где ключи: в настройках или в `agentmeister remote keys`. Выдать ключ можно кнопкой или командой
+`keys approve <id>`, удалить заявку `keys dismiss <id>`.
+
+Чтобы узнавать о новых заявках, добавь сервер ntfy или Tossling. В уведомлении только число заявок, без почты.
+
+```sh
+--notify-url https://ntfy.example --notify-topic agentmeister-relay --notify-token-file /etc/agentmeister-relay/notify-token
+```
+
+### Как закрыть открытый ретранслятор
+
 Закрываешь уже открытый ретранслятор: сначала запусти его с `--keys-file` без `--require-key`, раздай ключи, и
 только потом добавь `--require-key`. Mac без ключа в этот момент отключатся.
 

@@ -18,6 +18,7 @@ Mac и телефоном, поэтому ретранслятор ничего 
 
 Ключи доступа (--keys-file): хозяин ретранслятора выдает их людям через POST /v1/admin со своим токеном, Mac
 присылает ключ вместе с секретом ящика. С --require-key без ключа занять ящик нельзя. На диске только хеши ключей.
+С --requests-page люди просят ключ формой на этой странице (POST /v1/request), заявки ждут решения хозяина.
 """
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ import secrets
 import struct
 import sys
 import time
+import urllib.parse
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_NOISE = 65535
@@ -44,7 +46,12 @@ TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 OWNER_TTL = 30 * 86400
 KEY_RE = re.compile(r"^amr_[A-Za-z0-9_-]{43}$")
 MAX_KEYS = 1000
-MAX_BODY = 4096
+MAX_BODY = 8192
+EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}$")
+MAX_ABOUT = 500
+MAX_REQUESTS = 200      # заявок ждут решения
+REQUESTS_PER_DAY = 50   # со всех адресов
+REQUESTS_PER_IP = 3     # в сутки
 CLOSE_WAIT = 5.0
 ADMIN_SPARE = 8         # места сверх --max-mailboxes для Mac с токеном администратора на открытом ретрансляторе
 MAX_QUEUED = 32 << 20   # столько байт ждут все медленные телефоны вместе, дальше отключается самый отставший
@@ -166,14 +173,16 @@ def digest(token):
 
 
 class Keys:
-    """Ключи доступа: {"keys": [{"id", "name", "sha256", "added", "seen"}]} в файле с правами 600. Сам ключ
-    виден один раз, в ответе на выдачу."""
+    """Ключи доступа: {"keys": [{"id", "name", "sha256", "added", "seen"}], "requests": [{"id", "email", "about",
+    "at"}]} в файле с правами 600. Сам ключ виден один раз, в ответе на выдачу. Заявка удаляется, когда хозяин
+    выдал по ней ключ или отклонил ее."""
 
     def __init__(self, path):
-        self.path, self.items = path, []
+        self.path, self.items, self.requests = path, [], []
         try:
             with open(path, encoding="utf-8") as f:
-                self.items = json.load(f)["keys"]
+                data = json.load(f)
+            self.items, self.requests = data["keys"], data.get("requests", [])
         except FileNotFoundError:
             self.save()     # нет прав на папку: узнать при запуске, а не при первой выдаче
 
@@ -181,7 +190,7 @@ class Keys:
         tmp = f"{self.path}.tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"keys": self.items}, f, ensure_ascii=False, indent=1)
+            json.dump({"keys": self.items, "requests": self.requests}, f, ensure_ascii=False, indent=1)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, self.path)
@@ -196,6 +205,22 @@ class Keys:
             self.items.remove(item)
             raise
         return item, key
+
+    def ask(self, email, about):
+        self.requests.append({"id": secrets.token_hex(4), "email": email, "about": about, "at": int(time.time())})
+        try:
+            self.save()
+        except OSError:
+            self.requests.pop()
+            raise
+
+    def dismiss(self, rid):
+        left = [r for r in self.requests if r["id"] != rid]
+        if len(left) == len(self.requests):
+            return False
+        self.requests = left
+        self.save()
+        return True
 
     def revoke(self, kid):
         left = [k for k in self.items if k["id"] != kid]
@@ -289,6 +314,9 @@ class Relay:
         self.max_rate, self.max_queued, self.queued = max_rate, max_queued, 0
         self.meters = {}  # id ключа -> Meter, один на все Mac этого ключа
         self.closing = set()
+        self.requests_page = None   # адрес страницы с формой, если заявки принимаются
+        self.notify = None          # Notify: сказать хозяину о новой заявке
+        self.asked = []             # (когда, адрес) принятых за сутки
 
     # --- HTTP ---
 
@@ -344,12 +372,14 @@ class Relay:
             return headers["x-forwarded-for"].split(",")[-1].strip()
         return peer
 
-    async def respond(self, writer, status, body=b"", kind="text/plain"):
-        reason = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+    async def respond(self, writer, status, body=b"", kind="text/plain", location=None):
+        reason = {200: "OK", 303: "See Other", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
                   405: "Method Not Allowed", 413: "Content Too Large", 500: "Internal Server Error", 426: "Upgrade Required", 429: "Too Many Requests"}.get(status, "Error")
         head = [f"HTTP/1.1 {status} {reason}", f"Content-Type: {kind}; charset=utf-8",
                 f"Content-Length: {len(body)}", "Cache-Control: no-store", "X-Content-Type-Options: nosniff",
                 "Connection: close"]
+        if location:
+            head.append(f"Location: {location}")
         writer.write(("\r\n".join(head) + "\r\n\r\n").encode() + body)
         try:
             await writer.drain()
@@ -364,6 +394,8 @@ class Relay:
             return await self.respond(writer, 200, b"ok\n")
         if target == "/v1/admin" and self.keys is not None:
             return await self.admin(reader, writer, method, headers)
+        if target == "/v1/request" and self.keys is not None and self.requests_page:
+            return await self.request(reader, writer, method, headers, ip)
         m = re.match(r"^/v1/mailbox/([^/]+)/(host|client)$", target)
         if m:
             if method != "GET":
@@ -384,6 +416,45 @@ class Relay:
             return await asyncio.wait_for(reader.readexactly(int(n)), self.auth_timeout)
         except asyncio.TimeoutError:
             return None
+
+    async def request(self, reader, writer, method, headers, ip):
+        """Форма заявки на ключ. Ответ всегда переход на готовую страницу: своих страниц у ретранслятора нет."""
+        if method != "POST":
+            return await self.respond(writer, 405)
+        raw = await self.body(reader, writer, headers)
+        if raw is None:
+            return
+        fields = {k: v[0] for k, v in urllib.parse.parse_qs(raw.decode("utf-8", "replace"), max_num_fields=8).items()} \
+            if raw.count(b"&") < 8 else {}
+        try:
+            ok = self.take_request(fields, ip)
+        except OSError as e:
+            print(f"request not saved: {type(e).__name__}", file=sys.stderr, flush=True)
+            ok = False
+        lang = "/ru" if fields.get("lang") == "ru" else ""
+        await self.respond(writer, 303, location=f"{self.requests_page}{lang}/access/{'sent' if ok else 'error'}/")
+
+    def take_request(self, fields, ip):
+        email = fields.get("email", "").strip()
+        # текст увидят в терминале хозяина: управляющие символы убрать
+        about = "".join(c if c.isprintable() else " " for c in fields.get("about", ""))
+        about = " ".join(about.split())[:MAX_ABOUT]
+        if fields.get("website"):
+            return True     # поле скрыто от людей, его заполняют только роботы: пусть считают, что получилось
+        if len(email) > 200 or not EMAIL_RE.match(email):
+            return False
+        if any(r["email"].lower() == email.lower() for r in self.keys.requests):
+            return True     # уже ждет решения
+        now = time.time()
+        self.asked = [a for a in self.asked if now - a[0] < 86400]
+        if (len(self.keys.requests) >= MAX_REQUESTS or len(self.asked) >= REQUESTS_PER_DAY
+                or sum(1 for a in self.asked if a[1] == ip) >= REQUESTS_PER_IP):
+            return False
+        self.keys.ask(email, about)
+        self.asked.append((now, ip))
+        if self.notify:
+            asyncio.get_running_loop().run_in_executor(None, self.notify.send, len(self.keys.requests))
+        return True
 
     async def admin(self, reader, writer, method, headers):
         """Выдать, показать и отозвать ключи: POST с Authorization: Bearer <токен администратора> и {"op": ...}."""
@@ -417,7 +488,8 @@ class Relay:
                 online[b.key] = online.get(b.key, 0) + 1
             return 200, {"required": self.require_key,
                          "keys": [{**{f: k[f] for f in ("id", "name", "added", "seen")}, "online": online.get(k["id"], 0)}
-                                  for k in self.keys.items]}
+                                  for k in self.keys.items],
+                         "requests": self.keys.requests}
         if op == "add":
             name = msg.get("name")
             name = " ".join(name.split())[:80] if isinstance(name, str) else ""
@@ -425,8 +497,15 @@ class Relay:
                 return 400, {"error": "name"}
             if len(self.keys.items) >= MAX_KEYS:
                 return 429, {"error": "limit"}
+            rid = msg.get("request")
+            if rid is not None and not any(r["id"] == rid for r in self.keys.requests):
+                return 404, {"error": "request"}    # по этой заявке ключ уже выдан на другом Mac
             item, key = self.keys.add(name)
+            if rid is not None:
+                self.keys.dismiss(rid)
             return 200, {"id": item["id"], "name": name, "key": key}
+        if op == "dismiss":
+            return (200, {"ok": True}) if self.keys.dismiss(msg.get("id")) else (404, {"error": "id"})
         if op == "revoke":
             if not self.keys.revoke(msg.get("id")):
                 return 404, {"error": "id"}
@@ -756,14 +835,14 @@ class Relay:
             await client.ws.close(1001)
 
 
-def read_token(path):
+def read_token(path, shortest=32):
     st = os.stat(path)
     if st.st_mode & 0o077:
         raise SystemExit(f"{path}: доступен не только владельцу, нужно chmod 600")
     with open(path) as f:
         token = f.read().strip()
-    if len(token) < 32 or re.search(r"\s", token):
-        raise SystemExit(f"{path}: токен короче 32 символов или с пробелами")
+    if len(token) < shortest or re.search(r"\s", token):
+        raise SystemExit(f"{path}: токен короче {shortest} символов или с пробелами")
     return token
 
 
@@ -832,6 +911,27 @@ class Fcm:
             print(f"push failed: {type(e).__name__}", file=sys.stderr, flush=True)
 
 
+class Notify:
+    """Сообщение хозяину о новой заявке: JSON-публикация ntfy, ее же понимает Tossling. Почты и текста заявки в
+    нем нет, они остаются на ретрансляторе."""
+
+    def __init__(self, url, topic, token):
+        self.url, self.topic, self.token = url, topic, token
+
+    def send(self, waiting):
+        import urllib.request
+        body = {"topic": self.topic, "title": "Agentmeister", "tags": ["key"],
+                "message": f"Новая заявка на ключ ретранслятора, ждут решения: {waiting}. Настройки › Удаленный доступ"}
+        headers = {"Content-Type": "application/json", "User-Agent": "agentmeister-relay"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        try:
+            req = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers=headers, method="POST")
+            urllib.request.urlopen(req, timeout=15).close()
+        except Exception as e:  # заявка сохранена и без уведомления
+            print(f"notify failed: {type(e).__name__}", file=sys.stderr, flush=True)
+
+
 async def serve(relay, host, port):
     server = await asyncio.start_server(relay.handle, host, port, limit=16 * 1024)
     print(f"agentmeister relay listening on {host}:{port}", file=sys.stderr, flush=True)
@@ -854,7 +954,13 @@ def main(argv=None):
     ap.add_argument("--require-key", action="store_true", help="с --open: занять ящик можно только с ключом доступа")
     ap.add_argument("--max-mailboxes-per-key", type=int, default=3)
     ap.add_argument("--max-rate", type=int, default=0, help="байт в секунду на ключ (без ключа на ящик), 0 без предела")
+    ap.add_argument("--requests-page", help="принимать заявки на ключ с этого сайта, https://... (форма в /access/)")
+    ap.add_argument("--notify-url", help="сервер ntfy или Tossling: сказать хозяину о новой заявке")
+    ap.add_argument("--notify-topic", default="agentmeister-relay")
+    ap.add_argument("--notify-token-file")
     a = ap.parse_args(argv)
+    if a.requests_page and not (a.keys_file and re.match(r"^https://[a-z0-9.-]+(:\d{1,5})?$", a.requests_page)):
+        ap.error("--requests-page нужен вместе с --keys-file, адрес вида https://phone.example")
     if a.require_key and not (a.open and a.keys_file):
         ap.error("--require-key нужен вместе с --open и --keys-file")
     host, _, port = a.listen.rpartition(":")
@@ -862,6 +968,9 @@ def main(argv=None):
                   trusted_proxies=a.trusted_proxy, open_hosts=a.open, max_mailboxes_per_ip=a.max_mailboxes_per_ip,
                   keys=Keys(a.keys_file) if a.keys_file else None, require_key=a.require_key,
                   max_mailboxes_per_key=a.max_mailboxes_per_key, max_rate=a.max_rate)
+    relay.requests_page = a.requests_page
+    if a.notify_url:
+        relay.notify = Notify(a.notify_url, a.notify_topic, read_token(a.notify_token_file, 8) if a.notify_token_file else None)
     if a.fcm_key_file:
         relay.fcm = Fcm(a.fcm_key_file)
     try:
