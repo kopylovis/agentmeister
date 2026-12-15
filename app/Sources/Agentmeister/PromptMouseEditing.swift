@@ -7,6 +7,8 @@ struct PromptMouseLine: Equatable {
     /// Row with the prompt mark: a long prompt goes on below it, agent output stays above.
     let top: Int
     let columns: Int
+    /// Во вводе есть свернутая вставка или картинка: на экране не весь его текст.
+    let hasTokens: Bool
     private let cursor: Int
     private let applicationCursor: Bool
     private let rows: [Row]
@@ -71,7 +73,9 @@ struct PromptMouseLine: Equatable {
             if ghost { break }
         }
         // Agents edit collapsed pastes and attachments as a unit.
-        guard let cursor, tokens || !String(text).contains(#/\[(?i:image|pasted)[^\]]*\]/#) else { return nil }
+        let collapsed = String(text).contains(#/\[(?i:image|pasted)[^\]]*\]/#)
+        guard let cursor, tokens || !collapsed else { return nil }
+        hasTokens = collapsed
         self.cursor = cursor
         self.top = top
         self.rows = rows
@@ -220,9 +224,28 @@ struct PromptMouseLine: Equatable {
     /// Где стоит курсор агента.
     var caret: Int { cursor }
 
-    /// Тот же текст ввода на тех же строках экрана, курсор может стоять в другом месте.
+    /// Тот же текст ввода, разложенный по строкам так же. Курсор может стоять в другом месте, а сам ввод выше или
+    /// ниже: пока агент работает, его вывод двигает поле по экрану.
     func sameInput(as other: PromptMouseLine) -> Bool {
-        characters == other.characters && rows == other.rows && columns == other.columns
+        characters == other.characters && columns == other.columns
+            && rows.map(\.start) == other.rows.map(\.start) && rows.map(\.stops) == other.rows.map(\.stops)
+    }
+
+    /// Строка ввода (от верхней) и столбец, где стоит курсор на этом месте. От положения поля на экране не зависит.
+    func place(of offset: Int) -> (line: Int, column: Int)? {
+        position(of: offset).map { ($0.row - top, $0.column) }
+    }
+
+    /// Текст куска ввода для буфера обмена. Ряды экрана, которые агент перенес сам, склеиваются пробелом: перенос
+    /// его, если первое слово следующего ряда в этот уже не влезло бы.
+    func text(in range: Range<Int>) -> String {
+        var text = characters
+        for (row, next) in zip(rows, rows.dropFirst()) where range.contains(next.start - 1) {
+            let word = characters[next.start..<(next.start + next.stops.count - 1)].prefix { $0 != " " && $0 != "\u{a0}" }
+            guard !word.isEmpty, let end = row.stops.last, row.stops.count > 1 else { continue }
+            if end + 1 + (next.stops[word.count] - next.stops[0]) > columns - 2 { text[next.start - 1] = " " }
+        }
+        return String(text[range]).replacingOccurrences(of: "\u{a0}", with: " ")
     }
 
     enum StepUnit { case character, word, line, all }

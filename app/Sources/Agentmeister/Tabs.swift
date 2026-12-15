@@ -2277,6 +2277,7 @@ final class AppTerminalView: LocalProcessTerminalView {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if let view = event.window?.firstResponder as? AppTerminalView {
             if view.handlePromptDelete(event, modifiers: modifiers) { return nil }
+            if modifiers == .command, event.shortcutLetter == "x", view.cutPromptText() { return nil }
             // ⇧← ⇧→ по символу, ⌥⇧ и ⌃⇧ по слову, ⌘⇧ до края строки, ⌘⇧↑ ⌘⇧↓ до края ввода
             let arrows: [UInt16: Bool] = [123: false, 124: true, 126: false, 125: true]
             let vertical = event.keyCode == 126 || event.keyCode == 125
@@ -2591,12 +2592,48 @@ final class AppTerminalView: LocalProcessTerminalView {
         return true
     }
 
-    /// Любая другая клавиша заканчивает выделение стрелками: следующее начнется от курсора.
+    /// Любая другая клавиша заканчивает выделение стрелками: следующее начнется от курсора. Выделение мышью SwiftTerm
+    /// по этой клавише снимет сам, и возвращать его уже не нужно.
     func endPromptKeys() {
+        promptSelection = nil
         guard promptKeys != nil else { return }
         promptKeys = nil
-        promptSelection = nil
         if selectionActive { selectNone() }
+    }
+
+    nonisolated override func selectionChanged(source: Terminal) {
+        super.selectionChanged(source: source)
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.restorePromptSelection() }
+        }
+    }
+
+    /// Пока агент работает, его вывод двигает поле ввода, и SwiftTerm снимает подсветку: под ней уже другой текст.
+    /// Ввод при этом тот же, поэтому подсветка возвращается на него на новом месте. Кадр мог попасть на середину
+    /// перерисовки, тогда поля на экране еще нет, и попытка повторяется.
+    private func restorePromptSelection(attempt: Int = 0) {
+        guard let edit = promptSelection, !selectionActive, promptPress == nil else { return }
+        guard window?.firstResponder === self, NSEvent.pressedMouseButtons == 0 else {
+            promptSelection = nil
+            promptKeys = nil
+            return
+        }
+        if let (line, top, cell) = promptLine(tokens: edit.line.hasTokens) {
+            if line.sameInput(as: edit.line), highlightPrompt(line, edit.range, top: top, cell: cell),
+               let text = getSelection() {
+                promptSelection = (line, edit.range, text)
+                return
+            }
+        } else if attempt < 20 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [weak self] in
+                // за это время выделить могли другое
+                guard let self, let now = self.promptSelection, now.line == edit.line, now.range == edit.range else { return }
+                self.restorePromptSelection(attempt: attempt + 1)
+            }
+            return
+        }
+        promptSelection = nil
+        promptKeys = nil
     }
 
     /// Подсветка SwiftTerm над частью ввода: его же выделение, протянутое мышью, поэтому ⌘C его копирует.
@@ -2631,7 +2668,17 @@ final class AppTerminalView: LocalProcessTerminalView {
         // SwiftTerm keeps the last drag endpoint when the button is released.
         let end = promptHit(lastPromptDrag ?? event, drag: true)
         if end?.inComposer == true { promptTouched = true }
-        guard let press = promptPress, let hit = end, hit.line == press.line else { return }
+        guard let press = promptPress, let hit = end, hit.line.sameInput(as: press.line) else { return }
+        // вывод агента сдвинул поле, пока кнопка была нажата: подсветка началась не на том тексте или пропала
+        if hit.line.top != press.line.top, press.clicks == 1, press.offset != hit.offset {
+            let range = min(press.offset, hit.offset)..<max(press.offset, hit.offset)
+            if let (line, top, cell) = promptLine(), line.sameInput(as: hit.line),
+               highlightPrompt(line, range, top: top, cell: cell), let text = getSelection() {
+                promptSelection = (line, range, text)
+                promptTouched = true
+            }
+            return
+        }
         if let text = getSelection(), !text.isEmpty {
             if let range = hit.line.selection(from: press.offset, to: hit.offset, word: press.clicks == 2, selected: text) {
                 promptSelection = (hit.line, range, text)
@@ -2647,62 +2694,121 @@ final class AppTerminalView: LocalProcessTerminalView {
     private func handlePromptDelete(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) -> Bool {
         guard modifiers.isEmpty, event.keyCode == 51 || event.keyCode == 117,
               tab?.spec.claudeSession == true || tab?.spec.codexSession == true,
-              !hasMarkedText(), selectionActive else { return false }
+              !hasMarkedText(), selectionActive || promptSelection != nil else { return false }
         // Delete would erase a character before the cursor and leave the highlight in place, for example on a
         // highlight across two rows of a long prompt. A highlight in the output lets Delete through.
-        guard let edit = promptSelection else { return promptTouched }
+        guard promptSelection != nil else { return promptTouched }
+        erasePromptSelection()
+        return true
+    }
+
+    /// ⌘X: выделенное во вводе уходит в буфер обмена и стирается. false, когда во вводе ничего не выделено.
+    func cutPromptText() -> Bool {
+        guard promptSelection != nil, !hasMarkedText() else { return false }
+        erasePromptSelection(cut: true)
+        return true
+    }
+
+    /// Пункт меню «Вырезать».
+    @objc func cut(_ sender: Any?) {
+        if !cutPromptText() { NSSound.beep() }
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        item.action == #selector(cut(_:)) ? promptSelection != nil : super.validateUserInterfaceItem(item)
+    }
+
+    private func erasePromptSelection(cut: Bool = false) {
+        guard let edit = promptSelection else { return }
         let keys = promptKeys
-        defer {
-            promptSelection = nil
-            promptKeys = nil
+        promptSelection = nil
+        promptKeys = nil
+        // выделено уже что-то другое, например весь терминал
+        if selectionActive, getSelection() != edit.text { return }
+        erasePrompt(edit.line, edit.range, head: keys?.head, cut: cut)
+    }
+
+    private func erasePrompt(_ line: PromptMouseLine, _ range: Range<Int>, head: Int?, cut: Bool, attempt: Int = 0) {
+        let whole = range == 0..<line.length
+        guard let current = promptLine(tokens: whole)?.line else {
+            // агент посреди перерисовки: поля на экране сейчас нет
+            guard attempt < 20, tab?.running == true else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [weak self] in
+                self?.erasePrompt(line, range, head: head, cut: cut, attempt: attempt + 1)
+            }
+            return
         }
-        // the screen changed since the drag: the highlight no longer matches the input
-        let whole = edit.range == 0..<edit.line.length
-        guard getSelection() == edit.text, let current = promptLine(tokens: whole)?.line,
-              current.sameInput(as: edit.line) else { return true }
-        selectNone()
+        // the text changed since the drag: the range is not what was highlighted
+        guard current.sameInput(as: line) else { return }
+        // на экране вместо вставки только ее метка. Полный текст отдает редактор Claude Code, без него вырезать
+        // значило бы потерять вставку
+        if cut, current.hasTokens, tab?.spec.claudeSession != true || tab?.canEditInput != true {
+            NSSound.beep()
+            return
+        }
+        if selectionActive { selectNone() }
+        if cut, !current.hasTokens { Self.putOnPasteboard(current.text(in: range)) }
         if whole {
-            clearPromptInput(current, head: keys?.head)
-            return true
+            clearPromptInput(current, head: head, cut: cut)
+            return
         }
         // after Shift+arrows the screen may not show the cursor where the last arrows took it yet
-        let move = current.movement(from: keys?.head, to: edit.range.lowerBound)
-        let erase = String(repeating: "\u{1b}[3~", count: edit.range.count)
-        guard !move.isEmpty, let start = edit.line.position(of: edit.range.lowerBound) else {
-            send(txt: move + erase)
-            return true
+        let move = current.movement(from: head, to: range.lowerBound)
+        let erase = String(repeating: "\u{1b}[3~", count: range.count)
+        guard !move.isEmpty, let start = current.place(of: range.lowerBound) else {
+            press(move + erase)
+            return
         }
         // Several blanks at a wrap point show as one, so the count of arrows across rows can fall short. Erase only
-        // once the cursor stands where the highlight begins, or text outside the highlight would go.
-        send(txt: move)
+        // once the cursor stands where the highlight begins, or text outside the highlight would go. The input itself
+        // may move on the screen meanwhile.
+        press(move)
         Task { @MainActor [weak self] in
-            for _ in 0..<20 {
+            for _ in 0..<40 {
                 try? await Task.sleep(for: .milliseconds(25))
                 guard let self, self.tab?.running == true else { return }
-                if let screen = self.terminalContentSnapshot(region: .viewport),
-                   screen.cursorRow == start.row, screen.cursorColumn == start.column {
-                    self.send(txt: erase)
+                if let now = self.promptLine()?.line, let at = now.place(of: now.caret), at == start {
+                    self.press(erase)
                     return
                 }
             }
         }
-        return true
+    }
+
+    /// Для тестов: клавиши, которые правка ввода отправила агенту.
+    var onPress: ((String) -> Void)?
+
+    private func press(_ keys: String) {
+        onPress?(keys)
+        send(txt: keys)
+    }
+
+    private static func putOnPasteboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     /// Стереть весь ввод. У Claude Code одним заходом в его редактор с пустым текстом: стрелки через переносы строк
     /// Claude Code считает не так, как видно на экране, и курсор не доходил до начала. У Codex, или если заход не
-    /// вышел, стрелками в начало и Delete с запасом: лишние упрутся в края ввода.
-    private func clearPromptInput(_ line: PromptMouseLine, head: Int?) {
+    /// вышел, стрелками в начало и Delete с запасом: лишние упрутся в края ввода. При вырезании редактор отдает
+    /// и прежний текст, с раскрытыми вставками и без переносов экрана.
+    private func clearPromptInput(_ line: PromptMouseLine, head: Int?, cut: Bool) {
         let keys = { [weak self] in
             let spare = line.length * 2 + 16
-            self?.send(txt: line.movement(from: spare, to: 0) + String(repeating: "\u{1b}[3~", count: spare))
+            self?.press(line.movement(from: spare, to: 0) + String(repeating: "\u{1b}[3~", count: spare))
         }
         guard let tab, tab.spec.claudeSession, tab.canEditInput, !tab.inputBusy else {
             keys()
             return
         }
         tab.callInputEditor(["mode": "write", "text": "", "force": true]) { status in
-            if status?["ok"] as? Bool != true { keys() }
+            if status?["ok"] as? Bool == true {
+                if cut { Self.putOnPasteboard(status?["was"] as? String ?? line.text(in: 0..<line.length)) }
+            } else if cut, line.hasTokens {
+                NSSound.beep()
+            } else {
+                keys()
+            }
         }
     }
 
