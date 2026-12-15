@@ -3,6 +3,10 @@
 The page a pairing QR link opens when the Agentmeister app isn't on the phone, plus Android App Links
 (`.well-known/assetlinks.json`). Static, no scripts: English at `/`, Russian at `/ru/`.
 
+The phone screenshots in `img/` are WebP copies of `docs/screenshots/{,ru/}phone-tabs-*.png` and `iphone-approval-*.png`:
+`cwebp -q 82 -resize 560 0 <png> -o remote/page/img/<tabs|approval>-<en|ru>-<dark|light>.webp`. On a narrow screen the QR
+steps go above them, because phones land here from the code.
+
 `/access/` (and `/ru/access/`) is the form that asks for a key to the shared relay. It posts straight to the relay
 (`POST /v1/request`, `relay.py --requests-page https://remote.monoroh.com`), which answers with a redirect to
 `/access/sent/` or `/access/error/`. nginx has to allow it: `form-action 'self' https://relay.monoroh.com` in the

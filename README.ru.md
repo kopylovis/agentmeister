@@ -1423,7 +1423,8 @@ Google не ходит: к ним ходит только Mac, своим мар
 Code, Codex и Antigravity. Тестировщики получают приложение для Android через Firebase App Distribution, для iPhone
 через TestFlight. Как подключиться, написано на [remote.monoroh.com](https://remote.monoroh.com/ru/).
 
-- **Ретранслятор.** Mac и телефон встречаются на ретрансляторе: по умолчанию общий `relay.monoroh.com`, или свой
+- **Ретранслятор.** Mac и телефон встречаются на ретрансляторе: по умолчанию общий `relay.monoroh.com`, к нему
+  нужен ключ ([попросить](https://remote.monoroh.com/ru/access/)), или свой
   `remote/relay/relay.py` за TLS (см. `remote/relay/README.md`). Он только сводит их и не видит ни содержимого, ни
   того, какой телефон подключился: они говорят через Noise (`remote/PROTOCOL.md`). Mac подключается к нему сам,
   слушающего порта у приложения нет.

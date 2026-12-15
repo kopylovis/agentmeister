@@ -11,24 +11,58 @@
 <link rel="alternate" hreflang="en" href="/">
 </head>
 <body>
-<main>
-<div class="top"><img src="/icon.png" alt=""><a class="lang" href="/" hreflang="en" lang="en">English</a></div>
-<h1>Agentmeister на телефоне</h1>
-<p>Эта ссылка связывает телефон с Agentmeister на Mac. Если ты видишь эту страницу, приложения на телефоне пока нет.</p>
-<ol>
-<li><b>Установи Agentmeister</b>Android: приглашение тестировщика приходит письмом от Firebase App Distribution. iPhone: приглашение приходит из TestFlight.</li>
-<li><b>Отсканируй QR еще раз</b>В приложении кнопкой «Сканировать QR», на Android можно и камерой телефона. Код на Mac живет 2 минуты, при необходимости покажи новый.</li>
-<li><b>Впиши код на Mac</b>Шесть цифр, которые покажет телефон.</li>
+<header class="wrap">
+<a class="brand" href="/ru/"><img src="/icon.png" alt="">Agentmeister</a>
+<a href="/ru/access/">Ключ</a>
+<a class="gh" href="https://github.com/kopylovis/agentmeister">GitHub</a>
+<a href="/" hreflang="en" lang="en">English</a>
+</header>
+<main class="wrap">
+<div class="hero">
+<div>
+<h1>Агенты с твоего Mac на телефоне</h1>
+<p class="lead">Claude Code, Codex и Antigravity работают на Mac. С телефона видно их вкладки, можно отвечать на вопросы и запускать новые сессии.</p>
+<div class="acts"><a class="btn go" href="/ru/access/">Попросить ключ</a><a class="btn" href="https://github.com/kopylovis/agentmeister">Agentmeister для macOS</a></div>
+</div>
+<div class="shots">
+<picture><source media="(prefers-color-scheme: light)" srcset="/img/tabs-ru-light.webp"><img src="/img/tabs-ru-dark.webp" width="560" height="1250" alt="Список вкладок на Android: один агент ждет разрешения"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="/img/approval-ru-light.webp"><img src="/img/approval-ru-dark.webp" width="560" height="1217" alt="Запрос разрешения на iPhone с кнопками Отказать и Разрешить"></picture>
+</div>
+</div>
+<section class="qr" id="qr">
+<h2>Открылось по QR-коду?</h2>
+<p>Ссылка связывает телефон с Mac, но приложения на этом телефоне еще нет.</p>
+<ol class="steps">
+<li><h3>Установи Agentmeister</h3><p>Android: приглашение придет письмом от Firebase App Distribution. iPhone: от TestFlight.</p></li>
+<li><h3>Отсканируй код еще раз</h3><p>Кнопкой сканирования в приложении. Код живет 2 минуты, если не успел, покажи на Mac новый.</p></li>
+<li><h3>Введи на Mac шесть цифр</h3><p>Их покажет телефон, а окно на Mac уже ждет.</p></li>
 </ol>
-<h2>Что умеет приложение</h2>
-<ul>
-<li>Показывает вкладки агентов на Mac: Claude Code, Codex и Antigravity, их экраны и лимиты.</li>
-<li>Отправляет запросы и файлы, отвечает на запросы разрешения, вопросы и планы, запускает и закрывает сессии.</li>
-<li>Открывает сайты через proxy Mac, с выключенным WebRTC.</li>
-<li>К сервисам ИИ ходит только Mac, своим маршрутом, и телефон не выдает твой регион.</li>
-</ul>
-<p><a href="https://github.com/kopylovis/agentmeister">Agentmeister для macOS на GitHub</a></p>
-<small>Код сопряжения из ссылки остается на телефоне: часть после # браузер на сервер не отправляет. Эта страница не загружает скриптов.</small>
+</section>
+<section>
+<h2>Что можно с телефона</h2>
+<dl class="can">
+<div><dt>Отвечать</dt><dd>Разрешения, вопросы и планы приходят уведомлением. Можно разрешить, отказать или добавить пояснение агенту.</dd></div>
+<div><dt>Давать задачи</dt><dd>Набрать или надиктовать запрос, приложить фото или файл, открыть сессию в любом проекте.</dd></div>
+<div><dt>Следить</dt><dd>Экраны агентов, подзадачи, контекст и лимиты подписок, как на Mac.</dd></div>
+<div><dt>Открывать ссылки</dt><dd>Сайты открываются через proxy твоего Mac с выключенным WebRTC и видят адрес подписки.</dd></div>
+</dl>
+</section>
+<section>
+<h2>Как идет связь</h2>
+<ol class="path">
+<li><h3>Телефон</h3><p>Хранит свой ключ. К сервисам ИИ не обращается, поэтому не выдает твой регион.</p></li>
+<li><h3>Ретранслятор</h3><p>Передает зашифрованные сообщения. Прочитать их не может.</p></li>
+<li><h3>Mac</h3><p>Запускает агентов и ходит к сервисам ИИ своим маршрутом.</p></li>
+</ol>
+</section>
+<section>
+<h2>Нужен ретранслятор</h2>
+<div class="two">
+<div class="card"><h3>Общий</h3><p>Его держу я и даю доступ вручную. Оставь почту, в ответ пришлю ключ для твоего Mac.</p><a class="btn go" href="/ru/access/">Попросить ключ</a></div>
+<div class="card"><h3>Свой</h3><p>Один файл на Python на любом сервере с доменом. Без ключа и заявки, пределы задаешь сам.</p><a class="btn" href="https://github.com/kopylovis/agentmeister/blob/main/remote/relay/README.md">Как поставить</a></div>
+</div>
+</section>
 </main>
+<footer class="wrap"><p>Код подключения из ссылки остается на телефоне: браузер не отправляет серверу часть адреса после #. Сайт не загружает скриптов и не ставит cookie.</p></footer>
 </body>
 </html>

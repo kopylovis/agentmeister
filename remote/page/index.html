@@ -11,24 +11,58 @@
 <link rel="alternate" hreflang="ru" href="/ru/">
 </head>
 <body>
-<main>
-<div class="top"><img src="/icon.png" alt=""><a class="lang" href="/ru/" hreflang="ru" lang="ru">Русский</a></div>
-<h1>Agentmeister on your phone</h1>
-<p>This link pairs your phone with Agentmeister on your Mac. If you see this page, the app isn't on this phone yet.</p>
-<ol>
-<li><b>Install Agentmeister</b>Android: the tester invite comes by email from Firebase App Distribution. iPhone: the invite comes from TestFlight.</li>
-<li><b>Scan the QR code again</b>In the app with Scan QR, or with the phone's camera on Android. The code on the Mac lives for 2 minutes, show a new one if needed.</li>
-<li><b>Type the code on the Mac</b>The six digits your phone shows.</li>
+<header class="wrap">
+<a class="brand" href="/"><img src="/icon.png" alt="">Agentmeister</a>
+<a href="/access/">Get a key</a>
+<a class="gh" href="https://github.com/kopylovis/agentmeister">GitHub</a>
+<a href="/ru/" hreflang="ru" lang="ru">Русский</a>
+</header>
+<main class="wrap">
+<div class="hero">
+<div>
+<h1>Your Mac's agents, on your phone</h1>
+<p class="lead">Claude Code, Codex and Antigravity keep working on the Mac. From the phone you see their tabs, answer their questions and start new sessions.</p>
+<div class="acts"><a class="btn go" href="/access/">Ask for a relay key</a><a class="btn" href="https://github.com/kopylovis/agentmeister">Agentmeister for macOS</a></div>
+</div>
+<div class="shots">
+<picture><source media="(prefers-color-scheme: light)" srcset="/img/tabs-en-light.webp"><img src="/img/tabs-en-dark.webp" width="560" height="1250" alt="The tab list on an Android phone: one agent is waiting for permission"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="/img/approval-en-light.webp"><img src="/img/approval-en-dark.webp" width="560" height="1217" alt="A permission request on an iPhone with Deny and Allow buttons"></picture>
+</div>
+</div>
+<section class="qr" id="qr">
+<h2>Came here from a QR code?</h2>
+<p>The link pairs your phone with your Mac, but the app isn't on this phone yet.</p>
+<ol class="steps">
+<li><h3>Install Agentmeister</h3><p>Android: the invite comes by email from Firebase App Distribution. iPhone: from TestFlight.</p></li>
+<li><h3>Scan the code again</h3><p>With Scan QR in the app. A code lives for 2 minutes, so show a new one on the Mac if needed.</p></li>
+<li><h3>Type six digits on the Mac</h3><p>The phone shows them, the window on the Mac is waiting for them.</p></li>
 </ol>
-<h2>What the app does</h2>
-<ul>
-<li>Shows the agent tabs open on the Mac: Claude Code, Codex and Antigravity, their screens and limits.</li>
-<li>Sends prompts and files, answers permission requests, questions and plans, starts and closes sessions.</li>
-<li>Opens sites through the Mac's proxy, with WebRTC off.</li>
-<li>Only the Mac talks to the AI services, on its own route, so the phone doesn't reveal your region.</li>
-</ul>
-<p><a href="https://github.com/kopylovis/agentmeister">Agentmeister for macOS on GitHub</a></p>
-<small>The pairing code in the link stays on the phone: browsers don't send the part after # to the server. This page loads no scripts.</small>
+</section>
+<section>
+<h2>What you can do from the phone</h2>
+<dl class="can">
+<div><dt>Answer</dt><dd>Permissions, questions and plans come with a notification. Allow, deny or add a comment for the agent.</dd></div>
+<div><dt>Send work</dt><dd>Type or dictate a prompt, attach a photo or a file, start a session in any project.</dd></div>
+<div><dt>Keep an eye on things</dt><dd>Agent screens, subtasks, context and subscription limits, as on the Mac.</dd></div>
+<div><dt>Open links</dt><dd>Sites open through the Mac's proxy with WebRTC off, so they see the subscription's address.</dd></div>
+</dl>
+</section>
+<section>
+<h2>How it connects</h2>
+<ol class="path">
+<li><h3>Phone</h3><p>Holds its own key. It never talks to AI services, so it doesn't reveal your region.</p></li>
+<li><h3>Relay</h3><p>Passes encrypted messages along. It can't read them.</p></li>
+<li><h3>Mac</h3><p>Runs the agents and goes to the AI services on its own route.</p></li>
+</ol>
+</section>
+<section>
+<h2>You need a relay</h2>
+<div class="two">
+<div class="card"><h3>Shared</h3><p>I run this one and give access by hand. Leave your email, I'll reply with a key for your Mac.</p><a class="btn go" href="/access/">Ask for a relay key</a></div>
+<div class="card"><h3>Your own</h3><p>One Python file on any server with a domain. No key, no request, your limits.</p><a class="btn" href="https://github.com/kopylovis/agentmeister/blob/main/remote/relay/README.md">How to set it up</a></div>
+</div>
+</section>
 </main>
+<footer class="wrap"><p>The pairing code in the link stays on the phone: browsers don't send the part after # to the server. This site loads no scripts and sets no cookies.</p></footer>
 </body>
 </html>
