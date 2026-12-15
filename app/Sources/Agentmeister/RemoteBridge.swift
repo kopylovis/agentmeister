@@ -23,6 +23,8 @@ final class RemoteBridge: ObservableObject {
     @Published private(set) var status = Status.off
     @Published private(set) var pairing = RemotePairing.idle
     @Published private(set) var live = 0
+    /// id устройств на связи.
+    @Published private(set) var livePhones: Set<String> = []
     @Published private(set) var phones: [RemoteStore.Phone] = []
     @Published private(set) var keyKind: String?
     /// Отпечаток ключа Mac, как его показывает телефон в настройках: первые 6 байт SHA-256 публичного ключа.
@@ -194,7 +196,10 @@ final class RemoteBridge: ObservableObject {
             self?.phones = list
             self?.stamps["phones.json"] = RemoteStore.modified("phones.json")
         }
-        host.onLiveChanged = { [weak self] in self?.live = $0 }
+        host.onLiveChanged = { [weak self, weak host] in
+            self?.live = $0
+            self?.livePhones = host?.livePhones ?? []
+        }
         host.source = Workspace.main
         host.approvals = approvals
         host.web = RemoteWeb.shared
@@ -372,11 +377,12 @@ final class RemoteBridge: ObservableObject {
     // MARK: для окна настроек
 
     /// Демо для скриншотов: мост не подключается, состояние подставляется сценой.
-    func demo(status: Status, pairing: RemotePairing, live: Int, keyKind: String) {
+    func demo(status: Status, pairing: RemotePairing, live: Set<String>, keyKind: String) {
         guard Demo.active else { return }
         self.status = status
         self.pairing = pairing
-        self.live = live
+        self.live = live.count
+        livePhones = live
         self.keyKind = keyKind
         keyFingerprint = "0AE6 · F278 · F648"
     }

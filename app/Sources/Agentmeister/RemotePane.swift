@@ -17,7 +17,12 @@ struct RemotePane: View {
     @State private var secret: SecretRequest?
     @State private var pickingPushKey = false
     @State private var pairingOpen = Demo.active && Demo.scene.hasPrefix("remote-pair")
+    @State private var pairKind = Demo.scene == "remote-pair-mac" ? PairKind.mac : .phone
+    @State private var relayOpen = false
+    @State private var pushOpen = false
     @State private var revoking: SettingsData.Remote.Phone?
+    @ObservedObject private var macs = RemoteMacMode.shared
+    @Environment(\.openWindow) private var openWindow
     @AppStorage(RemoteWeb.enabledKey) private var webOn = false
 
     var l: L { L(settings.state.lang) }
@@ -34,312 +39,422 @@ struct RemotePane: View {
         SettingsRow(title, sub, titleFont: .system(size: 13, weight: .medium), control: control)
     }
 
+    private func pair(_ kind: PairKind) {
+        pairKind = kind
+        bridge.startPairing()
+        pairingOpen = true
+    }
+
     var body: some View {
         PaneTitle(l.t("Удаленный доступ", "Remote access"))
         if let r = data?.remote {
+            access(r)
+            devices(r)
             GlassSection {
-                row(l.t("Доступ с телефона и другого Mac", "Access from a phone or another Mac"),
-                    l.t("Телефон видит вкладки и отвечает агентам через твой ретранслятор. Сам телефон к Anthropic, OpenAI и Google не ходит: к ним ходит только Mac, своим маршрутом.",
-                        "The phone sees the tabs and answers agents through your relay. The phone itself never talks to Anthropic, OpenAI or Google: only the Mac does, on its own route.")) {
-                    HeaderSwitch(label: "remote", on: r.enabled) { run(["remote", $0 ? "on" : "off"]) }
-                }
-                row(l.t("Браузер с телефона и другого Mac", "Browser from the phone and another Mac"),
-                    l.t("Ссылки из вкладок, открытые на телефоне или на другом Mac, идут в сеть через proxy этого Mac, как proxy browser: сайты видят выход подписки и его часовой пояс. Нужен этот Mac на связи.",
-                        "Links from tabs opened on the phone or on another Mac go online through this Mac's proxy, like the proxy browser: sites see the subscription's exit and its time zone. Needs this Mac online.")) {
+                row(l.t("Браузер через proxy этого Mac", "Browser through this Mac's proxy"),
+                    l.t("Ссылки из вкладок на телефоне и другом Mac открываются с адреса подписки и с его часовым поясом, пока этот Mac на связи.",
+                        "Links from tabs on the phone and another Mac open from the subscription's address and time zone while this Mac is online.")) {
                     Toggle("", isOn: $webOn).toggleStyle(.switch).labelsHidden()
-                }
-                row(l.t("Состояние", "Status"), statusDetail) {
-                    StatusChip(text: statusText, ok: bridge.status == .online)
-                }
-                row(l.t("Ретранслятор", "Relay"),
-                    r.shared == true ? l.t("Общий ретранслятор Agentmeister. Сводит Mac и телефон, содержимого не видит", "The shared Agentmeister relay. Connects the Mac and the phone, can't see the content")
-                        : l.t("Сводит Mac и телефон, содержимого не видит. Можно поставить свой: remote/relay/README.md", "Connects the Mac and the phone, can't see the content. You can run your own: remote/relay/README.md")) {
-                    HStack(spacing: 8) {
-                        if r.shared != true {
-                            Button(l.t("Общий", "Shared")) { run(["remote", "relay", "default"]) }
-                                .buttonStyle(PillStyle(small: true))
-                                .help(l.t("Общий ретранслятор Agentmeister: relay.monoroh.com", "The shared Agentmeister relay: relay.monoroh.com"))
-                        }
-                        TextField("https://relay.example", text: $relay).textFieldStyle(.roundedBorder).frame(width: 260)
-                            .onChange(of: relay) { edited = true }
-                    }
-                }
-                row(l.t("Ссылка в QR", "QR link"),
-                    l.t("Открывает приложение Agentmeister на телефоне, а без него страницу установки", "Opens the Agentmeister app on the phone, or the install page without it")) {
-                    TextField("https://phone.example", text: $page).textFieldStyle(.roundedBorder).frame(width: 260)
-                        .onChange(of: page) { edited = true }
-                }
-                if edited {
-                    HStack {
-                        Spacer()
-                        Button(l.t("Сохранить адреса", "Save addresses")) {
-                            edited = false
-                            run(["remote", "relay", relay, "--page", page])
-                        }
-                        .buttonStyle(PillStyle(prominent: true))
-                    }
-                }
-                row(l.t("Ключ ретранслятора", "Relay key"),
-                    r.token ? l.t("Ключ администратора сохранен, сессиям в песочнице proxy не виден", "Admin key saved, invisible to proxied sessions")
-                        : r.accessKey == true ? l.t("Ключ пользователя сохранен, сессиям в песочнице proxy не виден", "User key saved, invisible to proxied sessions")
-                        : l.t("Ключ выдает хозяин ретранслятора. Для своего ретранслятора вставь токен администратора",
-                              "The relay's owner issues the key. For your own relay paste the admin token")) {
-                    Button(r.token || r.accessKey == true ? l.t("Заменить…", "Replace…") : l.t("Задать…", "Set…")) {
-                        secret = SecretRequest(title: l.t("Ключ ретранслятора", "Relay key"),
-                                               prompt: l.t("Ключ от хозяина ретранслятора (начинается с amr_ или ama_) или токен из файла admin-token на своем ретрансляторе. Он уходит в agentmeister remote token через stdin.",
-                                                           "The key from the relay's owner (starts with amr_ or ama_), or the token from the admin-token file on your own relay. It goes to agentmeister remote token via stdin."),
-                                               args: ["remote", "token"])
-                    }
-                    .buttonStyle(PillStyle(small: true))
-                }
-                // отпечаток для сверки с настройками телефона: там он стоит в строке «Ключ Mac»
-                row(l.t("Ключ Mac", "Mac key"), keyText(r.key) + (bridge.keyFingerprint.map { " · " + l.t("отпечаток ", "fingerprint ") + $0 } ?? "")) { EmptyView() }
-                row(l.t("Push на телефон", "Push to the phone"),
-                    r.push.map { l.t("Через Firebase \($0), зашифрован ключом телефона: прочитать его может только телефон", "Through Firebase \($0), sealed with the phone's key: only the phone can read it") }
-                        ?? (bridge.relayPush || Demo.active ? l.t("Через ретранслятор, зашифрован ключом телефона: ретранслятор его не прочитает", "Through the relay, sealed with the phone's key: the relay can't read it")
-                            : l.t("Выключен: ретранслятор push не отправляет. Для своего ретранслятора можно дать Mac ключ сервисного аккаунта Firebase", "Off: the relay doesn't send push. With your own relay you can give the Mac a Firebase service account key"))) {
-                    HStack(spacing: 8) {
-                        if r.push != nil {
-                            Button(l.t("Выключить", "Turn off")) { run(["remote", "push", "off"]) }.buttonStyle(PillStyle())
-                        }
-                        // ключ на Mac нужен только своему ретранслятору без push: общий отправляет push сам
-                        if r.push != nil || !bridge.relayPush {
-                            Button(r.push == nil ? l.t("Выбрать ключ…", "Choose key…") : l.t("Заменить…", "Replace…")) { pickingPushKey = true }
-                                .buttonStyle(PillStyle())
-                        }
-                    }
-                    .fileImporter(isPresented: $pickingPushKey, allowedContentTypes: [.json]) { result in
-                        if case .success(let url) = result {
-                            let ok = url.startAccessingSecurityScopedResource()
-                            defer { if ok { url.stopAccessingSecurityScopedResource() } }
-                            run(["remote", "push", url.path])
-                        }
-                    }
-                }
-                if let error {
-                    Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled)
+                        .accessibilityLabel(l.t("Браузер через proxy этого Mac", "Browser through this Mac's proxy"))
                 }
             }
-            phones(r)
-            OtherMacsSection(l: l)
-            // выдавать ключи может только токен или ключ администратора
-            if r.token, let relay = r.relay { RelayKeysSection(l: l, relay: relay, shared: r.shared == true).id("relay-keys") }
-            Note(text: l.t("Запросы разрешения Claude Code приходят и на телефон, пока он сопряжен. Засчитывается первый ответ: в терминале, на телефоне или в Telegram. Ответ телефона Mac записывает в папку, закрытую для сессий в песочнице proxy, и подписывает тем, что показал, так что агент не ответит за тебя.",
-                           "Claude Code permission requests also go to the phone while one is paired. The first answer counts: in the terminal, on the phone or in Telegram. The Mac writes the phone's answer to a folder proxied sessions can't write to and binds it to what it showed, so the agent can't answer for you."))
-            Note(text: l.t("Ключ Mac, токен и список телефонов лежат в ~/.config/agentmeister/remote. Сессиям в песочнице proxy эта папка закрыта и на чтение, и на запись. Вкладки напрямую и Antigravity идут без песочницы и видят ее, как и остальные секреты на этом Mac.",
-                           "The Mac key, the token and the phone list live in ~/.config/agentmeister/remote. Proxied sessions can neither read nor write that folder. Direct tabs and Antigravity run without the sandbox and can see it, like any other secret on this Mac."))
+            VStack(spacing: 0) {
+                FoldRow(title: l.t("Ретранслятор", "Relay"), summary: relaySummary(r), attention: !hasKey(r), open: $relayOpen) { relayRows(r) }
+                // выдавать ключи может только токен или ключ администратора
+                if r.token, let relay = r.relay {
+                    Divider().padding(.horizontal, 20)
+                    RelayKeysSection(l: l, relay: relay, shared: r.shared == true).id("relay-keys")
+                }
+                Divider().padding(.horizontal, 20)
+                FoldRow(title: l.t("Push и ключ Mac", "Push and the Mac key"), summary: pushSummary(r), open: $pushOpen) { pushRows(r) }
+            }
+            .padding(.vertical, 6)
+            .glassEffect(.regular, in: .rect(cornerRadius: 20))
         } else {
             ProgressView()
         }
     }
 
-    @ViewBuilder
-    private func phones(_ r: SettingsData.Remote) -> some View {
-        GlassSection(spacing: 10) {
-            HStack {
-                Text(l.t("Кто управляет этим Mac", "Who controls this Mac")).font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Button {
-                    bridge.startPairing()
-                    pairingOpen = true
-                } label: { Label(l.t("Подключить телефон или Mac", "Pair a phone or a Mac"), systemImage: "qrcode") }
-                .buttonStyle(PillStyle(small: true))
-                .disabled(bridge.status != .online && !Demo.active)
-                .help(bridge.status == .online ? "" : l.t("Сначала включи доступ и дождись подключения к ретранслятору",
-                                                          "Turn access on and wait for the relay connection first"))
+    private func hasKey(_ r: SettingsData.Remote) -> Bool { r.token || r.accessKey == true }
+
+    // MARK: Схема
+
+    private func access(_ r: SettingsData.Remote) -> some View {
+        GlassSection(spacing: 20) {
+            HStack(spacing: 24) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(statusTitle).font(.system(size: 15, weight: .semibold))
+                    Text(statusDetail ?? l.t("К сервисам ИИ ходит только Mac, своим маршрутом. Они не видят ни телефон, ни его адрес.",
+                                             "Only the Mac talks to the AI services, on its own route. They never see the phone or its address."))
+                        .font(.system(size: 12)).foregroundStyle(statusDetail == nil ? Ink.muted : Ink.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HeaderSwitch(label: l.t("Удаленный доступ", "Remote access"), on: r.enabled) { run(["remote", $0 ? "on" : "off"]) }
             }
-            if r.phones.isEmpty {
-                Text(l.t("Пока никого. Телефон подключается по QR, другой Mac по ссылке, а код с его экрана вводится здесь.",
-                         "No one yet. A phone pairs with a QR code, another Mac with a link, and you type the code from its screen here."))
+            RemoteScheme(mac: bridge.status, relay: r.relay.map(Self.host) ?? l.t("не выбран", "not chosen"),
+                         key: keyShort(r.key), devices: r.phones.count, onlyPhones: !r.phones.contains(where: \.isMac), live: bridge.live, l: l)
+            if let error {
+                Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled)
+            }
+        }
+    }
+
+    private static func host(_ url: String) -> String { URL(string: url)?.host() ?? url }
+
+    private var statusTitle: String {
+        switch bridge.status {
+        case .off: return l.t("Доступ выключен", "Access is off")
+        case .incomplete: return l.t("Не хватает адреса или ключа", "The address or the key is missing")
+        case .connecting: return l.t("Подключаюсь к ретранслятору", "Connecting to the relay")
+        case .online: return l.t("Доступ включен", "Access is on")
+        case .offline: return l.t("Нет связи с ретранслятором", "No relay connection")
+        case .keyError: return l.t("Ключ Mac не открывается", "The Mac key doesn't open")
+        }
+    }
+
+    private var statusDetail: String? {
+        switch bridge.status {
+        case .incomplete:
+            return l.t("Укажи их ниже в строке \"Ретранслятор\".", "Fill them in below, under Relay.")
+        case .offline(let code?) where code == 4409:
+            return l.t("Ящик уже занят другим подключением этого Mac. Связь восстановится сама.", "The mailbox is held by another connection of this Mac. It reconnects by itself.")
+        case .offline(let code?) where code == 4403:
+            return data?.remote.map(hasKey) == true
+                ? l.t("Ключ не подошел или отозван. Новый выдает хозяин ретранслятора.", "The key is wrong or revoked. The relay's owner issues a new one.")
+                : l.t("Этому ретранслятору нужен ключ от его хозяина. Вставь его ниже в строке \"Ретранслятор\".", "This relay needs a key from its owner. Paste it below, under Relay.")
+        case .offline(let code?) where code == 4429:
+            return l.t("На ретрансляторе нет мест или с этим ключом подключено слишком много Mac.", "The relay is full, or too many Macs use this key.")
+        case .offline(let code?) where code == 4401:
+            return l.t("Ретранслятор не принял токен.", "The relay rejected the token.")
+        case .offline:
+            return l.t("Ретранслятор недоступен, повтор каждые несколько секунд.", "The relay is unreachable, retrying every few seconds.")
+        case .keyError:
+            return l.t("Папку перенесли с другого Mac? Ключ Secure Enclave работает только на своем Mac.", "Was the folder copied from another Mac? A Secure Enclave key only works on its own Mac.")
+        case .off, .connecting, .online:
+            return nil
+        }
+    }
+
+    // MARK: Устройства
+
+    private func devices(_ r: SettingsData.Remote) -> some View {
+        GlassSection(spacing: 12) {
+            HStack {
+                Text(l.t("Устройства", "Devices")).font(.system(size: 13, weight: .semibold))
+                Spacer()
+                connectMenu
+            }
+            if r.phones.isEmpty, macs.macs.isEmpty, !macs.listBroken {
+                Text(l.t("Пока никого. Телефон подключается по QR, другой Mac по ссылке.", "No one yet. A phone connects with a QR code, another Mac with a link."))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
             ForEach(r.phones) { p in
-                HStack(spacing: 10) {
-                    Image(systemName: p.device?.contains("Mac") == true ? "laptopcomputer" : "iphone").foregroundStyle(Ink.muted).frame(width: 18)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(p.title(l)).font(.system(size: 13, weight: .medium))
-                        Text(p.subtitle(l)).font(.system(size: 11)).foregroundStyle(Ink.muted)
-                    }
-                    Spacer()
+                DeviceRow(icon: p.isMac ? "laptopcomputer" : "iphone", title: p.title(l), detail: p.subtitle(l, online: bridge.livePhones.contains(p.id))) {
                     Button(l.t("Отозвать", "Revoke")) { revoking = p }.buttonStyle(PillStyle(small: true))
                 }
             }
+            OtherMacRows(l: l)
         }
         .sheet(item: $secret) { SecretSheet(request: $0, l: l) { Task { await reload() } } }
         .sheet(isPresented: $pairingOpen, onDismiss: {
             if case .paired = bridge.pairing {} else { bridge.cancelPairing() }
             Task { await reload() }
         }) {
-            RemotePairSheet(bridge: bridge, l: l)
+            RemotePairSheet(bridge: bridge, l: l, kind: pairKind)
         }
         .confirmationDialog(l.t("Отозвать доступ?", "Revoke access?"), isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
                             presenting: revoking) { p in
             Button(l.t("Отозвать", "Revoke"), role: .destructive) { run(["remote", "forget", p.id]) }
         } message: { p in
-            Text(l.t("\(p.title(l)) потеряет доступ сразу. Подключить его снова можно новым QR.",
-                     "\(p.title(l)) loses access right away. You can pair it again with a new QR code."))
+            Text(l.t("\(p.title(l)) потеряет доступ сразу. Подключить его снова можно новым кодом.",
+                     "\(p.title(l)) loses access right away. You can connect it again with a new code."))
         }
         .onAppear {
             relay = r.relay ?? ""
             page = r.page ?? ""
+            // без ключа подключиться нельзя, поэтому строка, где его задают, сразу раскрыта
+            relayOpen = !hasKey(r) || Demo.scene == "settings-remote-details"
+            pushOpen = Demo.scene == "settings-remote-details"
             DispatchQueue.main.async { edited = false }
         }
     }
 
-    private var statusText: String {
-        switch bridge.status {
-        case .off: return l.t("выключен", "off")
-        case .incomplete: return l.t("нужны адреса и токен", "needs addresses and token")
-        case .connecting: return l.t("подключается", "connecting")
-        case .online: return bridge.live > 0 ? l.t("на связи, телефонов: \(bridge.live)", "online, phones: \(bridge.live)") : l.t("на связи", "online")
-        case .offline: return l.t("нет связи", "offline")
-        case .keyError: return l.t("ключ Mac не открывается", "Mac key unreadable")
+    private var connectMenu: some View {
+        let ready = bridge.status == .online || Demo.active
+        return Menu {
+            Section(ready ? l.t("Доступ к этому Mac", "Access to this Mac") : l.t("Доступ к этому Mac, нужна связь с ретранслятором", "Access to this Mac, needs the relay connection")) {
+                Button { pair(.phone) } label: { Label(l.t("Телефон по QR…", "Phone by QR code…"), systemImage: "iphone") }.disabled(!ready)
+                Button { pair(.mac) } label: { Label(l.t("Другой Mac по ссылке…", "Another Mac by link…"), systemImage: "laptopcomputer") }.disabled(!ready)
+            }
+            Section(l.t("Доступ с этого Mac", "Access from this Mac")) {
+                Button {
+                    macs.showPairing = true
+                    openWindow(id: "main")
+                    Workspace.bringMainWindowForward()
+                } label: { Label(l.t("Управлять другим Mac…", "Control another Mac…"), systemImage: "display") }
+                .disabled(macs.listBroken)
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text(l.t("Подключить", "Connect"))
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+        }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(PillStyle(prominent: true, small: true)).fixedSize()
+    }
+
+    // MARK: Ретранслятор, push и ключ Mac
+
+    private func relaySummary(_ r: SettingsData.Remote) -> String {
+        let place = r.shared == true ? l.t("общий", "shared") : r.relay.map(Self.host) ?? l.t("не выбран", "not chosen")
+        let key = r.token ? l.t("ключ администратора", "admin key") : r.accessKey == true ? l.t("ключ пользователя", "user key") : l.t("нужен ключ", "needs a key")
+        return place + " · " + key
+    }
+
+    @ViewBuilder
+    private func relayRows(_ r: SettingsData.Remote) -> some View {
+        row(l.t("Адрес", "Address"),
+            r.shared == true ? l.t("Общий ретранслятор Agentmeister. Прочитать сообщения он не может.", "The shared Agentmeister relay. It can't read the messages.")
+                : l.t("Прочитать сообщения ретранслятор не может. Как поставить свой, описано в remote/relay/README.md.", "The relay can't read the messages. remote/relay/README.md explains how to run your own.")) {
+            HStack(spacing: 8) {
+                if r.shared != true {
+                    Button(l.t("Общий", "Shared")) { run(["remote", "relay", "default"]) }
+                        .buttonStyle(PillStyle(small: true))
+                        .help(l.t("Общий ретранслятор Agentmeister, relay.monoroh.com", "The shared Agentmeister relay, relay.monoroh.com"))
+                }
+                field("https://relay.example", $relay)
+            }
+        }
+        row(l.t("Ключ ретранслятора", "Relay key"),
+            r.token ? l.t("Ключ администратора сохранен, сессиям в песочнице proxy не виден.", "Admin key saved, invisible to proxied sessions.")
+                : r.accessKey == true ? l.t("Ключ пользователя сохранен, сессиям в песочнице proxy не виден.", "User key saved, invisible to proxied sessions.")
+                : l.t("Ключ выдает хозяин ретранслятора. Для своего ретранслятора вставь токен администратора.",
+                      "The relay's owner issues the key. For your own relay paste the admin token.")) {
+            Button(hasKey(r) ? l.t("Заменить…", "Replace…") : l.t("Вставить ключ…", "Paste the key…")) {
+                secret = SecretRequest(title: l.t("Ключ ретранслятора", "Relay key"),
+                                       prompt: l.t("Ключ от хозяина ретранслятора начинается с amr_ или ama_. Для своего ретранслятора подойдет токен из файла admin-token. Он уходит в agentmeister remote token через stdin.",
+                                                   "A key from the relay's owner starts with amr_ or ama_. For your own relay use the token from the admin-token file. It goes to agentmeister remote token via stdin."),
+                                       args: ["remote", "token"])
+            }
+            .buttonStyle(PillStyle(prominent: !hasKey(r), small: true))
+        }
+        row(l.t("Ссылка в QR", "QR link"),
+            l.t("Открывает Agentmeister на телефоне, а без приложения страницу установки.", "Opens Agentmeister on the phone, or the install page without the app.")) {
+            field("https://phone.example", $page)
+        }
+        if edited {
+            HStack {
+                Spacer()
+                Button(l.t("Сохранить адреса", "Save addresses")) {
+                    edited = false
+                    run(["remote", "relay", relay, "--page", page])
+                }
+                .buttonStyle(PillStyle(prominent: true, small: true))
+            }
         }
     }
 
-    private var statusDetail: String? {
-        switch bridge.status {
-        case .offline(let code?) where code == 4409:
-            return l.t("Ящик уже занят другим подключением этого Mac. Связь восстановится сама.", "The mailbox is held by another connection of this Mac. It reconnects by itself.")
-        case .offline(let code?) where code == 4403:
-            return data?.remote?.accessKey == true || data?.remote?.token == true
-                ? l.t("Ключ не подошел или отозван. Новый выдает хозяин ретранслятора.", "The key is wrong or revoked. The relay's owner issues a new one.")
-                : l.t("Этому ретранслятору нужен ключ от его хозяина. Вставь его ниже.", "This relay needs a key from its owner. Paste it below.")
-        case .offline(let code?) where code == 4429:
-            return l.t("На ретрансляторе нет мест или с этим ключом подключено слишком много Mac", "The relay is full, or too many Macs use this key")
-        case .offline(let code?) where code == 4401:
-            return l.t("Ретранслятор не принял токен", "The relay rejected the token")
-        case .offline:
-            return l.t("Ретранслятор недоступен, повтор каждые несколько секунд", "The relay is unreachable, retrying every few seconds")
-        case .keyError:
-            return l.t("Папку перенесли с другого Mac? Ключ Secure Enclave работает только на своем Mac.", "Was the folder copied from another Mac? A Secure Enclave key only works on its own Mac.")
-        default:
-            return nil
+    private func field(_ placeholder: String, _ text: Binding<String>) -> some View {
+        TextField(placeholder, text: text).textFieldStyle(.plain).font(.system(size: 12))
+            .padding(.horizontal, 12).frame(width: 240, height: 28)
+            .background(Capsule().fill(Ink.field)).overlay(Capsule().strokeBorder(Ink.fieldBorder))
+            .onChange(of: text.wrappedValue) { edited = true }
+    }
+
+    private func pushSummary(_ r: SettingsData.Remote) -> String {
+        let push = r.push != nil ? l.t("через Firebase", "through Firebase")
+            : bridge.relayPush || Demo.active ? l.t("через ретранслятор", "through the relay") : l.t("push выключен", "push is off")
+        return push + (bridge.keyFingerprint.map { " · " + $0 } ?? "")
+    }
+
+    @ViewBuilder
+    private func pushRows(_ r: SettingsData.Remote) -> some View {
+        row(l.t("Push на телефон", "Push to the phone"),
+            r.push.map { l.t("Через Firebase \($0). Текст зашифрован, прочитать его может только телефон.", "Through Firebase \($0). The text is encrypted, only the phone can read it.") }
+                ?? (bridge.relayPush || Demo.active ? l.t("Через ретранслятор. Текст зашифрован, прочитать его может только телефон.", "Through the relay. The text is encrypted, only the phone can read it.")
+                    : l.t("Выключен, потому что ретранслятор push не отправляет. Для своего ретранслятора можно дать Mac ключ сервисного аккаунта Firebase.", "Off, because the relay doesn't send push. With your own relay you can give the Mac a Firebase service account key."))) {
+            HStack(spacing: 8) {
+                if r.push != nil {
+                    Button(l.t("Выключить", "Turn off")) { run(["remote", "push", "off"]) }.buttonStyle(PillStyle(small: true))
+                }
+                // ключ на Mac нужен только своему ретранслятору без push: общий отправляет push сам
+                if r.push != nil || !bridge.relayPush, !Demo.active {
+                    Button(r.push == nil ? l.t("Выбрать ключ…", "Choose key…") : l.t("Заменить…", "Replace…")) { pickingPushKey = true }
+                        .buttonStyle(PillStyle(small: true))
+                }
+            }
+            .fileImporter(isPresented: $pickingPushKey, allowedContentTypes: [.json]) { result in
+                if case .success(let url) = result {
+                    let ok = url.startAccessingSecurityScopedResource()
+                    defer { if ok { url.stopAccessingSecurityScopedResource() } }
+                    run(["remote", "push", url.path])
+                }
+            }
+        }
+        // отпечаток для сверки с настройками телефона: там он стоит в строке "Ключ Mac"
+        row(l.t("Ключ Mac", "Mac key"), keyText(r.key)) {
+            if let print = bridge.keyFingerprint {
+                Text(print).font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.text2).textSelection(.enabled)
+                    .help(l.t("Отпечаток ключа. На телефоне в строке Ключ Mac должен стоять такой же", "The key's fingerprint. The phone must show the same one in its Mac key row"))
+            }
+        }
+        Note(text: l.t("На запрос разрешения Claude Code можно ответить в терминале, на телефоне или в Telegram, засчитывается первый ответ. Ответ телефона Mac пишет в папку, закрытую для сессий в песочнице proxy, и связывает с тем, что показал, так что агент не ответит за тебя.",
+                       "You can answer a Claude Code permission request in the terminal, on the phone or in Telegram, and the first answer counts. The Mac writes the phone's answer to a folder proxied sessions can't write to and binds it to what it showed, so the agent can't answer for you."))
+        Note(text: l.t("Ключ Mac, токен и список телефонов лежат в ~/.config/agentmeister/remote. Сессиям в песочнице proxy эта папка закрыта. Вкладки напрямую и Antigravity идут без песочницы и видят ее, как и остальные секреты на этом Mac.",
+                       "The Mac key, the token and the phone list live in ~/.config/agentmeister/remote. Proxied sessions can't open that folder. Direct tabs and Antigravity run without the sandbox and can see it, like any other secret on this Mac."))
+    }
+
+    private func keyShort(_ kind: String?) -> String {
+        switch bridge.keyKind ?? kind {
+        case "enclave": return l.t("ключ в Secure Enclave", "key in the Secure Enclave")
+        case "software": return l.t("ключ в файле", "key in a file")
+        default: return l.t("ключа еще нет", "no key yet")
         }
     }
 
     private func keyText(_ kind: String?) -> String {
         switch bridge.keyKind ?? kind {
-        case "enclave": return l.t("В Secure Enclave, из чипа не выходит", "In the Secure Enclave, never leaves the chip")
-        case "software": return l.t("В файле: Secure Enclave на этом Mac недоступен", "In a file: no Secure Enclave on this Mac")
-        default: return l.t("Создается при первом включении", "Created when first turned on")
+        case "enclave": return l.t("Лежит в Secure Enclave и не выходит из чипа.", "Lives in the Secure Enclave and never leaves the chip.")
+        case "software": return l.t("Лежит в файле, потому что Secure Enclave на этом Mac недоступен.", "Lives in a file, because this Mac has no Secure Enclave.")
+        default: return l.t("Создается при первом включении доступа.", "Created when access is first turned on.")
         }
     }
 }
 
-/// Лист сопряжения: QR со ссылкой для приложения на телефоне, потом ввод кода с экрана телефона.
-struct RemotePairSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @ObservedObject var bridge: RemoteBridge
+// MARK: - Части окна
+
+/// Путь от этого Mac до телефона: кружки узлов и линии, бирюзовые там, где связь есть.
+struct RemoteScheme: View {
+    let mac: RemoteBridge.Status
+    let relay: String
+    let key: String
+    let devices: Int
+    let onlyPhones: Bool
+    let live: Int
     let l: L
-    @State private var code = ""
-    @State private var name = ""
-    @State private var copied = false
+
+    enum Tone { case on, trouble, off }
+
+    static func relayTone(_ s: RemoteBridge.Status) -> Tone {
+        switch s {
+        case .online: return .on
+        case .offline, .incomplete, .keyError: return .trouble
+        case .off, .connecting: return .off
+        }
+    }
+
+    private var deviceTitle: String {
+        if devices == 0 { return l.t("Телефон", "Phone") }
+        return onlyPhones ? l.count(devices, "телефон", "телефона", "телефонов", "phone", "phones")
+            : l.count(devices, "устройство", "устройства", "устройств", "device", "devices")
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(l.t("Подключить телефон или Mac", "Pair a phone or a Mac")).font(.system(size: 17, weight: .semibold))
-            switch bridge.pairing {
-            case .waiting(let link, let expires):
-                Text(l.t("Отсканируй код в приложении Agentmeister на телефоне или камерой: ссылка откроет приложение. Для другого Mac скопируй ссылку и вставь ее там, в переключателе Mac над проектами.",
-                         "Scan the code in the Agentmeister app on the phone, or with the camera: the link opens the app. For another Mac, copy the link and paste it there, in the Mac switcher above the projects."))
-                    .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Spacer()
-                    QRCode(text: link).frame(width: 220, height: 220)
-                    Spacer()
-                }
-                Text(l.t("Не закрывай это окно: ссылка действует, пока оно открыто, и сюда же вводится код с экрана устройства.",
-                         "Keep this window open: the link works only while it's open, and this is where you type the code from the device's screen."))
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text2).fixedSize(horizontal: false, vertical: true)
-                if bridge.status != .online, !Demo.active {
-                    Label(l.t("Нет связи с ретранслятором, подключаюсь снова. Ссылка заработает, когда связь вернется.",
-                              "No relay connection, reconnecting. The link will work once it's back."), systemImage: "wifi.exclamationmark")
-                        .font(.system(size: 12)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
-                }
-                HStack {
-                    Countdown(until: expires, l: l)
-                    Spacer()
-                    Button(copied ? l.t("Скопировано", "Copied") : l.t("Скопировать ссылку", "Copy link")) {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(link, forType: .string)
-                        copied = true
-                    }
-                    .buttonStyle(PillStyle(small: true))
-                }
-            case .confirm(let device, let attempts, _):
-                Text(l.t("Устройство прошло проверку. Введи шесть цифр с его экрана.", "The device got through. Type the six digits from its screen."))
-                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
-                if !device.isEmpty {
-                    Text(l.t("Название с его слов: ", "It calls itself: ") + device)
-                        .font(.system(size: 12)).foregroundStyle(Ink.text2)
-                }
-                TextField("123 456", text: $code)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 22, weight: .semibold, design: .monospaced))
-                    .frame(width: 160)
-                    .onSubmit(confirm)
-                TextField(l.t("Имя (необязательно)", "Name (optional)"), text: $name)
-                    .textFieldStyle(.roundedBorder).frame(width: 260)
-                if attempts < 3 {
-                    Text(l.t("Код не совпал. Осталось попыток: \(attempts)", "The code didn't match. Tries left: \(attempts)"))
-                        .font(.system(size: 12)).foregroundStyle(Ink.red)
-                }
-                Text(l.t("Если цифры там другие или устройства рядом нет, отмени: код мог увидеть кто-то еще.",
-                         "If it shows other digits or isn't with you, cancel: someone else may have seen the code."))
-                    .font(.system(size: 11)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-            case .paired(let who):
-                Label(l.t("Подключено", "Paired") + (who.isEmpty ? "" : ": " + who), systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(Ink.teal)
-            case .failed(let why):
-                Label(reason(why), systemImage: "exclamationmark.triangle").foregroundStyle(Ink.red)
-                Button(l.t("Новый QR", "New QR code")) { bridge.startPairing() }.buttonStyle(PillStyle(small: true))
-            case .idle:
-                ProgressView()
-            }
-            HStack {
-                Spacer()
-                if case .paired = bridge.pairing {
-                    Button(l.t("Готово", "Done")) { dismiss() }.buttonStyle(PillStyle(prominent: true)).keyboardShortcut(.defaultAction)
-                } else {
-                    Button(l.t("Отмена", "Cancel")) { dismiss() }.buttonStyle(PillStyle()).keyboardShortcut(.cancelAction)
-                    if case .confirm = bridge.pairing {
-                        Button(l.t("Подключить", "Pair"), action: confirm).buttonStyle(PillStyle(prominent: true))
-                            .disabled(code.filter(\.isNumber).count != 6).keyboardShortcut(.defaultAction)
-                    }
-                }
-            }
+        let relayTone = Self.relayTone(mac), far: Tone = mac == .online && live > 0 ? .on : .off
+        HStack(alignment: .top, spacing: 0) {
+            node("laptopcomputer", l.t("Этот Mac", "This Mac"), key, mac == .off ? .off : mac == .keyError ? .trouble : .on)
+            line(relayTone)
+            node("server.rack", l.t("Ретранслятор", "Relay"), relay, relayTone)
+            line(far)
+            node("iphone", deviceTitle, devices == 0 ? l.t("еще не подключен", "not connected yet") : live > 0 ? l.t("на связи \(live)", "\(live) online") : l.t("нет на связи", "none online"), far)
         }
-        .padding(22)
-        .frame(width: 420)
-        .onChange(of: bridge.pairing) { code = "" }
     }
 
-    private func confirm() {
-        guard code.filter(\.isNumber).count == 6 else { return }
-        bridge.confirm(code: code, name: name.trimmingCharacters(in: .whitespaces))
+    private func color(_ t: Tone) -> Color { t == .on ? Ink.teal : t == .trouble ? Ink.amber : Ink.muted }
+
+    private func node(_ icon: String, _ title: String, _ sub: String, _ tone: Tone) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon).font(.system(size: 20)).foregroundStyle(color(tone))
+                .frame(width: 54, height: 54)
+                .background(Circle().fill(tone == .on ? Ink.tealGlass : tone == .trouble ? Ink.warnChip : Ink.chip))
+                .overlay(Circle().strokeBorder(tone == .on ? Ink.tealDot.opacity(0.7) : Ink.fieldBorder))
+                .padding(.bottom, 5)
+            Text(title).font(.system(size: 13, weight: .semibold))
+            Text(sub).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1).truncationMode(.middle)
+        }
+        .frame(width: 170)
+        .accessibilityElement(children: .combine)
     }
 
-    private func reason(_ f: RemotePairing.Failure) -> String {
-        switch f {
-        case .relayDropped: return l.t("Связь с ретранслятором прервалась", "The relay connection dropped")
-        case .phoneLeft: return l.t("Устройство отключилось до подтверждения", "The device disconnected before confirmation")
-        case .timedOut: return l.t("Две минуты прошли, QR больше не действует", "Two minutes passed, the QR code no longer works")
-        case .wrongCode: return l.t("Код трижды не совпал, сопряжение отменено", "The code didn't match three times, pairing cancelled")
+    private func line(_ tone: Tone) -> some View {
+        Capsule().fill(tone == .on ? Ink.tealDot : tone == .trouble ? Ink.amberDot.opacity(0.6) : Ink.fieldBorder)
+            .frame(height: 2).frame(maxWidth: .infinity)
+            .padding(.top, 26)
+            // линия заходит под поля узлов, иначе при узком окне от нее ничего не остается
+            .padding(.horizontal, -38)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Строка устройства или ключа: значок, название, пояснение и кнопки справа.
+struct DeviceRow<Title: View, Actions: View>: View {
+    let icon: String
+    var tint = Ink.muted
+    let detail: String
+    @ViewBuilder let title: () -> Title
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).foregroundStyle(tint).frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                title()
+                Text(verbatim: detail).font(.system(size: 11)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 8, content: actions)
         }
     }
 }
 
-/// Сколько осталось до конца срока QR.
-struct Countdown: View {
-    let until: Date
-    let l: L
+extension DeviceRow where Title == AnyView {
+    init(icon: String, tint: Color = Ink.muted, title: String, detail: String, @ViewBuilder actions: @escaping () -> Actions) {
+        self.init(icon: icon, tint: tint, detail: detail, title: {
+            AnyView(Text(verbatim: title).font(.system(size: 13, weight: .medium)).lineLimit(1).textSelection(.enabled))
+        }, actions: actions)
+    }
+}
+
+/// Круглая кнопка с тремя точками и меню действий строки.
+struct DotsMenu<Items: View>: View {
+    let help: String
+    @ViewBuilder let items: () -> Items
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-            let left = max(0, Int(until.timeIntervalSince(ctx.date)))
-            Text(l.t("Действует еще ", "Valid for ") + String(format: "%d:%02d", left / 60, left % 60))
-                .font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.muted)
+        Menu(content: items) { Label(help, systemImage: "ellipsis") }
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(ChipStyle(iconOnly: true)).fixedSize()
+            .help(help).accessibilityLabel(help)
+    }
+}
+
+/// Свернутый раздел: название и короткое состояние, по клику раскрываются настройки.
+struct FoldRow<Content: View>: View {
+    let title: String
+    let summary: String
+    /// Состояние просит внимания: нет ключа, пришла заявка.
+    var attention = false
+    @Binding var open: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withAnimation(.snappy(duration: 0.2)) { open.toggle() } } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.muted)
+                        .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
+                    Text(title).font(.system(size: 13, weight: .semibold))
+                    Spacer(minLength: 12)
+                    Text(verbatim: summary).font(.system(size: 12)).foregroundStyle(attention ? Ink.amber : Ink.muted).lineLimit(1).truncationMode(.middle)
+                }
+                .padding(.horizontal, 14).frame(height: 40)
+            }
+            .buttonStyle(.hover(12))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            if open {
+                VStack(alignment: .leading, spacing: 14, content: content)
+                    .padding(.leading, 44).padding(.trailing, 20).padding(.top, 6).padding(.bottom, 16)
+            }
         }
     }
 }
@@ -347,10 +462,15 @@ struct Countdown: View {
 extension SettingsData.Remote.Phone {
     func title(_ l: L) -> String { name.flatMap { $0.isEmpty ? nil : $0 } ?? device.flatMap { $0.isEmpty ? nil : $0 } ?? l.t("Телефон", "Phone") }
 
-    func subtitle(_ l: L) -> String {
+    var isMac: Bool { device?.contains("Mac") == true }
+
+    func subtitle(_ l: L, online: Bool) -> String {
         var parts: [String] = []
         if let device, !device.isEmpty, name?.isEmpty == false { parts.append(device) }
-        if let added, added > 0 {
+        if isMac { parts.append(l.t("управляет этим Mac", "controls this Mac")) }
+        if online {
+            parts.append(l.t("на связи", "online"))
+        } else if let added, added > 0 {
             parts.append(l.t("с ", "since ") + Date(timeIntervalSince1970: added).formatted(.dateTime.day().month().year().locale(l.locale)))
         }
         switch push {

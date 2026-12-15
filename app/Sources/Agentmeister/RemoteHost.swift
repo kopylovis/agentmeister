@@ -143,6 +143,8 @@ final class RemoteHost {
 
     /// Каналы уведомлений не в счет: они открыты всегда, а число говорит, кто сейчас управляет.
     var liveCount: Int { channels.values.filter { $0.phase == .live && !$0.alertsOnly }.count }
+    /// Чьи это каналы: по ним в настройках видно, кто из устройств на связи.
+    var livePhones: Set<String> { Set(channels.values.filter { $0.phase == .live && !$0.alertsOnly }.compactMap(\.phoneId)) }
     /// Телефоны, которые сейчас смотрят вкладки или запросы: им push не нужен.
     var watchingPhones: Set<String> {
         Set(channels.values.filter { $0.watching && $0.phase == .live }.compactMap(\.phoneId))
