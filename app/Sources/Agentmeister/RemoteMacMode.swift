@@ -166,6 +166,9 @@ final class RemoteMacMode: ObservableObject {
             let mac = self.fresh(s.mac)
             self.alerts.receive(message, from: mac) { self.looking(mac, $0.tab) }
         }
+        s.onScreen = { [weak self] tab in
+            if let feed = self?.feed, feed.tab == tab { feed.changed() }
+        }
         // до сопряжения заметки копились без этого Mac, новыми они не считаются
         notesSeen = max(Int(s.mac.pairedAt), defaults.integer(forKey: Self.seenKey(s.mac)))
         s.$tabs.sink { [weak self] in self?.tabsChanged($0) }.store(in: &sessionWatch)
@@ -253,6 +256,7 @@ final class RemoteMacMode: ObservableObject {
     private func detach() {
         sessionWatch = []
         session?.onAlert = { _ in }
+        session?.onScreen = { _ in }
         feed?.stop()
         feed = nil
         session = nil
@@ -491,11 +495,14 @@ final class RemoteMacMode: ObservableObject {
     }
 }
 
-/// Экран открытой вкладки другого Mac: снимок по опросу, подгруженная история и отправка.
+/// Экран открытой вкладки другого Mac: снимок, подгруженная история и отправка. Новый снимок берется, когда тот Mac
+/// сообщил об изменении, а с прежней версией там по опросу.
 @MainActor
 final class RemoteMacFeed: ObservableObject {
     /// После изменения экрана спрашиваем чаще: агент пишет. Тихий экран и окно в фоне реже.
     static let quick = 0.5, calm = 1.5, background = 4.0
+    /// Об изменениях сообщают: опрос остается для того, что меняется без вывода, вроде лимитов и подзадач.
+    static let watched = 3.0
     static let step = 300
 
     @Published private(set) var screen: RemoteScreen?
@@ -514,10 +521,15 @@ final class RemoteMacFeed: ObservableObject {
     /// Разбудили, пока опрос шел: следующую паузу пропустить.
     private var poked = false
     private var scroll = RemoteMacScrollback()
+    var active: () -> Bool = { NSApp?.isActive == true }
+    private var activation: AnyCancellable?
 
     init(session: RemoteMacSession, tab: String) {
         self.session = session
         self.tab = tab
+        // пока окно было в фоне, экран обновлялся редко
+        activation = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.poke() } }
         find.onOpen = { [weak self] in self?.loadAll() }
     }
 
@@ -544,6 +556,11 @@ final class RemoteMacFeed: ObservableObject {
         wake.resume()
     }
 
+    /// Тот Mac сообщил, что экран изменился. В фоне хватит редкого опроса.
+    func changed() {
+        if active() { poke() }
+    }
+
     private func pause(_ seconds: Double) async {
         guard !Task.isCancelled else { return }
         if poked { return poked = false }
@@ -558,8 +575,12 @@ final class RemoteMacFeed: ObservableObject {
     }
 
     private func poll() async -> Double {
+        guard !Task.isCancelled else { return 0 }
         guard let session, session.connection == .online else { return Self.quick }
         do {
+            // до снимка: изменение между ними иначе потерялось бы
+            let told = try await session.watchScreen(tab)
+            guard !Task.isCancelled else { return 0 }
             let next = try await session.screen(tab)
             guard !Task.isCancelled else { return 0 }
             // строки, которые ушли с экрана с прошлого раза: без них в тексте была бы дыра
@@ -575,7 +596,7 @@ final class RemoteMacFeed: ObservableObject {
                 lines = scroll.lines
             }
             if error != nil { error = nil }
-            return !NSApp.isActive ? Self.background : changed ? Self.quick : Self.calm
+            return !active() ? Self.background : told ? Self.watched : changed ? Self.quick : Self.calm
         } catch RemoteMacError.refused(let code) {
             if error != code { error = code }
         } catch {

@@ -38,6 +38,9 @@ final class RemoteHost {
     static let replayWindow: TimeInterval = 300
     static let pairingLifetime: TimeInterval = 120
 
+    /// Вкладки, вывод которых сейчас слушаем.
+    private var watched: Set<String> = []
+
     private final class Channel {
         enum Phase { case handshake, waitingFirst, live, closed }
         let sid: UInt32
@@ -61,6 +64,10 @@ final class RemoteHost {
         var pending = 0
         /// Поиск по перепискам: новый запрос снимает прошлый, иначе по мере набора они шли бы все разом.
         var search: Task<Void, Never>?
+        /// Вкладка, об изменениях экрана которой сообщать (screen-watch).
+        var screenTab: String?
+        /// Уже сообщили, а свежий экран еще не просили: второй раз незачем, медленную связь это не забивает.
+        var screenTold = false
         init(sid: UInt32) { self.sid = sid }
     }
 
@@ -361,6 +368,8 @@ final class RemoteHost {
             if source != nil { out["parallel"] = true }
             // поиск по перепискам и их чтение (search, read)
             if source != nil { out["search"] = true }
+            // сообщения об изменении экрана (screen-watch)
+            if source != nil { out["screenEvents"] = true }
             // агенты на Mac: телефон показывает в новой сессии только их, а Ori только Mac, который его знает
             if let agents = source?.remoteAgents(), !agents.isEmpty { out["agents"] = agents }
             if let model = source?.remoteOriModel() { out["oriModel"] = model }
@@ -376,6 +385,7 @@ final class RemoteHost {
             // from: телефон листает историю над экраном и держит верх на месте
             let from = (msg["from"] as? NSNumber).map(\.intValue)
             let to = (msg["to"] as? NSNumber).map(\.intValue)
+            if to == nil, tab == ch.screenTab { ch.screenTold = false }
             guard let screen = source.remoteScreen(tab, from: from, to: to)?.fit(limit: Self.screenLimit) else { return refuse(RemoteRefusal.noTab.rawValue) }
             var out: [String: Any] = ["t": "screen", "tab": tab, "lines": screen.lines, "runs": screen.runs.map { $0.map(\.json) }]
             if let first = screen.rows.first { out["first"] = first }
@@ -393,6 +403,21 @@ final class RemoteHost {
             if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }
             if let s = screen.subtasks { out["subtasks"] = s.json }
             answer(out)
+        case "screen-watch":
+            // сообщать, когда экран этой вкладки меняется; без tab больше не сообщать
+            guard let source else { return refuse("unsupported") }
+            ch.screenTab = nil
+            ch.screenTold = false
+            if !tab.isEmpty {
+                guard watched.contains(tab) || source.remoteOutput(tab, outputHandler(tab)) else {
+                    dropWatches()
+                    return refuse(RemoteRefusal.noTab.rawValue)
+                }
+                watched.insert(tab)
+                ch.screenTab = tab
+            }
+            dropWatches()
+            answer(["t": "ok"])
         case "tab-set":
             // «Не спать» и строгий режим вкладки с телефона, как в ее меню на Mac
             guard let source else { return refuse("unsupported") }
@@ -763,6 +788,28 @@ final class RemoteHost {
     private func webClosed(_ sid: UInt32, _ stream: Int) {
         guard let ch = channels[sid], ch.web.removeValue(forKey: stream) != nil, ch.phase == .live else { return }
         reply(ch, ["t": "web-closed", "sid": stream])
+    }
+
+    // MARK: события экрана
+
+    private func outputHandler(_ tab: String) -> @Sendable () -> Void {
+        let signal = RemoteOutputSignal { [weak self] in self?.screenChanged(tab) }
+        return { signal.hit() }
+    }
+
+    private func screenChanged(_ tab: String) {
+        dropWatches()
+        for ch in channels.values where ch.screenTab == tab && !ch.screenTold && ch.phase == .live && ch.phoneId != nil {
+            ch.screenTold = true
+            reply(ch, ["t": "screen-changed", "tab": tab])
+        }
+    }
+
+    /// За вкладкой больше никто не смотрит: канал закрылся или перешел к другой.
+    private func dropWatches() {
+        let needed = Set(channels.values.compactMap(\.screenTab))
+        for tab in watched where !needed.contains(tab) { _ = source?.remoteOutput(tab, nil) }
+        watched.formIntersection(needed)
     }
 
     /// Мост зовет по таймеру: если вкладки изменились, Mac сам присылает их телефонам, которые их смотрят.
