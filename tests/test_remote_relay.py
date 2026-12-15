@@ -97,6 +97,23 @@ class WS:
     def close(self):
         self.sock.close()
 
+    def stay_alive(self):
+        """Дальше только отвечать на ping, как живая сторона. recv после этого не звать."""
+        def run():
+            try:
+                while True:
+                    b0, b1 = self.read(2)
+                    n = b1 & 0x7F
+                    if n == 126:
+                        n = struct.unpack("!H", self.read(2))[0]
+                    data = self.read(n)
+                    if b0 & 0x0F == 9:
+                        self.send(10, data)
+            except Exception:
+                pass
+        threading.Thread(target=run, daemon=True).start()
+        return self
+
 
 def http(port, request):
     with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
@@ -111,7 +128,7 @@ def http(port, request):
 
 class RelayTest(unittest.TestCase):
     def setUp(self):
-        self.relay = rl.Relay(rl.digest(ADMIN), [ORIGIN], max_mailboxes=2, max_clients=2, auth_timeout=1.0)
+        self.relay = rl.Relay(rl.digest(ADMIN), [ORIGIN], max_mailboxes=2, max_clients=2, auth_timeout=1.0, probe_wait=0.4)
         self.loop = asyncio.new_event_loop()
         self.server = self.loop.run_until_complete(
             asyncio.start_server(self.relay.handle, "127.0.0.1", 0, limit=16 * 1024))
@@ -190,13 +207,32 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(self.ws("/v1/mailbox/short/host").status, 404)
 
     def test_second_host_is_refused_until_first_leaves(self):
-        h = self.host()
+        h = self.host().stay_alive()
         h2 = self.ws(f"/v1/mailbox/{MBX}/host")
         h2.json({"admin": ADMIN})
         self.assertEqual(h2.recv(), (8, rl.BUSY))
         h.close()
         time.sleep(0.2)
         self.host()
+
+    def test_host_takes_over_its_dead_connection(self):
+        # Mac сменил сеть: старое соединение открыто, но на ping никто не отвечает
+        h, tok = self.host(), token()
+        self.add_token(h, tok)
+        c, _ = self.connected(h, tok)
+        fresh = self.host()
+        self.assertEqual(c.recv(), (8, rl.OFFLINE))
+        self.add_token(fresh, tok)
+        self.connected(fresh, tok)
+        time.sleep(0.2)
+        self.assertIn(MBX, self.relay.mailboxes)  # уход старого соединения новый ящик не стер
+
+    def test_wrong_host_does_not_take_over(self):
+        self.host()
+        h2 = self.ws(f"/v1/mailbox/{MBX}/host")
+        h2.json({"admin": "b" * 40})
+        self.assertEqual(h2.recv(), (8, rl.BAD_AUTH))
+        self.assertIn(MBX, self.relay.mailboxes)
 
     def test_mailbox_limit(self):
         self.host("mailbox-aaaaaaaaaaaaaaaaaaaaaa")
@@ -271,11 +307,19 @@ class RelayTest(unittest.TestCase):
         c = self.client(tok, origin=None)  # нативный клиент без Origin
         self.assertEqual(c.recv(), (1, b"ready"))
 
+    def test_dead_clients_give_up_their_places(self):
+        h, tok = self.host(), token()
+        self.add_token(h, tok)
+        self.connected(h, tok)[0].stay_alive()
+        dead, _ = self.connected(h, tok)
+        self.connected(h, tok)
+        self.assertEqual(dead.recv(), (8, rl.OFFLINE))
+
     def test_client_limit(self):
         h, tok = self.host(), token()
         self.add_token(h, tok)
-        self.connected(h, tok)
-        self.connected(h, tok)
+        self.connected(h, tok)[0].stay_alive()
+        self.connected(h, tok)[0].stay_alive()
         self.assertEqual(self.client(tok).recv(), (8, rl.LIMIT))
         # одноразовый токен отказ по пределу не тратит
         once = token()
