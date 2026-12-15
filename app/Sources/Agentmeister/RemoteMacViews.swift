@@ -792,23 +792,25 @@ struct RemoteTabBody: View {
                 }
                 .help(l.t("Дифф рабочей копии, в которой работает эта вкладка", "Diff of the working copy this tab works in"))
             }
-            Spacer(minLength: 8)
-            if let meter = feed.screen?.meter {
-                if let c = meter.context {
-                    Chip(foreground: c.over ? Ink.amber : Ink.muted) {
-                        Text(l.t("контекст ", "context ") + "\(c.used / 1000)k" + (c.size.map { " / \($0 / 1000)k" } ?? ""))
-                    }
-                }
-                ForEach(meter.limits, id: \.kind) { limit in
-                    Chip(foreground: limit.used >= 80 ? Ink.amber : Ink.muted) {
-                        Text((limit.kind == "five_hour" ? l.t("5 ч", "5 h") : limit.kind == "seven_day" ? l.t("неделя", "week") : "Fable")
-                             + " \(Int(limit.used))%")
-                    }
+            // место сначала чипам слева, капсула подстраивается под остаток
+            Group {
+                if let gauges = feed.screen?.meter.map({ RemoteGauge.all($0, l) }), !gauges.isEmpty {
+                    RemoteMeterChip(gauges: gauges, l: l, compact: canCompact ? { Task { await feed.act { try await $0.send(tab.id, text: "/compact", now: false) } } } : nil)
+                } else {
+                    Color.clear.frame(height: 1)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .layoutPriority(-1)
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 4)
+    }
+
+    /// Текст в поле на том Mac ушел бы вместе с командой, и она перестала бы быть командой.
+    private var canCompact: Bool {
+        session.connection == .online && !tab.readOnly && tab.status != "exited" && ["claude", "codex", "ori"].contains(tab.agent)
+            && feed.screen?.meter?.context != nil && feed.screen?.draft == nil && !feed.sending
     }
 
     private func otherTab(_ a: RemoteApproval) -> some View {

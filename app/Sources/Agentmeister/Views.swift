@@ -104,7 +104,7 @@ struct MainView: View {
                 window.title = "Agentmeister Demo"
                 // в сцене tabs-list окно узкое, чтобы вкладки не поместились в полосу, в bar-narrow чтобы панель
                 // сессии прокручивалась. В inspector-scroll окно низкое, чтобы прокручивалась правая панель
-                window.setFrame(NSRect(x: 40, y: 40, width: Demo.scene == "bar-narrow" ? 760 : Demo.scene == "tabs-list" ? 1000 : 1440,
+                window.setFrame(NSRect(x: 40, y: 40, width: Demo.scene == "bar-narrow" ? 760 : Demo.scene == "remote-mac-narrow" ? 900 : Demo.scene == "tabs-list" ? 1000 : 1440,
                                        height: Demo.scene == "inspector-scroll" ? 560 : 880),
                                 display: true)
                 // снимок с активным окном: цветные кнопки, даже если фокус был у другого приложения
