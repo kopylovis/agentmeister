@@ -228,6 +228,8 @@ protocol RemoteTabSource: AnyObject {
     func remoteIcon(_ id: String) -> Data?
     /// Заметки Heads up и You should know от Claude Code, новые первыми.
     func remoteNotes() -> [RemoteNote]
+    /// Эти заметки прочли с телефона или другого Mac.
+    func remoteNotesRead(_ ids: Set<String>)
     /// Команды через "/" для агента вкладки.
     func remoteCommands(_ id: String) -> Result<[RemoteCommand], RemoteRefusal>
     /// Подробности подзадачи вкладки: kind agent или shell. gone: такой подзадачи уже нет.
@@ -923,7 +925,14 @@ extension Workspace: RemoteTabSource {
             if let sid = t.sessionId { bySession[sid] = t.id.uuidString }
         }
         let secret = RemoteBridge.shared.hiddenSessions
-        return RemoteNote.fit(store.entries.filter { $0.session.map(secret.contains) != true }.map { e in RemoteNote.from(e, tab: e.session.flatMap { bySession[$0] }) })
+        return RemoteNote.fit(store.entries.filter { $0.session.map(secret.contains) != true }.map { e in
+            RemoteNote.from(e, tab: e.session.flatMap { bySession[$0] }, read: store.wasRead(e))
+        })
+    }
+
+    func remoteNotesRead(_ ids: Set<String>) {
+        // о заметках скрытых вкладок телефон не знает, отметить их он тоже не может
+        HeadsUpStore.shared.markRead(ids.intersection(remoteNotes().map(\.id)))
     }
 
     /// Последний ответ агента вкладки для push: у Claude Code и Codex из переписки. У Ori, пока он ждет ответа,

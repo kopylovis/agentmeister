@@ -6,6 +6,8 @@ struct RemoteMacHello: Equatable {
     var canTranslate = false
     var canRestart = false
     var canQueueEdit = false
+    /// Тот Mac принимает отметку о прочитанных заметках.
+    var canReadNotes = false
     /// Экран проекта с диффом.
     var canReview = false
     /// Параллельные задачи.
@@ -27,6 +29,7 @@ struct RemoteMacHello: Equatable {
         canTranslate = o["translate"] as? Bool ?? false
         canRestart = o["restart"] as? Bool ?? false
         canQueueEdit = o["queueEdit"] as? Bool ?? false
+        canReadNotes = o["notesRead"] as? Bool ?? false
         canReview = o["changes"] as? Bool ?? false
         canParallel = o["parallel"] as? Bool ?? false
         canSearch = o["search"] as? Bool ?? false

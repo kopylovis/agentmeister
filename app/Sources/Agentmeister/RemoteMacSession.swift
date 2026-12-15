@@ -304,6 +304,9 @@ final class RemoteMacSession: ObservableObject {
         return text
     }
 
+    /// Эти заметки прочли здесь.
+    func notesRead(_ ids: [String]) async throws { _ = try await ask("notes-read", ["ids": ids]) }
+
     /// Открытый ключ, с которым этот Mac будет слушать уведомления. nil: больше не будет, тот Mac ключ забывает.
     func registerAlerts(_ pub: Data?) async throws { _ = try await ask("alerts", ["pub": pub?.b64u ?? ""]) }
 

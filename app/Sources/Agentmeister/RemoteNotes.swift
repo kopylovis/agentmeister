@@ -15,7 +15,7 @@ struct RemoteNote: Equatable {
     var at: Int
     /// Пояснение Learn more (markdown), если на карточке его открывали.
     var detail: String?
-    /// На карточке нажали Understood, Chat in main session или "I knew this" (или открыли Learn more).
+    /// Прочли: нажали кнопку на карточке, открыли лист заметок на этом Mac, с телефона или другого Mac.
     var read: Bool
     var times: Int
 
@@ -30,10 +30,10 @@ struct RemoteNote: Equatable {
         SHA256.hash(data: Data("\(ts ?? 0)|\(headline)".utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
     }
 
-    static func from(_ e: HeadsUpData.Entry, tab: String?) -> RemoteNote {
+    static func from(_ e: HeadsUpData.Entry, tab: String?, read: Bool = false) -> RemoteNote {
         RemoteNote(id: id(e.ts, e.headline), tag: e.tag ?? "Heads up", headline: String(e.headline.prefix(600)),
                    project: e.project ?? "", tab: tab, at: Int(e.ts ?? 0), detail: e.detail.map { String($0.prefix(3000)) },
-                   read: e.detail != nil || e.read == true, times: e.times ?? 1)
+                   read: read || e.detail != nil || e.read == true, times: e.times ?? 1)
     }
 
     /// Новые первыми, не больше [count] и [limit] байт: сначала теряются пояснения старых, потом сами старые.

@@ -220,7 +220,7 @@ Mac добавляет тот же токен снова с прежним ср�
 
 | Запрос | Ответ | Что делает |
 |---|---|---|
-| `hello` | `hello {v, name?, translate?, restart?, queueEdit?, changes?, parallel?, search?, screenEvents?, agents?, oriModel?}` | проверка канала; `name` имя Mac, телефон ставит его вместо имени по умолчанию; `translate: true`, если на Mac есть ключ перевода (ниже); `restart: true`, если Mac понимает `app-restart`; `queueEdit: true`, если Mac понимает `queue-edit`; `changes: true`, если понимает `project`, `changes` и `diff`; `parallel: true`, если понимает `parallel-…`; `search: true`, если понимает `search` и `read`; `screenEvents: true`, если понимает `screen-watch`; `agents` агенты, которые стоят на Mac (`claude`, `codex`, `agy`, `ori`): новую сессию телефон предлагает только с ними, без поля Mac старее Ori Code; `oriModel` модель Ori Code по умолчанию на Mac |
+| `hello` | `hello {v, name?, translate?, restart?, queueEdit?, notesRead?, changes?, parallel?, search?, screenEvents?, agents?, oriModel?}` | проверка канала; `name` имя Mac, телефон ставит его вместо имени по умолчанию; `translate: true`, если на Mac есть ключ перевода (ниже); `restart: true`, если Mac понимает `app-restart`; `queueEdit: true`, если Mac понимает `queue-edit`; `notesRead: true`, если понимает `notes-read`; `changes: true`, если понимает `project`, `changes` и `diff`; `parallel: true`, если понимает `parallel-…`; `search: true`, если понимает `search` и `read`; `screenEvents: true`, если понимает `screen-watch`; `agents` агенты, которые стоят на Mac (`claude`, `codex`, `agy`, `ori`): новую сессию телефон предлагает только с ними, без поля Mac старее Ori Code; `oriModel` модель Ori Code по умолчанию на Mac |
 | `tabs` | `tabs {tabs}` | список вкладок; после него Mac сам присылает `tabs` без `id`, когда список меняется |
 | `screen {tab, from?, to?}` | `screen {tab, lines, runs, suggestion?, draft?, meter?, first?, oldest?, card?, fills?, prompts?, choice?}` | видимый экран вкладки строками, верх срезан, если не влезает в 48 000 байт; с `from` и `to` кусок истории над экраном |
 | `send {tab, text, req, now?}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке. `now: true` у Claude Code вместо Enter жмет «отправить сразу» (Ctrl+Enter, аккорд Ctrl+X Ctrl+S): занятый агент получает запрос сейчас, а не в очереди |
@@ -238,6 +238,7 @@ Mac добавляет тот же токен снова с прежним ср�
 | `history {tab}` | `history {tab, items}` | прошлые запросы для ↑ и ↓ в строке ввода телефона, новые первыми: у Claude Code запросы проекта, у Codex этой сессии, до 50 по 2000 символов |
 | `commands {tab}` | `commands {tab, items}` | команды через `/` для строки ввода телефона: `{name, description, source}`, `source` это `builtin`, `user` или `project`. У Claude Code встроенные команды, которые работают текстом (без меню со стрелками), команды и скиллы из `~/.claude` и `.claude` проекта (проектные закрывают одноименные), у Codex встроенные и `prompts:<имя>` из `~/.codex/prompts`, у Ori Code встроенные и скиллы из папок `skills` в `.ori`, `.agents` и `.claude` проекта и домашней папки. До 300 |
 | `notes` | `notes {items}` | заметки Heads up и You should know от Claude Code, новые первыми; после него Mac сам присылает `notes` без `id`, когда они меняются |
+| `notes-read {ids}` | `ok` | эти заметки прочли здесь: на Mac и у остальных устройств они больше не новые (до 200 id; незнакомые пропускаются) |
 | `project {project}` | `project {project, name, icon?, git, branch?, dirty, commits, todos, parallel}` | экран проекта: последние коммиты `{sha, at, subject}`, бэклог `{text, done}` и параллельные задачи `{branch, task, ahead, dirty, running, tab?}`. `git: false`, если папка не в git. Собирается секунды; не вышло, `failed` |
 | `changes {project}` или `changes {tab}` | `changes {branch?, files, total}` | незакоммиченные изменения проекта или папки вкладки (ниже) |
 | `diff {project или tab, path, from?}` | `diff {key, text, next?, cut?}` | дифф файла из этих изменений (ниже) |
@@ -315,7 +316,7 @@ Mac добавляет тот же токен снова с прежним ср�
 - `notes`: заметки, которые встроенный плагин you-should-know показывает карточкой в сессии Claude Code
   (agentmeister ведет их историю). Заметка: `id` (хеш времени и заголовка), `tag` (`Heads up` или `You should know`),
   `headline`, `project`, `tab` (вкладка сессии, если она открыта), `at` (секунды Unix), `detail` (пояснение Learn
-  more в markdown, если его открывали), `read` (на карточке ответили), `times`. До 60 заметок и 44 000 байт: сначала
+  more в markdown, если его открывали), `read` (прочли: ответили на карточке, открыли лист заметок на Mac или прислали `notes-read`), `times`. До 60 заметок и 44 000 байт: сначала
   теряются пояснения старых, потом сами старые. Ответить на заметку телефон может обычным `send` в ее вкладку.
 - `changes`: файл это `{path, code, added?, removed?, key}`, `path` от корня репозитория, `code` две буквы
   `git status --porcelain`, `key` меняется вместе с файлом. В ответе до 400 файлов и 48 000 байт, `total` сколько их

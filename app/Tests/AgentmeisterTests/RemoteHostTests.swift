@@ -419,8 +419,10 @@ final class FakeTabs: RemoteTabSource {
         return tab.readOnly ? .failure(.readOnly) : .success([RemoteCommand(name: "compact", description: "Summarize", source: "builtin")])
     }
     func remoteNotes() -> [RemoteNote] {
-        [RemoteNote(id: "n1", tag: "Heads up", headline: "Фикс по догадке", project: "ledger", tab: "a", at: 1_797_145_727, detail: nil, read: false, times: 1)]
+        [RemoteNote(id: "n1", tag: "Heads up", headline: "Фикс по догадке", project: "ledger", tab: "a", at: 1_797_145_727, detail: nil, read: notesRead.contains("n1"), times: 1)]
     }
+    var notesRead: Set<String> = []
+    func remoteNotesRead(_ ids: Set<String>) { notesRead.formUnion(ids) }
     func remoteClose(_ id: String) -> RemoteRefusal? {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return .noTab }
         if tabs[i].readOnly { return .readOnly }
@@ -740,6 +742,23 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "commands", "id": 15, "tab": "t"])["error"] as? String == "read-only")
     let notes = try #require(try ask(["t": "notes", "id": 13])["items"] as? [[String: Any]])
     #expect(notes.first?["headline"] as? String == "Фикс по догадке" && notes.first?["tab"] as? String == "a")
+    #expect(notes.first?["read"] as? Bool == false)
+    #expect(try ask(["t": "hello", "id": 40])["notesRead"] as? Bool == true)
+    #expect(try ask(["t": "notes-read", "id": 41])["error"] as? String == "bad-request")
+    // ответ, а следом список заметок с новой отметкой и изменившиеся вкладки: их получат все устройства
+    let before = rig.frames.count
+    rig.data(1, try phone.seal(["t": "notes-read", "id": 42, "ids": ["n1"]]))
+    let replies = try rig.frames[before...].map { try phone.open(Data($0.dropFirst(5))) }
+    #expect(replies.first?["t"] as? String == "ok" && replies.first?["id"] as? Int == 42)
+    let pushed = replies.first { $0["t"] as? String == "notes" }
+    #expect(pushed?["id"] == nil && (pushed?["items"] as? [[String: Any]])?.first?["read"] as? Bool == true)
+    #expect((try ask(["t": "notes", "id": 43])["items"] as? [[String: Any]])?.first?["read"] as? Bool == true)
+}
+
+@Test func headsUpRemembersRemoteReadsOnlyForNotesItHas() {
+    #expect(HeadsUpStore.merge(["a", "old"], ["b", "чужая"], alive: ["a", "b", "c"]) == ["a", "b"])
+    let e = HeadsUpData.Entry(ts: 5, headline: "x", project: nil, cwd: nil, session: nil, tag: nil, times: nil, detail: nil, read: nil)
+    #expect(!RemoteNote.from(e, tab: nil).read && RemoteNote.from(e, tab: nil, read: true).read)
 }
 
 @MainActor

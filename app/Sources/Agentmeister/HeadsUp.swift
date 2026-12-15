@@ -48,6 +48,7 @@ final class HeadsUpStore: ObservableObject {
     private static let seenKey = "headsup.seen"
     private static let sessionSeenKey = "headsup.sessionSeen"
     private static let sinceKey = "headsup.since"
+    private static let remoteReadKey = "headsup.remoteRead"
     private let since: Double
 
     @Published private(set) var data: HeadsUpData?
@@ -55,6 +56,8 @@ final class HeadsUpStore: ObservableObject {
     @Published private(set) var seen: Double
     /// То же для каждой сессии: поповер ее чипа во вкладке.
     @Published private(set) var sessionSeen: [String: Double]
+    /// Заметки, которые прочли с телефона или другого Mac (RemoteNote.id).
+    @Published private(set) var remoteRead: Set<String> = []
     private var stamp: Date?
     private var storeStamp: Date?
     private var timer: Timer?
@@ -76,6 +79,7 @@ final class HeadsUpStore: ObservableObject {
         since = defaults.double(forKey: Self.sinceKey)
         seen = max(defaults.double(forKey: Self.seenKey), since)
         sessionSeen = defaults.dictionary(forKey: Self.sessionSeenKey) as? [String: Double] ?? [:]
+        remoteRead = Set(defaults.stringArray(forKey: Self.remoteReadKey) ?? [])
     }
 
     func start() {
@@ -140,10 +144,30 @@ final class HeadsUpStore: ObservableObject {
 
     /// Новая: показана после последнего открытия листа и ее не прочли в Claude Code. Прочли, если на карточке нажали
     /// Learn more (пояснение сохраняется только тогда), Understood, Chat in main session или "I knew this".
-    func isNew(_ e: HeadsUpData.Entry) -> Bool { !Self.read(e) && (e.ts ?? 0) > seen }
+    func isNew(_ e: HeadsUpData.Entry) -> Bool { !Self.read(e) && (e.ts ?? 0) > seen && !readRemotely(e) }
 
     func isNew(_ e: HeadsUpData.Entry, session: String) -> Bool {
-        !Self.read(e) && (e.ts ?? 0) > max(sessionSeen[session] ?? 0, since)
+        !Self.read(e) && (e.ts ?? 0) > max(sessionSeen[session] ?? 0, since) && !readRemotely(e)
+    }
+
+    /// Прочли хоть где-нибудь: на карточке, в листе заметок, в чипе вкладки, с телефона или другого Mac. Для них она
+    /// больше не новая.
+    func wasRead(_ e: HeadsUpData.Entry) -> Bool { !isNew(e) || e.session.map { !isNew(e, session: $0) } == true }
+
+    private func readRemotely(_ e: HeadsUpData.Entry) -> Bool {
+        !remoteRead.isEmpty && remoteRead.contains(RemoteNote.id(e.ts, e.headline))
+    }
+
+    /// Заметки прочли с телефона или другого Mac. Помним только те, что еще есть в истории.
+    func markRead(_ ids: Set<String>) {
+        let next = Self.merge(remoteRead, ids, alive: Set(entries.map { RemoteNote.id($0.ts, $0.headline) }))
+        guard next != remoteRead else { return }
+        remoteRead = next
+        if !Demo.active { UserDefaults.standard.set(next.sorted(), forKey: Self.remoteReadKey) }
+    }
+
+    nonisolated static func merge(_ old: Set<String>, _ new: Set<String>, alive: Set<String>) -> Set<String> {
+        old.union(new).intersection(alive)
     }
 
     private static func read(_ e: HeadsUpData.Entry) -> Bool { e.detail != nil || e.read == true }

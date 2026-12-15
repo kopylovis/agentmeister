@@ -182,7 +182,10 @@ final class RemoteMacMode: ObservableObject {
         s.$tabs.sink { [weak self] in self?.tabsChanged($0) }.store(in: &sessionWatch)
         s.$connection.map { $0 == .online }.removeDuplicates().sink { [weak self] in
             self?.connected = $0
-            if $0 { self?.online() }
+            if $0 {
+                self?.online()
+                self?.tellNotesRead()
+            }
         }.store(in: &sessionWatch)
         // заперто или на паузе: сеанса нет, уведомления снова идут своим каналом
         s.$connection.map(Self.holds).removeDuplicates().sink { [weak self] in
@@ -295,11 +298,24 @@ final class RemoteMacMode: ObservableObject {
 
     private static func seenKey(_ mac: RemoteMac) -> String { "remoteMac.notesSeen." + mac.phoneId }
 
+    /// Новая: ее не читали ни здесь, ни на том Mac.
+    func isNew(_ note: RemoteNote) -> Bool { !note.read && note.at > notesSeen }
+
     /// Лист заметок закрыли: все, что в нем было, прочитано.
     func notesShown() {
         guard let session, let last = session.notes.map(\.at).max(), last > notesSeen else { return }
         notesSeen = last
         if !Demo.active { defaults.set(last, forKey: Self.seenKey(session.mac)) }
+        tellNotesRead()
+    }
+
+    /// Сказать тому Mac, что прочитано здесь, и после обрыва тоже. Заметки старше сопряжения здесь новыми не были,
+    /// о них молчим.
+    private func tellNotesRead() {
+        guard let session, session.hello.canReadNotes else { return }
+        let ids = session.notes.filter { !$0.read && $0.at <= notesSeen && $0.at > Int(session.mac.pairedAt) }.map(\.id)
+        guard !ids.isEmpty else { return }
+        Task { try? await session.notesRead(ids) }
     }
 
     /// Вкладка заметки, если в нее можно писать.

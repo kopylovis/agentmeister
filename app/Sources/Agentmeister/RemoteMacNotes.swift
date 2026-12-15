@@ -9,7 +9,7 @@ struct RemoteNotesChip: View {
 
     var body: some View {
         let l = L(backend.state.lang)
-        let fresh = session.shownNotes.filter { $0.at > mode.notesSeen }.count
+        let fresh = session.shownNotes.filter(mode.isNew).count
         let label = l.t("Заметки Claude Code с \(session.mac.name)", "Claude Code notes from \(session.mac.name)")
             + (fresh > 0 ? l.t(", новых: \(fresh)", ", new: \(fresh)") : "")
         Chip(background: fresh > 0 ? Ink.claudeBadgeBg : Ink.chip, foreground: fresh > 0 ? Ink.claudeBadge : Ink.text2,
@@ -59,7 +59,7 @@ struct RemoteNotesSheet: View {
                 ScrollView {
                     LazyVStack(spacing: 8) {
                         ForEach(list, id: \.id) { n in
-                            HeadsUpRow(entry: n.entry, fresh: n.at > mode.notesSeen, l: l, action: action(n))
+                            HeadsUpRow(entry: n.entry, fresh: mode.isNew(n), l: l, action: action(n))
                         }
                     }
                 }

@@ -1037,7 +1037,7 @@ private final class AlertRig {
     net.approvals.list = [approval("0123456789abcdef")]
     let typed = net.tabs.typed.count, phone = net.phones
     for type in ["tabs", "screen", "send", "key", "file", "approvals", "approval", "new", "close", "projects", "sessions", "history", "commands",
-                 "notes", "translate", "queue-edit", "restart", "push", "alerts", "rekey", "web-open", "choice-key", "card-key"] {
+                 "notes", "notes-read", "translate", "queue-edit", "restart", "push", "alerts", "rekey", "web-open", "choice-key", "card-key"] {
         await #expect(throws: RemoteMacError.refused("not-allowed"), "\(type)") {
             try await link.request(type, ["tab": tabA, "text": "ls", "key": "enter", "rid": "0123456789abcdef", "decision": "allow", "pub": "", "token": ""])
         }
@@ -1367,6 +1367,22 @@ private func textView(_ text: String) -> NSTextView {
 // MARK: заметки
 
 @MainActor
+@Test func remoteMacNoteReadOnTheOtherMacIsNotNewHere() async throws {
+    let net = Net(), keys = FakeKeys()
+    let suite = "remote-mac-test-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let mac = try await paired(net, keys)
+    let m = RemoteMacMode(store: RemoteMacStore(dir: NSTemporaryDirectory() + suite), keys: keys, dial: { net.dial($0) }, now: { net.t }, defaults: defaults)
+    m.enter(mac)
+    try await until("заметка новая") { m.connected && m.session?.notes.first.map(m.isNew) == true }
+    net.tabs.notesRead = ["n1"]
+    net.host.refreshTabs()
+    try await until("прочитана на том Mac") { m.session?.notes.first.map(m.isNew) == false }
+    #expect(m.notesSeen == Int(mac.pairedAt))
+    m.leave()
+}
+
+@MainActor
 @Test func remoteMacShowsNotesAndPutsThemIntoTheRightTab() async throws {
     let net = Net(), keys = FakeKeys()
     let suite = "remote-mac-test-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
@@ -1389,8 +1405,11 @@ private func textView(_ text: String) -> NSTextView {
     #expect(m.drafts["a"]?.contains("> Heads up · Фикс по догадке") == true && net.tabs.typed.isEmpty)
 
     // прочитанное помнится и после перезапуска, а после блокировки заметок не видно
+    #expect(m.isNew(s.notes[0]) && net.tabs.notesRead.isEmpty)
     m.notesShown()
     #expect(m.notesSeen == s.notes[0].at)
+    // тот Mac узнает, что заметку прочли, и сам присылает ее прочитанной
+    try await until("прочитано на том Mac") { net.tabs.notesRead == ["n1"] && s.notes[0].read }
     m.screenLocked()
     #expect(s.shownNotes.isEmpty && !s.notes.isEmpty)
     m.leave()
