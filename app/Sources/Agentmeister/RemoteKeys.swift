@@ -18,10 +18,19 @@ struct RelayKey: Decodable, Identifiable, Equatable {
     }
 }
 
+/// Заявка на ключ с сайта ретранслятора.
+struct RelayRequest: Decodable, Identifiable, Equatable {
+    let id: String
+    let email: String
+    var about: String = ""
+    var at: Double = 0
+}
+
 struct RelayKeyList: Decodable, Equatable {
     /// Ретранслятор не пускает Mac без ключа (relay.py --require-key).
     var required: Bool
     var keys: [RelayKey]
+    var requests: [RelayRequest]? = nil
 
     static func parse(_ text: String) -> RelayKeyList? {
         try? JSONDecoder().decode(RelayKeyList.self, from: Data(text.utf8))
@@ -34,7 +43,16 @@ struct IssuedRelayKey: Identifiable {
     let key: String
     let relay: String
     let shared: Bool
+    /// Почта из заявки: письмо с ключом можно открыть сразу.
+    var email: String? = nil
     var id: String { key }
+
+    func mail(_ l: L) -> URL? {
+        guard let email else { return nil }
+        // все, кроме букв и цифр, кодируется: в почте из заявки может быть знак, который разобьет ссылку
+        func safe(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
+        return URL(string: "mailto:\(safe(email))?subject=\(safe(l.t("Ключ доступа Agentmeister", "Your Agentmeister access key")))&body=\(safe(message(l)))")
+    }
 
     /// Текст, который хозяин ретранслятора отправляет человеку.
     func message(_ l: L) -> String {
@@ -97,6 +115,19 @@ struct RelayKeysSection: View {
                     Label(l.t("Сейчас ретранслятор пускает и без ключа: он запущен без --require-key", "The relay currently lets Macs in without a key: it runs without --require-key"),
                           systemImage: "lock.open").font(.system(size: 12)).foregroundStyle(Ink.amber)
                 }
+                ForEach(list.requests ?? []) { r in
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "envelope.badge").foregroundStyle(Ink.amber).frame(width: 18).padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: r.email).font(.system(size: 13, weight: .medium)).lineLimit(1).textSelection(.enabled)
+                            Text(verbatim: r.about.isEmpty ? l.t("просит ключ", "asks for a key") : r.about)
+                                .font(.system(size: 12)).foregroundStyle(Ink.text2).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        Button(l.t("Удалить", "Remove")) { dismissRequest(r) }.buttonStyle(PillStyle(small: true)).disabled(busy)
+                        Button(l.t("Выдать ключ", "Issue key")) { approve(r) }.buttonStyle(PillStyle(prominent: true, small: true)).disabled(busy)
+                    }
+                }
                 if list.keys.isEmpty {
                     Text(l.t("Пока никому не выдано.", "None issued yet.")).font(.system(size: 12)).foregroundStyle(Ink.muted)
                 }
@@ -137,7 +168,8 @@ struct RelayKeysSection: View {
             list = RelayKeyList(required: true, keys: [
                 RelayKey(id: "1f2e3d4c", name: l.t("Анна, дизайн", "Anna, design"), seen: now, online: 1),
                 RelayKey(id: "5b6a7988", name: "max@example.com"),
-            ])
+            ], requests: [RelayRequest(id: "9c8d7e6f", email: "kim@example.com",
+                                       about: l.t("Пишу на Kotlin, хочу отвечать агентам с телефона в дороге", "Kotlin developer, I'd like to answer agents from my phone on the go"))])
             return
         }
         let r = await command(["--json"])
@@ -149,16 +181,36 @@ struct RelayKeysSection: View {
     private func issue() {
         guard !trimmed.isEmpty, !busy, !Demo.active else { return }
         let who = trimmed
+        issue(["add", who], name: who) { name = "" }
+    }
+
+    private func approve(_ r: RelayRequest) {
+        guard !busy, !Demo.active else { return }
+        issue(["approve", r.id], name: r.email, email: r.email)
+    }
+
+    private func dismissRequest(_ r: RelayRequest) {
+        guard !busy, !Demo.active else { return }
         busy = true
         Task {
-            let r = await command(["add", who])
+            let got = await command(["dismiss", r.id])
+            busy = false
+            await load()
+            if !got.ok { error = got.text }
+        }
+    }
+
+    private func issue(_ args: [String], name who: String, email: String? = nil, done: @escaping () -> Void = {}) {
+        busy = true
+        Task {
+            let r = await command(args)
             busy = false
             guard r.ok, let key = r.text.split(separator: "\n").last.map(String.init), key.hasPrefix("amr_") else {
                 error = r.text.isEmpty ? l.t("Не получилось", "It didn't work") : r.text
                 return
             }
-            name = ""
-            issued = IssuedRelayKey(name: who, key: key, relay: relay, shared: shared)
+            done()
+            issued = IssuedRelayKey(name: who, key: key, relay: relay, shared: shared, email: email)
             await load()
         }
     }
@@ -193,12 +245,15 @@ struct RelayKeySheet: View {
             HStack(spacing: 8) {
                 copy(l.t("Скопировать ключ", "Copy key"), issued.key)
                 copy(l.t("Скопировать с инструкцией", "Copy with instructions"), issued.message(l))
+                if let mail = issued.mail(l) {
+                    Button(l.t("Написать письмо", "Write an email")) { NSWorkspace.shared.open(mail) }.buttonStyle(PillStyle(small: true))
+                }
                 Spacer()
                 Button(l.t("Готово", "Done")) { dismiss() }.buttonStyle(PillStyle(prominent: true)).keyboardShortcut(.defaultAction)
             }
         }
         .padding(22)
-        .frame(width: 520)
+        .frame(width: 600)
     }
 
     private func copy(_ title: String, _ text: String) -> some View {

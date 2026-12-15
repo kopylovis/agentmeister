@@ -24,3 +24,13 @@ import Testing
     #expect(own.message(L("en")).contains("https://relay.example"))
     #expect(!IssuedRelayKey(name: "A", key: "amr_x", relay: "https://r.example", shared: true).message(L("en")).contains("r.example"))
 }
+
+@Test func keyLetterGoesToTheAddressFromTheRequest() throws {
+    let issued = IssuedRelayKey(name: "a", key: "amr_x-y", relay: "https://r.example", shared: true, email: "o'neil+a@example.com")
+    let mail = try #require(issued.mail(L("en")))
+    let parts = try #require(URLComponents(url: mail, resolvingAgainstBaseURL: false))
+    #expect(parts.path == "o'neil+a@example.com")
+    #expect(parts.queryItems?.map(\.name) == ["subject", "body"])
+    #expect(parts.queryItems?.last?.value == issued.message(L("en")))
+    #expect(IssuedRelayKey(name: "a", key: "k", relay: "r", shared: true).mail(L("en")) == nil)
+}

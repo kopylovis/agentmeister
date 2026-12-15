@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "remote", "relay"))
@@ -499,6 +500,71 @@ class KeysTest(RelayTest):
         self.assertIn(b" 405 ", http(self.port, "GET /v1/admin HTTP/1.1\r\nHost: x\r\n\r\n"))
         self.relay.keys = None
         self.assertEqual(self.admin(op="keys")[0], 404)
+
+
+class RequestsTest(RelayTest):
+    """Заявка на ключ с сайта: форма, пределы, выдача и отказ."""
+
+    class FakeNotify:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, waiting):
+            self.sent.append(waiting)
+
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.relay.keys = rl.Keys(os.path.join(self.dir.name, "keys.json"))
+        self.relay.requests_page = ORIGIN
+        self.notify = self.relay.notify = self.FakeNotify()
+
+    admin = KeysTest.admin
+
+    def post(self, **fields):
+        body = urllib.parse.urlencode(fields)
+        out = http(self.port, "POST /v1/request HTTP/1.1\r\nHost: x\r\nOrigin: null\r\n"
+                              f"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(body)}\r\n\r\n{body}")
+        self.assertIn(b" 303 ", out.split(b"\r\n")[0])
+        return next(line.split(": ", 1)[1] for line in out.decode().split("\r\n") if line.startswith("Location: "))
+
+    def test_request_waits_for_the_owner(self):
+        self.assertEqual(self.post(email="anna@example.com", about="Пишу\r\nна \x1b[31mKotlin", lang="ru"), ORIGIN + "/ru/access/sent/")
+        self.assertEqual(self.post(email="Anna@Example.com"), ORIGIN + "/access/sent/")  # второй раз не записывается
+        time.sleep(0.1)
+        self.assertEqual(self.notify.sent, [1])
+        got = self.admin(op="keys")[1]["requests"]
+        self.assertEqual([(r["email"], r["about"]) for r in got], [("anna@example.com", "Пишу на [31mKotlin")])
+        self.assertEqual(len(rl.Keys(self.relay.keys.path).requests), 1)
+        status, issued = self.admin(op="add", name="anna@example.com", request=got[0]["id"])
+        self.assertEqual(status, 200)
+        self.assertEqual(self.admin(op="add", name="anna@example.com", request=got[0]["id"])[0], 404)
+        after = self.admin(op="keys")[1]
+        self.assertEqual((len(after["keys"]), after["requests"]), (1, []))
+
+    def test_dismiss(self):
+        self.post(email="a@example.com")
+        rid = self.relay.keys.requests[0]["id"]
+        self.assertEqual(self.admin(op="dismiss", id=rid)[0], 200)
+        self.assertEqual(self.admin(op="dismiss", id=rid)[0], 404)
+        self.assertEqual(self.relay.keys.requests, [])
+
+    def test_bad_requests_and_robots(self):
+        for email in ("", "no", "a@b", "a b@example.com", "a@example.com\r\nBcc: b@example.com", "x" * 250 + "@example.com"):
+            self.assertEqual(self.post(email=email), ORIGIN + "/access/error/")
+        self.assertEqual(self.post(email="a@example.com", website="http://spam"), ORIGIN + "/access/sent/")
+        self.assertEqual(self.relay.keys.requests, [])
+        self.post(email="a@example.com", about="y" * 2000)
+        self.assertEqual(len(self.relay.keys.requests[0]["about"]), rl.MAX_ABOUT)
+
+    def test_limit_per_address(self):
+        got = [self.post(email=f"a{i}@example.com") for i in range(rl.REQUESTS_PER_IP + 1)]
+        self.assertEqual(got[-2:], [ORIGIN + "/access/sent/", ORIGIN + "/access/error/"])
+
+    def test_closed_unless_asked_for(self):
+        self.relay.requests_page = None
+        self.assertIn(b" 404 ", http(self.port, "POST /v1/request HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n"))
 
 
 class LimitsTest(RelayTest):
