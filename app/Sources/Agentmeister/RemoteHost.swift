@@ -366,6 +366,8 @@ final class RemoteHost {
             out["at"] = now().timeIntervalSince1970
             // плашка «В очереди» с правкой сообщения на телефоне
             if source != nil { out["queueEdit"] = true }
+            // прочитанные заметки (notes-read)
+            if source != nil { out["notesRead"] = true }
             // экран проекта с диффом (project, changes, diff)
             if source != nil { out["changes"] = true }
             // параллельные задачи (parallel-new, parallel-open, parallel-finish, parallel-runs)
@@ -563,6 +565,13 @@ final class RemoteHost {
             let notes = source.remoteNotes()
             lastNotes = notes
             answer(["t": "notes", "items": notes.map(\.json)])
+        case "notes-read":
+            // заметку прочли на телефоне или другом Mac: здесь и у остальных она больше не новая
+            guard let source else { return refuse("unsupported") }
+            guard let ids = msg["ids"] as? [String], !ids.isEmpty, ids.count <= 200 else { return refuse("bad-request") }
+            source.remoteNotesRead(Set(ids))
+            answer(["t": "ok"])
+            refreshTabs()
         case "project":
             guard let source else { return refuse("unsupported") }
             let project = msg["project"] as? String ?? ""
