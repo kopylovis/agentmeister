@@ -1,0 +1,148 @@
+import Foundation
+import Network
+
+/// Выход браузера на том Mac: номер потока, пояс, язык и страна.
+struct RemoteWebOpened: Equatable {
+    var sid: Int
+    var zone: String?
+    var language: String?
+    var exit: String?
+}
+
+enum RemoteWebEvent: Equatable { case data(Data), closed }
+
+/// Браузер через proxy другого Mac (remote/PROTOCOL.md, «Браузер через proxy»). Окно браузера ходит через этот
+/// локальный proxy на 127.0.0.1, а он каждое соединение гонит потоком по каналу до mihomo на том Mac. Слушает, только
+/// пока окно браузера открыто.
+@MainActor
+final class RemoteMacTunnel {
+    /// В base64 с JSON кусок помещается в одно сообщение Noise.
+    nonisolated static let chunk = 24 * 1024
+
+    let macName: String
+    /// Подписка вкладки, "" каскад.
+    let via: String
+    /// Выход, который назвал тот Mac.
+    private(set) var route: RemoteWebOpened?
+    /// Сеанс с тем Mac. nil: окно им больше не управляет.
+    private let session: () -> RemoteMacSession?
+    private var listener: NWListener?
+    private var port: Int?
+    private var streams: [ObjectIdentifier: NWConnection] = [:]
+
+    var running: Bool { port != nil }
+
+    init(macName: String, via: String, session: @escaping () -> RemoteMacSession?) {
+        self.macName = macName
+        self.via = via
+        self.session = session
+    }
+
+    /// Открыть и закрыть пробный поток: без него об отказе того Mac (`web-off`, `no-proxy`) сказали бы только
+    /// сломанные страницы.
+    func probe() async throws {
+        guard let s = session() else { throw RemoteMacError.refused("away") }
+        let opened = try await s.webOpen(via: via)
+        s.webClose(opened.sid)
+        route = opened
+    }
+
+    /// Порт локального proxy.
+    func start() async throws -> Int {
+        try await probe()
+        if let port { return port }
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let l = try NWListener(using: parameters)
+        l.newConnectionHandler = { [weak self] c in MainActor.assumeIsolated { self?.serve(c) } }
+        let ready: Int = try await withCheckedThrowingContinuation { done in
+            var waiting = true
+            l.stateUpdateHandler = { [weak l] state in
+                guard waiting else { return }
+                switch state {
+                case .ready:
+                    waiting = false
+                    done.resume(returning: Int(l?.port?.rawValue ?? 0))
+                case .failed(let e), .waiting(let e):
+                    waiting = false
+                    done.resume(throwing: e)
+                case .cancelled:
+                    waiting = false
+                    done.resume(throwing: CancellationError())
+                default: break
+                }
+            }
+            l.start(queue: .main)
+        }
+        // окно успели закрыть и открыть снова, и второй запуск был быстрее
+        if let port {
+            l.cancel()
+            return port
+        }
+        listener = l
+        port = ready
+        return ready
+    }
+
+    func stop() {
+        listener?.cancel()
+        listener = nil
+        port = nil
+        streams.values.forEach { $0.cancel() }
+        streams = [:]
+    }
+
+    private func serve(_ c: NWConnection) {
+        let id = ObjectIdentifier(c)
+        streams[id] = c
+        c.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled: MainActor.assumeIsolated { _ = self?.streams.removeValue(forKey: id) }
+            default: break
+            }
+        }
+        c.start(queue: .main)
+        Task {
+            guard let s = session(), let opened = await open(s, id) else { return c.cancel() }
+            // пока поток открывался, окно закрыли
+            guard streams[id] != nil else { return s.webClose(opened.sid) }
+            s.webListen(opened.sid) { event in
+                switch event {
+                case .data(let data): c.send(content: data, completion: .contentProcessed { _ in })
+                // закрываем после того, как уйдет все отправленное раньше
+                case .closed: c.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in c.cancel() })
+                }
+            }
+            receive(c, s, opened.sid)
+        }
+    }
+
+    /// Страница открывает соединений больше, чем тот Mac держит потоков: лишние ждут, пока освободится место.
+    private func open(_ s: RemoteMacSession, _ id: ObjectIdentifier) async -> RemoteWebOpened? {
+        for _ in 0..<40 {
+            do {
+                return try await s.webOpen(via: via)
+            } catch RemoteMacError.refused("busy") {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard streams[id] != nil else { return nil }
+            } catch {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    private func receive(_ c: NWConnection, _ s: RemoteMacSession, _ sid: Int) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: Self.chunk) { [weak self] data, _, done, error in
+            MainActor.assumeIsolated {
+                if let data, !data.isEmpty { s.webSend(sid, data) }
+                guard !done, error == nil, let self else {
+                    s.webClose(sid)
+                    c.cancel()
+                    return
+                }
+                self.receive(c, s, sid)
+            }
+        }
+    }
+}

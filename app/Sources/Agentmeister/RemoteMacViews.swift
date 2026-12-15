@@ -25,6 +25,10 @@ enum RemoteMacText {
                           "Sessions open only via proxy from here. Pick a proxy route")
         case "no-model": l.t("На том Mac не выбрана модель для Ori", "No Ori model is chosen on the other Mac")
         case "no-key": l.t("На том Mac нет ключа для перевода", "The other Mac has no translation key")
+        case "web-off": l.t("На том Mac выключен браузер для телефона и другого Mac. Включи его там: Настройки → Удаленный доступ",
+                            "The browser for the phone and another Mac is off on that Mac. Turn it on there: Settings → Remote access")
+        case "no-proxy": l.t("На том Mac не настроен proxy, страницу открыть не через что", "That Mac has no proxy set up, so there's nothing to open the page through")
+        case "away": l.t("Окно больше не управляет тем Mac. Перейди к нему и нажми «Повторить»", "The window no longer controls that Mac. Switch to it and press Retry")
         case "draft": l.t("На том Mac в поле стоит текст. Сотри его там или кнопкой ⌃C и повтори", "The prompt on that Mac has text in it. Clear it there or with ⌃C and try again")
         case "bad-file": l.t("Тот Mac не принял файл: передача прервалась или файл для него велик",
                              "The other Mac didn't take the file: the transfer broke off or the file is too big for it")
@@ -732,7 +736,8 @@ struct RemoteTabBody: View {
                 } else {
                     RemoteScreenView(lines: feed.lines, dark: dark,
                                      style: [theme.key, fontName, String(fontSize), TerminalPrefs.themeSelection].joined(separator: "|"),
-                                     canLoadEarlier: feed.canLoadEarlier, find: feed.find, prompts: feed.prompts) { feed.loadEarlier() }
+                                     canLoadEarlier: feed.canLoadEarlier, find: feed.find, prompts: feed.prompts,
+                                     onLink: { ProxyBrowser.shared.open($0, tab: tab, mac: session.mac) }) { feed.loadEarlier() }
                         .opacity(online ? 1 : 0.55)
                 }
             }

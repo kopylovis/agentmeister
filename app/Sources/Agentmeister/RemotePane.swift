@@ -43,9 +43,9 @@ struct RemotePane: View {
                         "The phone sees the tabs and answers agents through your relay. The phone itself never talks to Anthropic, OpenAI or Google: only the Mac does, on its own route.")) {
                     HeaderSwitch(label: "remote", on: r.enabled) { run(["remote", $0 ? "on" : "off"]) }
                 }
-                row(l.t("Браузер с телефона", "Browser from the phone"),
-                    l.t("Браузер в приложении на телефоне ходит в сеть через proxy этого Mac, как proxy browser: сайты видят выход подписки и его часовой пояс. Нужен Mac на связи.",
-                        "The browser in the phone app goes online through this Mac's proxy, like the proxy browser: sites see the subscription's exit and its time zone. Needs the Mac online.")) {
+                row(l.t("Браузер с телефона и другого Mac", "Browser from the phone and another Mac"),
+                    l.t("Ссылки из вкладок, открытые на телефоне или на другом Mac, идут в сеть через proxy этого Mac, как proxy browser: сайты видят выход подписки и его часовой пояс. Нужен этот Mac на связи.",
+                        "Links from tabs opened on the phone or on another Mac go online through this Mac's proxy, like the proxy browser: sites see the subscription's exit and its time zone. Needs this Mac online.")) {
                     Toggle("", isOn: $webOn).toggleStyle(.switch).labelsHidden()
                 }
                 row(l.t("Состояние", "Status"), statusDetail) {

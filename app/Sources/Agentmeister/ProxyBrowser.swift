@@ -21,7 +21,9 @@ final class ProxyBrowser {
 
     /// Окно на каждый порт mihomo: страница из вкладки только через home идет через порт home и в своем окне,
     /// чтобы следующая страница каскада не переключила ее на другой выход.
-    private var windows: [Int: (window: NSWindow, model: BrowserModel, watch: AnyCancellable, close: AnyCancellable)] = [:]
+    private var windows: [WindowKey: (window: NSWindow, model: BrowserModel, watch: AnyCancellable, close: AnyCancellable)] = [:]
+
+    private enum WindowKey: Hashable { case port(Int), mac(String) }
 
     /// Перехват страниц для диалога входа: пока он ждет страницу входа, он забирает ее себе и открывает там,
     /// где выбрано (в своем окне, в Chrome или в браузере системы). true значит, что ссылка взята.
@@ -61,16 +63,40 @@ final class ProxyBrowser {
     func open(_ url: URL?, port: Int? = nil, via: String? = nil) {
         if let url, offer(url) { return }
         let port = port ?? self.port
-        if let entry = windows[port] {
-            // закрытое окно отпустило proxy: открытое снова держит его опять
-            entry.model.hold()
-            if let url { entry.model.load(url) }
-            entry.window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-            return
-        }
+        if raise(.port(port), url) { return }
         let store = WKWebsiteDataStore(forIdentifier: via.map(Self.storeId(for:)) ?? Self.storeId)
         let model = BrowserModel(store: store, port: port, via: via, identity: BrowserIdentity.of(BrowserRoute(via: via), proxy))
+        show(.port(port), model, url, frame: via.map { "ProxyBrowser-" + $0 } ?? "ProxyBrowser",
+             title: L(lang).t("Браузер через proxy", "Proxy browser") + (via.map { " " + $0 } ?? ""))
+    }
+
+    /// Ссылка из вкладки другого Mac: страница идет через proxy того Mac, тем же выходом, что сессия. У каждого Mac
+    /// и выхода свое окно и свои куки.
+    func open(_ url: URL, tab: RemoteTab, mac: RemoteMac) {
+        guard RemoteLinks.web(url.absoluteString) != nil else { return }
+        let via = tab.browserVia, name = "mac-" + mac.id + "-" + via
+        if raise(.mac(name), url) { return }
+        let tunnel = RemoteMacTunnel(macName: mac.name, via: via) {
+            let s = RemoteMacMode.shared.session
+            return s?.mac.id == mac.id ? s : nil
+        }
+        // порт появится, когда тот Mac ответит. До этого идти некуда: запасного пути у окна нет
+        let model = BrowserModel(store: WKWebsiteDataStore(forIdentifier: Self.storeId(for: name)), port: 1, remote: tunnel)
+        show(.mac(name), model, url, frame: "ProxyBrowser-" + name, title: mac.name)
+    }
+
+    /// Открытое раньше окно выходит вперед и загружает страницу. false: такого нет.
+    private func raise(_ key: WindowKey, _ url: URL?) -> Bool {
+        guard let entry = windows[key] else { return false }
+        // закрытое окно отпустило proxy: открытое снова держит его опять
+        entry.model.hold()
+        if let url { entry.model.load(url) }
+        entry.window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        return true
+    }
+
+    private func show(_ key: WindowKey, _ model: BrowserModel, _ url: URL?, frame: String, title fallback: String) {
         model.holdsProxy = true
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 780),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -79,16 +105,15 @@ final class ProxyBrowser {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.contentView = NSHostingView(rootView: BrowserView(model: model, l: L(lang)))
-        window.setFrameAutosaveName(via.map { "ProxyBrowser-" + $0 } ?? "ProxyBrowser")
+        window.setFrameAutosaveName(frame)
         if window.frame.origin == .zero { window.center() }
-        let fallback = L(lang).t("Браузер через proxy", "Proxy browser") + (via.map { " " + $0 } ?? "")
         window.title = fallback
         // NSHostingView в своем NSWindow не берет navigationTitle, заголовок для меню Window ставим сами
         let watch = model.$title.sink { [weak window] title in window?.title = title.isEmpty ? fallback : title }
         // окно закрыли: mihomo ему больше не нужен, без сессий он остановится
         let close = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
             .sink { [weak model] _ in MainActor.assumeIsolated { model?.unhold() } }
-        windows[port] = (window, model, watch, close)
+        windows[key] = (window, model, watch, close)
         model.hold()
         if let url { model.load(url) }
         window.makeKeyAndOrderFront(nil)
@@ -168,14 +193,17 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     let proxied: Bool
     /// Подписка окна, nil у каскада.
     let via: String?
+    /// Окно ходит в сеть через другой Mac, а не через mihomo этого.
+    let remote: RemoteMacTunnel?
     var route: BrowserRoute { BrowserRoute(via: via) }
     /// Пояс страны выхода, который видят страницы окна. Задается при создании окна. Язык WebKit остается
     /// системным, см. BrowserIdentity.install.
     private(set) var identity: BrowserIdentity
 
     init(store: WKWebsiteDataStore, port: Int, proxied: Bool = true, via: String? = nil,
-         identity: BrowserIdentity = BrowserIdentity()) {
+         identity: BrowserIdentity = BrowserIdentity(), remote: RemoteMacTunnel? = nil) {
         self.port = port
+        self.remote = remote
         self.proxied = proxied
         self.via = via
         self.identity = proxied ? BrowserIdentity(zone: identity.zone, language: nil) : BrowserIdentity()
@@ -226,6 +254,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         holding = true
         starting = true
         holdError = nil
+        if let remote { return hold(remote) }
         ticket = ProxyHold.shared.acquire(via: via, done: { [weak self] problem in
             guard let self else { return }
             self.starting = false
@@ -246,6 +275,35 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         })
     }
 
+    /// Тот Mac открывает поток до своего mihomo и называет выход, потом страница грузится через локальный порт.
+    private func hold(_ remote: RemoteMacTunnel) {
+        Task { [weak self] in
+            do {
+                let port = try await remote.start()
+                // окно закрыли, пока тот Mac отвечал
+                guard let self, self.holding else { return remote.stop() }
+                self.starting = false
+                self.proxyUp = true
+                if self.port != port { self.port = port }
+                self.setIdentity(BrowserIdentity(zone: remote.route?.zone, language: nil))
+                if let url = self.pending {
+                    self.pending = nil
+                    self.load(url)
+                }
+            } catch {
+                if let self, self.holding { self.dropHold(Self.problem(error)) }
+            }
+        }
+    }
+
+    static func problem(_ error: Error) -> String {
+        let code = if case RemoteMacError.refused(let code) = error { code } else { "link" }
+        return RemoteMacText.refusal(code, L(ProxyBrowser.shared.lang))
+    }
+
+    /// Слушает ли proxy этого окна. Локальный порт другого Mac не трогаем: каждое соединение к нему это поток там.
+    private var reachable: Bool { !proxied || remote?.running ?? ProxyBrowser.listening(port) }
+
     private func dropHold(_ problem: String) {
         holding = false
         starting = false
@@ -255,6 +313,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     func unhold() {
+        remote?.stop()
         guard holding else { return }
         holding = false
         starting = false
@@ -263,15 +322,30 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         ticket = nil
     }
 
+    /// На localhost WebKit ходит напрямую, какой бы proxy ему ни дали. Ссылка с другого Mac открыла бы то, что слушает
+    /// на этом, а ответ входа ушел бы чужой программе.
+    static func loopback(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[].")) else { return false }
+        return host == "localhost" || host.hasSuffix(".localhost") || host == "::1" || host == "0.0.0.0" || host.hasPrefix("127.")
+    }
+
+    private func refusesLoopback(_ url: URL) -> Bool {
+        guard let remote, Self.loopback(url) else { return false }
+        error = L(ProxyBrowser.shared.lang).t("\(url.host ?? "localhost") здесь это \(remote.macName), открыть его можно только там",
+                                              "\(url.host ?? "localhost") here means \(remote.macName), it opens only there")
+        return true
+    }
+
     func load(_ url: URL) {
         address = url.absoluteString
         error = nil
+        if refusesLoopback(url) { return }
         if holdsProxy && proxied && (!holding || starting) {
             pending = url
             hold()
             return
         }
-        proxyUp = !proxied || ProxyBrowser.listening(port)
+        proxyUp = reachable
         guard proxyUp else { return }
         webView.load(URLRequest(url: url))
     }
@@ -285,7 +359,8 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     func reload() {
-        if holdsProxy && proxied && !holding, let url = webView.url ?? URL(string: address) {
+        // страница, которая не дождалась proxy, важнее той, что открыта до нее
+        if holdsProxy && proxied && !holding, let url = pending ?? webView.url ?? URL(string: address) {
             load(url)
             return
         }
@@ -293,7 +368,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             hold()
             return
         }
-        proxyUp = !proxied || ProxyBrowser.listening(port)
+        proxyUp = reachable
         guard proxyUp else { return }
         if webView.url == nil, let url = URL(string: address) { webView.load(URLRequest(url: url)) } else { webView.reload() }
     }
@@ -316,13 +391,29 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         sync()
         let ns = err as NSError
         if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
-        proxyUp = !proxied || ProxyBrowser.listening(port)
+        proxyUp = reachable
         error = err.localizedDescription
+        // страница упала, потому что тот Mac больше не пускает или связи нет: сказать это, а не код WebKit
+        if let remote {
+            let wanted = ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+            Task { [weak self] in
+                do { try await remote.probe() } catch {
+                    guard let self, self.holding, self.error != nil else { return }
+                    // «Повторить» откроет ее, а не страницу, которая была до нее
+                    self.pending = wanted
+                    self.dropHold(Self.problem(error))
+                }
+            }
+        }
     }
 
     /// http и https остаются здесь. Остальные схемы (приложения, mailto) отдаются системе, как в обычном браузере.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url, let scheme = url.scheme?.lowercased() else { return .allow }
+        if remote != nil, Self.loopback(url) {
+            if action.targetFrame?.isMainFrame ?? true { _ = refusesLoopback(url) }
+            return .cancel
+        }
         if ["http", "https", "about", "blob", "data"].contains(scheme) { return .allow }
         // другие схемы запускают приложения на Mac: только по клику пользователя в основном окне страницы,
         // только после вопроса, и никогда file:
@@ -428,6 +519,13 @@ struct BrowserView: View {
                     .padding(.vertical, 6)
                     .glassEffect(.regular, in: .capsule)
                 // бейдж маршрута и меню: другой маршрут открывает эту страницу в окне своего порта
+                if let remote = model.remote {
+                    Label(remoteRoute(remote), systemImage: "desktopcomputer")
+                        .font(.callout)
+                        .foregroundStyle(model.proxyUp ? Ink.teal : Ink.amber)
+                        .fixedSize()
+                        .help(l.t("Страница идет через proxy этого Mac", "The page goes through that Mac's proxy"))
+                } else {
                 Menu {
                     routeMenu
                 } label: {
@@ -442,6 +540,7 @@ struct BrowserView: View {
                 .fixedSize()
                 .help("127.0.0.1:\(model.port)")
                 .accessibilityLabel(l.t("Маршрут окна", "Window route"))
+                }
                 Button {
                     if let url = model.webView.url ?? URL(string: model.address) { NSWorkspace.shared.open(url) }
                 } label: {
@@ -462,16 +561,18 @@ struct BrowserView: View {
                 if model.starting {
                     VStack(spacing: 12) {
                         ProgressView().controlSize(.regular)
-                        Text(l.t("Поднимаю proxy…", "Starting the proxy…")).font(.system(size: 15, weight: .medium))
-                        Text(l.t("mihomo проверяет страну выхода. Окно держит proxy, пока открыто, даже без сессий.",
+                        Text(model.remote.map { l.t("Открываю через \($0.macName)…", "Opening through \($0.macName)…") }
+                             ?? l.t("Поднимаю proxy…", "Starting the proxy…")).font(.system(size: 15, weight: .medium))
+                        if model.remote == nil { Text(l.t("mihomo проверяет страну выхода. Окно держит proxy, пока открыто, даже без сессий.",
                                  "mihomo is checking the exit country. The window keeps the proxy up while it's open, even without sessions."))
-                            .font(.system(size: 12)).foregroundStyle(Ink.muted).multilineTextAlignment(.center).frame(maxWidth: 380)
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted).multilineTextAlignment(.center).frame(maxWidth: 380) }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(.background)
                 } else if !model.proxyUp {
                     ContentUnavailableView {
-                        Label(model.holdError == nil ? l.t("mihomo не запущен", "mihomo isn't running") : l.t("Proxy не поднялся", "The proxy didn't start"),
+                        Label(model.remote != nil ? l.t("Страница не открылась", "The page didn't load")
+                              : model.holdError == nil ? l.t("mihomo не запущен", "mihomo isn't running") : l.t("Proxy не поднялся", "The proxy didn't start"),
                               systemImage: "shield.slash")
                     } description: {
                         Text(model.holdError ?? l.t("Браузер ходит в сеть только через proxy. Нажмите ⌘R, чтобы поднять его.",
@@ -497,6 +598,10 @@ struct BrowserView: View {
             Button("") { addressFocused = true }.keyboardShortcut("l", modifiers: .command).hidden()
         }
         .navigationTitle(model.title.isEmpty ? l.t("Браузер через proxy", "Proxy browser") : model.title)
+    }
+
+    private func remoteRoute(_ t: RemoteMacTunnel) -> String {
+        [t.macName, t.via.isEmpty ? l.t("каскад", "cascade") : t.via, t.route?.exit].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Маршруты окна с портами. Закрытый сторожем выключен. Другой маршрут открывает эту страницу в своем окне:

@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 import SwiftTerm
+import Network
 import SwiftUI
 import Testing
 @testable import Agentmeister
@@ -1724,4 +1725,219 @@ private func screen(_ rows: Range<Int>, oldest: Int = 0) -> RemoteScreen {
     prompts.jump(forward: true)
     prompts.jump(forward: true)
     #expect((prompts.edge()?.top ?? 0) > 1150)
+}
+
+// MARK: ссылки и браузер
+
+/// Настоящий терминал: адрес OSC 8 доходит до экрана другого Mac, в том числе со строк, ушедших в историю.
+@MainActor
+@Test func namedLinksTravelWithTheScreen() async throws {
+    let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 200))
+    let link = { (url: String, text: String) in "\u{1b}]8;;\(url)\u{1b}\\\(text)\u{1b}]8;;\u{1b}\\" }
+    view.feed(text: "см. " + link("https://example.com/a?b=1;c=2", "вкладка «Ролик»") + " тут\r\n" + link("file:///etc/passwd", "файл") + "\r\n")
+    for i in 0..<60 { view.feed(text: "строка \(i)\r\n") }
+    view.feed(text: link("https://example.com/last", "последняя"))
+    try await until("текст") { view.terminalContentSnapshot(region: .viewport).map { RemoteInput.screen($0.rows).lines.contains { $0.contains("последняя") } } == true }
+    let top = try #require(view.terminalContentSnapshot(region: .viewport)).liveTopRow
+    #expect(top > 10)
+    let rows = try #require(view.terminalContentSnapshot(region: .rows(0..<(top + 30)))).rows
+    let screen = RemoteInput.screen(rows, links: view.core.links(0..<(top + 30)))
+    // пробел внутри ссылки ее не рвет, точка с запятой в адресе тоже
+    #expect(screen.runs[0] == [.init(start: 4, length: 15, color: nil, flags: 0, link: "https://example.com/a?b=1;c=2")])
+    #expect(screen.lines[1] == "файл" && screen.runs[1].isEmpty)
+    let last = try #require(screen.lines.firstIndex(of: "последняя"))
+    #expect(screen.runs[last].first?.link == "https://example.com/last")
+
+    let wire = RemoteScreen(wire: ["lines": screen.lines, "runs": screen.runs.map { $0.map(\.json) }])
+    #expect(wire.runs == screen.runs)
+    #expect(RemoteScreen(wire: ["lines": ["abc"], "runs": [[[0, 3, "", 0, "file:///etc/passwd"]]]]).runs[0].first?.link == nil)
+    #expect(RemoteScreen.Run(start: 0, length: 1, color: nil, flags: 0).json.count == 4)
+    // адреса занимают место в сообщении: экран режется с их учетом
+    let heavy = RemoteScreen(lines: Array(repeating: "x", count: 40), runs: Array(repeating: [.init(start: 0, length: 1, color: nil, flags: 0, link: "https://e.com/" + String(repeating: "a", count: 2000))], count: 40))
+    let fitted = heavy.fit(limit: 48_000)
+    #expect(try JSONSerialization.data(withJSONObject: fitted.runs.map { $0.map(\.json) }).count < 50_000 && !fitted.lines.isEmpty)
+}
+
+@MainActor
+@Test func linksAreFoundInTheText() {
+    func urls(_ s: String) -> [String] { RemoteLinks.find(s).map { (s as NSString).substring(with: $0) } }
+    #expect(urls("(см. https://x.y/a). и http://z.w/b_(c), конец") == ["https://x.y/a", "http://z.w/b_(c)"])
+    #expect(urls("нет ссылок: ftp://x") == [])
+    // именованная главнее того, что видно в тексте
+    let text = "https://x.y/обрыв и https://x.y/b"
+    let all = RemoteLinks.all(text, [.init(start: 0, length: 17, color: nil, flags: 0, link: "https://x.y/full")])
+    #expect(all.map(\.url.absoluteString) == ["https://x.y/full", "https://x.y/b"])
+    #expect(RemoteLinks.web("javascript:alert(1)") == nil && RemoteLinks.web("https://") == nil && RemoteLinks.web("https://a b") == nil)
+    let paint = RemoteMacPaint(theme: TerminalThemes.resolve(TerminalPrefs.colors, windowDark: true),
+                               font: RemoteMacPaint.font(bold: false), bold: RemoteMacPaint.font(bold: true), columns: 0)
+    let drawn = paint.attributed(RemoteLine(row: 0, text: text, runs: [], fill: nil))
+    #expect((drawn.attribute(.link, at: 23, effectiveRange: nil) as? URL)?.absoluteString == "https://x.y/b")
+}
+
+/// Вместо mihomo того Mac: отвечает тем же, но большими буквами.
+@MainActor
+private final class EchoWeb: RemoteWebSource {
+    final class Stream: RemoteWebStream {
+        var onData: (Data) -> Void = { _ in }
+        var onClose: () -> Void = {}
+        var got = Data()
+        var closed = false
+        func send(_ data: Data) {
+            got.append(data)
+            onData(Data(String(decoding: data, as: UTF8.self).uppercased().utf8))
+        }
+        func close() { closed = true }
+    }
+    var refuse: RemoteRefusal?
+    var vias: [String?] = []
+    var streams: [Stream] = []
+    func webRoute(via: String?) -> Result<RemoteWebRoute, RemoteRefusal> {
+        vias.append(via)
+        return refuse.map { .failure($0) } ?? .success(RemoteWebRoute(port: 1, zone: "Asia/Almaty", language: "kk-KZ", exit: "KZ"))
+    }
+    func connect(port: Int, onData: @escaping (Data) -> Void, onClose: @escaping () -> Void) -> RemoteWebStream {
+        let s = Stream()
+        s.onData = onData
+        s.onClose = onClose
+        streams.append(s)
+        return s
+    }
+}
+
+@MainActor
+@Test func browserGoesThroughTheOtherMac() async throws {
+    let net = Net(), keys = FakeKeys(), mac = try await paired(net, keys)
+    let web = EchoWeb()
+    net.host.web = web
+    let s = session(net, mac, keys)
+    s.start()
+    defer { s.stop() }
+    try await until("связь") { s.connection == .online }
+    var here = true
+    let tunnel = RemoteMacTunnel(macName: "Mac mini", via: "home") { here ? s : nil }
+
+    web.refuse = .webOff
+    await #expect(throws: RemoteMacError.refused("web-off")) { try await tunnel.start() }
+    #expect(!tunnel.running)
+    web.refuse = nil
+
+    let port = try await tunnel.start()
+    #expect(tunnel.running && tunnel.route?.zone == "Asia/Almaty" && tunnel.route?.exit == "KZ")
+    #expect(try await tunnel.start() == port && web.vias.allSatisfy { $0 == "home" })
+
+    let c = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(port))!, using: .tcp)
+    var got = Data(), ended = false
+    func read() {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { data, _, done, error in
+            MainActor.assumeIsolated {
+                if let data { got.append(data) }
+                if done || error != nil { ended = true } else { read() }
+            }
+        }
+    }
+    c.start(queue: .main)
+    read()
+    // больше одного куска: порядок и целость
+    let sent = Data((0..<9000).map { "a\($0)," }.joined().utf8)
+    c.send(content: sent, completion: .contentProcessed { _ in })
+    try await until("эхо") { got.count == sent.count }
+    #expect(got == Data(String(decoding: sent, as: UTF8.self).uppercased().utf8))
+    // пробные потоки закрыты, открыт один
+    let stream = try #require(web.streams.last)
+    #expect(web.streams.dropLast().allSatisfy(\.closed) && !stream.closed && stream.got == sent)
+    // mihomo закрыл соединение: закрывается и здесь
+    stream.onClose()
+    try await until("конец") { ended }
+
+    // окно ушло от того Mac
+    here = false
+    await #expect(throws: RemoteMacError.refused("away")) { try await tunnel.probe() }
+    tunnel.stop()
+    #expect(!tunnel.running)
+}
+
+/// Связь оборвалась: соединения страницы закрываются, а не висят.
+@MainActor
+@Test func browserStreamsEndWithTheLink() async throws {
+    let net = Net(), keys = FakeKeys(), mac = try await paired(net, keys)
+    let web = EchoWeb()
+    net.host.web = web
+    let s = session(net, mac, keys)
+    s.start()
+    defer { s.stop() }
+    try await until("связь") { s.connection == .online }
+    let opened = try await s.webOpen(via: "")
+    var events: [RemoteWebEvent] = []
+    s.webListen(opened.sid) { events.append($0) }
+    s.webSend(opened.sid, Data("a".utf8))
+    try await until("ответ") { events == [.data(Data("A".utf8))] }
+    s.stop()
+    #expect(events.last == .closed)
+    // поток прошлого канала не слушается и ничего не шлет
+    s.webListen(opened.sid) { events.append($0) }
+    #expect(events.count == 3 && events.last == .closed)
+}
+
+/// mihomo, который на CONNECT отвечает согласием, а на запрос страницей.
+@MainActor
+private final class PageWeb: RemoteWebSource {
+    final class Stream: RemoteWebStream {
+        var onData: (Data) -> Void = { _ in }
+        var got = ""
+        func send(_ data: Data) {
+            got += String(decoding: data, as: UTF8.self)
+            guard got.hasSuffix("\r\n\r\n") else { return }
+            if got.hasPrefix("CONNECT"), !got.contains("GET ") { return onData(Data("HTTP/1.1 200 OK\r\n\r\n".utf8)) }
+            let page = "<title>тот Mac</title>ok"
+            onData(Data("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n\(page)".utf8))
+        }
+        func close() {}
+    }
+    var streams: [Stream] = []
+    func webRoute(via: String?) -> Result<RemoteWebRoute, RemoteRefusal> { .success(RemoteWebRoute(port: 1, zone: "Asia/Almaty", language: nil, exit: "KZ")) }
+    func connect(port: Int, onData: @escaping (Data) -> Void, onClose: @escaping () -> Void) -> RemoteWebStream {
+        let s = Stream()
+        s.onData = onData
+        streams.append(s)
+        return s
+    }
+}
+
+/// Настоящий WebKit: страница приходит потоком с того Mac.
+@MainActor
+@Test func pageLoadsThroughTheOtherMac() async throws {
+    let net = Net(), keys = FakeKeys(), mac = try await paired(net, keys)
+    let web = PageWeb()
+    net.host.web = web
+    let s = session(net, mac, keys)
+    s.start()
+    defer { s.stop() }
+    try await until("связь") { s.connection == .online }
+    var here = true
+    let tunnel = RemoteMacTunnel(macName: "Mac mini", via: "") { here ? s : nil }
+    let model = BrowserModel(store: .nonPersistent(), port: 1, remote: tunnel)
+    model.holdsProxy = true
+    model.load(URL(string: "http://example.com/")!)
+    #expect(model.starting)
+    for _ in 0..<500 where model.webView.title != "тот Mac" { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(model.webView.title == "тот Mac" && model.proxyUp && model.error == nil && model.identity.zone == "Asia/Almaty")
+    #expect(web.streams.contains { $0.got.contains("example.com:80") })
+    // окно ушло от того Mac: страница не открывается и говорит почему
+    here = false
+    model.load(URL(string: "http://example.com:3001/")!)
+    for _ in 0..<500 where model.holdError == nil { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(model.holdError == BrowserModel.problem(RemoteMacError.refused("away")) && !model.proxyUp)
+    // вернулись и нажали «Повторить»
+    here = true
+    model.reload()
+    for _ in 0..<500 where model.webView.url?.port != 3001 || model.loading { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(model.webView.url?.port == 3001 && model.holdError == nil)
+    // localhost WebKit открыл бы на этом Mac, мимо потока: окно отказывает само
+    let streams = web.streams.count
+    model.load(URL(string: "http://localhost:3000/")!)
+    #expect(model.error?.contains("Mac mini") == true && web.streams.count == streams)
+    #expect(BrowserModel.loopback(URL(string: "http://[::1]:80/")!) && BrowserModel.loopback(URL(string: "http://a.localhost/")!)
+            && BrowserModel.loopback(URL(string: "http://127.1.2.3/")!) && !BrowserModel.loopback(URL(string: "http://192.168.1.2/")!))
+    model.unhold()
+    #expect(!tunnel.running)
 }

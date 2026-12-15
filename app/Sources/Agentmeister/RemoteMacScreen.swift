@@ -155,6 +155,7 @@ struct RemoteMacPaint {
             if r.flags & 1 != 0 { out.addAttribute(.font, value: bold, range: range) }
             if r.flags & 4 != 0 { out.addAttribute(.obliqueness, value: 0.15, range: range) }
         }
+        for link in RemoteLinks.all(text, line.runs) { out.addAttribute(.link, value: link.url, range: link.range) }
         if let fill {
             out.addAttribute(RemoteTextView.fillKey, value: fill, range: NSRange(location: 0, length: out.length))
         }
@@ -165,6 +166,12 @@ struct RemoteMacPaint {
 /// Текст чужого экрана: выделяется, копируется и ищется, но не правится.
 final class RemoteTextView: NSTextView {
     static let fillKey = NSAttributedString.Key("agentmeister.lineFill")
+    var onLink: (URL) -> Void = { _ in }
+
+    /// Ссылка открывается через proxy того Mac. Системный браузер, куда ее отдал бы NSTextView, пошел бы мимо.
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        if let url = link as? URL { onLink(url) }
+    }
 
     /// Фон строки во всю ширину, как подложка diff в терминале. Обычный backgroundColor кончался бы с текстом.
     override func drawBackground(in rect: NSRect) {
@@ -191,6 +198,7 @@ struct RemoteScreenView: NSViewRepresentable {
     let canLoadEarlier: Bool
     let find: RemoteMacFind
     let prompts: RemoteMacPrompts
+    var onLink: (URL) -> Void = { _ in }
     let onTop: () -> Void
 
     @MainActor
@@ -249,6 +257,8 @@ struct RemoteScreenView: NSViewRepresentable {
         view.isEditable = false
         view.isSelectable = true
         view.drawsBackground = false
+        // цвет у ссылки тот, что пришел с того Mac
+        view.linkTextAttributes = [.cursor: NSCursor.pointingHand, .underlineStyle: NSUnderlineStyle.single.rawValue]
         view.isVerticallyResizable = true
         view.autoresizingMask = [.width]
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -273,6 +283,7 @@ struct RemoteScreenView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
         if c.prompts !== prompts { connect(prompts, c) }
+        (scroll.documentView as? RemoteTextView)?.onLink = onLink
         c.onTop = onTop
         c.canLoadEarlier = canLoadEarlier
         c.render = { [weak scroll, weak c] in

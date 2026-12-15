@@ -36,6 +36,9 @@ struct RemoteTab: Equatable {
     /// Пачку и ее задержку после конца телефон собирает сам по тем же правилам.
     var ring: [RingItem] = []
 
+    /// Подписка, через которую пойдет браузер вкладки (`via` в web-open), "" каскад.
+    var browserVia: String { cascade ? "" : subscription ?? "" }
+
     struct RingItem: Equatable {
         var id: String
         var state: String
@@ -325,13 +328,16 @@ struct RemoteChoice: Equatable {
 /// Экран вкладки для телефона: строки и отрезки с цветом и начертанием (раздел 8 PROTOCOL.md).
 struct RemoteScreen: Equatable {
     /// Отрезок строки: начало и длина в UTF-16 (как строки в Kotlin), цвет ("a<0-255>" из палитры терминала или
-    /// "#rrggbb"), флаги: 1 жирный, 2 тусклый, 4 курсив.
+    /// "#rrggbb"), флаги: 1 жирный, 2 тусклый, 4 курсив. [link]: адрес именованной ссылки (OSC 8), пятым элементом и только когда он есть.
     struct Run: Equatable {
         var start: Int
         var length: Int
         var color: String?
         var flags: Int
-        var json: [Any] { [start, length, color ?? "", flags] }
+        var link: String? = nil
+        var json: [Any] { [start, length, color ?? "", flags] + (link.map { [$0] } ?? []) }
+        /// Сколько байт отрезок займет в сообщении, с запасом.
+        var cost: Int { 24 + (link.map { $0.utf8.count + 4 } ?? 0) }
     }
     var lines: [String]
     var runs: [[Run]]
@@ -372,9 +378,9 @@ struct RemoteScreen: Equatable {
     func fit(limit: Int) -> RemoteScreen {
         var out = self
         let extra = (suggestion?.utf8.count ?? 0) + (draft?.utf8.count ?? 0) + prompts.reduce(0) { $0 + $1.text.utf8.count + 16 } + (subtasks?.size ?? 0)
-        var size = zip(lines, runs).reduce(extra) { $0 + $1.0.utf8.count + 8 + $1.1.count * 24 }
+        var size = zip(lines, runs).reduce(extra) { $0 + $1.0.utf8.count + 8 + $1.1.reduce(0) { $0 + $1.cost } }
         while size > limit, !out.lines.isEmpty {
-            size -= out.lines.removeFirst().utf8.count + 8 + out.runs.removeFirst().count * 24
+            size -= out.lines.removeFirst().utf8.count + 8 + out.runs.removeFirst().reduce(0) { $0 + $1.cost }
             if !out.rows.isEmpty { out.rows.removeFirst() }
             if !out.fills.isEmpty { out.fills.removeFirst() }
         }
@@ -532,11 +538,14 @@ enum RemoteInput {
         var flags: Int = 0
         /// Фон ячейки в том же виде, что color: по фону последней ячейки строки телефон закрашивает ее во всю ширину.
         var bg: String? = nil
+        var link: String? = nil
     }
 
-    static func screen(_ rows: [TerminalContentRowSnapshot]) -> RemoteScreen {
+    /// [links]: адреса ссылок OSC 8 (TerminalCore.links), в самом снимке их нет.
+    static func screen(_ rows: [TerminalContentRowSnapshot], links: [Int: [Int: String]] = [:]) -> RemoteScreen {
         screen(rows.map { row in
-            row.cells.map { c -> Cell in
+            let targets = links[row.absoluteRow]
+            return row.cells.enumerated().map { col, c -> Cell in
                 let a = c.attribute
                 func spec(_ color: SwiftTerm.Attribute.Color) -> String? {
                     switch color {
@@ -546,7 +555,7 @@ enum RemoteInput {
                     }
                 }
                 let flags = (a.style.contains(.bold) ? 1 : 0) | (a.style.contains(.dim) ? 2 : 0) | (a.style.contains(.italic) ? 4 : 0)
-                return Cell(text: c.isBlank ? "" : c.text, width: c.width, color: spec(a.fg), flags: flags, bg: spec(a.bg))
+                return Cell(text: c.isBlank ? "" : c.text, width: c.width, color: spec(a.fg), flags: flags, bg: spec(a.bg), link: targets?[col])
             }
         }, wrapped: rows.map(\.isWrapped))
     }
@@ -567,13 +576,15 @@ enum RemoteInput {
                 let ch = blank ? " " : cell.text
                 let start = text.utf16.count
                 text += ch
-                guard !blank, ch != " ", cell.color != nil || cell.flags != 0 else { continue }
+                // пробел внутри ссылки тоже ее часть
+                guard cell.link != nil || (!blank && ch != " " && (cell.color != nil || cell.flags != 0)) else { continue }
                 let n = ch.utf16.count
-                if var last = lineRuns.last, last.color == cell.color, last.flags == cell.flags, last.start + last.length == start {
+                if var last = lineRuns.last, last.color == cell.color, last.flags == cell.flags, last.link == cell.link,
+                   last.start + last.length == start {
                     last.length += n
                     lineRuns[lineRuns.count - 1] = last
                 } else {
-                    lineRuns.append(.init(start: start, length: n, color: cell.color, flags: cell.flags))
+                    lineRuns.append(.init(start: start, length: n, color: cell.color, flags: cell.flags, link: cell.link))
                 }
             }
             lines.append(text)
@@ -969,14 +980,14 @@ extension Workspace: RemoteTabSource {
             // кусок истории: телефон берет его один раз и держит у себя, экран дальше просит отдельно
             let end = min(max(start, to), top)
             let rows = end > start ? (t.view.terminalContentSnapshot(region: .rows(start..<end))?.rows ?? []) : []
-            var chunk = RemoteInput.screen(rows)
+            var chunk = RemoteInput.screen(rows, links: t.view.core.links(start..<end))
             chunk.rows = chunk.rows.map { start + $0 }
             chunk.oldest = oldest
             chunk.cols = viewport.dimensions.cols
             return chunk
         }
         let rows = t.view.terminalContentSnapshot(region: .rows(start..<(top + viewport.dimensions.rows)))?.rows ?? viewport.rows
-        var screen = RemoteInput.screen(rows)
+        var screen = RemoteInput.screen(rows, links: t.view.core.links(start..<(top + viewport.dimensions.rows)))
         screen.rows = screen.rows.map { start + $0 }
         screen.oldest = oldest
         screen.cols = viewport.dimensions.cols
