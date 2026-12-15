@@ -1156,6 +1156,50 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(RemoteCard.same("a  b\nc", "a b c"))
 }
 
+@Test func remoteScreenCutsTheHeadsUpCardWithoutTheMark() throws {
+    // Claude Code 2.1.345: значка ✦ перед тегом нет, [-] справа
+    let lines = ["⏺ Готово", "", "✻ Simmering… (1m 42s)", "  ⎿  Tip: Use /btw", String(repeating: " ", count: 60) + "[-]",
+                 "  Heads up · Claude Code сжимает длинные сессии и во время простоя, поэтому одна команда может не сохранить их историю",
+                 "  целиком.", "  1: Learn more   2: Knew this already   0: Dismiss", ""]
+    let found = try #require(RemoteInput.noteCard(lines))
+    #expect(found.range == 4..<8 && found.card.tag == "Heads up")
+    #expect(found.card.headline.hasPrefix("Claude Code сжимает") && found.card.headline.hasSuffix("историю целиком."))
+    #expect(found.card.options.map(\.key) == ["1", "2", "0"])
+    // запрос в очереди под карточкой ей не мешает
+    #expect(RemoteInput.noteCard(lines + ["  ❯ потом запусти тесты"])?.card == found.card)
+    // без кнопок или в ответе агента это просто текст
+    #expect(RemoteInput.noteCard(["⏺ Итог", "  Heads up · так начинается заметка", ""]) == nil)
+    #expect(RemoteInput.noteCard(["  Heads up · пример", "  1: Learn more   0: Dismiss", "", "✻ Crunched for 3s"]) == nil)
+}
+
+@Test func remoteScreenCutsTheCardBelowItsQuoteInTheQueue() throws {
+    // Discuss на телефоне поставил цитату заметки в очередь, а карточка с кнопками еще на экране
+    let lines = ["❯ Here is a note offered by a side agent:", "", "  > Heads up · Поиск по перепискам другого Mac пропускает скрытые вкладки.",
+                 "  ⎿  Queued · ctrl+enter to send now", "", "✢ Coalescing… (32m 27s · ↓ 63.8k tokens)",
+                 "  ⎿  Tip: Use /btw to ask a side question without interrupting Claude", String(repeating: " ", count: 60) + "[-]",
+                 "  Heads up · Поиск по перепискам другого Mac пропускает скрытые вкладки.",
+                 "  1: Learn more   2: Knew this already   0: Dismiss", ""]
+    let found = try #require(RemoteInput.noteCard(lines))
+    #expect(found.range == 7..<10 && found.card.headline == "Поиск по перепискам другого Mac пропускает скрытые вкладки.")
+    let left = RemoteScreen(lines: lines).removing(found.range).lines
+    #expect(left == Array(lines.prefix(7)) + [""])
+    // карточку закрыли, осталась только цитата: карточки нет
+    #expect(RemoteInput.noteCard(left) == nil)
+}
+
+@Test func remoteScreenAsksWhyTheNoteWasDismissed() throws {
+    let row = "  Dismissed.   1: That was helpful   2: Not relevant   3: Couldn’t understand   4: Turn off suggestions   0: Dismiss"
+    let c = try #require(RemoteInput.noteFeedback(["✻ Crunched for 28m 9s · done 11:02 AM", "", row, ""]))
+    #expect(c.kind == "survey" && c.question == "Dismissed.")
+    #expect(c.options.map(\.key) == ["1", "2", "3", "4", "0"] && c.options[2].label == "Couldn’t understand")
+    #expect(c.options.allSatisfy { RemoteInput.keys[$0.key] != nil })
+    // узкое окно: варианты на двух строках
+    let narrow = RemoteInput.noteFeedback(["  Dismissed.   1: That was helpful   2: Not relevant", "  4: Turn off suggestions   0: Dismiss"])
+    #expect(narrow?.options.map(\.key) == ["1", "2", "4", "0"])
+    #expect(RemoteInput.noteFeedback(["⏺ Готово", "  порты   1: занят   2: свободен"]) == nil)
+    #expect(RemoteInput.noteFeedback([row, "", "⏺ Дальше"]) == nil)
+}
+
 @Test func remoteCommandsReadClaudeCommandsAndSkills() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("cmds-\(UUID().uuidString)").path
     defer { try? FileManager.default.removeItem(atPath: root) }

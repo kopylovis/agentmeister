@@ -625,13 +625,14 @@ enum RemoteInput {
     /// Карточка заметки плагина you-should-know над полем ввода Claude Code: строка "[-]" (или "[+]"), строка
     /// "✦ Heads up · заголовок" (или You should know), продолжение заголовка, после пустой строки пояснение (когда
     /// нажали Learn more) и строка кнопок "1: … 2: … 0: …". Ищем в последних 60 строках. Без строки кнопок карточкой
-    /// считаем только заголовок до пустой строки, а кнопок нет.
+    /// считаем только заголовок до пустой строки, а кнопок нет. С 2.1.345 значка "✦" перед тегом нет: такую строку
+    /// считаем карточкой, только если под ней есть кнопки, а ниже нет строк ответа агента, иначе это просто текст.
     static func noteCard(_ lines: [String]) -> (range: Range<Int>, card: RemoteCard)? {
         let from = max(0, lines.count - 60)
         for i in stride(from: lines.count - 1, through: from, by: -1) {
             let t = lines[i].trimmingCharacters(in: .whitespaces)
-            guard t.hasPrefix("✦ ") else { continue }
-            let body = t.dropFirst(2)
+            let marked = t.hasPrefix("✦ ")
+            let body = marked ? t.dropFirst(2) : t[...]
             guard let tag = ["Heads up", "You should know"].first(where: { body.hasPrefix($0 + " · ") }) else { continue }
             var headline = [String(body.dropFirst(tag.count + 3))]
             var detail: [String] = []
@@ -658,6 +659,7 @@ enum RemoteInput {
                 }
                 j += 1
             }
+            if !marked, options.isEmpty || lines[(i + 1)...].contains(where: agentLine) { continue }
             if options.isEmpty { detail = [] }
             var start = i
             if start > 0, ["[-]", "[+]"].contains(lines[start - 1].trimmingCharacters(in: .whitespaces)) { start -= 1 }
@@ -709,6 +711,33 @@ enum RemoteInput {
             return RemoteChoice(kind: "survey", title: nil, question: String(question), options: found)
         }
         return nil
+    }
+
+    /// Что было не так с закрытой заметкой: после Dismiss плагин иногда спрашивает об этом одной строкой на месте
+    /// карточки, "Dismissed.   1: That was helpful   2: Not relevant   …   0: Dismiss". В узком окне варианты
+    /// продолжаются на следующих строках. Телефону это та же оценка (survey): вопрос это текст перед вариантами.
+    static func noteFeedback(_ lines: [String]) -> RemoteChoice? {
+        guard let re = try? NSRegularExpression(pattern: #"^(\D.*?)\s{2,}(\d: \S.*)$"#) else { return nil }
+        for i in stride(from: lines.count - 1, through: max(0, lines.count - 12), by: -1) {
+            let line = lines[i].trimmingCharacters(in: .whitespaces)
+            let ns = line as NSString
+            guard !agentLine(line), let m = re.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { continue }
+            var options = cardOptions(ns.substring(with: m.range(at: 2)))
+            for next in lines[(i + 1)...] {
+                let more = cardOptions(next.trimmingCharacters(in: .whitespaces))
+                if more.isEmpty { break }
+                options += more
+            }
+            guard options.count >= 2, options.contains(where: { $0.key == "0" }), !lines[(i + 1)...].contains(where: agentLine) else { continue }
+            return RemoteChoice(kind: "survey", title: nil, question: ns.substring(with: m.range(at: 1)), options: options)
+        }
+        return nil
+    }
+
+    /// Строка ответа агента или индикатора работы, а не карточки над полем ввода. Запрос в очереди ("❯ …") сюда не
+    /// входит: он может стоять под карточкой.
+    private static func agentLine(_ line: String) -> Bool {
+        line.trimmingCharacters(in: .whitespaces).first.map { "⏺●✻✽✢✳✶".contains($0) } ?? false
     }
 
     /// Строка кнопок карточки: "1: Learn more   2: Knew this already   0: Dismiss". Пусто, если это не она.
@@ -923,7 +952,10 @@ extension Workspace: RemoteTabSource {
         }
         if agent == "claude" {
             if composer == screen.lines.count, !viaSheet { screen.choice = RemoteInput.dialogChoice(screen.lines) }
-            else if composer < screen.lines.count { screen.choice = RemoteInput.surveyChoice(Array(screen.lines.prefix(composer))) }
+            else if composer < screen.lines.count {
+                let above = Array(screen.lines.prefix(composer))
+                screen.choice = RemoteInput.surveyChoice(above) ?? RemoteInput.noteFeedback(above)
+            }
         }
         // запрос разрешения, вопрос или план телефон показывает своим листом: тот же диалог в тексте экрана лишний
         if agent == "claude", composer == screen.lines.count,
@@ -936,6 +968,8 @@ extension Workspace: RemoteTabSource {
         if agent == "claude", let found = RemoteInput.noteCard(screen.lines) {
             screen = screen.removing(found.range)
             screen.card = found.card
+            // заголовок заметки с "?" на конце похож на вопрос оценки: кнопки те же, второй карточки не нужно
+            if let choice = screen.choice, choice.options == found.card.options { screen.choice = nil }
         }
         while screen.lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { screen = screen.prefix(screen.lines.count - 1) }
         if let sid = t.sessionId, t.spec.utility == nil, agent == "claude" || agent == "codex" {
