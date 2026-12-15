@@ -2000,6 +2000,9 @@ private final class PageWeb: RemoteWebSource {
     for _ in 0..<500 where model.webView.title != "тот Mac" { try await Task.sleep(for: .milliseconds(20)) }
     #expect(model.webView.title == "тот Mac" && model.proxyUp && model.error == nil && model.identity.zone == "Asia/Almaty")
     #expect(web.streams.contains { $0.got.contains("example.com:80") })
+    // без имени браузера Google отдает упрощенную страницу и не пускает вход
+    let agent = try await model.webView.evaluateJavaScript("navigator.userAgent") as? String
+    #expect(agent?.contains(" Version/") == true && agent?.contains(" Safari/605.1.15") == true)
     // окно ушло от того Mac: страница не открывается и говорит почему
     here = false
     model.load(URL(string: "http://example.com:3001/")!)

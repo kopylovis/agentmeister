@@ -215,6 +215,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         if proxied && config.preferences.responds(to: NSSelectorFromString("_setPeerConnectionEnabled:")) {
             config.preferences.setValue(false, forKey: "peerConnectionEnabled")
         }
+        config.applicationNameForUserAgent = Self.safariName
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
         applyProxy()
@@ -222,6 +223,14 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
     }
+
+    /// Хвост user agent, как у Safari на этом Mac. Без него WebKit не называет браузер, и сайты отдают страницы для
+    /// неизвестных: Google упрощенную, а вход в аккаунт не пускает.
+    nonisolated static let safariName: String = {
+        let safari = Bundle(path: "/Applications/Safari.app")?.infoDictionary?["CFBundleShortVersionString"] as? String
+        let version = safari ?? "\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0"
+        return "Version/\(version) Safari/605.1.15"
+    }()
 
     /// Поменять пояс страниц, например когда страна выхода стала известна уже после создания окна (вход из
     /// мастера). Действует со следующей загрузки страницы.
