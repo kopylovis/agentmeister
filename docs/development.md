@@ -1,0 +1,29 @@
+# Development
+
+[Русский](ru/development.md)
+
+## From source, for development
+
+```bash
+git clone https://github.com/kopylovis/agentmeister ~/Developer/agentmeister
+cd ~/Developer/agentmeister
+make install
+agentmeister setup
+```
+
+`make install` puts a symlink to the checkout into `~/.local/bin`, so edits take effect without reinstalling.
+It adds `am` next to it unless `~/.local/bin/am` already belongs to another program.
+`make uninstall` removes it, `make test` runs the checks.
+
+## Releasing
+
+1. Bump `VERSION` in a PR.
+2. Tag the commit in `main` with `git tag v$(cat VERSION) -m v$(cat VERSION)` and push the tag. With
+   `tag.gpgSign` on in git config the tag is signed without `-s`. Push it before you create the GitHub release,
+   otherwise `gh release create` makes an unsigned tag on GitHub by itself.
+3. In `kopylovis/homebrew-tap`, update `tag:` and `revision:` in `Formula/agentmeister.rb`
+   (`git rev-parse v$(cat VERSION)^{commit}`).
+4. Run `make dmg` from a normal terminal, not from a proxied session. `app/release.sh` builds the app for Apple
+   Silicon and Intel, signs it with Developer ID, notarizes the app and the DMG and writes
+   `app/build/release/Agentmeister-<version>.dmg` with `appcast.xml` next to it. Attach both files to the GitHub
+   release of the tag. Installed apps find the update through `appcast.xml` of the latest release.
