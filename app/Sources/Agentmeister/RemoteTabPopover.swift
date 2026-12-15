@@ -18,7 +18,7 @@ struct RemoteTabPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(l.t("Телефон для этой вкладки", "Phone for this tab")).font(.system(size: 13, weight: .semibold))
+            Text(l.t("Телефон или другой Mac для этой вкладки", "Phone or another Mac for this tab")).font(.system(size: 13, weight: .semibold))
             option(selected: !tab.remoteControlOn,
                    title: "Agentmeister", badge: l.t("рекомендуется", "recommended"),
                    text: agentmeisterText, warning: nil) {
@@ -38,17 +38,17 @@ struct RemoteTabPopover: View {
                 Text(phonesText).font(.system(size: 12)).foregroundStyle(Ink.text2)
             }
             HStack(spacing: 8) {
-                Button(configured ? l.t("Подключить телефон…", "Pair a phone…") : l.t("Настроить…", "Set up…")) {
+                Button(configured ? l.t("Подключить телефон или Mac…", "Pair a phone or a Mac…") : l.t("Настроить…", "Set up…")) {
                     openRemoteSettings()
                 }
                 .buttonStyle(PillStyle(small: true))
                 if configured {
-                    Button(hidden ? l.t("Показать на телефоне", "Show on phone") : l.t("Скрыть с телефона", "Hide from phone")) {
+                    Button(hidden ? l.t("Показать", "Show") : l.t("Скрыть", "Hide")) {
                         bridge.setHidden(tab.id, !hidden)
                     }
                     .buttonStyle(PillStyle(small: true))
-                    .help(l.t("Скрытая переписка не видна телефону и другому Mac и после закрытия вкладки",
-                              "A hidden conversation stays invisible to the phone and another Mac after the tab is closed"))
+                    .help(l.t("Скрыть вкладку с телефона и другого Mac. Ее переписка не видна им и после закрытия вкладки",
+                              "Hide the tab from the phone and another Mac. Its conversation stays invisible to them after the tab is closed"))
                 }
             }
         }
@@ -66,17 +66,17 @@ struct RemoteTabPopover: View {
     private var agentmeisterText: String {
         var parts = [l.t("Через твой ретранслятор. Телефон к Anthropic не ходит, регион не виден. Работает для Claude, Codex и Antigravity.",
                          "Through your relay. The phone never talks to Anthropic, the region stays hidden. Works for Claude, Codex and Antigravity.")]
-        if readOnly { parts.append(l.t("Терминал телефон только смотрит.", "The phone only views a terminal.")) }
+        if readOnly { parts.append(l.t("Терминал оттуда можно только смотреть.", "A terminal is view-only from there.")) }
         if !configured { parts.append(l.t("Удаленный доступ еще не настроен.", "Remote access isn't set up yet.")) }
-        if hidden { parts.append(l.t("Сейчас вкладка скрыта с телефона.", "The tab is hidden from the phone now.")) }
+        if hidden { parts.append(l.t("Сейчас вкладка скрыта с телефона и другого Mac.", "The tab is hidden from the phone and another Mac now.")) }
         return parts.joined(separator: " ")
     }
 
     private var phonesText: String {
-        if !configured { return l.t("Телефон не подключен", "No phone paired") }
-        if hidden { return l.t("Телефоны эту вкладку не видят", "Phones don't see this tab") }
-        return bridge.live > 0 ? l.t("Телефонов на связи: \(bridge.live)", "Phones online: \(bridge.live)")
-                               : l.t("Телефоны сейчас не на связи", "No phone online right now")
+        if !configured { return l.t("Ничего не подключено", "Nothing paired") }
+        if hidden { return l.t("Телефон и другой Mac эту вкладку не видят", "The phone and another Mac don't see this tab") }
+        return bridge.live > 0 ? l.t("Устройств на связи: \(bridge.live)", "Devices online: \(bridge.live)")
+                               : l.t("Сейчас никого на связи", "No device online right now")
     }
 
     private func option(selected: Bool, title: String, badge: String?, text: String, warning: String?,

@@ -432,8 +432,8 @@ struct RemoteMacPairSheet: View {
             Text(l.t("Подключить другой Mac", "Connect another Mac")).font(.system(size: 17, weight: .semibold))
             switch pairing.step {
             case .idle, .failed:
-                Text(l.t("На том Mac открой Настройки → Удаленный доступ → Подключить телефон или Mac и скопируй ссылку. Она действует две минуты, а потом там нужно ввести код отсюда, поэтому подключай, пока оба Mac рядом.",
-                         "On the other Mac, open Settings → Remote access → Pair a phone or a Mac and copy the link. It works for two minutes, and then you type a code from here on that Mac, so pair while both Macs are near you."))
+                Text(l.t("На том Mac открой Настройки → Удаленный доступ → Подключить телефон или Mac и скопируй ссылку. Окно с QR там не закрывай: ссылка действует, пока оно открыто, до двух минут, и в него же нужно ввести код отсюда.",
+                         "On the other Mac, open Settings → Remote access → Pair a phone or a Mac and copy the link. Keep the QR window open there: the link works only while it's open, for up to two minutes, and that's where you type the code from here."))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     TextField(l.t("Ссылка с того Mac", "Link from the other Mac"), text: $code)
@@ -505,8 +505,12 @@ struct RemoteMacPairSheet: View {
         case .badCode(.unsupportedVersion): l.t("Ссылка от другой версии Agentmeister. Обнови оба Mac.", "The link is from a different Agentmeister version. Update both Macs.")
         case .badCode: l.t("Это не ссылка сопряжения или она скопирована не целиком.", "This isn't a pairing link, or it wasn't copied in full.")
         case .thisMac: l.t("Это ссылка этого же Mac. Нужна ссылка с другого.", "That's this Mac's own link. You need one from another Mac.")
-        case .codeRejected: l.t("Ссылка уже использована или тот Mac не в сети. Открой на нем новую.", "The link was already used, or that Mac is offline. Open a new one there.")
-        case .handshake: l.t("Проверка не сошлась: ссылка не от этого Mac. Открой на нем новую.", "The check failed: the link isn't from that Mac. Open a new one there.")
+        case .codeRejected: l.t("Тот Mac эту ссылку не принимает: окно с QR на нем закрыли, ссылка уже использована или он не в сети. Открой на нем новую и не закрывай окно.",
+                                "That Mac doesn't accept this link: its QR window was closed, the link was already used, or it's offline. Open a new one there and keep the window open.")
+        case .handshake: l.t("Проверка не сошлась: ссылка не от того Mac, или часы двух Mac расходятся больше чем на две минуты.",
+                             "The check failed: the link isn't from that Mac, or the two Macs' clocks differ by more than two minutes.")
+        case .busy: l.t("К тому Mac уже подключено слишком много устройств. Закрой Agentmeister на одном из них и повтори.",
+                        "Too many devices are connected to that Mac. Close Agentmeister on one of them and try again.")
         case .macClosed: l.t("Тот Mac отменил сопряжение: код не совпал, вышло время или нажали «Отмена».", "The other Mac cancelled pairing: wrong code, time ran out, or someone pressed Cancel.")
         case .timeout: l.t("Тот Mac не ответил вовремя.", "The other Mac didn't answer in time.")
         case .network: l.t("Нет связи с ретранслятором.", "Can't reach the relay.")

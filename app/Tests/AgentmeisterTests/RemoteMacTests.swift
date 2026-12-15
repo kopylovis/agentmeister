@@ -63,6 +63,8 @@ private final class Net {
     var up = true
     /// Ответы Mac до клиента не доходят, соединение при этом выглядит живым.
     var mute = false
+    /// Код, которым ретранслятор закрывает новое подключение.
+    var refuse: Int?
 
     init() {
         host = RemoteHost(macKey: macKey, mailbox: box, relayURL: "https://relay.example", pageURL: "https://phone.example",
@@ -87,6 +89,7 @@ private final class Net {
     func fromClient(_ s: FakeSocket, _ message: RelayMessage) {
         switch message {
         case .text(let text):
+            if let refuse { return s.end(refuse) }
             let o = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String]
             let hash = NoiseCrypto.sha256(Data((o?["token"] ?? "").utf8))
             guard up, !s.entered, let once = tokens[hash] else { return s.end(4404) }
@@ -128,7 +131,7 @@ private final class Net {
 }
 
 @MainActor
-private final class FakeKeys: RemoteMacKeys {
+final class FakeKeys: RemoteMacKeys {
     /// Сколько раз человека спросили.
     var asked = 0
     var refuse = false
@@ -300,7 +303,23 @@ private func approval(_ rid: String) -> RemoteApproval {
     net.host.startPairing()
     var o = try JSONSerialization.jsonObject(with: Data(b64u: String(net.link.split(separator: "#amr1:")[1]))!) as! [String: Any]
     o["k"] = SoftwareNoiseKey().publicKey.b64u
-    #expect(try await run(p, "amr1:" + JSONSerialization.data(withJSONObject: o).b64u) == .codeRejected)
+    #expect(try await run(p, "amr1:" + JSONSerialization.data(withJSONObject: o).b64u) == .handshake)
+    // сорванная попытка ссылку не сожгла: настоящая с того же QR проходит до кода
+    #expect(try await run(p, net.link) { net.host.cancelPairing() } == .macClosed)
+
+    // окно с QR закрыли: ссылка больше не действует
+    net.host.startPairing()
+    let closed = net.link
+    net.host.cancelPairing()
+    #expect(try await run(p, closed) == .codeRejected)
+
+    // мест у ретранслятора нет, а пропажа сети это не отказ
+    net.host.startPairing()
+    net.refuse = 4429
+    #expect(try await run(p, net.link) == .busy)
+    net.refuse = 1006
+    #expect(try await run(p, net.link) == .network)
+    net.refuse = nil
 
     net.host.startPairing()
     let disk = RemoteMacPairing(keys: keys, dial: { net.dial($0) }, save: { _ in throw CocoaError(.fileWriteUnknown) },

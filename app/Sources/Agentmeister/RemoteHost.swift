@@ -204,6 +204,10 @@ final class RemoteHost {
         if tellRelay { sendFrame(RelayFrame.sid(RelayFrame.close, sid)) }
         if ch.pairing, offer?.sid == sid {
             failPairing(.phoneLeft)
+        } else if connected, ch.phoneId == nil, !ch.pairing, let offer, offer.sid == nil {
+            // канал закрылся, не дойдя до рукопожатия, а одноразовый токен ретранслятор уже снял: вернуть его,
+            // иначе QR на экране выглядит действующим, но никого не пускает
+            sendFrame(RelayFrame.tokenAdd(Self.hash(offer.token), once: true, expires: UInt64(offer.expires.timeIntervalSince1970)))
         }
         onLiveChanged(liveCount)
     }
