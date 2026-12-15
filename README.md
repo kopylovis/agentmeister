@@ -1397,7 +1397,8 @@ OpenAI or Google: only the Mac does, on its own route, so the phone doesn't reve
 Claude Code, Codex and Antigravity. Testers get the Android app through Firebase App Distribution and the iPhone
 app through TestFlight; [remote.monoroh.com](https://remote.monoroh.com) explains how to join.
 
-- **Relay.** The Mac and the phone meet on a relay: the shared `relay.monoroh.com` by default, or your own
+- **Relay.** The Mac and the phone meet on a relay: the shared `relay.monoroh.com` by default, which needs a
+  key ([ask for one](https://remote.monoroh.com/access/)), or your own
   `remote/relay/relay.py` behind TLS (see `remote/relay/README.md`). It only connects them and sees neither content
   nor which phone connected: the two talk Noise (`remote/PROTOCOL.md`). The Mac connects out to it, the app opens no
   listening port.

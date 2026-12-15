@@ -11,21 +11,27 @@
 <link rel="alternate" hreflang="ru" href="/ru/access/">
 </head>
 <body>
-<main>
-<div class="top"><img src="/icon.png" alt=""><a class="lang" href="/ru/access/" hreflang="ru" lang="ru">Русский</a></div>
-<h1>Use the shared relay</h1>
-<p>The relay connects your Mac to your phone. I run this one myself, so I give access by hand. Ask for a key here, I'll read the request and reply by email.</p>
-<p>You can also <a href="https://github.com/kopylovis/agentmeister/blob/main/remote/relay/README.md">run your own relay</a>: it needs no key and no request.</p>
+<header class="wrap">
+<a class="brand" href="/"><img src="/icon.png" alt="">Agentmeister</a>
+<a href="/access/">Get a key</a>
+<a class="gh" href="https://github.com/kopylovis/agentmeister">GitHub</a>
+<a href="/ru/access/" hreflang="ru" lang="ru">Русский</a>
+</header>
+<main class="wrap narrow">
+<h1>Ask for a relay key</h1>
+<p>The relay connects your Mac to your phone. I run this one myself, so I read every request and reply by email.</p>
 <form method="post" action="https://relay.monoroh.com/v1/request">
 <input type="hidden" name="lang" value="en">
 <label for="email">Email for the key</label>
 <input id="email" name="email" type="email" required maxlength="200" autocomplete="email" placeholder="name@example.com">
-<label for="about">A few words about you (optional)</label>
+<label for="about">A few words about you <span>(optional)</span></label>
 <textarea id="about" name="about" rows="4" maxlength="500" placeholder="What you do and how many Macs you'd connect"></textarea>
 <div class="trap" aria-hidden="true"><label for="website">Leave this field empty</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
-<button type="submit">Ask for a key</button>
+<button class="btn go" type="submit">Ask for a key</button>
 </form>
-<small>Your email and text are stored on the relay only until I answer. If I issue a key, I keep the email next to it to know whose it is; revoking the key removes it from the relay. The relay can't read what goes between your Mac and phone. This page loads no scripts.</small>
+<p>Don't want to wait? <a href="https://github.com/kopylovis/agentmeister/blob/main/remote/relay/README.md">Run your own relay</a>, it needs no key.</p>
+<p class="note">Your email and text are stored on the relay only until I answer. If I issue a key, I keep the email next to it to know whose it is; revoking the key removes it. The relay can't read what goes between your Mac and phone.</p>
 </main>
+<footer class="wrap"><p>The pairing code in the link stays on the phone: browsers don't send the part after # to the server. This site loads no scripts and sets no cookies.</p></footer>
 </body>
 </html>

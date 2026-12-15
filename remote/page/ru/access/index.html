@@ -11,21 +11,27 @@
 <link rel="alternate" hreflang="en" href="/access/">
 </head>
 <body>
-<main>
-<div class="top"><img src="/icon.png" alt=""><a class="lang" href="/access/" hreflang="en" lang="en">English</a></div>
-<h1>Доступ к общему ретранслятору</h1>
-<p>Ретранслятор связывает твой Mac с телефоном. Этот держу я сам, поэтому доступ даю вручную. Попроси здесь ключ, я прочитаю заявку и отвечу письмом.</p>
-<p>Можно <a href="https://github.com/kopylovis/agentmeister/blob/main/remote/relay/README.md">поставить свой ретранслятор</a>, тогда ни ключ, ни заявка не нужны.</p>
+<header class="wrap">
+<a class="brand" href="/ru/"><img src="/icon.png" alt="">Agentmeister</a>
+<a href="/ru/access/">Ключ</a>
+<a class="gh" href="https://github.com/kopylovis/agentmeister">GitHub</a>
+<a href="/access/" hreflang="en" lang="en">English</a>
+</header>
+<main class="wrap narrow">
+<h1>Попросить ключ</h1>
+<p>Ретранслятор связывает твой Mac с телефоном. Этот держу я сам, поэтому читаю каждую заявку и отвечаю письмом.</p>
 <form method="post" action="https://relay.monoroh.com/v1/request">
 <input type="hidden" name="lang" value="ru">
-<label for="email">Почта, на которую прислать ключ</label>
+<label for="email">Почта для ключа</label>
 <input id="email" name="email" type="email" required maxlength="200" autocomplete="email" placeholder="name@example.com">
-<label for="about">Пара слов о себе (необязательно)</label>
+<label for="about">Пара слов о себе <span>(необязательно)</span></label>
 <textarea id="about" name="about" rows="4" maxlength="500" placeholder="Чем занимаешься и сколько Mac подключишь"></textarea>
 <div class="trap" aria-hidden="true"><label for="website">Оставь это поле пустым</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
-<button type="submit">Попросить ключ</button>
+<button class="btn go" type="submit">Попросить ключ</button>
 </form>
-<small>Почта и текст хранятся на ретрансляторе, только пока я не отвечу. Если выдам ключ, почта останется рядом с ним, чтобы я знал, чей он, и удалится с ретранслятора, когда я его отзову. Прочитать, что идет между твоим Mac и телефоном, ретранслятор не может. Эта страница не загружает скриптов.</small>
+<p>Не хочешь ждать? <a href="https://github.com/kopylovis/agentmeister/blob/main/remote/relay/README.md">Поставь свой ретранслятор</a>, ему ключ не нужен.</p>
+<p class="note">Почта и текст хранятся на ретрансляторе, только пока я не отвечу. Если выдам ключ, почта останется рядом с ним, чтобы я знал, чей он, и удалится вместе с ключом. Прочитать, что идет между Mac и телефоном, ретранслятор не может.</p>
 </main>
+<footer class="wrap"><p>Код подключения из ссылки остается на телефоне: браузер не отправляет серверу часть адреса после #. Сайт не загружает скриптов и не ставит cookie.</p></footer>
 </body>
 </html>
