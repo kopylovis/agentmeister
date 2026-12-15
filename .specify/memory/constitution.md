@@ -49,6 +49,8 @@ co-author trailers.
 - The page in `docs/` and its copy in `docs/ru/` MUST be updated in the same PR when a command, flag
   or menu item changes. README.md and README.ru.md are a short overview, and they change only when
   the overview does.
+- Documentation is written in English by default, with a Russian copy next to it: `docs/ru/` for `docs/`,
+  `NAME.ru.md` for `NAME.md`. Both change in the same PR.
 - Merge with `gh pr merge --merge --delete-branch`, following the merge commits already in `main`.
 
 ## Governance

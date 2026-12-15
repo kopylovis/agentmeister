@@ -107,5 +107,5 @@ agentmeister notify         notifications on the Mac and the phone
 - [The phone app, another Mac and the relay](docs/remote.md)
 - [Building from source and releasing](docs/development.md)
 
-The screenshots show made-up projects from the app's demo mode. [app/README.md](app/README.md) (in Russian) explains how
+The screenshots show made-up projects from the app's demo mode. [app/README.md](app/README.md) explains how
 the app is built.

@@ -1,576 +1,587 @@
-# Удаленный доступ agentmeister с телефона: протокол
+# Agentmeister phone remote access protocol
 
-Версия `agentmeister-remote/1`. Разделы 1–6 (ключи, сопряжение, рукопожатие, канал) обязательны для реализаций.
-Раздел 8 описывает прикладные сообщения этапа 1d, разрешения добавит этап 1e.
+English · [Русский](PROTOCOL.ru.md)
 
-## 1. Участники и чему они доверяют
+Version `agentmeister-remote/1`. Sections 1–6 (keys, pairing, handshake, channel) are mandatory for implementations.
+Section 8 describes the application messages, permission requests included.
 
-- **Mac**: приложение Agentmeister. Держит вкладки, отвечает на рукопожатие и решает, что разрешено телефону.
-  Входящих портов не открывает, к ретранслятору подключается само.
-- **Телефон**: нативное приложение Agentmeister (репозиторий `kopylovis/agentmeister-mobile`, сначала Android,
-  потом iOS). Начинает рукопожатие и заранее знает ключ Mac.
-- **Другой Mac** может занять место телефона и управлять этим (`RemoteMac*.swift`). Роль, сообщения и права те же,
-  принимающий Mac их не различает: все, что ниже сказано о телефоне, верно и для него. Им управляет главное окно: переключатель Mac над проектами.
-- **Ретранслятор**: свой сервер, который сводит два WebSocket и пересылает байты. Ему не доверяем.
-  Он видит адреса, время, объем и id почтового ящика, но не содержимое и не то, какой телефон подключился.
-  Он может ронять и задерживать сообщения: важные команды подтверждает прикладной уровень.
-- **Адрес ссылки в QR** (`page`) отделен от ретранслятора. По нему камера телефона открывает приложение
-  (App Links на Android, Universal Links на iOS), а без приложения показывает страницу установки. Кода
-  шифрования там нет: он в приложении. Ретранслятор страниц не раздает.
-- Первым клиентом была задумана страница PWA. От нее отказались до выпуска: iOS рвет WebSocket в фоне, push
-  работает только с экрана «Домой», а хранилище Safari может стереть ключ. `remote/web/noise.js` остался
-  третьей эталонной реализацией для векторов.
+## 1. Participants and what they trust
 
-Телефон никогда не обращается к Anthropic, OpenAI или Google. К агентам ходит только Mac, своим маршрутом.
+- The Mac runs the Agentmeister app. It holds the tabs, answers the handshake and decides what the phone is allowed to
+  do. It opens no incoming ports and connects to the relay itself.
+- The phone runs the native Agentmeister app (the `kopylovis/agentmeister-mobile` repository, Android first, then
+  iOS). It starts the handshake and knows the Mac's key in advance.
+- Another Mac can take the phone's place and control this one (`RemoteMac*.swift`). The role, messages and rights are
+  the same, and the receiving Mac doesn't tell them apart, so everything said about the phone below also holds for it. It is controlled from the main window, with the Mac switcher above the projects.
+- The relay is a server that joins two WebSockets and forwards bytes, your own or the shared one (`relay.monoroh.com`). We don't trust it.
+  It sees addresses, timing, volume and the mailbox id, but not the content and not which phone connected.
+  It can drop and delay messages, so important commands are confirmed at the application level.
+- The link address in the QR code (`page`) is separate from the relay. Through it the phone's camera opens the app
+  (App Links on Android, Universal Links on iOS), and without the app it shows the install page. There is no
+  encryption code there, it is in the app. The relay serves no pages.
+- The first client was meant to be a PWA page. It was dropped before release because iOS cuts the WebSocket in the
+  background, push works only from the Home Screen, and Safari storage can erase the key. `remote/web/noise.js`
+  remained as the third reference implementation for the vectors.
 
-## 2. Криптография
+The phone never contacts Anthropic, OpenAI or Google. Only the Mac talks to the agents, over its own route.
 
-- Noise, ревизия 34. Шаблоны `Noise_IKpsk1_P256_AESGCM_SHA256` (сопряжение) и `Noise_IK_P256_AESGCM_SHA256`
-  (обычный сеанс).
-- **DH на P-256.** В ревизии 34 Noise такой функции нет, там только 25519 и 448. Поэтому P-256 определен здесь,
-  и совместимости с чужими реализациями нет.
-  - Открытый ключ: несжатая точка SEC1, 65 байт, первый байт `04`.
-  - Результат DH: координата x общей точки, 32 байта.
-  - Точку проверяет библиотека при импорте: CryptoKit, WebCrypto или `cryptography`. Ключ не той длины или не
-    с префиксом `04` отвергается до импорта.
-  - Кофактор P-256 равен 1, а бесконечно удаленную точку в 65 байт не записать. Атак через малую подгруппу и
-    нулевую точку нет.
-- **Шифр AES-256-GCM.** Nonce: 4 нулевых байта и 8 байт счетчика (big-endian), тег 16 байт. Хеш SHA-256, HKDF как
-  в Noise (HMAC-SHA256).
-- **Prologue:** `"agentmeister-remote/1" || 0x00 || id почтового ящика` в UTF-8. Рукопожатие нельзя перенести в
-  чужой почтовый ящик.
-- Инициатор всегда телефон, ответчик всегда Mac. Предварительное сообщение `<- s`: ключ Mac телефон знает заранее,
-  из кода сопряжения или из сохраненной записи.
-- **Требования к реализации:**
-  - Счетчик nonce резервируется атомарно. Шифр одного направления не выполняет две операции одновременно: в JS
-    через очередь, в Swift под замком. Порядок отправки должен совпадать с порядком nonce. В JS его держит
-    очередь. В Swift каждое направление шифруется и отправляется из одного последовательного контекста
-    (актор канала), иначе получатель оборвет канал.
-  - Хеш рукопожатия, а с ним и код сверки, доступен только у завершенного рукопожатия.
-  - После любой ошибки рукопожатие негодно, и ключи собеседника из него не используются. В IK чужак может
-    зашифровать в `s` любой ключ, например ключ сопряженного телефона. `s` расшифруется, и подделка
-    выяснится только на полезной нагрузке.
-  - Подделанное транспортное сообщение счетчик не двигает, но канал после него все равно закрывается.
+## 2. Cryptography
 
-Ключи:
+- Noise, revision 34. The patterns are `Noise_IKpsk1_P256_AESGCM_SHA256` (pairing) and `Noise_IK_P256_AESGCM_SHA256`
+  (regular session).
+- DH is on P-256. Noise revision 34 has no such function, only 25519 and 448. P-256 is therefore defined here, and there
+  is no compatibility with other implementations.
+  - The public key is an uncompressed SEC1 point, 65 bytes, with `04` as the first byte.
+  - The DH result is the x coordinate of the shared point, 32 bytes.
+  - The library checks the point on import (CryptoKit, WebCrypto or `cryptography`). A key of the wrong length or
+    without the `04` prefix is rejected before import.
+  - The cofactor of P-256 is 1, and the point at infinity can't be written in 65 bytes. There are no small subgroup or
+    zero point attacks.
+- The cipher is AES-256-GCM. The nonce is 4 zero bytes and an 8-byte counter (big-endian), the tag is 16 bytes. The hash is
+  SHA-256, and HKDF is as in Noise (HMAC-SHA256).
+- The prologue is `"agentmeister-remote/1" || 0x00 || mailbox id` in UTF-8. A handshake can't be carried over to someone
+  else's mailbox.
+- The initiator is always the phone, the responder is always the Mac. The pre-message is `<- s`. The phone knows the Mac's
+  key in advance, from the pairing code or from the saved record.
+- Requirements for an implementation
+  - The nonce counter is reserved atomically. The cipher of one direction never runs two operations at once. JS uses a
+    queue for this, Swift a lock. The sending order must match the nonce order. In JS the queue keeps it.
+    In Swift each direction is encrypted and sent from one serial context (the channel's actor), otherwise the
+    receiver cuts the channel.
+  - The handshake hash, and with it the verification code, is available only from a completed handshake.
+  - After any error the handshake is unusable, and the peer's keys from it are not used. In IK a stranger can encrypt
+    any key in `s`, for example the key of a paired phone. `s` decrypts, and the forgery shows up only at the
+    payload.
+  - A forged transport message doesn't advance the counter, but the channel is closed after it anyway.
 
-| Ключ | Где живет | Срок |
+Keys
+
+| Key | Where it lives | Lifetime |
 |---|---|---|
-| Постоянный ключ Mac | Secure Enclave (`EnclaveNoiseKey`), один на Mac | пока его не сбросят в настройках |
-| Постоянный ключ телефона | Android Keystore (StrongBox, если есть), на iOS Secure Enclave, без экспорта. Работает только после проверки пользователя (отпечаток или PIN телефона, окно 1 минута по умолчанию): чужой с разблокированным телефоном без нее не подключится к Mac | пока телефон сопряжен |
-| Ключ Mac, который управляет другим | Secure Enclave, свой на каждое сопряжение, запись в `macs.json`. Работает только после Touch ID или пароля. Проверка действует до блокировки экрана, возврата к этому Mac или выхода из приложения, обрыв связи ее не сбрасывает. Программного ключа взамен нет | пока запись не удалят |
-| Секрет сопряжения (psk) | только в коде сопряжения и в памяти Mac | 2 минуты, один раз |
+| The Mac's permanent key | Secure Enclave (`EnclaveNoiseKey`), one per Mac. If the Secure Enclave is unavailable, a software key (`SoftwareNoiseKey`). The key's record is in `remote/mac-key` with permissions 600, and for a software key it holds the key itself | until the `remote/mac-key` file is deleted, the app has no button for it |
+| The phone's permanent key | Android Keystore (StrongBox if there is one), Secure Enclave on iOS, not exportable. Works only while the phone is unlocked. The app's lock asks for a fingerprint, face or PIN at launch and when the app is opened from a notification, the key itself doesn't require this check | while the phone is paired |
+| The key of a Mac that controls another one | Secure Enclave, a separate one for each pairing, recorded in `macs.json`. Works only after Touch ID or the password. The check holds until the screen is locked, control returns to this Mac or the app quits, and a dropped connection doesn't reset it. There is no software key as a fallback | until the record is deleted |
+| The pairing secret (psk) | only in the pairing code and in the Mac's memory | 2 minutes, once |
 
-## 3. Код сопряжения
+## 3. Pairing code
 
-`amr1:` + base64url (без `=`) от JSON:
+`amr1:` + base64url (without `=`) of this JSON
 
 ```json
-{"v": 1, "r": "https://relay.example", "m": "<id ящика>", "k": "<ключ Mac, base64url 65 байт>",
- "p": "<psk, base64url 32 байта>", "t": "<одноразовый токен ретранслятора>", "x": 1765500120}
+{"v": 1, "r": "https://relay.example", "m": "<mailbox id>", "k": "<Mac key, base64url of 65 bytes>",
+ "p": "<psk, base64url of 32 bytes>", "t": "<one-time relay token>", "x": 1765500120}
 ```
 
-`t` это одноразовый токен ретранслятора: по нему телефон один раз войдет в ящик. `x` это срок действия
-(unix-время). В QR лежит ссылка `https://<адрес ссылки>/#amr1:...`. Сканер внутри приложения берет код из
-части после `#`, камера телефона по той же ссылке открывает приложение. Если приложения нет, часть после `#`
-браузер на сервер не отправляет, но она остается в истории браузера. Это допустимо, потому что код
-одноразовый и живет 2 минуты. Тот же код можно вставить в приложение руками. Mac принимает код один раз и только
-до `x`. Новый QR, закрытое окно с QR или блокировка Mac делает прежний код недействительным.
+`t` is a one-time relay token, with which the phone enters the mailbox once. `x` is the expiry time
+(Unix time). The QR code holds the link `https://<link address>/#amr1:...`. The scanner inside the app takes the code from
+the part after `#`, and the phone's camera opens the app by the same link. If the app isn't installed, the browser doesn't
+send the part after `#` to the server, but it stays in the browser history. That is acceptable because the code is
+one-time and lives 2 minutes. The same code can be pasted into the app by hand. The Mac accepts the code once and only
+until `x`. A new QR code, closing the window with the QR code or locking the Mac makes the previous code invalid.
 
-## 4. Сопряжение
+## 4. Pairing
 
-1. Телефон создает свой постоянный ключ и проводит `IKpsk1` с ключом Mac `k` и секретом `p`. В первом сообщении
-   телефона полезная нагрузка такая:
-   `{"ts": <unix-время>, "device": "<модель>", "name": "<имя, если задано>"}`.
-2. Mac принимает первое сообщение, только если `ts` расходится с его часами не больше чем на 120 секунд и такой
-   же эфемерный ключ за последние 5 минут не встречался. Это защита от повтора первого сообщения. В кэш
-   эфемерный ключ попадает только после успешного чтения. Полезная нагрузка первого сообщения не защищена от
-   повтора и не имеет прямой секретности (в ней только `es` и `ss`), поэтому кроме `ts` и `device` в ней
-   ничего нет, и Mac по ней ничего не делает.
-3. Оба считают код сверки:
-   `SHA-256("agentmeister-remote/1 sas" || хеш рукопожатия)`, первые 4 байта как uint32 big-endian, по модулю
-   10^6, шесть цифр.
-4. Телефон показывает код сверки. Mac просит ввести эти шесть цифр с экрана телефона, а не сравнить их на
-   глаз: торопливый человек нажал бы «Подключить» и для чужого кода. Рядом Mac показывает модель из `device`,
-   помеченную как «со слов телефона»: ее прислал сам телефон, и это не проверено. Строка обрезается до 40
-   символов, управляющие символы убираются. Пока код не введен верно, канал пропускает только ожидание. Если
-   код введен неверно три раза, нажали «Отклонить» или истекли 2 минуты, канал закрывается, ключ телефона
-   забывается.
-5. Первое транспортное сообщение телефона `{"t": "hello"}`. Только после него Mac просит ввести код.
-6. После подтверждения Mac сохраняет ключ телефона, модель и дату, а одноразовый токен снимает с
-   ретранслятора. По каналу он отдает телефону постоянный токен ретранслятора:
-   `{"t": "paired", "id", "token", "relay", "mailbox", "name"}`, где `name` имя Mac. На ретрансляторе остается только хеш токена (раздел 7).
-   Телефон сохраняет `r`, `m`, `k`, `id` и токен.
+1. The phone creates its permanent key and runs `IKpsk1` with the Mac key `k` and the secret `p`. The payload of the
+   phone's first message is
+   `{"ts": <Unix time>, "device": "<model>"}`. The Mac also understands an optional `name` field, but neither the phone nor another Mac sends it.
+2. The Mac accepts the first message only if `ts` differs from its clock by no more than 120 seconds and the same
+   ephemeral key hasn't been seen in the last 5 minutes. This protects against replay of the first message. The
+   ephemeral key enters the cache only after a successful read. The payload of the first message isn't protected from
+   replay and has no forward secrecy (only `es` and `ss` are in it), so it contains nothing besides `ts` and `device`,
+   and the Mac does nothing based on it.
+3. Both sides compute the verification code as
+   `SHA-256("agentmeister-remote/1 sas" || handshake hash)`, the first 4 bytes as a big-endian uint32, modulo
+   10^6, six digits.
+4. The phone shows the verification code. The Mac asks for these six digits to be typed from the phone's screen, not
+   compared by eye, because a person in a hurry would click "Connect" for a stranger's code too. Next to it the Mac shows
+   the model from `device` (or `name`, if it arrived), marked "it calls itself that", since the phone itself sent it and it is unverified. The string
+   is cut to 40 characters and control characters are removed. Until the code is entered correctly, the channel passes
+   nothing but waiting. If the code is entered incorrectly three times, "Cancel" is clicked or 2 minutes run out, the
+   channel is closed and the phone's key is forgotten.
+5. The phone's first transport message is `{"t": "hello"}`. Only after it does the Mac ask for the code.
+6. After confirmation the Mac saves the phone's key, the model and the date, and removes the one-time token from
+   the relay. Over the channel it gives the phone a permanent relay token,
+   `{"t": "paired", "id", "token", "relay", "mailbox", "name"}`, where `name` is the Mac's name. Only the token's hash stays on the relay (section 7).
+   The phone saves `r`, `m`, `k`, `id` and the token.
 
-Тот, кто увидел QR, знает psk и может провести рукопожатие сам, раньше настоящего телефона. Тогда на Mac
-окажется код чужого телефона, а на твоем телефоне ошибка, и ввести верный код ты не сможешь. Поэтому
-сопряжение завершает только человек на Mac, вписав код со своего телефона. У Cage этого шага нет.
+Whoever saw the QR code knows the psk and can run the handshake themselves, ahead of the real phone. The Mac then expects
+the code from the stranger's phone, your phone shows an error, and you can't enter the right code. That is
+why only a person at the Mac completes the pairing, by typing the code from their own phone. Cage doesn't have this step.
 
-## 5. Обычный сеанс
+## 5. A regular session
 
-Какой шаблон у телефона, Mac заранее не знает. Он пробует `IK` с ключами сопряженных телефонов, а если не
-вышло и идет сопряжение, `IKpsk1` с его секретом. Неудачная попытка ничего не меняет: вторая начинается с
-чистого листа.
+The Mac doesn't know in advance which pattern the phone uses. It tries `IK` with the keys of paired phones, and if that
+fails and pairing is in progress, `IKpsk1` with its secret. A failed attempt changes nothing, and the second one starts
+from scratch.
 
-Телефон проводит `IK` с сохраненным ключом Mac. Ключ телефона идет в рукопожатии зашифрованным: ретранслятор не
-знает, какой телефон подключился. Mac ищет ключ среди сопряженных и обрывает связь, если ключа там нет или он
-отозван. Первое сообщение несет `{"ts": ...}` с той же проверкой, что при сопряжении. Ответ Mac в рукопожатии
-несет `{"v": 1}`. Сеанс считается живым, когда от телефона пришло первое транспортное сообщение: только оно
-подтверждает, что у собеседника есть эфемерный ключ из первого сообщения. До этого Mac телефону ничего не шлет.
+The phone runs `IK` with the saved Mac key. The phone's key travels encrypted in the handshake, so the relay doesn't know
+which phone connected. The Mac looks the key up among the paired ones and drops the connection if the key isn't there or
+has been revoked. The first message carries `{"ts": ...}` with the same check as in pairing. The Mac's answer in the
+handshake carries `{"v": 1}`. A session counts as live once the phone's first transport message has arrived, since only
+that confirms that the peer holds the ephemeral key from the first message. Until then the Mac sends the phone nothing.
 
-Свойства IK, которые принимаем:
-- Кто завладеет ключом Mac, сможет выдать себя перед Mac за любой сопряженный телефон (KCI). Ключ Mac живет в
-  Secure Enclave и наружу не выходит.
-- Ключ телефона в первом сообщении закрыт только `es`: если ключ Mac когда-нибудь утечет, по старым записям
-  можно узнать, какой телефон подключался. Содержимое канала при этом не раскрывается.
+Properties of IK that we accept
 
-## 6. Канал
+- Whoever gets hold of the Mac's key can impersonate any paired phone to the Mac (KCI). A Mac key in the
+  Secure Enclave never leaves it. A software key is protected only by the file's permissions and by the `remote` folder being closed to the proxy sandbox.
+- The phone's key in the first message is covered only by `es`. If the Mac's key ever leaks, old recordings
+  can show which phone connected. The channel's content is not revealed by that.
 
-- Одно бинарное сообщение WebSocket содержит одно транспортное сообщение Noise, не больше 65535 байт. Это
-  65519 байт зашифрованного текста плюс тег. Прикладной текст ограничен строже, 65280 байт (ниже).
-- Сообщения идут строго по порядку. Ошибка расшифровки, повтор или пропуск обрывают канал, и следующий сеанс
-  начинается с нового рукопожатия.
-- Открытый текст: непустой JSON в UTF-8, дополненный пробелами до кратного 256 (`seal`), не длиннее 65280 байт.
-  Пробелы в конце JSON допустимы. Получатель (`open`) отвергает текст, длина которого не кратна 256: значит,
-  отправитель забыл дополнить. Длиннее 65280 прикладной уровень делит на части. По размеру видно корзину в
-  256 байт, а по времени видны паузы, например паузы набора текста. Это принимаем.
-- Сеанс живет не дольше 24 часов и не больше 2^32 сообщений в одну сторону. Потом новое рукопожатие, отдельного
-  rekey нет.
+## 6. Channel
 
-## 7. Ретранслятор
+- One binary WebSocket message contains one Noise transport message, no larger than 65535 bytes. That is
+  65519 bytes of encrypted text plus the tag. Application text has a stricter limit, 65280 bytes (below).
+- Messages go strictly in order. A decryption error, a repeat or a gap cuts the channel, and the next session
+  starts with a new handshake.
+- The plaintext is non-empty JSON in UTF-8, padded with spaces to a multiple of 256 (`seal`), no longer than 65280 bytes.
+  Spaces at the end of JSON are allowed. The receiver (`open`) rejects text whose length isn't a multiple of 256, since it
+  means the sender forgot the padding. The application level splits anything longer than 65280 into parts. The size
+  reveals the 256-byte bucket, and the timing reveals pauses, for example pauses in typing. We accept this.
+- A session must live no longer than 24 hours and carry no more than 2^32 messages in one direction. Then comes a new handshake,
+  there is no separate rekey. Only a Mac that controls another one or listens for its notifications enforces the 24 hours. It
+  closes the channel itself and connects again. The Mac being connected to (`RemoteHost`) and the phone app don't check the
+  session's age. Nobody checks the 2^32 limit, and the ciphers stop only when the 64-bit nonce counter runs out.
 
-`remote/relay/relay.py` работает без зависимостей. Он стоит за обратным proxy с TLS и слушает локальный порт.
-Все хранится в памяти. После перезапуска ретранслятора Mac подключается снова и заново присылает токены
-телефонов. Страницу телефона ретранслятор не раздает (раздел 1). В журнал он пишет только строку запуска. Строка
-запроса (`?`) запрещена: токены в ней оседали бы в журналах обратного proxy.
+## 7. Relay
 
-Почтовый ящик: id из 22–64 символов `[A-Za-z0-9_-]`. Его придумывает Mac. Ящик живет, пока подключен Mac.
+`remote/relay/relay.py` runs on the Python standard library, and only push (`--fcm-key-file`) needs the `cryptography` package. It sits behind a reverse proxy with TLS and listens on a local port.
+Mailboxes, their owners, tokens and queues are kept in memory. The only file the relay writes to disk is `--keys-file`, with permissions 600. It holds
+the access keys (SHA-256 hash, name and limits) and the key requests. After the relay restarts, the Mac connects again and resends the phones' tokens.
+The relay doesn't serve the phone's page (section 1). Its log gets the startup line and failures with the type of
+the error, without addresses, tokens or mailboxes (`keys not saved`, `request not saved`, `push failed`, `notify failed`). A query string (`?`) is
+forbidden, because tokens in it would end up in the reverse proxy's logs.
 
-**Mac:** `GET /v1/mailbox/{id}/host`, WebSocket без заголовка `Origin`.
+A mailbox has an id of 22–64 characters from `[A-Za-z0-9_-]`. The Mac makes it up. A mailbox lives while its Mac is connected.
 
-1. Первым сообщением Mac шлет `{"admin": "<токен администратора>"}` (свой ретранслятор) или, если
-   ретранслятор открыт (`--open`), `{"claim": "<секрет ящика, base64url 32 байта>"}`. Токен администратора
-   лежит в файле на ретрансляторе (`--admin-token-file`, права 600), а на Mac в `remote/admin-token`. Секрет
-   ящика Mac создает сам (`remote/mailbox-secret`). Первый `claim` ящика делает его хозяином, дальше
-   ретранслятор пускает в ящик только с тем же секретом (или с токеном администратора). Хозяева живут в памяти
-   и забываются через 30 дней без подключений, а после перезапуска ретранслятора ящик снова занимает первый
-   пришедший. Id ящика знают только Mac и его телефоны. Ящиков на адрес не больше `--max-mailboxes-per-ip`.
-   Ключ пользователя от хозяина ретранслятора идет там же: `{"claim": "…", "key": "amr_…"}`. Ключ
-   администратора ставится на место токена: `{"admin": "ama_…"}`. С `--require-key` без действующего ключа или
-   токена приходит закрытие 4403. На Mac ключ пользователя лежит в `remote/access-key`, ключ администратора в
-   `remote/admin-token`, на ретрансляторе только их SHA-256.
-2. В ответ приходит двоичный кадр `00` (READY) с байтом флагов: бит 0 значит, что ретранслятор отправляет push, бит 1, что он понимает PUSH_BOX (push с зашифрованным текстом). Без бита 1 Mac шлет только PUSH. Если ящик уже занят другим подключением, приходит закрытие
-   4409.
-3. Дальше все кадры двоичные: тип (1 байт), за ним данные.
+The Mac uses `GET /v1/mailbox/{id}/host`, a WebSocket without an `Origin` header.
 
-| Тип | Кто шлет | Данные |
+1. In its first message the Mac sends `{"admin": "<admin token>"}` (your own relay) or, if the
+   relay is open (`--open`), `{"claim": "<mailbox secret, base64url of 32 bytes>"}`. The admin token
+   is in a file on the relay (`--admin-token-file`, permissions 600), and on the Mac in `remote/admin-token`. The Mac creates
+   the mailbox secret itself (`remote/mailbox-secret`). The first `claim` of a mailbox makes the sender its owner, and from
+   then on the relay lets in only the same secret (or the admin token). Owners live in memory and are forgotten
+   after 30 days without connections, and after a relay restart the mailbox again goes to the first one to come.
+   Only the Mac and its phones know the mailbox id. An address can have no more than `--max-mailboxes-per-ip` mailboxes.
+   A user key from the relay's owner goes in the same place, `{"claim": "…", "key": "amr_…"}`. An admin key takes the
+   token's place, `{"admin": "ama_…"}`. With `--require-key`, coming without a valid key or
+   token gets a 4403 close. On the Mac the user key is in `remote/access-key` and the admin key in
+   `remote/admin-token`, on the relay there is only their SHA-256.
+2. The answer is a binary frame `00` (READY) with a flags byte. Bit 0 means that the relay sends push, bit 1 that it understands PUSH_BOX (push with encrypted text). Without bit 1 the Mac sends only PUSH. If the mailbox is already held by another connection, the answer is a
+   4409 close.
+3. After that all frames are binary, a type (1 byte) followed by the data.
+
+| Type | Sent by | Data |
 |---|---|---|
-| `00` READY | ретранслятор | нет |
-| `01` DATA | оба | номер потока (4 байта, big-endian) и одно сообщение Noise |
-| `02` OPEN | ретранслятор | номер потока: подключился телефон |
-| `03` CLOSE | оба | номер потока: телефон отключился или Mac его отключает |
-| `10` TOKEN_ADD | Mac | SHA-256 токена (32 байта), флаги (1 байт, бит 0: одноразовый), срок (8 байт, unix-время, 0 без срока) |
-| `11` TOKEN_DEL | Mac | SHA-256 токена |
-| `12` TOKENS_CLEAR | Mac | нет |
-| `13` PUSH | Mac | вид события (1 approval, 2 waiting, 3 done) и токен FCM телефона ASCII |
-| `14` PUSH_BOX | Mac | вид события, длина токена (2 байта), токен FCM ASCII и `box` ASCII (до 2048 байт): push с зашифрованным текстом |
+| `00` READY | relay | flags (1 byte, the bits are described above) |
+| `01` DATA | both | stream number (4 bytes, big-endian) and one Noise message |
+| `02` OPEN | relay | stream number, a phone connected |
+| `03` CLOSE | both | stream number, the phone disconnected or the Mac is disconnecting it |
+| `10` TOKEN_ADD | Mac | SHA-256 of the token (32 bytes), flags (1 byte, bit 0 is one-time), expiry (8 bytes, Unix time, 0 for no expiry) |
+| `11` TOKEN_DEL | Mac | SHA-256 of the token |
+| `12` TOKENS_CLEAR | Mac | none |
+| `13` PUSH | Mac | event kind (1 approval, 2 waiting, 3 done) and the phone's FCM token in ASCII |
+| `14` PUSH_BOX | Mac | event kind, token length (2 bytes), FCM token in ASCII and `box` in ASCII (up to 2048 bytes), a push with encrypted text |
 
-Ретранслятор знает только хеши токенов: сами токены живут на Mac и на телефонах. Для сопряжения Mac добавляет
-одноразовый токен со сроком 2 минуты и кладет его в код сопряжения. После подтверждения Mac выдает телефону по
-каналу постоянный токен. На ящик не больше 64 токенов.
+The relay knows only the hashes of tokens, while the tokens themselves live on the Mac and the phones. For pairing the Mac
+adds a one-time token that expires in 2 minutes and puts it in the pairing code. After confirmation the Mac gives the
+phone a permanent token over the channel. A mailbox has no more than 64 tokens.
 
-Одноразовый токен снимается при входе в ящик. Если канал закрылся до рукопожатия, а окно с QR на Mac еще открыто,
-Mac добавляет тот же токен снова с прежним сроком: иначе QR на экране выглядел бы действующим, но никого не
-пускал. Без psk из того же кода такой вход ничего не дает. Отказ 4429 одноразовый токен не тратит.
+The one-time token is removed on entry to the mailbox. If the channel closed before the handshake and the window with the
+QR code is still open on the Mac, the Mac adds the same token again with the same expiry. Otherwise the QR code on the
+screen would look valid but let no one in. Without the psk from the same code such an entry gives nothing. A 4429 refusal
+doesn't use up the one-time token.
 
-**Телефон:** `GET /v1/mailbox/{id}/client`, WebSocket.
+The phone uses `GET /v1/mailbox/{id}/client`, a WebSocket.
 
-- `Origin` должен быть адресом страницы телефона (`--origin`). Без `Origin` пускаем: так подключается
-  нативный клиент. Заголовок `Authorization` браузер в WebSocket не передает, поэтому токен идет первым
-  сообщением: `{"token": "<токен, base64url 32 байта>"}`.
-- В ответ приходит текстовый кадр `ready`. После него в обе стороны идут только двоичные кадры, одно сообщение
-  Noise на кадр.
-- Неизвестный ящик, Mac не в сети и чужой или отозванный токен дают одно и то же закрытие 4404, через
-  полсекунды. Так телефону не узнать, что именно не так, и перебор идет медленнее.
+- `Origin` must be the address of the phone's page (`--origin`). We let connections without `Origin` in, because that is how
+  the native client connects. A browser doesn't pass the `Authorization` header to a WebSocket, so the token goes in the first
+  message, `{"token": "<token, base64url of 32 bytes>"}`.
+- The answer is a text frame `ready`. After it only binary frames go in both directions, one Noise message
+  per frame.
+- An unknown mailbox, a Mac that is offline and a foreign or revoked token all give the same 4404 close, after
+  half a second. This way the phone can't learn what exactly is wrong, and guessing goes slower.
 
-Коды закрытия:
+Close codes
 
-| Код | Значение |
+| Code | Meaning |
 |---|---|
-| 4401 | неверный токен администратора, чужой секрет ящика или первое сообщение не JSON |
-| 4403 | ретранслятору нужен ключ доступа, а его нет, он чужой или отозван |
-| 4404 | нет доступа (см. выше) |
-| 4408 | первое сообщение не пришло за 10 секунд |
-| 4409 | ящик уже занят другим Mac |
-| 4429 | предел ящиков, Mac на ключ или телефонов на ящик |
-| 1009 | кадр длиннее 65599 байт или дробленый |
-| 1008 | телефон не успевает читать (очередь 64 кадра или кончилась общая память очередей) |
+| 4401 | wrong admin token, someone else's mailbox secret or a first message that isn't JSON |
+| 4403 | the relay needs an access key, and it is missing, foreign or revoked |
+| 4404 | no access (see above) |
+| 4408 | the first message didn't arrive in 10 seconds |
+| 4409 | the mailbox is already held by another Mac |
+| 4429 | the limit on mailboxes, Macs per key or phones per mailbox |
+| 1009 | a frame longer than 65599 bytes or fragmented |
+| 1008 | the phone can't keep up with reading (a queue of 64 frames, or the shared memory for queues ran out) |
 
-Ограничения:
-- ящиков 8 (`--max-mailboxes`);
-- очереди всех телефонов вместе занимают не больше 32 МБ, дальше отключается тот, кто отстал сильнее всех;
-- у ключа пользователя свои пределы: Mac на связи, телефонов на все его Mac вместе и скорость в байтах в секунду
-  на весь ключ, 0 значит без предела. У ящика без ключа скорость ограничивает `--max-rate`. Лишнее ждет в сокете
-  отправителя и не теряется;
-- на открытом ретрансляторе токен и ключи администратора не касаются пределы ящиков, телефонов, скорости и числа
-  push;
-- телефонов на ящик 4 (`--max-clients`);
-- 32 соединения с одного адреса. Адрес берется из `X-Forwarded-For`, только если соединение пришло от сети
-  `--trusted-proxy`.
+Limits
 
-**Ключи доступа.** С `--keys-file` хозяин ретранслятора управляет ключами через `POST /v1/admin` с заголовком
-`Authorization: Bearer <токен или ключ администратора>` и телом JSON до 8192 байт. Запрос с `Origin` или с неверным токеном
-получает 401 через полсекунды.
+- 8 mailboxes (`--max-mailboxes`);
+- the queues of all phones together take no more than 32 MB, beyond that the one furthest behind is disconnected;
+- a user key has its own limits for Macs online, phones across all its Macs together and speed in bytes per second
+  for the whole key, where 0 means no limit. For a mailbox without a key `--max-rate` limits the speed. The excess waits in the
+  sender's socket and isn't lost;
+- on an open relay the admin token and admin keys are exempt from the limits on mailboxes, phones, speed and the number of
+  pushes;
+- 4 phones per mailbox (`--max-clients`);
+- 32 connections from one address. The address is taken from `X-Forwarded-For` only if the connection came from a
+  `--trusted-proxy` network.
 
-| Тело | Ответ |
+With `--keys-file` the relay's owner manages access keys through `POST /v1/admin` with the header
+`Authorization: Bearer <admin token or key>` and a JSON body of up to 8192 bytes. A request with `Origin` or with a wrong token
+gets 401 after half a second.
+
+| Body | Answer |
 |---|---|
 | `{"op": "keys"}` | `{"required": true, "defaults": {"macs", "phones", "rate"}, "keys": [{"id", "name", "role", "macs", "phones", "rate", "added", "seen", "online", "onlinePhones"}], "requests": [{"id", "email", "about", "at"}]}` |
-| `{"op": "add", "name": "…", "role": "user", "macs": 3, "phones": 4, "rate": 2000000, "request": "…"}` | `{"id", "name", "role", "key"}`: сам ключ виден только здесь. Роль `admin` пределов не принимает, у `user` пропущенные берутся из `defaults`. С `request` удаляется заявка, по которой он выдан |
-| `{"op": "dismiss", "id": "…"}` | `{"ok": true}`, заявка удалена без ключа |
-| `{"op": "set", "id": "…", "name": "…", "macs": 1, "phones": 2, "rate": 0}` | `{"ok": true}`, меняются только присланные поля, скорость сразу |
-| `{"op": "revoke", "id": "…"}` | `{"ok": true}`, все Mac с этим ключом сразу отключаются с кодом 4403 |
+| `{"op": "add", "name": "…", "role": "user", "macs": 3, "phones": 4, "rate": 2000000, "request": "…"}` | `{"id", "name", "role", "key"}`, and the key itself is visible only here. The `admin` role accepts no limits, for `user` the missing ones come from `defaults`. With `request`, the request the key was issued for is deleted |
+| `{"op": "dismiss", "id": "…"}` | `{"ok": true}`, the request is deleted without a key |
+| `{"op": "set", "id": "…", "name": "…", "macs": 1, "phones": 2, "rate": 0}` | `{"ok": true}`, only the fields sent are changed, the speed takes effect at once |
+| `{"op": "revoke", "id": "…"}` | `{"ok": true}`, all Macs with this key are disconnected at once with code 4403 |
 
-**Заявки.** С `--requests-page https://phone.example` ключ можно попросить формой: `POST /v1/request`, поля
-`email`, `about` (до 500 символов), `lang` и `website` (ловушка для роботов, человек ее не видит). Ответ всегда 303
-на `/access/sent/` или `/access/error/` этого сайта. Не больше 3 заявок в сутки с адреса, 50 со всех и 200 без
-решения.
+With `--requests-page https://phone.example` a key can be requested through a form, `POST /v1/request`, with the fields
+`email`, `about` (up to 500 characters), `lang` and `website` (a trap for bots, a person doesn't see it). The form is answered with a 303
+to `/access/sent/` or `/access/error/` on that site, or to the same pages under `/ru` when `lang` is `ru`. A request other than `POST` gets 405, one without `Content-Length` 400, one with a body over 8192 bytes 413. The limits are 3 requests a day from one address, 50 from all and 200
+undecided.
 
-Ретранслятор шлет ping каждые 20 секунд и закрывает соединение после 50 секунд тишины. Mac пришел в занятый ящик или
-телефону не хватило места: ретранслятор сначала спрашивает прежние соединения ping и, если за 3 секунды ответа нет,
-отдает их место. Так Mac после сна или смены сети возвращается сразу, а не когда истечет его старое соединение.
+The relay sends a ping every 20 seconds and closes a connection after 50 seconds of silence. When a Mac comes to an occupied
+mailbox or there is no room for a phone, the relay first pings the existing connections and, if there is no answer within
+3 seconds, gives their place away. This way a Mac returns right after sleep or a network change, without waiting for its
+old connection to expire.
 
-## 8. Прикладные сообщения
+## 8. Application messages
 
-`{"t": тип, "id": номер запроса, ...}`. Телефон шлет запросы, Mac отвечает с тем же `id`. События Mac шлет
-без `id`. Отказ: `{"t": "error", "id": ..., "error": код}`. Коды: `no-tab`, `read-only`, `exited`, `bad-text`,
+`{"t": type, "id": request number, ...}`. The phone sends requests, the Mac answers with the same `id`. The Mac sends events
+without `id`. A refusal is `{"t": "error", "id": ..., "error": code}`. The codes are `no-tab`, `read-only`, `exited`, `bad-text`,
 `bad-key`, `no-project`, `bad-agent`, `route`, `bad-request`, `bad-file`, `no-icon`, `gone`, `live`, `no-key`, `draft`,
-`no-model`, `no-git`, `failed`, `busy`, `running`, `unsupported`.
+`no-model`, `no-git`, `failed`, `busy`, `running`, `waiting`, `web-off`, `no-proxy`, `not-allowed`, `unsupported`.
 
-| Запрос | Ответ | Что делает |
+| Request | Answer | What it does |
 |---|---|---|
-| `hello` | `hello {v, name?, translate?, restart?, queueEdit?, notesRead?, subtaskStop?, changes?, parallel?, search?, screenEvents?, agents?, oriModel?}` | проверка канала; `name` имя Mac, телефон ставит его вместо имени по умолчанию; `translate: true`, если на Mac есть ключ перевода (ниже); `restart: true`, если Mac понимает `app-restart`; `queueEdit: true`, если Mac понимает `queue-edit`; `notesRead: true`, если понимает `notes-read`; `subtaskStop: true`, если понимает `subtask-stop`; `changes: true`, если понимает `project`, `changes` и `diff`; `parallel: true`, если понимает `parallel-…`; `search: true`, если понимает `search` и `read`; `screenEvents: true`, если понимает `screen-watch`; `agents` агенты, которые стоят на Mac (`claude`, `codex`, `agy`, `ori`): новую сессию телефон предлагает только с ними, без поля Mac старее Ori Code; `oriModel` модель Ori Code по умолчанию на Mac |
-| `tabs` | `tabs {tabs}` | список вкладок; после него Mac сам присылает `tabs` без `id`, когда список меняется |
-| `screen {tab, from?, to?}` | `screen {tab, lines, runs, suggestion?, draft?, meter?, first?, oldest?, card?, fills?, prompts?, choice?}` | видимый экран вкладки строками, верх срезан, если не влезает в 48 000 байт; с `from` и `to` кусок истории над экраном |
-| `send {tab, text, req, now?}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке. `now: true` у Claude Code вместо Enter жмет «отправить сразу» (Ctrl+Enter, аккорд Ctrl+X Ctrl+S): занятый агент получает запрос сейчас, а не в очереди |
-| `card-key {tab, key, headline}` | `ok` | кнопка карточки заметки, только пока она на экране (`gone`) |
-| `key {tab, key}` | `ok` | клавиша: `esc`, `ctrl-c`, `up`, `down`, `enter`, `tab`, `y`, `n`, `0`–`5` |
-| `projects` | `projects {projects, routes?}` | проекты для новой сессии: `id` (хеш пути), `name` и `icon?` (id иконки, как у вкладок), без пути; `routes` маршруты на выбор (ниже) |
-| `new {project, agent, text?, via?, model?}` | `opened {tab}` | новая вкладка `claude`, `codex`, `agy` или `ori`: без `via` маршрутом по умолчанию, `via: ""` каскадом, иначе через эту подписку; `model` модель Ori Code (id OpenRouter), без нее модель по умолчанию на Mac |
-| `sessions {project, agent?}` | `sessions {project, items}` | последние сохраненные сессии проекта для «Продолжить» в листе новой сессии, как в боковой панели Mac (ниже) |
-| `new {project, agent, resume, via?}` | `opened {tab}` | продолжить сохраненную сессию из `sessions`: маршрут как у новой, уже открытая во вкладке сессия отвечает этой вкладкой без второго запуска |
-| `app-restart` | `ok` | перезапустить Agentmeister, как «Перезапустить…» в меню приложения: вкладки и сессии вернутся, агенты посреди ответа остановятся (телефон спрашивает перед этим). Ответ приходит до перезапуска, потом канал закрывается, и телефон переподключается, когда Mac вернется |
-| `translate {text}` | `translated {text?, reason?}` | перевести запрос на английский ключом Mac, как ⌘⇧T в строке ввода на Mac (ниже) |
-| `queue-edit {tab}` | `queue-text {text}` | забрать сообщения из очереди Claude Code на правку, как ↑ в пустом поле на Mac (ниже) |
-| `close {tab}` | `ok` | закрыть вкладку агента, процесс завершается |
-| `tab-set {tab, awake?, strict?}` | `ok` | «Не спать» и строгий режим вкладки, как в ее меню на Mac. Строгий режим только у Claude Code через proxy (`canStrict` в списке вкладок), иначе `route`; его смена перезапускает ту же сессию. Следом за ответом Mac присылает `tabs`, если список изменился |
-| `history {tab}` | `history {tab, items}` | прошлые запросы для ↑ и ↓ в строке ввода телефона, новые первыми: у Claude Code запросы проекта, у Codex этой сессии, до 50 по 2000 символов |
-| `commands {tab}` | `commands {tab, items}` | команды через `/` для строки ввода телефона: `{name, description, source}`, `source` это `builtin`, `user` или `project`. У Claude Code встроенные команды, которые работают текстом (без меню со стрелками), команды и скиллы из `~/.claude` и `.claude` проекта (проектные закрывают одноименные), у Codex встроенные и `prompts:<имя>` из `~/.codex/prompts`, у Ori Code встроенные и скиллы из папок `skills` в `.ori`, `.agents` и `.claude` проекта и домашней папки. До 300 |
-| `notes` | `notes {items}` | заметки Heads up и You should know от Claude Code, новые первыми; после него Mac сам присылает `notes` без `id`, когда они меняются |
-| `notes-read {ids}` | `ok` | эти заметки прочли здесь: на Mac и у остальных устройств они больше не новые (до 200 id; незнакомые пропускаются) |
-| `project {project}` | `project {project, name, icon?, git, branch?, dirty, commits, todos, parallel}` | экран проекта: последние коммиты `{sha, at, subject}`, бэклог `{text, done}` и параллельные задачи `{branch, task, ahead, dirty, running, tab?}`. `git: false`, если папка не в git. Собирается секунды; не вышло, `failed` |
-| `changes {project}` или `changes {tab}` | `changes {branch?, files, total}` | незакоммиченные изменения проекта или папки вкладки (ниже) |
-| `diff {project или tab, path, from?}` | `diff {key, text, next?, cut?}` | дифф файла из этих изменений (ниже) |
-| `parallel-new {project, text, via?, tab?, fork?}` | `opened {tab}` или `opened {reason}` | параллельная задача: Claude Code в новой ветке и worktree (ниже) |
-| `parallel-open {project, branch, agent, text?, via?, model?}` | `opened {tab}` или `opened {reason}` | агент в worktree задачи, поля как у `new`; уже открытая вкладка отвечает собой. Ветки нет, `gone`; агент идет в другом окне, `live` |
-| `parallel-finish {project, branch, action, force?}` | `ok` | завершить задачу: `pr` (запушить, дождаться CI, слить), `merge` (влить локально) или `drop` (выбросить). Ответ приходит сразу, ход дела в `parallel-runs` |
-| `parallel-runs {project}` | `parallel-runs {items}` | завершения задач проекта: `{branch, action, phase, text}`, `phase` это `running`, `done` или `failed` |
-| `search {text}` | `found {items, exact}` | поиск по всем перепискам Claude Code и Codex (ниже) |
-| `read {session}` | `transcript {title, total, messages}` | последние сообщения сессии `{n, role, at?, text}` по полному id, `total` сколько их всего. Такой нет, `gone` |
-| `screen-watch {tab?}` | `ok` | сообщать об изменениях экрана этой вкладки событием `screen-changed` (ниже). Вкладка у канала одна, без `tab` сообщений больше нет |
-| `icon {icon}` | `icon {icon, png}` | иконка проекта по id из списка вкладок: квадратный PNG 96 px (шумная 64 px) в base64, до 40 КБ; нет такой, `no-icon` |
-| `file {tab, req, name, size, part, parts, data}` | `file-part {req, part}`, на последней части `file {req, path}` | файл для агента частями, путь телефон вставляет в запрос |
+| `hello` | `hello {v, name?, translate?, restart?, queueEdit?, notesRead?, subtaskStop?, changes?, parallel?, search?, screenEvents?, alerts?, at?, agents?, oriModel?}` | checks the channel; `name` is the Mac's name, which the phone uses in place of the default one; `translate: true` if the Mac has a translation key (below); `restart: true` if the Mac understands `app-restart`; `queueEdit: true` if the Mac understands `queue-edit`; `notesRead: true` if it understands `notes-read`; `subtaskStop: true` if it understands `subtask-stop`; `changes: true` if it understands `project`, `changes` and `diff`; `parallel: true` if it understands `parallel-…`; `search: true` if it understands `search` and `read`; `screenEvents: true` if it understands `screen-watch`; `alerts: true` if it understands `alerts`, and then `at` is the Mac's time in Unix seconds; `agents` are the agents installed on the Mac (`claude`, `codex`, `agy`, `ori`), and the phone offers a new session only with them, while a missing field means a Mac older than Ori Code; `oriModel` is the default Ori Code model on the Mac |
+| `tabs` | `tabs {tabs}` | the list of tabs; after it the Mac sends `tabs` without `id` on its own when the list changes |
+| `screen {tab, from?, to?}` | `screen {tab, lines, runs, suggestion?, draft?, meter?, first?, oldest?, rows?, cols?, card?, fills?, prompts?, choice?, subtasks?}` | the tab's visible screen as lines, cut at the top if it doesn't fit into 48,000 bytes; with `from` and `to`, a piece of the history above the screen |
+| `send {tab, text, req, now?}` | `sent {req, repeat?}` | a prompt to an agent tab, with Enter as a separate write after 0.25–1 s, otherwise Claude Code takes it for a line break in the paste. With `now: true` Claude Code gets "send now" instead of Enter (Ctrl+Enter, the chord Ctrl+X Ctrl+S), so a busy agent gets the prompt now and not in the queue |
+| `card-key {tab, key, headline}` | `ok` | a button of a note card, only while the card is on the screen (`gone`) |
+| `key {tab, key}` | `ok` | a key, one of `esc`, `ctrl-c`, `up`, `down`, `enter`, `tab`, `y`, `n`, `0`–`5` |
+| `projects` | `projects {projects, routes?}` | projects for a new session, with `id` (a hash of the path), `name` and `icon?` (the icon id, as for tabs), without the path; `routes` are the routes to choose from (below) |
+| `new {project, agent, text?, via?, model?}` | `opened {tab}` | a new `claude`, `codex`, `agy` or `ori` tab, over the default route without `via`, over the cascade with `via: ""`, otherwise through this subscription; `model` is the Ori Code model (an OpenRouter id), without it the default model on the Mac |
+| `sessions {project, agent?}` | `sessions {project, items}` | the project's latest saved sessions for "Resume" in the new session sheet, as in the Mac's sidebar (below) |
+| `new {project, agent, resume, via?}` | `opened {tab}` | resume a saved session from `sessions`; the route is as for a new one, and a session already open in a tab answers with that tab without a second launch |
+| `app-restart` | `ok` | restart Agentmeister, like "Restart…" in the app menu; tabs and sessions come back, agents in the middle of an answer stop (the phone asks before this). The answer arrives before the restart, then the channel closes, and the phone reconnects when the Mac is back |
+| `translate {text}` | `translated {text?, reason?}` | translate a prompt into English with the Mac's key, like ⌘⇧T in the input line on the Mac (below) |
+| `queue-edit {tab}` | `queue-text {text}` | take messages out of the Claude Code queue for editing, like ↑ in an empty field on the Mac (below) |
+| `close {tab}` | `ok` | close an agent's tab, the process ends |
+| `tab-set {tab, awake?, strict?}` | `ok` | "Stay awake" and the tab's strict mode, as in its menu on the Mac. Strict mode exists only for Claude Code through proxy (`canStrict` in the list of tabs), otherwise `route`; changing it restarts the same session. Right after the answer the Mac sends `tabs` if the list changed |
+| `history {tab}` | `history {tab, items}` | past prompts for ↑ and ↓ in the phone's input line, newest first; for Claude Code the project's prompts, for Codex those of this session, up to 50 of 2000 characters each |
+| `commands {tab}` | `commands {tab, items}` | `/` commands for the phone's input line as `{name, description, source}`, where `source` is `builtin`, `user` or `project`. Claude Code has the built-in commands that work as text (without arrow-key menus), commands and skills from `~/.claude` and the project's `.claude` (the project's ones hide others with the same name), Codex has the built-in ones and `prompts:<name>` from `~/.codex/prompts`, Ori Code has the built-in ones and skills from the `skills` folders in `.ori`, `.agents` and `.claude` of the project and the home folder. Up to 300 |
+| `notes` | `notes {items}` | Heads up and You should know notes from Claude Code, newest first; after it the Mac sends `notes` without `id` on its own when they change |
+| `notes-read {ids}` | `ok` | these notes were read here, so on the Mac and on the other devices they are no longer new (up to 200 ids; unknown ones are skipped) |
+| `project {project}` | `project {project, name, icon?, git, branch?, dirty, commits, todos, parallel}` | the project screen with the latest commits `{sha, at, subject}`, the backlog `{text, done}` and parallel tasks `{branch, task, ahead, dirty, running, tab?}`. `git: false` if the folder isn't in git. It takes seconds to collect; if that fails, `failed` |
+| `changes {project}` or `changes {tab}` | `changes {branch?, files, total}` | uncommitted changes of the project or of the tab's folder (below) |
+| `diff {project or tab, path, from?}` | `diff {key, text, next?, cut?}` | the diff of a file from these changes (below) |
+| `parallel-new {project, text, via?, tab?, fork?}` | `opened {tab}` or `opened {reason}` | a parallel task, Claude Code in a new branch and worktree (below) |
+| `parallel-open {project, branch, agent, text?, via?, model?}` | `opened {tab}` or `opened {reason}` | an agent in the task's worktree, the fields are as for `new`; a tab already open answers with itself. If the branch doesn't exist, `gone`; if the agent is running in another window, `live` |
+| `parallel-finish {project, branch, action, force?}` | `ok` | finish the task with `pr` (push, wait for CI, merge), `merge` (merge locally) or `drop` (throw away). The answer comes right away, the progress is in `parallel-runs` |
+| `parallel-runs {project}` | `parallel-runs {items}` | the project's task finishes as `{branch, action, phase, text}`, where `phase` is `running`, `done` or `failed` |
+| `search {text}` | `found {items, exact}` | search across all Claude Code and Codex conversations (below) |
+| `read {session}` | `transcript {title, total, messages}` | the session's latest messages `{n, role, at?, text}` by its full id, `total` is how many there are in all. If there is no such session, `gone` |
+| `screen-watch {tab?}` | `ok` | report changes of this tab's screen with the `screen-changed` event (below). A channel has one such tab, and without `tab` there are no more reports |
+| `icon {icon}` | `icon {icon, png}` | the project icon by its id from the list of tabs, a square 96 px PNG (64 px for a noisy one) in base64, up to 40 KB; if there is none, `no-icon` |
+| `file {tab, req, name, size, part, parts, data}` | `file-part {req, part}`, for the last part `file {req, path}` | a file for the agent in parts, the phone inserts the path into the prompt |
 
-Вкладка в `tabs`: `id`, `title`, `project` (имя, без пути), `agent` (`claude`, `codex`, `agy`, `ori`, `terminal`),
-`status` (`waiting`, `busy`, `idle`, `exited`, `unknown`: у Codex и Antigravity статуса нет, у Ori Code он с его сервера), `direct`, `sub`
-и `exit` (подписка и страна выхода; у сессии на каскаде подписка, на которой каскад сейчас, и `cascade: true`), `strict`, `readOnly`, `parent` (id вкладки-родителя у параллельной задачи), `awake` («Не спать», всегда, и `false` тоже: без поля Mac старее 1.64 и `tab-set` не понимает), `canStrict` (строгий режим можно переключить), `working` (подзадачи в работе: фоновые агенты, которые еще не закончили, идущие фоновые команды и занятые вкладки параллельных задач; нет поля, нет таких), `ring` (подзадачи для кольца вокруг точки, как у вкладки на Mac: `{id, state}` с `running`, `done` или `failed`, по порядку, до 40; пачку и 10 секунд после ее конца телефон собирает сам, как SubtaskBatch на Mac), `icon` (id иконки проекта, если она есть: хеш PNG, тот же, пока иконка не сменилась; картинку телефон просит `icon` и хранит у себя).
+A tab in `tabs` has `id`, `title`, `project` (the name, without the path), `agent` (`claude`, `codex`, `agy`, `ori`, `terminal`),
+`status` (`waiting`, `busy`, `idle`, `exited`, `unknown`; Codex and Antigravity have no status, and Ori Code's comes from its server), `direct`, `sub`
+and `exit` (the subscription and the exit country; for a session on the cascade it is the subscription the cascade is on now, and `cascade: true`), `strict`, `readOnly`, `parent` (the parent tab's id for a parallel task), `awake` ("Stay awake", always sent, `false` too; without the field the Mac is older than 1.64 and doesn't understand `tab-set`), `canStrict` (strict mode can be switched), `working` (subtasks in progress, meaning background agents that haven't finished yet, running background commands and busy tabs of parallel tasks; no field means there are none), `ring` (subtasks for the ring around the dot, as on a tab on the Mac, `{id, state}` with `running`, `done` or `failed`, in order, up to 40; the phone puts together the batch and the 10 seconds after its end itself, like SubtaskBatch on the Mac), `icon` (the id of the project icon if there is one, a hash of the PNG that stays the same until the icon changes; the phone asks for the picture with `icon` and stores it).
 
-- `runs`: для каждой строки отрезки `[начало, длина, цвет, флаги]`. Начало и длина в единицах UTF-16, цвет
-  `a<0-255>` (палитра терминала, телефон подбирает ее под свою тему), `#rrggbb` или пустая строка, флаги: 1
-  жирный, 2 тусклый, 4 курсив. Пятым элементом, только когда он есть, идет адрес именованной ссылки (OSC 8): `http` или
-  `https`, до 2048 байт. Телефон и другой Mac открывают его по нажатию в браузере через proxy этой вкладки, а адреса,
-  которые видны в самом тексте, находят сами. Строки, которые терминал перенес сам, приходят склеенными. Поле ввода агента и
-  строку состояния под ним Mac не присылает (у Claude Code и Ori Code черта, `❯`, черта и строка состояния, у Codex
-  строка `›` и подсказки): на телефоне своя строка ввода. Диалог разрешения стоит на месте поля ввода. Если по нему есть запрос в `approvals` (телефон показывает свой лист), диалог Claude Code срезается от его верхней черты, иначе приходит целиком.
-- `suggestion`: подсказка Claude Code в пустом поле ввода (тусклый текст, который агент предлагает отправить
-  следующим). Телефон показывает ее заготовкой в своей строке ввода и кнопкой вставки. Нет подсказки, нет поля.
-- `draft`: текст, который уже стоит в поле ввода Claude Code на Mac: набрали его там, или Chat in main session
-  вставил заметку. Строки поля через `\n`, без `❯` и отступа продолжения. Телефон показывает его над своей строкой
-  ввода. Запрос `send` Mac тогда допишет после него новым абзацем, и уйдут они вместе. Убрать черновик можно
-  клавишей `ctrl-c`, пока агент не занят. Поля нет, когда поле ввода пустое или в нем подсказка.
-- `from`, `to`, `first`, `oldest`: номера строк терминала, они не меняются, пока строка в истории. `first`: строка,
-  с которой начинается `lines`, `oldest`: самая старая, которую можно попросить (не дальше 3000 строк над экраном).
-  `screen {tab, from, to}` присылает только строки истории `[from, to)` выше экрана, без обрезки поля ввода: телефон
-  берет кусок один раз и хранит, а видимый экран дальше просит как обычно. Пока читаешь выше, телефон держит историю
-  до `first` экрана и докачивает только строки, которые с экрана ушли. `from` без `to` присылает историю вместе с
-  экраном (старые телефоны). У полноэкранных программ (альтернативный буфер) истории нет.
-- `rows`: номер строки терминала, с которой начинается каждая строка `lines` (тот же счет, что `first`). Строки,
-  которые терминал перенес сам, приходят склеенными, поэтому `first` + индекс после такой строки неверен. По `rows`
-  телефон держит строку под пальцем, когда сверху добавляется история.
-- `fills`: фон каждой строки `lines` во всю ширину, в том же виде, что цвет в `runs`, `""` без фона. Это фон
-  последней ячейки строки: подложка diff, серая подложка запроса пользователя. Телефон закрашивает абзац целиком
-  и не склеивает строки с разным фоном. Нет ни одного фона, нет поля.
-- `prompts`: запросы пользователя во всей прокрутке вкладки, `[[row, text]]`, последние 100, текст до 80 знаков (входят в предел 48 000 байт экрана).
-  `row` в том же счете, что `rows` и `first`. Это те же запросы, что у закрепленной полосы над терминалом на Mac.
-  По ним телефон показывает закрепленный заголовок с номером запроса, даже когда строки самого запроса у него нет,
-  а переход к запросу выше подгружает историю с его строки. Только у Claude Code и Codex, нет запросов, нет поля.
-- `cols`: ширина терминала на Mac в колонках. Claude Code и Codex сами переносят длинные строки по этой ширине и
-  ставят продолжение с отступом. Телефон по `cols` узнает такие переносы, склеивает строку обратно в абзац и
-  переносит ее по своей ширине с тем же висячим отступом.
-- `card`: карточка заметки плагина you-should-know (`Heads up · …` над полем ввода Claude Code, до 2.1.345
-  со значком `✦` впереди), которую Claude
-  Code показывает сейчас: `{tag, headline, detail?, options}`. `detail`: пояснение, если карточку раскрыли (Learn
-  more), `options`: кнопки из ее нижней строки как есть, `[{key, label}]` (`1: Learn more`, а у раскрытой
-  `1: Understood`, `2: Chat in main session` и так далее). Из `lines` она вырезана.
-- `choice`: вопрос Claude Code с вариантами, `{kind, title?, question, options}`. `kind` `dialog`: диалог на месте
-  поля ввода (разрешение, которое не пришло листом через хук, или выбор), `title` его заголовок ("Bash command"),
-  `options` пункты `1. …` как есть. `survey`: оценка сессии "How is Claude doing this session? (optional)" с
-  вариантами `1: Bad … 0: Dismiss` или вопрос о закрытой заметке, `question` `Dismissed.`, варианты `1: That was
-  helpful … 0: Dismiss`. Нет такого вопроса, нет поля. Диалог Mac присылает, только если за 1,5 секунды не пришел
-  запрос разрешения от хука: иначе его кнопки мелькали бы перед листом.
-- `choice-key {tab, key, question}` → `ok`: ответить вариантом. Mac нажимает клавишу, только если тот же вопрос с
-  этим вариантом еще на экране, иначе `gone`.
-- `card-key {tab, key, headline}` → `ok`: нажать кнопку карточки. Mac нажимает, только если карточка с этим
-  заголовком и этой кнопкой еще на экране, иначе `gone`: голая цифра попала бы в поле ввода или в диалог разрешения.
-- `meter`: контекст сессии и лимиты подписки, у Claude Code и Codex. `context {used, size?}`: токены в контексте и
-  размер окна. `limits [{kind, used, resets?}]`: `kind` это `five_hour`, `seven_day` или `seven_day_fable`, `used`
-  процент окна 0–100, `resets` время сброса (секунды Unix). Лимиты общие на аккаунт агента. Claude Code сообщает их
-  только строке состояния: promptsill 0.13 и новее кладет их в `~/.cache/promptsill/limits.json`, без него Mac
-  берет последний `/usage` из `~/.claude.json`. Codex пишет их в rollout треда. Окно, которое уже сбросилось, а
-  нового Claude Code еще не сообщил, приходит пустым: `used` 0 без `resets` (телефон пишет «новое окно»); окна, которого
-  нет в свежем источнике, Mac берет из другого. Mac пересчитывает `meter` не чаще раза в 10 секунд на вкладку. Ничего не известно, нет поля.
-- `file`: файл до 100 МБ (видео с телефона; Mac прежних версий принимает до 20 МБ и отвечает `bad-file`) частями по 32 КБ (`data` в base64, последняя часть короче), по порядку, следующая после
-  `file-part`. `parts` = размер / 32 КБ с округлением вверх, `req` придумывает телефон (до 64 символов
-  `[A-Za-z0-9_-]`). Повтор уже принятой части подтверждается снова. Недособранный файл без новых частей Mac
-  забывает через 2 минуты. Собранный лежит в `~/.cache/agentmeister/remote/uploads/<время>-<req>/<имя>` неделю,
-  путь приходит в последнем ответе. Ошибки: `bad-file` (размер, порядок, имя), `no-tab`, `read-only`, `exited`.
-- `notes`: заметки, которые встроенный плагин you-should-know показывает карточкой в сессии Claude Code
-  (agentmeister ведет их историю). Заметка: `id` (хеш времени и заголовка), `tag` (`Heads up` или `You should know`),
-  `headline`, `project`, `tab` (вкладка сессии, если она открыта), `at` (секунды Unix), `detail` (пояснение Learn
-  more в markdown, если его открывали), `read` (прочли: ответили на карточке, открыли лист заметок на Mac или прислали `notes-read`), `times`. До 60 заметок и 44 000 байт: сначала
-  теряются пояснения старых, потом сами старые. Ответить на заметку телефон может обычным `send` в ее вкладку.
-- `changes`: файл это `{path, code, added?, removed?, key}`, `path` от корня репозитория, `code` две буквы
-  `git status --porcelain`, `key` меняется вместе с файлом. В ответе до 400 файлов и 48 000 байт, `total` сколько их
-  всего. С `tab` это рабочая копия вкладки: у параллельной задачи свой worktree. Папка не в git, `no-git`.
-- `diff`: строки `git diff` против HEAD с номера `from`, сколько влезает в 48 000 байт; `next`, с какой просить дальше.
-  Другой `key` в следующем куске значит, что файл за это время изменился: начать сначала. Не больше 4000 строк на файл
-  (`cut: true`, если их больше), файл больше 4 МБ приходит с пустым `text` и `cut: true`, очень длинная строка
-  обрезается. Путь, которого нет в списке изменений, дает `gone`: читать произвольные файлы так нельзя.
-- `parallel-new`: `via` как у `new`. `tab` это вкладка, от которой начата задача: новая встает ее подзадачей, если проект
-  тот же, а с `fork: true` получает копию ее разговора. `reason` вместо `tab` это слова agentmeister, почему ветки нет.
-- `parallel-finish`: пока в ветке работает агент, `running`, пока идет прошлое завершение, `busy`. `drop` без `force`
-  не тронет ветку с незакоммиченным или невлитым, причина придет в `parallel-runs`. `text` там последняя строка вывода, а
-  у `failed` его конец.
-- `screen-changed {tab}`: событие без `id`, вкладка что-то вывела. Не чаще четырех раз в секунду, и следующее придет
-  только после того, как клиент взял `screen` этой вкладки, поэтому медленную связь события не забивают. Лимиты и
-  подзадачи меняются без вывода, за ними клиент изредка просит `screen` сам. Новому каналу просить заново.
-- `search`: до 200 знаков без переводов строк. Сессия это `{id, title, agent, folder, project?, at, count, hits, tab?,
-  elsewhere?}`, `hits` до трех мест `{role, text}`. С `project` ее можно продолжить через `new` с `resume`, `tab` и
-  `elsewhere` как в `sessions`. `exact: false`, если нашлось только похожее. Новый `search` снимает прошлый, тот
-  отвечает `failed`. Сессий скрытых вкладок, и уже закрытых тоже, нет ни в `search`, ни в `read`. Оба ответа до 48 000 байт.
-- Ответы `project`, `changes`, `diff`, `parallel-new`, `parallel-open`, `search` и `read` готовятся в фоне и могут прийти не по порядку. Больше 32 таких запросов разом у
-  одного канала Mac не берет, `busy`.
-- Терминальные и служебные вкладки только для чтения: `send`, `key`, `file` и `close` получают `read-only`.
-- `routes` в ответе `projects` (нет, если proxy не настроен): `subs` подписки на выбор `{name, exit?}` (пусто, если
-  подписка одна: тогда есть только каскад), `cascadeExit` страна выхода каскада и `defaults` маршруты по умолчанию
-  на Mac у `claude`, `codex`, `agy`, `ori` и `browser`: `{mode, via?}`, где `mode` это `proxy` (`via` подписка, без нее
-  каскад), `direct` или `ask`. Телефон ставит в выборе это умолчание и дает его сменить.
-- `new` никогда не ослабляет маршрут: напрямую с телефона сессию не открыть. Без `via` сессия идет маршрутом агента
-  по умолчанию через proxy, а если по умолчанию у агента «напрямую» или «спрашивать», или proxy не настроен, Mac
-  отвечает `route`. С `via` (выбор на телефоне) сессия идет каскадом (`""`) или через эту подписку, что бы ни стояло
-  по умолчанию; нет такой подписки или proxy, `route`. Отказы: `no-project`, `bad-agent`, `bad-text` (и у неверного
-  `model`). `ori` без `model` берет модель по умолчанию на Mac, а если ее нет, `no-model`: без модели Ori Code взял бы
-  openrouter/auto, где модель под каждый запрос выбирает OpenRouter.
-- `sessions`: до 20 сессий, новые первыми. Сессия: `id`, `title` (первый запрос или имя сессии, одной строкой до
-  200 символов, может быть пустым), `agent` (`claude`, `codex` или `ori`), `at` (секунды Unix последней записи), `branch?`
-  (ветка git), `tab?` (вкладка, в которой сессия открыта, если телефон ее видит), `elsewhere: true` (сессия идет в
-  другом окне или в терминале: продолжить нельзя). Сессий вкладок, скрытых с телефона, в списке нет и после закрытия
-  вкладки, `resume` такой отвечает `gone`. Без `agent` сессии всех агентов, у
-  `agy` сохраненных сессий нет, пустой список. Сессия Ori с другого маршрута при продолжении переезжает на маршрут
-  новой вкладки. Отказы: `no-project`, `bad-agent`. Mac, который `sessions` не знает, отвечает
-  `unsupported`, и `resume` в `new` он не знает: телефон показывает продолжение, только если `sessions` ответил.
-- `new` с `resume` (id из `sessions`) продолжает сессию в ее папке. Запрос вместе с ней не передается: `text` или
-  пустой `resume` дают `bad-request`, текст телефон шлет потом обычным `send`. Сессии нет в проекте у этого агента,
-  `gone`; она идет вне вкладок, видных телефону, `live`; маршрут как у новой сессии, иначе `route`.
-- `translate`: Mac переводит текст так же, как `agentmeister translate text` (⌘⇧T): секреты, слэш-команды, текст
-  без нелатинских букв и слишком длинный наружу не уходят. Перевод в `text`, в конце просьба отвечать на языке
-  оригинала. Нет перевода, `reason`: короткая причина для человека. Отвечает за секунды (до 14 с у провайдера). Нет
-  ключа на Mac, `no-key`; пустой или длиннее 20 000 знаков, `bad-text`. Телефон ставит перевод в свою строку ввода,
-  отправляет его человек.
-- `queue-edit`: только у Claude Code (иначе `bad-agent`). Mac нажимает ↑ в его пустом поле ввода, а если Claude Code
-  выделил сообщение и просит Enter, то и Enter. Текст, вставший в поле, Mac забирает и стирает
-  построчно (Ctrl+E, Ctrl+U, Ctrl+K, агент не прерывается), пока поле не опустеет. Ответ через секунду-две. В поле на
-  Mac уже есть текст или он не стерся за 4 с, `draft`; очереди на
-  экране нет или сообщение не встало в поле за 2,5 с, `gone`. Сообщение в очереди телефон узнает сам по строке
-  `⎿  Queued · … to send now` под запросом и ставит текст из ответа в свою строку ввода.
-- У Codex и Antigravity нет хука разрешений: их диалоги телефон видит на экране вкладки и отвечает клавишами
-  `y`, `n` и цифрами. У Ori Code хука тоже нет, но его вопрос (`ask_user`, в том числе вопрос guard перед опасной
-  командой) Mac берет с сервера Ori и отдает в `choice` (`kind: "dialog"`, `title` из заголовка вопроса или
-  «Ori Code», варианты с ключами `1`…`9`). `choice-key` у вкладки Ori не нажимает клавишу, а отвечает серверу Ori.
-  Вопрос из нескольких частей приходит по одной части, ответ уходит, когда отвечены все.
-- Mac вырезает из `text` управляющие символы, кроме перевода строки. Иначе телефон вписал бы ESC и обошел
-  список клавиш. Многострочный текст уходит вставкой (bracketed paste), чтобы агент получил его целиком.
-- `req` придумывает телефон, до 64 символов. Повтор с тем же `req` (после обрыва связи) отвечает
-  `repeat: true` и агенту второй раз не уходит. Mac помнит последние 256.
+- `runs` holds, for each line, spans `[start, length, color, flags]`. The start and the length are in UTF-16 units, the color is
+  `a<0-255>` (the terminal palette, the phone adapts it to its theme), `#rrggbb` or an empty string, and the flags are 1
+  bold, 2 dim, 4 italic. The fifth element, only when there is one, is the address of a named link (OSC 8), `http` or
+  `https`, up to 2048 bytes. The phone and the other Mac open it on tap in the browser through this tab's proxy, and they find
+  addresses visible in the text themselves. Lines that the terminal wrapped itself arrive joined. The Mac doesn't send the agent's
+  input field and the status line under it (for Claude Code and Ori Code a rule, `❯`, a rule and the status line, for Codex
+  the `›` line and hints), because the phone has its own input line. A permission dialog sits in the place of the input field. If there is a request for it in `approvals` (the phone shows its own sheet), the Claude Code dialog is cut off from its top rule, otherwise it arrives whole.
+- `suggestion` is Claude Code's hint in the empty input field (dim text that the agent offers to send
+  next). The phone shows it as a placeholder in its input line and as an insert button. No hint, no field.
+- `draft` is text already in the Claude Code input field on the Mac, typed there or put there by Chat in main session
+  from a note. The field's lines are joined with `\n`, without `❯` and the continuation indent. The phone shows it above its input
+  line. The Mac then appends a `send` prompt after it as a new paragraph, and they go together. The draft can be removed
+  with the `ctrl-c` key while the agent isn't busy. There is no field when the input field is empty or has a hint in it.
+- `from`, `to`, `first`, `oldest` are terminal line numbers, and they don't change while the line is in the history. `first` is the line
+  that `lines` starts with, `oldest` is the oldest one that can be requested (no further than 3000 lines above the screen).
+  `screen {tab, from, to}` sends only the history lines `[from, to)` above the screen, without cutting off the input field. The phone
+  fetches a piece once and stores it, and keeps asking for the visible screen as usual. While you read above, the phone holds the
+  history up to the screen's `first` and fetches only the lines that left the screen. `from` without `to` sends the history together
+  with the screen (old phones). Full-screen programs (the alternate buffer) have no history.
+- `rows` is the number of the terminal line that each line of `lines` starts with (the same count as `first`). Lines
+  that the terminal wrapped itself arrive joined, so `first` + index is wrong after such a line. With `rows`
+  the phone keeps the line under the finger when history is added at the top.
+- `fills` is the full-width background of each line of `lines`, in the same form as the color in `runs`, `""` for no background. It is the
+  background of the line's last cell, such as the diff shading or the gray shading of a user prompt. The phone paints the whole
+  paragraph and doesn't join lines with different backgrounds. If no line has a background, there is no field.
+- `prompts` are the user's prompts in the tab's whole scrollback, `[[row, text]]`, the last 100, text up to 80 characters (they count toward the screen's 48,000 byte limit).
+  `row` is in the same count as `rows` and `first`. These are the same prompts as in the pinned strip above the terminal on the Mac.
+  From them the phone shows a pinned header with the prompt's number even when it doesn't have the lines of the prompt itself,
+  and jumping to a prompt above loads the history from its line. Only for Claude Code and Codex; no prompts, no field.
+- `cols` is the width of the terminal on the Mac in columns. Claude Code and Codex wrap long lines at this width themselves and
+  indent the continuation. From `cols` the phone recognizes such wraps, joins the line back into a paragraph and
+  wraps it to its own width with the same hanging indent.
+- `card` is the note card of the you-should-know plugin (`Heads up · …` above the Claude Code input field, up to 2.1.345
+  with a `✦` sign in front) that Claude
+  Code is showing now, `{tag, headline, detail?, options}`. `detail` is the explanation, if the card was expanded (Learn
+  more), and `options` are the buttons from its bottom line as they are, `[{key, label}]` (`1: Learn more`, and on an expanded one
+  `1: Understood`, `2: Chat in main session` and so on). It is cut out of `lines`.
+- `choice` is a Claude Code question with options, `{kind, title?, question, options}`. With `kind` `dialog` it is a dialog in the
+  place of the input field (a permission that didn't arrive as a sheet through the hook, or a choice), `title` is its heading ("Bash command"),
+  and `options` are the items `1. …` as they are. `survey` is the session rating "How is Claude doing this session? (optional)" with
+  the options `1: Bad … 0: Dismiss`, or a question about a closed note, with `question` `Dismissed.` and the options `1: That was
+  helpful … 0: Dismiss`. No such question, no field. The Mac sends the dialog only if no permission request from the hook
+  arrived within 1.5 seconds, otherwise its buttons would flash before the sheet.
+- `choice-key {tab, key, question}`, answered with `ok`, answers with an option. The Mac presses the key only if the same question with
+  this option is still on the screen, otherwise `gone`.
+- `card-key {tab, key, headline}`, answered with `ok`, presses a card button. The Mac presses it only if the card with this
+  headline and this button is still on the screen, otherwise `gone`, because a bare digit would land in the input field or in a permission dialog.
+- `meter` is the session's context and the subscription limits, for Claude Code and Codex. `context {used, size?}` gives the tokens in the
+  context and the window size. In `limits [{kind, used, resets?}]`, `kind` is `five_hour`, `seven_day` or `seven_day_fable`, `used` is the
+  window's percentage 0–100, `resets` is the reset time (Unix seconds). The limits are shared across the agent's account. Claude Code reports them
+  only to the status line. promptsill 0.13 and newer puts them in `~/.cache/promptsill/limits.json`, and without it the Mac
+  takes the last `/usage` from `~/.claude.json`. Codex writes them to the thread's rollout. A window that has already reset, while
+  Claude Code hasn't reported the new one yet, arrives empty, with `used` 0 and no `resets` (the phone writes "new window"); a window
+  missing from the fresh source is taken by the Mac from the other one. The Mac recalculates `meter` no more than once every 10 seconds per tab. If nothing is known, there is no field.
+- `subtasks` in a tab's `screen` answer (absent if there are no subtasks) has `tabs`, the parallel tasks `{id, title, branch?, running,
+  status}`, `agents`, the session's background agents `{id, text, type, done, at}`, and `shells`, the background commands `{id, text, command,
+  state, code?, at}`, where `state` is `running`, `ok` or `failed`, and `at` is seconds since 1970. Running ones first, up to 30 of each kind.
+- `subtask {tab, kind, item}`, answered with `subtask {tab, kind, id, …}`, gives a subtask's details. `agent` has the task `prompt`, the final
+  report `report` (or the agent's last text), `calls`, `tokens`, `model?`, `seconds?`, `done`; `shell` has `command`,
+  `state`, `code?` and the tail of the output `output` of up to 16 KB. If the subtask is gone, `gone`.
+- `stopped: true` on an agent or a command in `subtasks` and `subtask` means it was stopped and didn't finish on its own. For such a command `state`
+  is `failed`, and there is no `code`.
+- `subtask-stop {tab, kind, item}`, answered with `ok {asked}`, stops a running subtask. The Mac stops a command (`shell`) itself,
+  `asked: false`. A background agent (`agent`) lives inside Claude Code, and the Mac writes a request to stop it into the session,
+  `asked: true`. The agent ends when the session gets to that request, and a repeat within two minutes doesn't write it a second time. The refusals are `gone`
+  (no longer running), and for an agent also `waiting` (the session is waiting for an answer to a question or a permission) and `draft` (there is text in its field).
+  A parallel task is closed by a regular `close` of its tab.
+- `file` is a file of up to 100 MB (video from the phone; a Mac on an earlier version accepts up to 20 MB and answers `bad-file`) in parts of 32 KB (`data` in base64, the last part is shorter), in order, the next one after
+  `file-part`. `parts` = size / 32 KB rounded up, and `req` is made up by the phone (up to 64 characters from
+  `[A-Za-z0-9_-]`). A repeat of a part already accepted is confirmed again. The Mac forgets an incomplete file after 2 minutes
+  without new parts. A completed one stays in `~/.cache/agentmeister/remote/uploads/<time>-<req>/<name>` for a week (the folder name takes the first 8 characters of `req`), and
+  the path arrives in the last answer. The errors are `bad-file` (size, order, name), `no-tab`, `read-only`, `exited`.
+- `notes` are the notes that the built-in you-should-know plugin shows as a card in a Claude Code session
+  (agentmeister keeps their history). A note has `id` (a hash of the time and the headline), `tag` (`Heads up` or `You should know`),
+  `headline`, `project`, `tab` (the session's tab, if it is open), `at` (Unix seconds), `detail` (the Learn
+  more explanation in markdown, if it was opened), `read` (it was read, meaning it was answered on the card, the notes sheet was opened on the Mac or `notes-read` was sent), `times`. Up to 60 notes and 44,000 bytes;
+  the explanations of old ones are lost first, then the old ones themselves. The phone can answer a note with a regular `send` to its tab.
+- In `changes` a file is `{path, code, added?, removed?, key}`, `path` is from the repository root, `code` is the two letters of
+  `git status --porcelain`, `key` changes together with the file. The answer has up to 400 files and 48,000 bytes, `total` is how many there
+  are in all. With `tab` this is the tab's working copy, and a parallel task has its own worktree. If the folder isn't in git, `no-git`.
+- `diff` returns the lines of `git diff` against HEAD starting from number `from`, as many as fit into 48,000 bytes; `next` is the line to ask from next.
+  A different `key` in the next piece means the file has changed in the meantime, so start over. No more than 4000 lines per file
+  (`cut: true` if there are more), a file larger than 4 MB arrives with an empty `text` and `cut: true`, and a very long line
+  is cut. A path that isn't in the list of changes gives `gone`, so arbitrary files can't be read this way.
+- In `parallel-new`, `via` is as for `new`. `tab` is the tab the task was started from; the new one becomes its subtask if the project
+  is the same, and with `fork: true` gets a copy of its conversation. `reason` instead of `tab` is agentmeister's own words on why there is no branch.
+- `parallel-finish` gives `running` while an agent is working in the branch and `busy` while the previous finish is in progress. `drop` without `force`
+  doesn't touch a branch with anything uncommitted or unmerged, the reason arrives in `parallel-runs`. `text` there is the last line of the output, and
+  for `failed` its end.
+- `screen-changed {tab}` is an event without `id`, sent when the tab printed something. It comes no more than four times a second, and the next one comes
+  only after the client has fetched this tab's `screen`, so events don't clog a slow connection. Limits and
+  subtasks change without output, and the client asks for `screen` now and then to follow them. A new channel has to ask again.
+- `search` takes up to 200 characters without line breaks. A session is `{id, title, agent, folder, project?, at, count, hits, tab?,
+  elsewhere?}`, where `hits` has up to three places `{role, text}`. With `project` it can be resumed through `new` with `resume`, `tab` and
+  `elsewhere` are as in `sessions`. `exact: false` if only something similar was found. A new `search` cancels the previous one, which
+  answers `failed`. Sessions of hidden tabs, closed ones included, appear neither in `search` nor in `read`. Both answers are up to 48,000 bytes.
+- The answers to `project`, `changes`, `diff`, `parallel-new`, `parallel-open`, `search`, `read` and `subtask-stop` are prepared in the background and may arrive out of order. The Mac doesn't take more than 32 such requests at once from
+  one channel and answers `busy`.
+- Terminal and utility tabs are read-only, so `send`, `key`, `file` and `close` get `read-only`.
+- `routes` in the `projects` answer (absent if proxy isn't configured) has `subs`, the subscriptions to choose from `{name, exit?}` (empty if there is
+  one subscription, since then there is only the cascade), `cascadeExit`, the cascade's exit country, and `defaults`, the default routes
+  on the Mac for `claude`, `codex`, `agy`, `ori` and `browser`, `{mode, via?}`, where `mode` is `proxy` (`via` is the subscription, without it
+  the cascade), `direct` or `ask`. The phone puts this default in the picker and lets the user change it.
+- `new` never weakens the route, so a direct session can't be opened from the phone. Without `via` the session takes the agent's
+  default route through proxy, and if the agent's default is "direct" or "ask", or proxy isn't configured, the Mac
+  answers `route`. With `via` (a choice on the phone) the session goes through the cascade (`""`) or through that subscription, whatever the
+  default is; if there is no such subscription or no proxy, `route`. The refusals are `no-project`, `bad-agent`, `bad-text` (also for an invalid
+  `model`). `ori` without `model` takes the default model on the Mac, and if there is none, `no-model`, because without a model Ori Code would take
+  openrouter/auto, where OpenRouter picks the model for each request.
+- `sessions` returns up to 20 sessions, newest first. A session has `id`, `title` (the first prompt or the session name, on one line, up to
+  200 characters, can be empty), `agent` (`claude`, `codex` or `ori`), `at` (Unix seconds of the last write), `branch?`
+  (the git branch), `tab?` (the tab the session is open in, if the phone can see it), `elsewhere: true` (the session is running in
+  another window or in a terminal and can't be resumed). Sessions of tabs hidden from the phone aren't in the list even after the tab is
+  closed, and `resume` of such a session answers `gone`. Without `agent`, sessions of all agents;
+  `agy` has no saved sessions, so the list is empty. An Ori session from another route moves to the new tab's route when
+  resumed. The refusals are `no-project`, `bad-agent`. A Mac that doesn't know `sessions` answers
+  `unsupported`, and it doesn't know `resume` in `new` either, so the phone shows resuming only if `sessions` answered.
+- `new` with `resume` (an id from `sessions`) resumes the session in its folder. A prompt isn't passed along with it. `text` or
+  an empty `resume` gives `bad-request`, and the phone sends the text afterwards with a regular `send`. If this agent has no such session in the
+  project, `gone`; if it is running outside the tabs visible to the phone, `live`; the route is as for a new session, otherwise `route`.
+- `translate` makes the Mac translate text the same way as `agentmeister translate text` (⌘⇧T). Secrets, slash commands, text
+  without non-Latin letters and text longer than 4000 characters don't leave the Mac, and `reason` arrives instead of a translation. The translation is in `text`, with a request at the end to answer in the
+  original language. If there is no translation, `reason` is a short reason for a person. It answers within seconds (up to 14 s at the provider). If there is no
+  key on the Mac, `no-key`; if the text is empty, longer than 20,000 characters or longer than 16,000 bytes in UTF-8, `bad-text`. The phone puts the translation in its input line,
+  and a person sends it.
+- `queue-edit` is only for Claude Code (otherwise `bad-agent`). The Mac presses ↑ in its empty input field, and if Claude Code
+  selected a message and asks for Enter, then Enter too. The Mac takes the text that appeared in the field and erases it
+  line by line (Ctrl+E, Ctrl+U, Ctrl+K, the agent isn't interrupted) until the field is empty. The answer comes in a second or two. If the field on
+  the Mac already has text or it wasn't erased in 4 s, `draft`; if there is no queue on the
+  screen or the message didn't appear in the field in 2.5 s, `gone`. The phone recognizes a queued message itself by the line
+  `⎿  Queued · … to send now` under the prompt and puts the text from the answer in its input line.
+- Codex and Antigravity have no permission hook, so the phone sees their dialogs on the tab's screen and answers with the keys
+  `y`, `n` and digits. Ori Code has no hook either, but the Mac takes its question (`ask_user`, including guard's question before a dangerous
+  command) from the Ori server and returns it in `choice` (`kind: "dialog"`, `title` from the question's heading or
+  "Ori Code", options with the keys `1`…`9`). `choice-key` on an Ori tab doesn't press a key but answers the Ori server.
+  A question with several parts arrives one part at a time, and the answer goes out when all are answered.
+- The Mac strips control characters other than line breaks from `text`. Otherwise the phone could write ESC and get around
+  the list of keys. Multiline text goes as a paste (bracketed paste) so that the agent gets it whole.
+- `req` is made up by the phone, up to 64 characters. A repeat with the same `req` (after a dropped connection) answers
+  `repeat: true` and doesn't go to the agent a second time. The Mac remembers the last 256.
 
-### Браузер через proxy
+### Browser through proxy
 
-Браузер в приложении телефона ходит в сеть через proxy Mac, как proxy browser: WebView направлен на локальный proxy
-телефона (`127.0.0.1`), а тот каждое свое соединение гонит потоком по каналу до HTTP-порта mihomo на Mac. CONNECT
-и обычные запросы разбирает сам mihomo, Mac только перекладывает байты. Выключено, пока на Mac не включили
-"Браузер через proxy этого Mac" (Настройки → Удаленный доступ). Другой Mac открывает ссылки из вкладок так же, через
-свой порт на `127.0.0.1` и окно со своими куками. `localhost` оттуда не открывается: WebKit ходит на него мимо proxy.
+The browser in the phone app goes online through the Mac's proxy, like proxy browser. The WebView points at a local proxy on the
+phone (`127.0.0.1`), which carries each of its connections as a stream over the channel to the mihomo HTTP port on the Mac. mihomo itself
+parses CONNECT and regular requests, the Mac only moves bytes. It is off until "Browser through this Mac's proxy" is turned on
+on the Mac (Settings › Remote access). Another Mac opens links from tabs the same way, through
+its own port on `127.0.0.1` and a window with its own cookies. `localhost` doesn't open from there, because WebKit reaches it bypassing the proxy.
 
-- `subtasks` в ответе `screen` вкладки (нет, если подзадач нет): `tabs` параллельные задачи `{id, title, branch?, running,
-  status}`, `agents` фоновые агенты сессии `{id, text, type, done, at}` и `shells` фоновые команды `{id, text, command,
-  state, code?, at}`, где `state` это `running`, `ok` или `failed`, `at` секунды с 1970. Идущие первыми, до 30 каждого вида.
-- `subtask {tab, kind, item}` → `subtask {tab, kind, id, …}`: подробности подзадачи. У `agent` задание `prompt`, итоговый
-  отчет `report` (или последний текст агента), `calls`, `tokens`, `model?`, `seconds?`, `done`; у `shell` `command`,
-  `state`, `code?` и хвост вывода `output` до 16 КБ. Подзадачи уже нет, `gone`.
-- `stopped: true` у агента и команды в `subtasks` и `subtask`: ее остановили, а не сама закончилась. У такой команды `state`
-  это `failed`, а `code` нет.
-- `subtask-stop {tab, kind, item}` → `ok {asked}`: остановить идущую подзадачу. Команду (`shell`) Mac останавливает сам,
-  `asked: false`. Фоновый агент (`agent`) живет внутри Claude Code, и Mac пишет в сессию просьбу остановить его,
-  `asked: true`: он закончится, когда сессия до нее дойдет; повтор за две минуты второй раз не пишет. Отказы: `gone`
-  (уже не идет), у агента еще `waiting` (сессия ждет ответа на вопрос или разрешение) и `draft` (в ее поле есть текст).
-  Параллельную задачу закрывает обычный `close` ее вкладки.
-- `web-open {via?}` → `web {sid, zone?, language?, exit?}`: новый поток до порта маршрута. `via` подписка (вкладки,
-  из которой открыли, или выбор в листе «Новая»), `""` или неизвестная каскад, без нее маршрут браузера по умолчанию. `zone` и `language` страны выхода: телефон
-  подменяет пояс в страницах, как встроенное окно браузера на Mac. Отказы: `web-off`, `no-proxy`, `busy` (больше
-  48 потоков на телефон).
-- `web-data {sid, data}` без ответа: байты в base64, не больше 24 КБ за раз. Mac шлет ответные так же, событием
+- `web-open {via?}`, answered with `web {sid, zone?, language?, exit?}`, opens a new stream to the route's port. `via` is the subscription (of the tab
+  it was opened from, or the choice in the "New" sheet), `""` or an unknown one is the cascade, and without it the browser's default route. `zone` and `language` are those of the exit country, and the phone
+  substitutes the time zone in pages, like the built-in browser window on the Mac. The refusals are `web-off`, `no-proxy`, `busy` (more
+  than 48 streams per phone).
+- `web-data {sid, data}` has no answer and carries bytes in base64, no more than 24 KB at a time. The Mac sends its bytes back the same way, with the event
   `web-data {sid, data}`.
-- `web-close {sid}` без ответа закрывает поток. mihomo закрыл соединение: событие `web-closed {sid}`. Канал
-  закрылся: Mac закрывает все потоки этого телефона.
+- `web-close {sid}` has no answer and closes the stream. When mihomo closes the connection, the event is `web-closed {sid}`. When the channel
+  closes, the Mac closes all of this phone's streams.
 
-### Смена ключа телефона
+### Changing the phone's key
 
-`rekey {pub}` → `ok`: новый постоянный ключ телефона, P-256 в несжатом виде SEC1, 65 байт base64url без `=`.
-Mac запоминает его в `phones.json` рядом со старым (`next`) и принимает оба. Когда телефон впервые входит новым
-ключом, тот становится основным, а старый больше не принимается. Так телефон меняет ключ без нового сопряжения, и
-сбой посередине не оставит его без связи: до входа новым ключом работает старый. Ключ другого телефона или
-негодная точка кривой: `bad-request`.
+`rekey {pub}`, answered with `ok`, sends the phone's new permanent key, P-256 in uncompressed SEC1 form, 65 bytes in base64url without `=`.
+The Mac remembers it in `phones.json` next to the old one (`next`) and accepts both. When the phone first enters with the new
+key, that key becomes the main one and the old one is no longer accepted. This way the phone changes its key without a new pairing, and
+a failure halfway doesn't leave it without a connection, since the old key works until the first entry with the new one. Another phone's key or
+an invalid curve point gives `bad-request`.
 
-Зачем: первые сборки Android хранили ключ, который Keystore открывает только на 60 секунд после отпечатка, и каждое
-переподключение после фона снова просило отпечаток. Новый ключ работает, пока телефон разблокирован, а замок
-приложения спрашивает отпечаток при запуске и при входе по push.
+The reason is that the first Android builds stored a key that Keystore opens only for 60 seconds after a fingerprint, and every
+reconnection after the background asked for the fingerprint again. The new key works while the phone is unlocked, and the app
+lock asks for the fingerprint at launch and when entering from a push.
 
 ### Push
 
-`push {token, key?}` → `ok`: телефон сообщает свой токен FCM, пустая строка выключает push. `key`: ключ push
-этого телефона, 32 случайных байта в base64url без `=`. Mac хранит токен и ключ в `phones.json` у этого телефона.
+`push {token, key?}`, answered with `ok`, is how the phone reports its FCM token, and an empty string turns push off. `key` is this phone's push
+key, 32 random bytes in base64url without `=`. The Mac keeps the token and the key in `phones.json` with this phone.
 
-Если телефон сейчас не смотрит вкладки и запросы, Mac будит его через Firebase Cloud Messaging. Обычно это
-делает ретранслятор: ключ сервисного аккаунта Firebase лежит только у него (`relay.py --fcm-key-file`), Mac
-шлет ему кадр PUSH или PUSH_BOX, а ретранслятор держит паузу и предел (60 push на ящик в час). Если у своего
-ретранслятора push нет, Mac может отправлять сам, ключом из `remote/fcm.json` (`agentmeister remote push <файл>`).
+If the phone isn't looking at tabs and requests right now, the Mac wakes it through Firebase Cloud Messaging. Usually the
+relay does this. Only it has the Firebase service account key (`relay.py --fcm-key-file`), the Mac
+sends it a PUSH or PUSH_BOX frame, and the relay keeps the pause and the limit (60 pushes per mailbox per hour). If your own
+relay has no push, the Mac can send it itself, with the key from `remote/fcm.json` (`agentmeister remote push <file>`).
 
-В сообщении FCM `data: {kind, box?}`. Для iPhone в нем же блок `apns`: alert с ключом локализации `push.<kind>`
-(общий текст на языке телефона) и `mutable-content`, по которому расширение уведомлений приложения расшифровывает
-`box` и подставляет настоящий текст. Android блок `apns` не получает, iPhone блок `android`. `kind`: `approval` (новый запрос разрешения, вопрос или план),
-`waiting` (агент ждет ответа), `done` (агент закончил ход). `box` есть, если телефон прислал `key`: это
-base64url без `=` от `nonce (12 байт) || AES-256-GCM(key, nonce, текст, aad)`, aad = UTF-8
-`agentmeister-push/1` + байт 0 + `kind`. Текст: JSON
+The FCM message has `data: {kind, box?}`. For iPhone the same message has an `apns` block with an alert with the localization key `push.<kind>`
+(general text in the phone's language) and `mutable-content`, by which the app's notification extension decrypts
+`box` and substitutes the real text. Android doesn't get the `apns` block, iPhone doesn't get the `android` block. This is how the relay builds the message. When the Mac sends push itself, the message has no `apns` block, only `data` and `android`. `kind` is `approval` (a new permission request, question or plan),
+`waiting` (the agent is waiting for an answer) or `done` (the agent finished its turn). `box` is there if the phone sent `key`. It is
+base64url without `=` of `nonce (12 bytes) || AES-256-GCM(key, nonce, text, aad)`, where aad = UTF-8
+`agentmeister-push/1` + a 0 byte + `kind`. The text is the JSON
 `{tab?, title, project, agent, ask?, text, at}`:
 
-- `tab`: id вкладки, нажатие на push открывает ее; `title` (до 120 символов) и `project` (до 60): заголовок
-  вкладки и проект; `agent`: `claude`, `codex`, `agy`, `ori`; у `waiting` и `done` вкладки Ori `text` берется с его
-  сервера: вопрос с вариантами, пока он ждет ответа, и последний ответ после хода;
-- `ask` у `approval`: `permission`, `question` или `plan`; `text` (до 200 символов): для разрешения
-  инструмент и команда или пояснение, для вопроса сам вопрос, иначе пусто;
-- `at`: время события, unix-секунды.
+- `tab` is the tab id, and tapping the push opens it; `title` (up to 120 characters) and `project` (up to 60) are the tab's
+  title and the project; `agent` is `claude`, `codex`, `agy` or `ori`; for `waiting` and `done` of an Ori tab, `text` comes from its
+  server, the question with its options while it waits for an answer, and the last answer after a turn;
+- `ask` for `approval` is `permission`, `question` or `plan`; `text` (up to 500 characters) is the tool and the command or an explanation
+  for a permission, the question itself for a question, and empty otherwise;
+- `at` is the time of the event in Unix seconds.
 
-Google и ретранслятор видят время, вид события и токен телефона, но не текст. Ключ push не требует
-разблокировки, в отличие от ключа канала: телефон расшифровывает текст и показывает его в уведомлении, даже
-когда заблокирован. Без `key` push приходит без `box`, как раньше. Mac шлет один вид по одной вкладке не
-чаще раза в минуту на телефон; ретранслятор у PUSH держит паузу вид на токен в минуту, у PUSH_BOX 10 секунд.
+Google and the relay see the time, the kind of event and the phone's token, but not the text. The push key doesn't require
+unlocking, unlike the channel key, so the phone decrypts the text and shows it in the notification even
+when it is locked. Without `key` the push arrives without `box`, as before. The Mac sends one kind for one tab no
+more than once a minute per phone, and for `approval` the pause is counted for each request separately; the relay keeps a pause of one kind per token per minute for PUSH, and 10 seconds for PUSH_BOX.
 
-### Уведомления другому Mac
+### Notifications to another Mac
 
-Другому Mac push не нужен: он слушает события по каналу, пока окно им не управляет и даже когда его экран заблокирован.
-Ключ обычного канала для этого не годится, он требует Touch ID, поэтому у уведомлений свой ключ.
+Another Mac doesn't need push. It listens for events over the channel while its window isn't controlling this Mac, and even when its screen is locked.
+The regular channel's key doesn't suit this, as it requires Touch ID, so notifications have their own key.
 
-`alerts {pub}` → `ok` по обычному каналу: открытый ключ уведомлений (P-256, 65 байт base64url), пустая строка его
-убирает, чужой или уже занятый ключ дает `bad-request`. Mac хранит его в `phones.json` (`alertPub`). Что Mac это умеет,
-видно по `alerts: true` в ответе `hello`; там же `at`, его время в секундах Unix.
+`alerts {pub}`, answered with `ok` over the regular channel, sends the public notification key (P-256, 65 bytes in base64url). An empty string
+removes it, and a key that is foreign or already taken gives `bad-request`. The Mac stores it in `phones.json` (`alertPub`). That the Mac can do this
+is visible from `alerts: true` in the `hello` answer, which also has `at`, the Mac's time in Unix seconds.
 
-Сеанс с ключом уведомлений открывается так же, как обычный (IK, тот же токен ретранслятора), но в нем Mac отвечает только
-на `hello`, на все остальное отказом `not-allowed`. Вкладок, экранов и ответов агенту этот ключ не дает. Текст событий
-по нему прочитает любая программа того Mac, которой видна папка удаленного доступа: вкладки напрямую и Antigravity ее
-видят, песочница proxy нет. Поэтому выключенные уведомления стирают ключ и шлют `alerts` с пустой строкой. Новый такой
-канал закрывает прежний канал того же Mac. В счет «на связи» он не входит.
+A session with the notification key opens like a regular one (IK, the same relay token), but in it the Mac answers only
+`hello`, and refuses everything else with `not-allowed`. This key gives no tabs, no screens and no answers to the agent. Any program
+on that Mac that can see the remote access folder can read the text of events with it; direct tabs and Antigravity can
+see the folder, the proxy sandbox can't. For that reason turning notifications off erases the key and sends `alerts` with an empty string. A new
+channel of this kind closes the previous one of the same Mac. It isn't counted as "online".
 
-Событие: `alert {kind, tab?, title, project, agent, ask?, text, at, took?}`, поля те же, что внутри `box` у push, `at`
-с долями секунды, `took` у `done`: сколько секунд шел ход. Если тот Mac сейчас управляет этим, событие идет по его
-обычному каналу. Один вид по одной вкладке не чаще раза в минуту.
+The event is `alert {kind, tab?, title, project, agent, ask?, text, at, took?}`, with the same fields as inside the push `box`, `at`
+with fractions of a second, and `took` for `done`, how many seconds the turn took. If that Mac is controlling this one right now, the event goes over its
+regular channel. One kind for one tab comes no more than once a minute, for `approval` counted for each request separately.
 
-`hello {since}` досылает пропущенное: события новее `since` (это `at` последнего полученного), не старше часа и только
-те, что еще в силе. Запрос должен еще ждать ответа, вкладка ждать или стоять без дела, у вкладки берется последнее.
+`hello {since}` sends what was missed, the events newer than `since` (the `at` of the last one received), no older than an hour and only
+those that still hold. A request must still be waiting for an answer, a tab must be waiting or idle, and for each tab the latest event is taken.
 
-### Запросы разрешения Claude Code
+### Claude Code permission requests
 
-| Запрос | Ответ | Что делает |
+| Request | Answer | What it does |
 |---|---|---|
-| `approvals` | `approvals {approvals}` | ждущие запросы; дальше Mac сам шлет `approval-needed {approval}` и `approval-gone {rid}` |
-| `approval {rid, decision, answers?, message?}` | `ok` | `decision`: `allow` или `deny`; `gone`, если запрос уже не ждет; `bad-request` |
+| `approvals` | `approvals {approvals}` | the waiting requests; after that the Mac sends `approval-needed {approval}` and `approval-gone {rid}` on its own |
+| `approval {rid, decision, answers?, message?}` | `ok` | `decision` is `allow` or `deny`; `gone` if the request is no longer waiting; `bad-request` |
 
-Запрос: `rid` (16 hex), `kind` (`permission`, `question`, `plan`), `tab` (если сессия открыта во вкладке), `tool`, `text` (команда или путь, похожее на
-секреты скрыто как `•••`), `note`, `cut` (показано не целиком), `warning` (почему придержал guard), `project`,
-`title`, `agent` (субагент), `at`.
+A request has `rid` (16 hex), `kind` (`permission`, `question`, `plan`), `tab` (if the session is open in a tab), `tool`, `text` (the command or the path, anything that looks like
+a secret is hidden as `•••`), `note`, `cut` (not shown in full), `warning` (why guard held it), `project`,
+`title`, `agent` (the subagent), `at`.
 
-Путь запроса на Mac:
-1. Хук `PermissionRequest` (`agentmeister approve-hook`, тот же, что у Telegram) кладет запрос в
-   `~/.cache/agentmeister/remote/requests/<rid>.json` и держит его в памяти вместе с хешем
+The path of a request on the Mac
+
+1. The `PermissionRequest` hook (`agentmeister approve-hook`, the same one Telegram uses) puts the request in
+   `~/.cache/agentmeister/remote/requests/<rid>.json` and keeps it in memory together with the hash
    `SHA-256("agentmeister-approval/1" \0 rid \0 sid \0 tool \0 text \0 note \0 warning \0 project)`.
-2. Приложение читает файл один раз и показывает телефону ровно это.
-3. Ответ телефона приложение пишет в `~/.config/agentmeister/remote-answers/<rid>.json` вместе с хешем
-   показанного. Сессиям в песочнице proxy эта папка закрыта на запись.
-4. Хук берет ответ, только если хеш совпал с его собственным. Агент в песочнице может переписать файл
-   запроса, но тогда телефон увидит не то, что ждет хук, и ответ не засчитается. Вписать ответ сам он не может.
-5. Хук ушел (ответили в терминале, в Telegram или время вышло): файл запроса пропадает, и Mac шлет `approval-gone`.
+2. The app reads the file once and shows the phone exactly that.
+3. The app writes the phone's answer to `~/.config/agentmeister/remote-answers/<rid>.json` together with the hash
+   of what was shown. Sessions in the proxy sandbox can't write to this folder.
+4. The hook takes the answer only if the hash matches its own. An agent in the sandbox can rewrite the request
+   file, but then the phone sees something other than what the hook expects, and the answer doesn't count. It can't write an answer itself.
+5. When the hook has left (answered in the terminal, in Telegram, or time ran out), the request file disappears and the Mac sends `approval-gone`.
 
-Вопрос (`AskUserQuestion`): `text` это JSON вопросов, Mac присылает их и разобранными в `questions`
-(`question`, `header`, `options[].label/description`, `multiSelect`). Телефон отвечает `allow` и `answers`:
-вопрос → подпись варианта или свой текст, у нескольких вариантов через запятую. Хук отдает Claude Code
-`updatedInput` с этими `answers`. План (`ExitPlanMode`): `text` это план (до 12 000 символов, `cut`, если
-длиннее), `allow` принимает его, `deny` с `message` возвращает агенту пояснение. Оба пути проверены на живой
-сессии Claude Code. В Telegram вопросы и планы не идут.
+For a question (`AskUserQuestion`) `text` is the JSON of the questions, and the Mac also sends them parsed in `questions`
+(`question`, `header`, `options[].label/description`, `multiSelect`). The phone answers with `allow` and `answers`, which map
+a question to an option's label or the user's own text, with several options separated by commas. The hook gives Claude Code
+`updatedInput` with these `answers`. For a plan (`ExitPlanMode`) `text` is the plan (up to 12,000 characters, `cut` if
+longer), `allow` accepts it, and `deny` with `message` returns an explanation to the agent. Both paths were tested on a live
+Claude Code session. Questions and plans don't go to Telegram.
 
-Хук спрашивает телефон, только если `remote-answers/state.json` свежий (приложение переписывает его раз в
-10 секунд), мост включен и сопряжен хотя бы один телефон. Вопросы и планы (`AskUserQuestion`, `ExitPlanMode`)
-на телефон идут (этап 2), в Telegram нет. Вкладки напрямую и Antigravity идут без песочницы и могут вписать ответ сами.
+The hook asks the phone only if `remote-answers/state.json` is fresh (the app rewrites it every
+10 seconds), the bridge is on and at least one phone is paired. Questions and plans (`AskUserQuestion`, `ExitPlanMode`)
+go to the phone (stage 2), not to Telegram. Direct tabs and Antigravity run without the sandbox and can write an answer themselves.
 
-Новая команда host-run (`agentmeister host-run add` и `remove`) приходит тем же запросом: `tool` `host-run`, `sid`
-пустой, `text` запись команды (имя, папка, что запускается), `note` что будет, если разрешить, `title` заголовок окна.
-Кладет его исполнитель host-run вне песочницы в `~/.local/state/agentmeister/host-run/phone`, ответ Mac пишет в ту же
-`remote-answers`. Обе папки сессиям закрыты на запись, ответ несет хеш показанного. Окно на Mac висит параллельно,
-решает первый ответ: ответ с телефона закрывает окно. Телефону это обычное разрешение: `allow` или `deny`.
+A new host-run command (`agentmeister host-run add` and `remove`) arrives as the same kind of request, with `tool` `host-run`, an empty `sid`,
+`text` with the command's record (name, folder, what is run), `note` with what happens if it is allowed, and `title` with the window's title.
+The host-run executor outside the sandbox puts it in `~/.local/state/agentmeister/host-run/phone`, and the Mac writes the answer to the same
+`remote-answers`. Sessions can't write to either folder, and the answer carries the hash of what was shown. The window on the Mac stays open in parallel,
+and the first answer decides, so an answer from the phone closes the window. To the phone this is a regular permission, `allow` or `deny`.
 
-## 9. Отзыв доступа
+## 9. Revoking access
 
-- Удаление телефона в настройках Mac стирает его ключ и отзывает токен на ретрансляторе.
-- Общий выключатель в меню обрывает все каналы и закрывает почтовый ящик.
-- Сброс ключа Mac требует заново сопрячь все телефоны.
-- «Забыть Mac» на телефоне стирает его записи и ключ.
+- Deleting a phone in the Mac's settings erases its key and revokes its token on the relay.
+- The main switch (Settings › Remote access or `agentmeister remote off`) cuts all channels and closes the mailbox.
+- A new Mac key, made after `remote/mac-key` is deleted, requires pairing all phones again.
+- "Disconnect this phone from the Mac" in the phone's settings ("Disconnect from the Mac" on iOS) erases the records and the key on the phone. The Mac doesn't learn about it, so the phone has to be revoked there too.
 
-## 10. Проверка
+## 10. Verification
 
-- `remote/vectors/noise_ref.py`: эталон на Python. Он же генерирует `remote/vectors/noise.json`:
+- `remote/vectors/noise_ref.py` is the Python reference. It also generates `remote/vectors/noise.json` with
   `/usr/bin/python3 remote/vectors/noise_ref.py --write`.
-- `tests/test_remote_noise.py`:
-  - сверяет эталон с официальными векторами Noise (`cacophony_ik.json`, те же шаблоны на X25519);
-  - проверяет, что `noise.json` совпадает с выводом эталона;
-  - проверяет отказы: чужой psk, чужой ключ Mac, чужой ящик, подмена байтов, точка вне кривой, повтор и порядок.
-- `remote/web/noise.test.mjs` (`node --test`, его запускает тест выше) и
-  `app/Tests/AgentmeisterTests/RemoteNoiseTests.swift` воспроизводят те же векторы байт в байт. Еще они
-  проверяют:
-  - одновременные `encrypt` с разными nonce;
-  - точку вне кривой в зашифрованном `s`;
-  - состояние после ошибки;
-  - подделку, которая не двигает счетчик;
-  - `seal` и `open`.
-- Реализация на Kotlin в `agentmeister-mobile` (общий модуль протокола) воспроизводит `noise.json` байт в байт
-  на JVM и в Android Keystore. Копию векторов там сверяет с этим репозиторием CI.
-- `remote/vectors/wycheproof_ecdh_p256.json`: 355 проверок ECDH P-256 из Wycheproof (C2SP, Apache-2.0),
-  сокращенных до нужных полей. Эталон на Python и Swift на Mac отвергают точки вне кривой, на чужой кривой, в
-  неверной кодировке и сжатые, а на остальных дают тот же общий секрет. Реализация на Kotlin получит их в своем
-  репозитории.
+- `tests/test_remote_noise.py`
+  - compares the reference with the official Noise vectors (`cacophony_ik.json`, the same patterns on X25519);
+  - checks that `noise.json` matches the reference's output;
+  - checks refusals for a foreign psk, a foreign Mac key, a foreign mailbox, changed bytes, a point off the curve, replay and order.
+- `remote/web/noise.test.mjs` (`node --test`, run by the test above) and
+  `app/Tests/AgentmeisterTests/RemoteNoiseTests.swift` reproduce the same vectors byte for byte. They also
+  check
+  - concurrent `encrypt` calls with different nonces;
+  - a point off the curve in an encrypted `s`;
+  - the state after an error;
+  - a forgery that doesn't advance the counter;
+  - `seal` and `open`.
+- The Kotlin implementation in `agentmeister-mobile` (the shared protocol module) reproduces `noise.json` byte for byte
+  on the JVM and in Android Keystore. CI there compares its copy of the vectors with this repository.
+- `remote/vectors/wycheproof_ecdh_p256.json` has 355 ECDH P-256 checks from Wycheproof (C2SP, Apache-2.0),
+  reduced to the needed fields. The Python reference and Swift on the Mac reject points that are off the curve, on another curve, in
+  the wrong encoding or compressed, and for the rest they give the same shared secret. The Kotlin implementation runs them in its
+  own repository (`WycheproofTest.kt`).

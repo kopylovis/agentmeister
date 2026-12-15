@@ -1,130 +1,137 @@
-# Ретранслятор удаленного доступа
+# Remote access relay
 
-`relay.py` сводит WebSocket Mac и телефонов одного почтового ящика и пересылает зашифрованные сообщения
-Noise. Ключей он не знает и содержимого не видит. Протокол описан в `remote/PROTOCOL.md`, раздел 7.
+English · [Русский](README.ru.md)
 
-Нужен только Python 3.9 или новее, без пакетов. Ретранслятор стоит за обратным proxy с TLS, например Nginx
-Proxy Manager, и слушает локальный порт.
+`relay.py` joins the WebSocket connections of a Mac and its phones that share a mailbox and passes encrypted Noise
+messages between them. It doesn't have the keys and can't see the content. Section 7 of
+[PROTOCOL.md](../PROTOCOL.md) describes the protocol.
 
-## Установка в контейнер или VM (Debian, systemd)
+It needs Python 3.9 or newer and no packages. Run it on a local port behind a reverse proxy with TLS, such as Nginx
+Proxy Manager.
+
+## Installing in a container or VM (Debian, systemd)
 
 ```sh
-# пользователь без входа и папки
+# a user that can't log in, and the folders
 useradd --system --home /nonexistent --shell /usr/sbin/nologin amrelay
 install -d -m 755 /opt/agentmeister-relay
 install -m 644 relay.py /opt/agentmeister-relay/relay.py
 install -d -m 700 -o amrelay /etc/agentmeister-relay
 
-# токен администратора: его же один раз вписать в Agentmeister на Mac
+# the admin token, you paste it into Agentmeister on the Mac once
 ( umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > /etc/agentmeister-relay/admin-token )
 chown amrelay /etc/agentmeister-relay/admin-token
 
 install -m 644 agentmeister-relay.service /etc/systemd/system/
-# в юните поправить --origin (адрес страницы телефона) и --trusted-proxy (адрес обратного proxy)
+# in the unit, set --origin (the phone page address) and --trusted-proxy (the reverse proxy address)
 systemctl daemon-reload
 systemctl enable --now agentmeister-relay
 curl -fsS http://127.0.0.1:8790/healthz
 ```
 
-Если ретранслятор слушает не только `127.0.0.1`, а адрес в локальной сети (обратный proxy на другой машине),
-закрой порт файрволом для всех, кроме обратного proxy.
+If the relay listens on a LAN address instead of `127.0.0.1`, for example because the reverse proxy is on another
+machine, close the port in the firewall for everyone except the reverse proxy.
 
-## В Docker
+## Docker
 
 ```sh
 install -d -m 700 /etc/agentmeister-relay
 ( umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > /etc/agentmeister-relay/admin-token )
-chown 1000 /etc/agentmeister-relay/admin-token   # пользователь amrelay в образе
+chown 1000 /etc/agentmeister-relay/admin-token   # the amrelay user in the image
 docker build -t agentmeister-relay remote/relay
 docker run -d --restart unless-stopped --name agentmeister-relay -p 127.0.0.1:8790:8790 \
   -v /etc/agentmeister-relay:/etc/agentmeister-relay:ro agentmeister-relay --origin https://relay.example
 ```
 
-## Свой или общий
+## Private or shared
 
-- **Свой ретранслятор для себя.** Без `--open`: Mac входит токеном администратора (Настройки › Удаленный
-  доступ › Токен ретранслятора или `… | agentmeister remote token`).
-- **Общий для многих.** С `--open`: Mac без токена администратора занимает свой ящик секретом, который
-  Agentmeister создает сам (`~/.config/agentmeister/remote/mailbox-secret`). Первый пришедший с ящиком
-  становится его хозяином. Подними `--max-mailboxes` (по умолчанию 8) и при необходимости
-  `--max-mailboxes-per-ip` (4). Общий ретранслятор Agentmeister, `https://relay.monoroh.com`, работает так.
-  На Mac он выбирается кнопкой «Общий» или `agentmeister remote relay default`.
+Without `--open` the relay is only yours. The Mac logs in with the admin token, which goes into Settings › Remote
+access › Relay › Relay key, or into `agentmeister remote token` through stdin.
 
-## Ключи доступа
+With `--open` a Mac without the admin token takes a mailbox with a secret that Agentmeister creates itself
+(`~/.config/agentmeister/remote/mailbox-secret`). Whoever comes to a mailbox first owns it. Raise `--max-mailboxes`
+(8 by default) and, if needed, `--max-mailboxes-per-ip` (4).
 
-Чтобы твоим ретранслятором пользовались только те, кому ты разрешишь, запусти его с `--open --require-key` и
-файлом ключей. Телефонам ключ не нужен, его вставляют один раз на Mac.
+The shared Agentmeister relay, `https://relay.monoroh.com`, is open and requires a key, as the next section describes.
+To choose it on the Mac, press Shared or run `agentmeister remote relay default`.
+
+## Access keys
+
+To let in only the people you choose, run the relay with `--open --require-key` and a key file. Phones don't need a
+key, you paste it once on the Mac.
 
 ```sh
 --open --keys-file /var/lib/agentmeister-relay/keys.json --require-key --max-mailboxes 100 --max-rate 2000000
 ```
 
-В юнит добавь `StateDirectory=agentmeister-relay` и `StateDirectoryMode=0700`: остальной диск ретранслятору закрыт
-на запись. В Docker подключи папку `/var/lib/agentmeister-relay` томом с владельцем 1000.
+Add `StateDirectory=agentmeister-relay` and `StateDirectoryMode=0700` to the unit, because the rest of the disk is
+read-only for the relay. In Docker, mount `/var/lib/agentmeister-relay` as a volume owned by 1000.
 
-Ключи бывают двух видов:
+There are two kinds of keys.
 
-- **Администратор** (`ama_…`) для своих Mac. Без пределов, и с него можно выдавать и отзывать любые ключи. Таких
-  ключей сколько угодно, удобно завести по одному на каждый Mac.
-- **Пользователь** (`amr_…`) для других людей. У каждого ключа свои пределы: сколько Mac на связи, сколько к ним
-  подключено телефонов и других Mac, скорость на весь ключ. `0` значит без предела.
+- An admin key (`ama_…`) is for your own Macs. It has no limits and can issue and revoke any key. You can have as many
+  as you like, and one per Mac is convenient.
+- A user key (`amr_…`) is for other people. Each has its own limits on the Macs online, on the phones and other Macs
+  connected to them, and on the speed of the whole key. `0` means no limit.
 
-Токен из файла `admin-token` остается главным: он работает, даже если отозвать все ключи. Выдать ключ, поменять
-пределы и отозвать можно на Mac с этим токеном или с ключом администратора: Настройки › Удаленный доступ › Ключи
-к ретранслятору, или в терминале.
+The token in the `admin-token` file always works, even after every key is revoked. A Mac with this token or with an
+admin key can issue keys, change limits and revoke keys in Settings › Remote access › Relay keys or in the terminal.
 
 ```sh
-agentmeister remote keys                 # кому выданы и кто на связи
-agentmeister remote keys add "Мой MacBook" --admin
-agentmeister remote keys add "Анна" --macs 1 --phones 2 --speed 1     # МБ/с; ключ показывается один раз
+agentmeister remote keys                 # who has a key and who is online
+agentmeister remote keys add "My MacBook" --admin
+agentmeister remote keys add "Anna" --macs 1 --phones 2 --speed 1     # MB/s; the key is shown once
 agentmeister remote keys set <id> --speed 5
-agentmeister remote keys revoke <id>     # Mac с этим ключом отключатся сразу
+agentmeister remote keys revoke <id>     # Macs with this key disconnect at once
 ```
 
-Ключ вставляется в строку «Ключ ретранслятора» или в `agentmeister remote token`. Если пределы не указать, ключ
-пользователя получит `--max-mailboxes-per-key` Mac (3), `--max-clients` телефонов (4) и скорость `--max-rate`
-(байт в секунду, без предела, если не задана). В файле лежат имена, пределы и хеши, самих ключей там нет.
+Paste the key in the Relay key row or pass it to `agentmeister remote token`. If you don't set limits, a user key gets
+`--max-mailboxes-per-key` Macs (3), `--max-clients` phones (4) and the `--max-rate` speed in bytes per second, which is
+unlimited unless set. The file holds names, limits and hashes, not the keys themselves.
 
-### Заявки с сайта
+### Requests from a site
 
-С `--requests-page https://phone.example` люди могут попросить ключ сами. Форма лежит на этом сайте в `/access/`
-(пример в `remote/page/access`, адрес ретранслятора в ней свой), заявка приходит на `POST /v1/request`. Заявки видны
-там же, где ключи: в настройках или в `agentmeister remote keys`. Выдать ключ можно кнопкой или командой
-`keys approve <id>`, удалить заявку `keys dismiss <id>`.
+With `--requests-page https://phone.example` people can ask for a key themselves. The form is on that site at
+`/access/` (there is an example in `remote/page/access`, put your relay's address in it), and requests come to
+`POST /v1/request`. You see them next to the keys, in Settings or in `agentmeister remote keys`. Issue a key with the
+button or with `keys approve <id>`, and remove a request with `keys dismiss <id>`.
 
-Чтобы узнавать о новых заявках, добавь сервер ntfy или Tossling. В уведомлении только число заявок, без почты.
+To hear about new requests, add an ntfy or Tossling server. The notification has only the number of requests, without
+emails.
 
 ```sh
 --notify-url https://ntfy.example --notify-topic agentmeister-relay --notify-token-file /etc/agentmeister-relay/notify-token
 ```
 
-### Как закрыть открытый ретранслятор
+### Closing an open relay
 
-Закрываешь уже открытый ретранслятор: сначала запусти его с `--keys-file` без `--require-key`, раздай ключи, и
-только потом добавь `--require-key`. Mac без ключа в этот момент отключатся.
+Run it with `--keys-file` but without `--require-key` first, hand out the keys, and add `--require-key` after that.
+Macs without a key disconnect at that moment.
 
 ## Push
 
-С `--fcm-key-file /etc/agentmeister-relay/fcm.json` ретранслятор отправляет телефонам push через Firebase
-Cloud Messaging. Открыто в нем только вид события. Название сессии и что хочет агент Mac шифрует ключом
-телефона (кадр PUSH_BOX, PROTOCOL.md), ретранслятор передает этот текст как есть и прочитать его не может. Нужен ключ сервисного аккаунта того проекта Firebase, в
-котором собрано приложение на телефоне, и пакет `cryptography` (`apt install python3-cryptography`), сам
-ретранслятор без него работает. Ключ с правами 600 и владельцем `amrelay`. Mac узнает о push из READY и свой
-ключ не держит.
+With `--fcm-key-file /etc/agentmeister-relay/fcm.json` the relay sends push to phones through Firebase Cloud Messaging.
+Only the kind of event is in the clear. The Mac encrypts the session title and what the agent wants with the phone's
+key (the PUSH_BOX frame in PROTOCOL.md), and the relay passes that text on without being able to read it.
 
-## Обратный proxy
+This needs a service account key of the Firebase project the phone app is built with and the `cryptography` package
+(`apt install python3-cryptography`). The relay itself works without the package. The key file must have mode 600 and
+belong to `amrelay`. The Mac learns about push from READY and keeps no key of its own.
 
-- Домен, например `relay.example`, с сертификатом Let's Encrypt.
-- Проксировать на `http://<адрес ретранслятора>:8790` с поддержкой WebSocket. В Nginx Proxy Manager это
-  переключатель Websockets Support.
-- Журнал доступа выключить или не писать в него пути: в пути есть id почтового ящика.
-- Заголовок `Authorization` передавать как есть: с ним приходят запросы о ключах.
-- Наружу нужен только 443.
+## Reverse proxy
 
-## Проверка
+- Use a domain such as `relay.example` with a Let's Encrypt certificate.
+- Proxy to `http://<relay address>:8790` with WebSocket support. In Nginx Proxy Manager that is the Websockets Support
+  switch.
+- Turn the access log off or keep paths out of it, because they contain the mailbox id.
+- Pass the `Authorization` header as is, requests about keys carry it.
+- Only port 443 has to be open to the internet.
+
+## Checking
 
 ```sh
 curl -fsS https://relay.example/healthz   # ok
 ```
 
-Работает ли пересылка, видно в Agentmeister на Mac: после ввода адреса (и токена для своего ретранслятора без `--open`) он подключает почтовый ящик.
+To see whether messages go through, enter the address in Agentmeister on the Mac, and the token too if your relay runs
+without `--open`. The app then connects the mailbox and shows the relay as online.
