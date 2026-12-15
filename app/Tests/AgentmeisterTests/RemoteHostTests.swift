@@ -975,6 +975,22 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(RemoteInput.surveyChoice(["⏺ Готово", "просто текст"]) == nil)
 }
 
+@Test func remoteScreenWithoutTheInputDoesNotCrash() {
+    // поля ввода на экране нет: вкладка только запустилась или на его месте диалог разрешения
+    let rule = String(repeating: "─", count: 40)
+    let dialog = ["⏺ Bash(npm run build)", rule, " Bash command", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"]
+    for lines in [[], [""], ["❯ claude"], dialog] {
+        let screen = RemoteScreen(lines: lines)
+        let composer = RemoteInput.composerStart(lines, agent: "claude")
+        #expect(composer == lines.count)
+        #expect(RemoteInput.promptLine(lines, composer: composer) == nil)
+        #expect(RemoteInput.suggestion(screen, composer: composer, agent: "claude") == nil)
+        #expect(RemoteInput.draft(screen, composer: composer, agent: "claude") == nil)
+    }
+    // черта последней строкой
+    #expect(RemoteInput.promptLine([rule], composer: 0) == nil)
+}
+
 @Test func remoteScreenDropsTheAgentComposer() {
     let rule = String(repeating: "─", count: 40)
     let claude = ["⏺ Готово", "", "✻ Brewed for 6m", "", rule, "❯ ", rule, "  Opus 5.5 · context 63%", "  ⏵⏵ auto mode on"]
