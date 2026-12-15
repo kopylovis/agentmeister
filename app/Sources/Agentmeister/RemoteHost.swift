@@ -368,6 +368,8 @@ final class RemoteHost {
             guard let source else { return refuse("unsupported") }
             if let r = source.remoteSet(tab, awake: msg["awake"] as? Bool, strict: msg["strict"] as? Bool) { return refuse(r.rawValue) }
             answer(["t": "ok"])
+            // переключатель у того, кто просил, ждет список: не держим его до следующего опроса
+            refreshTabs()
         case "subtask":
             // подробности фонового агента или команды из ряда подзадач вкладки
             guard let source else { return refuse("unsupported") }

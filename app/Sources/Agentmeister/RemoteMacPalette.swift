@@ -63,6 +63,18 @@ struct RemoteMacPalette: View {
         if let tab = mode.tab, !tab.readOnly {
             tool("close", l.closeTab, tab.title, label(.closeTab), sheet: true) { mode.closing = tab }
         }
+        if let tab = mode.tab, !tab.readOnly, tab.status != "exited" {
+            tool("awake", tab.awake ? l.t("Разрешить сон", "Let it sleep") : l.t("Не спать", "Stay awake"), tab.title) {
+                mode.perform { try await $0.set(tab.id, awake: !tab.awake) }
+            }
+            if tab.canStrict {
+                tool("strict", tab.strict ? l.t("Снять строгий режим", "Turn strict mode off") : l.t("Строгий режим", "Strict mode"),
+                     l.t("перезапуск той же сессии", "restarts the same session")) { mode.perform { try await $0.set(tab.id, strict: !tab.strict) } }
+            }
+        }
+        if session.hello.canRestart {
+            tool("restart", l.t("Перезапустить Agentmeister", "Restart Agentmeister"), session.mac.name, sheet: true) { mode.confirmingRestart = true }
+        }
         tool("leave", l.t("Вернуться на этот Mac", "Back to this Mac"), "") { mode.leave() }
         for mac in mode.macs where mac.id != session.mac.id {
             tool("mac-" + mac.id, l.t("Управлять \(mac.name)", "Control \(mac.name)"), "") { mode.enter(mac) }

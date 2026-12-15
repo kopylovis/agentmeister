@@ -391,6 +391,46 @@ private func approval(_ rid: String) -> RemoteApproval {
 }
 
 @MainActor
+@Test func remoteMacShowsSubtasksAndSwitchesTabSettings() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("вкладки") { m.connected && m.selected == "a" }
+    let s = try #require(m.session)
+
+    let agent = try await s.subtask("a", kind: "agent", item: "1")
+    #expect(agent.state == "ok" && agent.type == "Explore" && agent.prompt == "найди" && agent.report == "нашел" && agent.calls == 3)
+    let shell = try await s.subtask("a", kind: "shell", item: "2")
+    #expect(shell.state == "failed" && shell.code == 1 && shell.command == "npm run lint" && shell.output == "ошибка")
+    await #expect(throws: RemoteMacError.refused("gone")) { try await s.subtask("a", kind: "shell", item: "9") }
+
+    // переключатель меняется сразу, не дожидаясь опроса того Mac
+    m.perform { try await $0.set("a", awake: true) }
+    try await until("не спать") { m.tab?.awake == true }
+    #expect(net.tabs.setCalls.last?.1 == true && net.tabs.setCalls.last?.2 == nil && m.failure == nil)
+    m.perform { try await $0.set("t", strict: true) }
+    try await until("отказ") { m.failure == "read-only" }
+    try await s.restart()
+    try await until("перезапуск") { net.tabs.restarts == 1 }
+}
+
+@MainActor
+@Test func remoteMacIconsAreKeptByTheirHash() async throws {
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)
+    s.start()
+    defer { s.stop() }
+    try await until("связь") { s.connection == .online }
+    let png = try #require(RemoteIcons.png(NSImage(size: NSSize(width: 8, height: 8), flipped: false) { NSColor.red.setFill(); $0.fill(); return true }))
+    let id = RemoteMacIcons.id(png), icons = RemoteMacIcons()
+    net.tabs.icons = [id: png, "подмена": png]
+    await icons.load("подмена", from: s)
+    await icons.load("нет", from: s)
+    #expect(icons.images.isEmpty)
+    await icons.load(id, from: s)
+    #expect(icons.images[id] != nil)
+}
+
+@MainActor
 @Test func remoteMacReconnectsWithoutAskingAgain() async throws {
     let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)
     net.approvals.list = [approval("0123456789abcdef")]

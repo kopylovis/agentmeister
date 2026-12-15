@@ -309,7 +309,7 @@ struct SubAgentSheet: View {
         var parts: [String] = []
         if let start = log.start {
             let end = finished ? (log.end ?? now) : now
-            parts.append(elapsed(max(0, end.timeIntervalSince(start))))
+            parts.append(Self.elapsed(max(0, end.timeIntervalSince(start)), l))
         }
         if log.tokens > 0 { parts.append(l.t("\(l.tokens(log.tokens)) токенов", "\(l.tokens(log.tokens)) tokens")) }
         parts.append(l.t("\(log.calls) \(ru(log.calls, "вызов", "вызова", "вызовов"))", "\(log.calls) tool \(log.calls == 1 ? "call" : "calls")"))
@@ -415,7 +415,7 @@ struct SubAgentSheet: View {
     }
 
     /// 45 с, 5 мин 35 с, 1 ч 2 мин.
-    private func elapsed(_ s: Double) -> String {
+    static func elapsed(_ s: Double, _ l: L) -> String {
         let n = Int(s)
         if n < 60 { return l.t("\(n) с", "\(n)s") }
         if n < 3600 { return l.t("\(n / 60) мин \(n % 60) с", "\(n / 60)m \(n % 60)s") }

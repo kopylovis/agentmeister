@@ -73,6 +73,10 @@ struct MacSwitcher: View {
                 Toggle(alerts.unseen.contains(mac.id) ? l.t("\(mac.name) · есть новое", "\(mac.name) · new activity") : mac.name, isOn: Binding(get: { mode.mac?.id == mac.id }, set: { _ in mode.enter(mac) }))
             }
             Divider()
+            if let mac = mode.mac, mode.session?.hello.canRestart == true {
+                Button(l.t("Перезапустить Agentmeister на \(mac.name)…", "Restart Agentmeister on \(mac.name)…")) { mode.confirmingRestart = true }
+                    .disabled(!mode.connected)
+            }
             Button(l.t("Подключить другой Mac…", "Connect another Mac…")) { mode.showPairing = true }
         } label: {
             if compact {
@@ -247,12 +251,12 @@ struct RemoteMacSidebar: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 ForEach(groups, id: \.name) { group in
-                    projectRow(group.name, count: group.tabs.count)
+                    projectRow(group.name, icon: group.tabs.first?.icon, count: group.tabs.count)
                     ForEach(group.tabs, id: \.id) { t in tabRow(t) }
                 }
                 if !idle.isEmpty {
                     SectionCaption(text: l.t("Без вкладок", "No tabs open")).padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 2)
-                    ForEach(idle, id: \.id) { p in projectRow(p.name, count: 0, id: p.id) }
+                    ForEach(idle, id: \.id) { p in projectRow(p.name, icon: p.icon, count: 0, id: p.id) }
                 }
             }
             .padding(.horizontal, 8)
@@ -273,12 +277,12 @@ struct RemoteMacSidebar: View {
         }
     }
 
-    private func projectRow(_ name: String, count: Int, id: String? = nil) -> some View {
+    private func projectRow(_ name: String, icon: String?, count: Int, id: String? = nil) -> some View {
         Button {
             mode.askNewSession(project: id ?? projects.first { $0.name == name }?.id)
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: "folder").font(.system(size: 12)).foregroundStyle(Ink.muted).frame(width: 18)
+                RemoteProjectIcon(session: session, icon: icon).frame(width: 18)
                 Text(name).font(.system(size: 13)).foregroundStyle(count > 0 ? Ink.text : Ink.muted).lineLimit(1)
                 Spacer(minLength: 4)
                 Image(systemName: "plus").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.faint)
@@ -418,6 +422,7 @@ struct RemoteMacDetail: View {
                 VStack(spacing: 10) {
                     RemoteTabStrip(session: session)
                     if session.connection != .online { RemoteOfflineBar(session: session) }
+                    RemoteSubtaskSlot(session: session, tab: tab, feed: feed, l: l)
                     RemoteTabBody(session: session, tab: tab, feed: feed).id(tab.id)
                 }
             } else if session.connection == .online {
@@ -464,6 +469,18 @@ struct RemoteMacDetail: View {
                 Button(l.t("Подключить заново…", "Pair again…")) { mode.showPairing = true }.buttonStyle(PillStyle(prominent: true))
             }
         }
+    }
+}
+
+/// Ряд подзадач приходит вместе с экраном вкладки.
+private struct RemoteSubtaskSlot: View {
+    @ObservedObject var session: RemoteMacSession
+    let tab: RemoteTab
+    @ObservedObject var feed: RemoteMacFeed
+    let l: L
+
+    var body: some View {
+        if let subtasks = feed.screen?.subtasks { RemoteSubtaskRow(session: session, tab: tab, subtasks: subtasks, l: l).id(tab.id) }
     }
 }
 
@@ -612,6 +629,10 @@ struct RemoteTabChip: View {
         .onHover { hover = $0 }
         .help(tab.title + "\n" + tab.project)
         .contextMenu {
+            if !tab.readOnly {
+                RemoteTabToggles(tab: tab, l: l).disabled(!online || tab.status == "exited")
+                Divider()
+            }
             Button(l.closeTab + "…") { RemoteMacMode.shared.closing = tab }.disabled(!online || tab.readOnly)
         }
         .onChange(of: live, initial: true) { _, now in batch.update(now) }
@@ -619,6 +640,25 @@ struct RemoteTabChip: View {
             guard let at = batch.hideAt else { return }
             guard (try? await Task.sleep(for: .seconds(max(0, at.timeIntervalSinceNow)))) != nil else { return }
             batch.expire()
+        }
+    }
+}
+
+/// «Не спать» и строгий режим вкладки того Mac.
+struct RemoteTabToggles: View {
+    let tab: RemoteTab
+    let l: L
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { tab.awake }, set: { on in RemoteMacMode.shared.perform { try await $0.set(tab.id, awake: on) } })) {
+            Text(l.t("Не спать", "Stay awake"))
+            Text(l.t("тот Mac не уснет, пока идет сессия", "that Mac stays awake while the session runs"))
+        }
+        if tab.canStrict {
+            Toggle(isOn: Binding(get: { tab.strict }, set: { on in RemoteMacMode.shared.perform { try await $0.set(tab.id, strict: on) } })) {
+                Text(l.t("Строгий режим", "Strict mode"))
+                Text(l.t("перезапуск той же сессии", "restarts the same session"))
+            }
         }
     }
 }
@@ -694,6 +734,10 @@ struct RemoteTabBody: View {
                 Chip(background: tab.direct ? Ink.warnChip : Ink.tealChip, foreground: tab.direct ? Ink.direct : Ink.teal) {
                     Text(RemoteMacText.route(tab, l) + (tab.strict ? " · " + l.t("строго", "strict") : "")).lineLimit(1)
                 }
+            }
+            if tab.awake {
+                Chip { Image(systemName: "timer"); Text(l.t("не спит", "stays awake")) }
+                    .help(l.t("\(session.mac.name) не уснет, пока идет эта сессия", "\(session.mac.name) stays awake while this session runs"))
             }
             Spacer(minLength: 8)
             if let meter = feed.screen?.meter {

@@ -200,6 +200,7 @@ final class RemoteMacSession: ObservableObject {
     }
 
     private var demoProjects: [RemoteProject]?
+    var demoSubtask: RemoteSubtaskDetail?
 
     // MARK: запросы
 
@@ -331,6 +332,34 @@ final class RemoteMacSession: ObservableObject {
         guard let tab = try await ask("new", fields)["tab"] as? String else { throw RemoteMacError.broken("no tab") }
         return tab
     }
+
+    /// «Не спать» и строгий режим вкладки. Строгий перезапускает ту же сессию.
+    func set(_ tab: String, awake: Bool? = nil, strict: Bool? = nil) async throws {
+        var fields: [String: Any] = ["tab": tab]
+        if let awake { fields["awake"] = awake }
+        if let strict { fields["strict"] = strict }
+        _ = try await ask("tab-set", fields)
+    }
+
+    /// Подробности фонового агента или команды. Ее там уже нет, отказ gone.
+    func subtask(_ tab: String, kind: String, item: String) async throws -> RemoteSubtaskDetail {
+        if let demoSubtask { return demoSubtask }
+        guard let detail = RemoteSubtaskDetail(wire: try await ask("subtask", ["tab": tab, "kind": kind, "item": item])) else {
+            throw RemoteMacError.broken("no detail")
+        }
+        return detail
+    }
+
+    /// PNG иконки проекта.
+    func icon(_ id: String) async throws -> Data {
+        guard let png = (try await ask("icon", ["icon": id])["png"] as? String).flatMap({ Data(base64Encoded: $0) }) else {
+            throw RemoteMacError.broken("no png")
+        }
+        return png
+    }
+
+    /// Перезапустить Agentmeister на том Mac. Связь после ответа рвется, и сеанс подключается заново сам.
+    func restart() async throws { _ = try await ask("app-restart") }
 
     /// Закрыть вкладку: агент на том Mac завершится.
     func close(_ tab: String) async throws { _ = try await ask("close", ["tab": tab]) }
