@@ -150,17 +150,21 @@ extension RemoteMacMode {
         }
         let ask = "> " + l.t("Повторяй вебхук, если сервер ответил 5xx", "Retry the webhook when the server answers 5xx")
         let say = "⏺ " + l.t("Добавлю паузу между попытками и тест на нее.", "I'll add a pause between tries and a test for it.")
+        let named = l.t("задача WEB-214", "issue WEB-214")
+        let see = "  " + l.t("Подробности: \(named) и https://example.com/webhooks/retry", "Details: \(named) and https://example.com/webhooks/retry")
+        var link = run(see, named, nil)
+        link.link = "https://example.com/issues/WEB-214"
         let edit = "⏺ Update(src/webhooks/retry.ts)"
         let old = "  12 -  await send(event)"
         let new = "  12 +  await withRetry(() => send(event), { tries: 5 })"
         let work = "✻ " + l.t("Проверяю…", "Testing…") + " (12s · esc to interrupt)"
         let rule = String(repeating: "─", count: 220)
-        let lines = [ask, "", say, "", edit, "  ⎿  Updated with 1 addition and 1 removal", old, new, "", work, "", rule]
+        let lines = [ask, "", say, see, "", edit, "  ⎿  Updated with 1 addition and 1 removal", old, new, "", work, "", rule]
         var s = RemoteScreen(lines: lines, runs: [
-            [run(ask, ask, nil, 1)], [], [run(say, "⏺", "a15")], [], [run(edit, "⏺", "a2"), run(edit, "Update", nil, 1)], [], [], [], [],
+            [run(ask, ask, nil, 1)], [], [run(say, "⏺", "a15")], [link], [], [run(edit, "⏺", "a2"), run(edit, "Update", nil, 1)], [], [], [], [],
             [run(work, work, "#d77757")], [], [run(rule, rule, nil, 2)],
         ], suggestion: nil, meter: nil)
-        s.fills = [nil, nil, nil, nil, nil, nil, "#5a2a30", "#234a30", nil, nil, nil, nil]
+        s.fills = [nil, nil, nil, nil, nil, nil, nil, "#5a2a30", "#234a30", nil, nil, nil, nil]
         if long {
             let asks = [l.t("Где у нас отправка вебхуков?", "Where do we send webhooks?"), l.t("Покажи, что сейчас при ответе 500", "Show what happens on a 500 now"),
                         l.t("Напиши план повторов", "Write a plan for the retries")]

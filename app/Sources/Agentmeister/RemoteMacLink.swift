@@ -165,6 +165,15 @@ final class RemoteMacLink {
         return reply
     }
 
+    /// Сообщение без ответа (`web-data`, `web-close`): порядок держит канал.
+    func post(_ type: String, _ fields: [String: Any]) {
+        guard closed == nil else { return }
+        var message = fields
+        message["t"] = type
+        guard let plain = try? JSONSerialization.data(withJSONObject: message), plain.count <= NoiseCrypto.maxPlaintext else { return }
+        do { channel.send(try NoiseCrypto.seal(sendCipher, plain)) } catch { shut(error) }
+    }
+
     private func finish(_ id: Int, _ result: Result<[String: Any], Error>) {
         guard let p = pending.removeValue(forKey: id) else { return }
         p.alarm.cancel()

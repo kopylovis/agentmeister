@@ -43,6 +43,9 @@ final class RemoteMacSession: ObservableObject {
     var onAlert: ([String: Any]) -> Void = { _ in }
     /// Экран этой вкладки на том Mac изменился.
     var onScreen: (String) -> Void = { _ in }
+    /// Потоки браузера: кто слушает, и что пришло до того, как начали слушать.
+    private var web: [Int: (RemoteWebEvent) -> Void] = [:]
+    private var webEarly: [Int: [RemoteWebEvent]] = [:]
     /// Канал и вкладка, о которой просили сообщать. У нового канала просить надо заново.
     private var watching: (link: ObjectIdentifier, tab: String)?
     private let keys: RemoteMacKeys
@@ -100,6 +103,7 @@ final class RemoteMacSession: ObservableObject {
         job = nil
         link?.close()
         link = nil
+        dropWeb()
         approvals = []
         connection = state
     }
@@ -170,6 +174,7 @@ final class RemoteMacSession: ObservableObject {
         watch.cancel()
         if gen == generation {
             link = nil
+            dropWeb()
             watching = nil
             approvals = []
         }
@@ -193,6 +198,16 @@ final class RemoteMacSession: ObservableObject {
             onAlert(message)
         case "screen-changed":
             if let tab = message["tab"] as? String { onScreen(tab) }
+        case "web":
+            // байты могут прийти раньше, чем поток начнут слушать
+            if let sid = message["sid"] as? Int, web[sid] == nil { webEarly[sid] = [] }
+        case "web-data":
+            if let sid = message["sid"] as? Int, let data = (message["data"] as? String).flatMap({ Data(base64Encoded: $0) }) { webEvent(sid, .data(data)) }
+        case "web-closed":
+            if let sid = message["sid"] as? Int {
+                webEvent(sid, .closed)
+                web[sid] = nil
+            }
         case "approval-gone":
             approvals.removeAll { $0.rid == message["rid"] as? String }
         default:
@@ -479,4 +494,46 @@ final class RemoteMacSession: ObservableObject {
     func prompts(_ tab: String) async throws -> [String] { RemoteMacWire.history(try await ask("history", ["tab": tab])) }
 
     func commands(_ tab: String) async throws -> [RemoteCommand] { RemoteMacWire.commands(try await ask("commands", ["tab": tab])) }
+}
+
+// MARK: браузер
+
+extension RemoteMacSession {
+    /// Новый поток до mihomo того Mac. [via]: подписка, "" каскад.
+    func webOpen(via: String) async throws -> RemoteWebOpened {
+        let o = try await ask("web-open", ["via": via])
+        guard let sid = o["sid"] as? Int else { throw RemoteMacError.broken("web") }
+        func text(_ key: String) -> String? { (o[key] as? String).flatMap { $0.isEmpty || $0.count > 64 ? nil : $0 } }
+        return RemoteWebOpened(sid: sid, zone: text("zone"), language: text("language"), exit: text("exit"))
+    }
+
+    /// Слушать поток. Канал закрылся: придет closed.
+    func webListen(_ sid: Int, _ handler: @escaping (RemoteWebEvent) -> Void) {
+        // канал, в котором поток открыли, уже закрылся
+        guard let early = webEarly.removeValue(forKey: sid) else { return handler(.closed) }
+        early.forEach(handler)
+        if early.last != .closed { web[sid] = handler }
+    }
+
+    func webSend(_ sid: Int, _ data: Data) {
+        guard web[sid] != nil else { return }
+        link?.post("web-data", ["sid": sid, "data": data.base64EncodedString()])
+    }
+
+    func webClose(_ sid: Int) {
+        // поток закрыли с той стороны или вместе с каналом: в новом канале этот номер уже чужой
+        guard web.removeValue(forKey: sid) != nil || webEarly.removeValue(forKey: sid) != nil else { return }
+        link?.post("web-close", ["sid": sid])
+    }
+
+    private func webEvent(_ sid: Int, _ event: RemoteWebEvent) {
+        if let handler = web[sid] { handler(event) } else { webEarly[sid]?.append(event) }
+    }
+
+    private func dropWeb() {
+        let open = web.values
+        web = [:]
+        webEarly = [:]
+        open.forEach { $0(.closed) }
+    }
 }

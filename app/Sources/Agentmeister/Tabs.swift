@@ -2170,6 +2170,27 @@ enum TranslateKey {
 /// место берется из настройки, по умолчанию приложение спрашивает (LinkPlaceSheet).
 final class AppTerminalView: LocalProcessTerminalView {
     weak var tab: TerminalTab?
+    /// Терминал этого вида: из него телефон и другой Mac получают адреса именованных ссылок.
+    let core = TerminalCore()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        // оба обработчика ниже сработают сразу, еще до запуска процесса
+        feed(text: "\u{1b}[?25l\u{1b}[?25h")
+    }
+
+    required init?(coder: NSCoder) { super.init(coder: coder) }
+
+    nonisolated override func hideCursor(source: Terminal) {
+        core.keep(source)
+        super.hideCursor(source: source)
+    }
+
+    nonisolated override func showCursor(source: Terminal) {
+        core.keep(source)
+        super.showCursor(source: source)
+    }
+
     /// Что набрано с последнего Enter: клавиатура и телефон шлют агенту байты через send.
     private var line = TypedLine()
 

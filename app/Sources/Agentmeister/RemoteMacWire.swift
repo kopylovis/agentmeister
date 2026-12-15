@@ -105,7 +105,8 @@ extension RemoteScreen {
             return (i < raw.count ? raw[i] as? [Any] ?? [] : []).compactMap { r in
                 guard let a = r as? [Any], a.count >= 4, let start = int(a[0]), let count = int(a[1]),
                       start >= 0, count > 0, start <= length, count <= length - start else { return nil }
-                return Run(start: start, length: count, color: filled(a[2]), flags: int(a[3]) ?? 0)
+                return Run(start: start, length: count, color: filled(a[2]), flags: int(a[3]) ?? 0,
+                           link: a.count > 4 ? RemoteLinks.web(a[4] as? String) : nil)
             }
         }
         self.init(lines: lines, runs: runs, suggestion: filled(o["suggestion"]),
