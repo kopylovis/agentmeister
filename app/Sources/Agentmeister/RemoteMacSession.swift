@@ -201,6 +201,9 @@ final class RemoteMacSession: ObservableObject {
 
     private var demoProjects: [RemoteProject]?
     var demoSubtask: RemoteSubtaskDetail?
+    var demoProject: RemoteProjectInfo?
+    var demoChanges: RemoteChanges?
+    var demoDiff: RemoteDiff?
 
     // MARK: запросы
 
@@ -348,6 +351,27 @@ final class RemoteMacSession: ObservableObject {
             throw RemoteMacError.broken("no detail")
         }
         return detail
+    }
+
+    /// Экран проекта: git, бэклог и параллельные задачи. agentmeister на том Mac собирает его секунды.
+    func project(_ id: String) async throws -> RemoteProjectInfo {
+        if let demoProject { return demoProject }
+        guard let info = RemoteProjectInfo(wire: try await ask("project", ["project": id], extra: 15)) else { throw RemoteMacError.broken("no project") }
+        return info
+    }
+
+    /// Незакоммиченные изменения.
+    func changes(_ place: RemotePlace) async throws -> RemoteChanges {
+        if let demoChanges { return demoChanges }
+        return RemoteChanges(wire: try await ask("changes", place.fields, extra: 15))
+    }
+
+    /// Строки диффа файла с from. Дальше с next, если он есть.
+    func diff(_ place: RemotePlace, path: String, from: Int = 0) async throws -> RemoteDiff {
+        if let demoDiff { return demoDiff }
+        let fields = place.fields.merging(["path": path, "from": from]) { a, _ in a }
+        guard let part = RemoteDiff(wire: try await ask("diff", fields, extra: 15)) else { throw RemoteMacError.broken("no diff") }
+        return part
     }
 
     /// PNG иконки проекта.

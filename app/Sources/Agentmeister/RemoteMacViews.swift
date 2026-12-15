@@ -14,6 +14,9 @@ enum RemoteMacText {
         case "too-long": l.t("Запрос слишком длинный для одного сообщения", "The prompt is too long for one message")
         case "gone": l.t("Этого на том Mac уже нет", "That's already gone on the other Mac")
         case "live": l.t("Эта сессия уже идет в другом окне того Mac", "That session is already running in another window of that Mac")
+        case "no-git": l.t("Папка не в git", "The folder isn't in git")
+        case "failed": l.t("Тот Mac не смог это сделать", "The other Mac couldn't do that")
+        case "busy": l.t("Тот Mac еще занят прошлыми запросами", "The other Mac is still busy with earlier requests")
         case "no-project": l.t("Этого проекта на том Mac нет", "That project isn't on the other Mac")
         case "bad-agent": l.t("Такого агента на том Mac нет", "That agent isn't on the other Mac")
         case "route": l.t("Отсюда сессии открываются только через proxy. Выбери маршрут через proxy",
@@ -278,21 +281,34 @@ struct RemoteMacSidebar: View {
     }
 
     private func projectRow(_ name: String, icon: String?, count: Int, id: String? = nil) -> some View {
-        Button {
-            mode.askNewSession(project: id ?? projects.first { $0.name == name }?.id)
+        let id = id ?? projects.first { $0.name == name }?.id
+        // у того Mac прежней версии экрана проекта нет: клик сразу открывает новую сессию
+        let place = session.hello.canReview ? id.map { RemotePlace.project($0) } : nil
+        let fresh = l.t("Новая сессия в \(name)", "New session in \(name)")
+        return Button {
+            if let place { mode.review = place } else { mode.askNewSession(project: id) }
         } label: {
             HStack(spacing: 8) {
                 RemoteProjectIcon(session: session, icon: icon).frame(width: 18)
                 Text(name).font(.system(size: 13)).foregroundStyle(count > 0 ? Ink.text : Ink.muted).lineLimit(1)
-                Spacer(minLength: 4)
-                Image(systemName: "plus").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.faint)
+                Spacer(minLength: 28)
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
+            .modifier(HoverFill(selected: place != nil && mode.review == place, radius: 8))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.hover(8))
-        .help(l.t("Новая сессия в \(name)", "New session in \(name)"))
+        .buttonStyle(.plain)
+        .help(place == nil ? fresh : l.t("Изменения, задачи и коммиты \(name)", "Changes, tasks and commits of \(name)"))
+        .overlay(alignment: .trailing) {
+            Button { mode.askNewSession(project: id) } label: {
+                Image(systemName: "plus").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.faint).frame(width: 22, height: 22)
+            }
+            .buttonStyle(.hoverCircle())
+            .help(fresh)
+            .accessibilityLabel(fresh)
+            .padding(.trailing, 4)
+        }
     }
 
     private func tabRow(_ t: RemoteTab) -> some View {
@@ -306,7 +322,7 @@ struct RemoteMacSidebar: View {
             .padding(.horizontal, 10)
             .padding(.leading, t.parent == nil ? 16 : 30)
             .frame(height: 26)
-            .modifier(HoverFill(selected: t.id == mode.selected, radius: 8))
+            .modifier(HoverFill(selected: mode.review == nil && t.id == mode.selected, radius: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -418,7 +434,9 @@ struct RemoteMacDetail: View {
         case .locked: locked
         case .keyLost: keyLost
         default:
-            if let tab = mode.tab, let feed = mode.feed {
+            if let review = mode.review {
+                RemoteReviewView(session: session, place: review, l: l).id("\(review)")
+            } else if let tab = mode.tab, let feed = mode.feed {
                 VStack(spacing: 10) {
                     RemoteTabStrip(session: session)
                     if session.connection != .online { RemoteOfflineBar(session: session) }
@@ -629,6 +647,13 @@ struct RemoteTabChip: View {
         .onHover { hover = $0 }
         .help(tab.title + "\n" + tab.project)
         .contextMenu {
+            if RemoteMacMode.shared.session?.hello.canReview == true {
+                Button(l.t("Изменения", "Changes")) {
+                    RemoteMacMode.shared.select(tab.id)
+                    RemoteMacMode.shared.review = .tab(tab.id)
+                }
+                .disabled(!online)
+            }
             if !tab.readOnly {
                 RemoteTabToggles(tab: tab, l: l).disabled(!online || tab.status == "exited")
                 Divider()
@@ -738,6 +763,13 @@ struct RemoteTabBody: View {
             if tab.awake {
                 Chip { Image(systemName: "timer"); Text(l.t("не спит", "stays awake")) }
                     .help(l.t("\(session.mac.name) не уснет, пока идет эта сессия", "\(session.mac.name) stays awake while this session runs"))
+            }
+            if session.hello.canReview {
+                Chip(action: { RemoteMacMode.shared.review = .tab(tab.id) }) {
+                    Image(systemName: "plus.forwardslash.minus")
+                    Text(l.t("изменения", "changes"))
+                }
+                .help(l.t("Дифф рабочей копии, в которой работает эта вкладка", "Diff of the working copy this tab works in"))
             }
             Spacer(minLength: 8)
             if let meter = feed.screen?.meter {

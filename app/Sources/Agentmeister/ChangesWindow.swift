@@ -367,7 +367,7 @@ struct ChangesWindow: View {
 
 /// Строка диффа: две колонки номеров, знак, текст с переносом. Подложка + и − на всю ширину, номера на ней
 /// чуть темнее, измененная середина строки ярче.
-private struct DiffRow: View {
+struct DiffRow: View {
     let line: DiffLine
 
     var body: some View {

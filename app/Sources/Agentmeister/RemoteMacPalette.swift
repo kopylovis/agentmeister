@@ -79,6 +79,16 @@ struct RemoteMacPalette: View {
         for mac in mode.macs where mac.id != session.mac.id {
             tool("mac-" + mac.id, l.t("Управлять \(mac.name)", "Control \(mac.name)"), "") { mode.enter(mac) }
         }
+        if session.hello.canReview {
+            if let tab = mode.tab {
+                tool("changes", l.t("Изменения", "Changes"), tab.project) { mode.review = .tab(tab.id) }
+            }
+            for p in projects {
+                out.append(PaletteItem(id: "r-" + p.id, group: .projects, title: p.name, detail: l.t("изменения, задачи, коммиты", "changes, tasks, commits")) {
+                    mode.review = .project(p.id)
+                })
+            }
+        }
         for p in projects {
             out.append(PaletteItem(id: "p-" + p.id, group: .projects, title: p.name, detail: l.t("новая сессия", "new session")) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { mode.askNewSession(project: p.id) }

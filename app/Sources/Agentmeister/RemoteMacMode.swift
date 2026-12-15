@@ -23,6 +23,8 @@ final class RemoteMacMode: ObservableObject {
     @Published var newSessionProject: String?
     /// Вкладка, которую просят закрыть: агент на том Mac завершится, поэтому сначала вопрос.
     @Published var closing: RemoteTab?
+    /// Экран проекта или изменений вкладки вместо самой вкладки.
+    @Published var review: RemotePlace?
     /// Спросить, перезапускать ли Agentmeister на том Mac.
     @Published var confirmingRestart = false
     /// Почему тот Mac не сделал то, о чем просили из меню: код отказа или link.
@@ -58,7 +60,7 @@ final class RemoteMacMode: ObservableObject {
     var mac: RemoteMac? { session?.mac }
     /// Поверх открытого листа SwiftUI второй не покажет.
     var sheetOpen: Bool { showPairing || showNewSession || showNotes || showPalette }
-    var canFind: Bool { feed != nil && session?.shownTabs.isEmpty == false }
+    var canFind: Bool { feed != nil && review == nil && session?.shownTabs.isEmpty == false }
     var tab: RemoteTab? { session?.tabs.first { $0.id == selected } }
 
     init(store: RemoteMacStore = RemoteMacStore(), keys: RemoteMacKeys? = nil,
@@ -187,7 +189,7 @@ final class RemoteMacMode: ObservableObject {
 
     /// Окно впереди, и в нем эта вкладка того Mac: о ней уведомлять незачем.
     private func looking(_ mac: RemoteMac, _ tab: String?) -> Bool {
-        windowFront() && self.mac?.id == mac.id && connected && tab != nil && tab?.lowercased() == selected?.lowercased()
+        windowFront() && self.mac?.id == mac.id && connected && review == nil && tab != nil && tab?.lowercased() == selected?.lowercased()
     }
 
     var windowFront: () -> Bool = { NSApp?.isActive == true }
@@ -256,6 +258,7 @@ final class RemoteMacMode: ObservableObject {
         files = [:]
         opening = nil
         closing = nil
+        review = nil
         confirmingRestart = false
         failure = nil
         showNewSession = false
@@ -313,12 +316,19 @@ final class RemoteMacMode: ObservableObject {
             self.opening = nil
             select(opening)
         } else if opening == nil || selected == nil || !now.contains(where: { $0.id == selected }) {
-            select(Self.next(selected: selected, before: known, now: now))
+            show(Self.next(selected: selected, before: known, now: now))
         }
         known = now
+        if case .tab(let id) = review, !now.contains(where: { $0.id == id }) { review = nil }
     }
 
+    /// Открыть вкладку: экран проекта, если он был поверх, закрывается.
     func select(_ id: String?) {
+        review = nil
+        show(id)
+    }
+
+    private func show(_ id: String?) {
         guard id != selected || (id != nil && feed == nil) else { return }
         selected = id
         feed?.stop()
@@ -415,8 +425,9 @@ final class RemoteMacMode: ObservableObject {
         case .there:
             guard connected else { return true }
             return switch action {
-            case .closeTab: tab?.readOnly != false
-            case .translateInput: tab?.readOnly != false || session?.hello.canTranslate != true
+            // поверх вкладки экран проекта: ⌘W закрывает его, а не агента под ним
+            case .closeTab: review == nil && tab?.readOnly != false
+            case .translateInput: review != nil || tab?.readOnly != false || session?.hello.canTranslate != true
             default: false
             }
         }
@@ -429,7 +440,7 @@ final class RemoteMacMode: ObservableObject {
         guard !disabled(action) else { return true }
         switch action {
         case .newSession, .newTab: askNewSession()
-        case .closeTab: closing = tab
+        case .closeTab: if review != nil { review = nil } else { closing = tab }
         case .nextTab: selectNeighbor(1)
         case .previousTab: selectNeighbor(-1)
         case .waitingTab: selectWaiting()

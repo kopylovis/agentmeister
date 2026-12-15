@@ -85,6 +85,13 @@ enum GitChanges {
         return Snapshot(root: root, files: files.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending })
     }
 
+    /// Текущая ветка. nil, если HEAD стоит не на ветке.
+    static func branch(at root: String) -> String? {
+        guard let (code, out) = git(["branch", "--show-current"], in: root), code == 0 else { return nil }
+        let name = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
     /// Состояние файла для кэша диффа: код git, числа строк, размер и дата изменения. Сменилось что-то из
     /// этого, и дифф считается заново.
     static func changeKey(_ change: GitChange, root: String) -> String {
@@ -123,6 +130,11 @@ enum GitChanges {
 
     /// Дифф одного файла против HEAD. Новый файл показывается целиком как добавленный.
     static func diff(_ change: GitChange, root: String) -> String {
+        // "\r\n" в Swift один знак: без замены файл с такими переводами строк не делился бы на строки
+        text(change, root: root).replacingOccurrences(of: "\r\n", with: "\n")
+    }
+
+    private static func text(_ change: GitChange, root: String) -> String {
         let args = change.untracked
             ? ["diff", "--no-color", "--no-index", "--", "/dev/null", change.path]
             : ["diff", "--no-color", "HEAD", "--", change.path]
@@ -186,7 +198,7 @@ struct ChangesList: View {
                 Button {
                     ChangesFocus.shared.show(file.path, in: snapshot.root)
                     openWindow(id: "changes", value: snapshot.root)
-                } label: { row(file) }
+                } label: { GitChangeRow(file: file, numbers: numbers) }
                     .buttonStyle(.hover(6))
                     .help(file.path)
             }
@@ -197,8 +209,16 @@ struct ChangesList: View {
         .font(.system(size: 12))
         .padding(.horizontal, -4)
     }
+}
 
-    private func row(_ file: GitChange) -> some View {
+/// Файл в списке изменений: буква, имя с папкой и столбцы строк.
+struct GitChangeRow: View {
+    let file: GitChange
+    let numbers: DiffColumns
+    /// Дифф файла отмечен просмотренным.
+    var seen = false
+
+    var body: some View {
         let name = (file.path as NSString).lastPathComponent
         let dir = (file.path as NSString).deletingLastPathComponent
         return HStack(spacing: 6) {
@@ -211,8 +231,14 @@ struct ChangesList: View {
                 Text(dir).foregroundStyle(Ink.faint).lineLimit(1).truncationMode(.head)
             }
             Spacer(minLength: 4)
-            numbers.cells(file.added ?? 0, file.removed ?? 0)
+            if seen {
+                Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.teal)
+            } else {
+                numbers.cells(file.added ?? 0, file.removed ?? 0)
+            }
         }
+        .font(.system(size: 12))
+        .opacity(seen ? 0.6 : 1)
         .padding(.horizontal, 4)
         .padding(.vertical, 3)
         .contentShape(Rectangle())

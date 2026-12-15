@@ -84,6 +84,10 @@ enum RemoteRefusal: String, Error {
     case noKey = "no-key"
     /// В поле ввода Claude Code на Mac уже есть текст: сообщение из очереди встало бы к нему, а очистка стерла бы его.
     case draft
+    /// Папка проекта не в git: изменений у нее нет.
+    case noGit = "no-git"
+    /// Mac не смог это сделать, причины у него нет.
+    case failed
     /// Ori Code с телефона без модели: ни своей в запросе, ни модели по умолчанию на Mac. Ori взял бы
     /// openrouter/auto, где модель под каждый запрос выбирает OpenRouter.
     case noModel = "no-model"
@@ -227,6 +231,12 @@ protocol RemoteTabSource: AnyObject {
     /// Сообщения из очереди Claude Code на правку, как ↑ в пустом поле на Mac: они уходят из очереди, поле на Mac
     /// очищается, а [done] получает их текст для поля ввода телефона. Отказ сразу или nil, а потом [done].
     func remoteQueueEdit(_ id: String, done: @escaping @MainActor (Result<String, RemoteRefusal>) -> Void) -> RemoteRefusal?
+    /// Экран проекта: git, бэклог, параллельные задачи.
+    func remoteProject(_ id: String) async -> Result<RemoteProjectInfo, RemoteRefusal>
+    /// Незакоммиченные изменения проекта или папки вкладки.
+    func remoteChanges(project: String?, tab: String?) async -> Result<RemoteChanges, RemoteRefusal>
+    /// Дифф файла из этих изменений, строки с [from].
+    func remoteDiff(project: String?, tab: String?, path: String, from: Int) async -> Result<RemoteDiff, RemoteRefusal>
 }
 
 extension RemoteTabSource {
@@ -235,6 +245,9 @@ extension RemoteTabSource {
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> { .failure(.noTab) }
     func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal? { .noTab }
     func remoteQueueEdit(_ id: String, done: @escaping @MainActor (Result<String, RemoteRefusal>) -> Void) -> RemoteRefusal? { .noTab }
+    func remoteProject(_ id: String) async -> Result<RemoteProjectInfo, RemoteRefusal> { .failure(.noProject) }
+    func remoteChanges(project: String?, tab: String?) async -> Result<RemoteChanges, RemoteRefusal> { .failure(.noProject) }
+    func remoteDiff(project: String?, tab: String?, path: String, from: Int) async -> Result<RemoteDiff, RemoteRefusal> { .failure(.noProject) }
 }
 
 /// Карточка заметки плагина you-should-know на экране Claude Code: тег, заголовок, пояснение (после Learn more) и
@@ -768,7 +781,7 @@ enum RemoteInput {
 @MainActor
 extension Workspace: RemoteTabSource {
     /// Скрытая с телефона вкладка для телефона не существует.
-    private func tab(_ id: String) -> TerminalTab? {
+    func visibleTab(_ id: String) -> TerminalTab? {
         guard !RemoteBridge.shared.hiddenTabs.contains(id) else { return nil }
         return tabs.first { $0.id.uuidString == id }
     }
@@ -825,7 +838,7 @@ extension Workspace: RemoteTabSource {
     /// Последний ответ агента вкладки для push: у Claude Code и Codex из переписки. У Ori, пока он ждет ответа,
     /// это его вопрос, а после хода последний ответ с его сервера (Workspace.trackOri).
     func remoteLastReply(_ id: String) -> String? {
-        guard let t = tab(id), let sid = t.sessionId, t.spec.utility == nil, !t.spec.terminal else { return nil }
+        guard let t = visibleTab(id), let sid = t.sessionId, t.spec.utility == nil, !t.spec.terminal else { return nil }
         if t.spec.agent == .ori {
             if let question = t.oriPendingQuestion {
                 return question.text + (question.options.isEmpty ? "" : " (" + question.options.joined(separator: " / ") + ")")
@@ -838,7 +851,7 @@ extension Workspace: RemoteTabSource {
     }
 
     func remoteScreen(_ id: String, from: Int?, to: Int?) -> RemoteScreen? {
-        guard let t = tab(id) else { return nil }
+        guard let t = visibleTab(id) else { return nil }
         guard let viewport = t.view.terminalContentSnapshot(region: .viewport) else { return RemoteScreen(lines: []) }
         let top = viewport.liveTopRow
         // история над экраном есть только в обычном буфере; не дальше 3000 строк выше экрана
@@ -933,7 +946,7 @@ extension Workspace: RemoteTabSource {
     }
 
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> {
-        guard let t = tab(id) else { return .failure(.noTab) }
+        guard let t = visibleTab(id) else { return .failure(.noTab) }
         switch kind {
         case "agent":
             guard let agent = t.agents.first(where: { $0.id == item }) else { return .failure(.gone) }
@@ -952,7 +965,7 @@ extension Workspace: RemoteTabSource {
     }
 
     private func agentTab(_ id: String) -> Result<TerminalTab, RemoteRefusal> {
-        guard let t = tab(id) else { return .failure(.noTab) }
+        guard let t = visibleTab(id) else { return .failure(.noTab) }
         if t.spec.terminal || t.spec.utility != nil { return .failure(.readOnly) }
         if !t.running { return .failure(.exited) }
         return .success(t)
@@ -1151,7 +1164,7 @@ extension Workspace: RemoteTabSource {
     }
 
     func remoteClose(_ id: String) -> RemoteRefusal? {
-        guard let t = tab(id) else { return .noTab }
+        guard let t = visibleTab(id) else { return .noTab }
         if t.spec.terminal || t.spec.utility != nil { return .readOnly }
         close(t.id)
         return nil

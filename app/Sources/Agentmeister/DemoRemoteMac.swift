@@ -34,6 +34,7 @@ extension RemoteMacMode {
         hello.agents = ["claude", "codex"]
         hello.canTranslate = true
         hello.canQueueEdit = true
+        hello.canReview = true
         demo(mac: mac, connection: connection, hello: hello, tabs: tabs, approvals: approvals,
              projects: [.init(id: "1", name: "ledger-api", icon: "ledger-api"), .init(id: "2", name: "storefront", icon: "storefront"), .init(id: "3", name: "infra", icon: "infra")],
              notes: [
@@ -55,7 +56,36 @@ extension RemoteMacMode {
             report: l.t("Нашел три места:\n- `src/webhooks/retry.ts:12`\n- `src/webhooks/replay.ts:48`\n- `src/billing/notify.ts:31`\n\nВ **notify.ts** повтор опасен: у запроса нет ключа идемпотентности.",
                         "Found three places:\n- `src/webhooks/retry.ts:12`\n- `src/webhooks/replay.ts:48`\n- `src/billing/notify.ts:31`\n\nA retry in **notify.ts** is risky: that request has no idempotency key."),
             calls: 14, tokens: 48_200, seconds: 95, model: "claude-haiku-5-5")
+        var project = RemoteProjectInfo(id: "1", name: "ledger-api", icon: "ledger-api", branch: "main", isGit: true, dirty: 4)
+        project.commits = [.init(sha: "4f2c9ab", at: 0, subject: "webhooks: keep the delivery id across retries"),
+                           .init(sha: "91d07e3", at: 0, subject: "billing: round totals once, at the end"),
+                           .init(sha: "c5b1f60", at: 0, subject: "ci: cache the test database")]
+        project.todos = [.init(text: l.t("Ключ идемпотентности для платежей", "Idempotency key for payments"), done: false),
+                         .init(text: l.t("Лимит попыток в настройки", "Move the retry limit to settings"), done: false),
+                         .init(text: l.t("Описать повторы в docs", "Describe retries in docs"), done: true)]
+        project.parallel = [.init(branch: "par/retry-tests", task: l.t("Тесты на повторы вебхуков", "Tests for webhook retries"), ahead: 2, dirty: 1, running: true, tab: "a")]
+        session?.demoProject = project
+        func changed(_ path: String, _ code: String, _ added: Int?, _ removed: Int?) -> RemoteChanges.File {
+            .init(change: GitChange(path: path, code: code, added: added, removed: removed), key: path)
+        }
+        session?.demoChanges = RemoteChanges(branch: "main", files: [changed("src/webhooks/retry.ts", " M", 4, 2), changed("docs/retries.md", "??", 24, 0),
+                                                                     changed("src/webhooks/deliver.ts", " M", 100, 2), changed("test/fixtures/old.json", " D", 0, 31)], total: 4)
+        session?.demoDiff = RemoteDiff(key: "1", text: """
+        @@ -10,8 +10,10 @@ export async function deliver(event: Event) {
+           const started = Date.now()
+        -  await send(event)
+        +  await withRetry(() => send(event), { tries: 5 })
+           metrics.timing("webhook", Date.now() - started)
+         }
+         
+        -export const tries = 1
+        +export const tries = 5
+        +
+        +/** Doubles the pause after each failure, up to a minute. */
+        +export const pause = (n: number) => Math.min(60_000, 500 * 2 ** n)
+        """)
         switch scene {
+        case "remote-mac-project": review = .project("1")
         case "remote-mac-composer":
             insert(l.t("Сверь с логом и снимком", "Check it against the log and the screenshot"), into: "a")
             func file(_ name: String, _ state: RemoteAttachments.State) -> RemoteAttachments.Item {

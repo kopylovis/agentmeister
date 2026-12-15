@@ -430,6 +430,100 @@ private func approval(_ rid: String) -> RemoteApproval {
     #expect(icons.images[id] != nil)
 }
 
+/// Временная папка git с одним коммитом.
+private func repository(_ files: [String: String]) throws -> String {
+    let dir = NSTemporaryDirectory() + "remote-review-" + UUID().uuidString
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    for (name, text) in files { try text.write(toFile: dir + "/" + name, atomically: true, encoding: .utf8) }
+    for args in [["init", "-q", "-b", "main"], ["add", "-A"],
+                 ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "one"]] {
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        git.arguments = ["-C", dir] + args
+        try git.run()
+        git.waitUntilExit()
+        #expect(git.terminationStatus == 0)
+    }
+    return dir
+}
+
+@MainActor
+@Test func remoteMacReviewsWhatTheAgentChanged() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    let dir = try repository(["a.txt": "один\nдва\n", "win.txt": "x\r\ny\r\n"])
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    net.tabs.repo = dir
+    try "один\n\"2\"\n".write(toFile: dir + "/a.txt", atomically: true, encoding: .utf8)
+    try "x\r\nz\r\n".write(toFile: dir + "/win.txt", atomically: true, encoding: .utf8)
+    // дифф длиннее одного сообщения
+    let long = (0..<3000).map { "строка номер \($0) / \"текст\"" }
+    try long.joined(separator: "\n").appending("\n").write(toFile: dir + "/новый файл.txt", atomically: true, encoding: .utf8)
+    try Data(count: RemoteDiff.maxFile + 1).write(to: URL(fileURLWithPath: dir + "/big.bin"))
+
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("вкладки") { m.connected && m.selected == "a" }
+    let s = try #require(m.session)
+    #expect(s.hello.canReview)
+    let project = net.tabs.remoteProjects()[0].id
+    let info = try await s.project(project)
+    let there = try await net.tabs.remoteProject(project).get()
+    #expect(info == there && info.parallel.first?.tab == "a")
+
+    let model = RemoteReview(.tab("a"), session: s)
+    await model.reload()
+    let files = try #require(model.changes?.files)
+    #expect(model.changes?.branch == "main" && model.changes?.total == 4)
+    #expect(Set(files.map(\.id)) == ["a.txt", "win.txt", "новый файл.txt", "big.bin"])
+    for f in files { await model.load(f) }
+    func lines(_ path: String, _ kind: DiffLine.Kind) -> [String] { model.diffs[path]?.lines.filter { $0.kind == kind }.map(\.text) ?? [] }
+    #expect(lines("a.txt", .del) == ["два"] && lines("a.txt", .add) == ["\"2\""])
+    #expect(lines("win.txt", .del) == ["y"] && lines("win.txt", .add) == ["z"])
+    #expect(lines("новый файл.txt", .add) == long && model.diffs["новый файл.txt"]?.cut == false)
+    #expect(model.diffs["big.bin"]?.cut == true && model.diffs["big.bin"]?.lines.isEmpty == true)
+
+    // файл поменяли: ключ другой, и дифф берется заново; возвращенный файл из списка уходит
+    try "три\n".write(toFile: dir + "/a.txt", atomically: true, encoding: .utf8)
+    try "x\r\ny\r\n".write(toFile: dir + "/win.txt", atomically: true, encoding: .utf8)
+    await model.reload()
+    #expect(model.diffs["win.txt"] == nil)
+    await model.load(try #require(model.changes?.files.first { $0.id == "a.txt" }))
+    #expect(lines("a.txt", .add) == ["три"])
+
+    // путь не из списка изменений ничего не открывает
+    for path in ["../secret", "/etc/hosts", "win.txt"] {
+        await #expect(throws: RemoteMacError.refused("gone")) { try await s.diff(.tab("a"), path: path) }
+    }
+    net.tabs.repo = NSTemporaryDirectory()
+    await model.reload()
+    #expect(model.error == "no-git")
+}
+
+@MainActor
+@Test func remoteReviewCoversTheTabAndGivesWayToIt() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("вкладки") { m.connected && m.selected == "a" }
+    m.review = .project("p")
+    #expect(!m.canFind && m.disabled(.translateInput))
+    // список вкладок меняется сам, экран проекта от этого не закрывается
+    net.tabs.tabs.append(RemoteTab(id: "b", title: "", project: "ledger", agent: "claude", status: "idle", direct: false,
+                                   subscription: nil, exit: nil, strict: false, readOnly: false))
+    net.host.refreshTabs()
+    try await until("новая вкладка") { m.session?.tabs.count == 3 }
+    #expect(m.review == .project("p"))
+    // ⌘W закрывает его, а не агента под ним
+    #expect(m.run(.closeTab) && m.review == nil && m.closing == nil)
+    m.review = .tab("b")
+    m.select("a")
+    #expect(m.review == nil)
+    m.review = .tab("b")
+    net.tabs.tabs.removeAll { $0.id == "b" }
+    net.host.refreshTabs()
+    try await until("экран закрытой вкладки") { m.review == nil }
+}
+
 @MainActor
 @Test func remoteMacReconnectsWithoutAskingAgain() async throws {
     let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)

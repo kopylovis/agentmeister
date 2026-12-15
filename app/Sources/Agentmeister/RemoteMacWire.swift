@@ -185,6 +185,43 @@ extension RemoteCommand {
     }
 }
 
+extension RemoteProjectInfo {
+    init?(wire o: [String: Any]) {
+        guard let id = filled(o["project"]) else { return nil }
+        self.init(id: id, name: o["name"] as? String ?? "", icon: filled(o["icon"]), branch: filled(o["branch"]),
+                  isGit: o["git"] as? Bool ?? false, dirty: max(0, int(o["dirty"]) ?? 0))
+        commits = objects(o["commits"]).compactMap { c in
+            filled(c["sha"]).map { Commit(sha: $0, at: int(c["at"]) ?? 0, subject: c["subject"] as? String ?? "") }
+        }
+        todos = objects(o["todos"]).compactMap { t in filled(t["text"]).map { Todo(text: $0, done: t["done"] as? Bool ?? false) } }
+        parallel = objects(o["parallel"]).compactMap { p in
+            filled(p["branch"]).map {
+                Parallel(branch: $0, task: p["task"] as? String ?? "", ahead: max(0, int(p["ahead"]) ?? 0), dirty: max(0, int(p["dirty"]) ?? 0),
+                         running: p["running"] as? Bool ?? false, tab: filled(p["tab"]))
+            }
+        }
+    }
+}
+
+extension RemoteChanges {
+    init(wire o: [String: Any]) {
+        var seen = Set<String>()
+        let files = objects(o["files"]).compactMap { f -> File? in
+            // путь это и id строки в списке: повтор сломал бы его
+            guard let path = filled(f["path"]), let key = filled(f["key"]), seen.insert(path).inserted else { return nil }
+            return File(change: GitChange(path: path, code: f["code"] as? String ?? " M", added: int(f["added"]), removed: int(f["removed"])), key: key)
+        }
+        self.init(branch: filled(o["branch"]), files: files, total: max(files.count, int(o["total"]) ?? 0))
+    }
+}
+
+extension RemoteDiff {
+    init?(wire o: [String: Any]) {
+        guard let key = filled(o["key"]), let text = o["text"] as? String else { return nil }
+        self.init(key: key, text: text, next: int(o["next"]), cut: o["cut"] as? Bool ?? false)
+    }
+}
+
 extension RemoteSubtaskDetail {
     init?(wire o: [String: Any]) {
         guard let kind = o["kind"] as? String else { return nil }
