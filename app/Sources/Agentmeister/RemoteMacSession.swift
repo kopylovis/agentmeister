@@ -34,6 +34,8 @@ final class RemoteMacSession: ObservableObject {
     @Published private(set) var tabs: [RemoteTab] = []
     /// Запросы разрешения. Без связи пусто: ответить на них нельзя.
     @Published private(set) var approvals: [RemoteApproval] = []
+    /// Заметки Claude Code с того Mac, новые первыми. Без связи остаются последние.
+    @Published private(set) var notes: [RemoteNote] = []
     @Published private(set) var hello = RemoteMacHello()
 
     let mac: RemoteMac
@@ -138,7 +140,9 @@ final class RemoteMacSession: ObservableObject {
         do {
             try await l.request("tabs", timeout: timing.request)
             // ответы разбирает apply, по порядку прихода вместе с событиями
-            do { try await l.request("approvals", timeout: timing.request) } catch RemoteMacError.refused {}
+            for type in ["approvals", "notes"] {
+                do { try await l.request(type, timeout: timing.request) } catch RemoteMacError.refused {}
+            }
             if gen == generation { connection = .online }
         } catch {
             l.close()
@@ -167,6 +171,9 @@ final class RemoteMacSession: ObservableObject {
             if next != tabs { tabs = next }
         case "approvals":
             approvals = RemoteMacWire.approvals(message)
+        case "notes":
+            let next = RemoteMacWire.notes(message)
+            if next != notes { notes = next }
         case "approval-needed":
             guard let a = (message["approval"] as? [String: Any]).flatMap(RemoteApproval.init(wire:)) else { return }
             approvals = approvals.filter { $0.rid != a.rid } + [a]
@@ -178,11 +185,13 @@ final class RemoteMacSession: ObservableObject {
     }
 
     /// Для снимков экрана в демо: состояние без сети.
-    func demo(connection: Connection, hello: RemoteMacHello, tabs: [RemoteTab], approvals: [RemoteApproval], projects: [RemoteProject]) {
+    func demo(connection: Connection, hello: RemoteMacHello, tabs: [RemoteTab], approvals: [RemoteApproval], projects: [RemoteProject],
+              notes: [RemoteNote]) {
         self.hello = hello
         self.tabs = tabs
         self.approvals = approvals
         self.connection = connection
+        self.notes = notes
         demoProjects = projects
     }
 

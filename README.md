@@ -1439,6 +1439,7 @@ window shows. Agents on this Mac keep running, and their notifications keep comi
 You see the tabs and their screens, send prompts, answer questions, plans and permission requests, and open, resume and
 close sessions. Files up to 100 MB go with the prompt: paste them with ⌘V, drop them on the tab or use the paperclip. The
 file is copied to the other Mac, and the agent gets its path there. ⌘⇧T translates the prompt with that Mac's key, and Edit
-takes messages back from the Claude Code queue. Sessions open only through that Mac's proxy. Terminal tabs are view-only. The key lives in the Secure
+takes messages back from the Claude Code queue. The bulb in the header opens that Mac's Claude Code notes, and a note can go
+straight into the prompt of its tab. Sessions open only through that Mac's proxy. Terminal tabs are view-only. The key lives in the Secure
 Enclave and works after Touch ID or your password: when you switch to the other Mac and again after the screen locks.
 To close access, revoke this Mac in the other one's settings. It counts towards the same limit of 3 devices as phones.

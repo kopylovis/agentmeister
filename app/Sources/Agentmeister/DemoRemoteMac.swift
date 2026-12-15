@@ -33,6 +33,17 @@ extension RemoteMacMode {
         hello.canQueueEdit = true
         demo(mac: mac, connection: connection, hello: hello, tabs: tabs, approvals: approvals,
              projects: [.init(id: "1", name: "ledger-api", icon: nil), .init(id: "2", name: "storefront", icon: nil), .init(id: "3", name: "infra", icon: nil)],
+             notes: [
+                .init(id: "1", tag: "Heads up", headline: l.t("Повтор без ключа идемпотентности спишет деньги дважды, если первый ответ потерялся",
+                                                              "A retry without an idempotency key charges twice if the first answer was lost"),
+                      project: "ledger-api", tab: "a", at: 1_765_500_600,
+                      detail: l.t("**Сервер мог провести платеж до обрыва.**\n- Добавь ключ в заголовок\n- Повторяй с тем же ключом",
+                                  "**The server may have charged before the drop.**\n- Add a key to the header\n- Retry with the same key"), read: true, times: 2),
+                .init(id: "2", tag: "You should know", headline: l.t("Миграция берет блокировку на всю таблицу счетов", "The migration locks the whole invoices table"),
+                      project: "ledger-api", tab: nil, at: 1_765_400_000, detail: nil, read: false, times: 1),
+                .init(id: "3", tag: "Heads up", headline: l.t("Снимок экрана оплаты снят до смены шрифта", "The checkout snapshot predates the font change"),
+                      project: "storefront", tab: "c", at: 1_764_900_000, detail: nil, read: false, times: 1),
+             ],
              screen: Self.demoScreen(l, queued: scene == "remote-mac-composer"))
         switch scene {
         case "remote-mac-composer":
@@ -48,6 +59,7 @@ extension RemoteMacMode {
             leave()
             showPairing = true
         case "remote-mac-new": askNewSession()
+        case "remote-mac-notes": showNotes = true
         case "remote-mac-return": DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.leave() }
         default: break
         }

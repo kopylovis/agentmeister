@@ -120,9 +120,9 @@ private struct RemoteLinkDot: View {
 
 extension RemoteMacSession {
     /// Вкладки для показа. Заперто: названия сессий тоже скрыты.
-    var shownTabs: [RemoteTab] {
-        connection == .locked || connection == .keyLost ? [] : RemoteMacMode.ordered(tabs)
-    }
+    var shownTabs: [RemoteTab] { hidden ? [] : RemoteMacMode.ordered(tabs) }
+    var shownNotes: [RemoteNote] { hidden ? [] : notes }
+    private var hidden: Bool { connection == .locked || connection == .keyLost }
 }
 
 /// Раскладка окна, которое управляет другим Mac: те же карточки, что у CardsLayout, без панели сессии.
@@ -190,6 +190,7 @@ struct RemoteMacHeader: View {
             .fixedSize()
             .padding(.horizontal, 6)
             Spacer(minLength: 12)
+            if !session.shownNotes.isEmpty { RemoteNotesChip(session: session) }
             Button(l.t("Вернуться на этот Mac", "Back to this Mac")) { RemoteMacMode.shared.leave() }
                 .buttonStyle(PillStyle(small: true))
             Button {
