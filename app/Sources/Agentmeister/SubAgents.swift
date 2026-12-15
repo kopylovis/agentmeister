@@ -15,6 +15,8 @@ struct SubAgent: Identifiable, Equatable {
     let file: String
     let modified: Date
     let finished: Bool
+    /// Остановили, а не закончил сам.
+    var stopped = false
 }
 
 enum SubAgents {
@@ -36,7 +38,8 @@ enum SubAgents {
     }
 
     /// Агенты сессии, которые идут сейчас или закончили за последние 15 минут, новые первыми.
-    static func list(_ sessionId: String) -> [SubAgent] {
+    /// stopped: каких агентов и когда остановили (BackgroundShells.stoppedAgents).
+    static func list(_ sessionId: String, stopped: [String: Date] = [:]) -> [SubAgent] {
         guard let path = SessionContext.file(sessionId) else { return [] }
         let dir = (String(path.dropLast(6)) as NSString).appendingPathComponent("subagents")
         let fm = FileManager.default
@@ -52,10 +55,18 @@ enum SubAgents {
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
             // без метки окончания агент считается идущим, только пока пишет: брошенный упавшей сессией не висит
             let finished = meta["finished"] as? Bool == true || now.timeIntervalSince(modified) > 10 * 60
+            // остановленному метку не ставят. Если ему потом написали, он снова пишет: идет
+            let halted = meta["finished"] as? Bool != true && isStopped(at: stopped[id], modified: modified)
             out.append(SubAgent(id: id, description: (meta["description"] as? String) ?? id,
-                                type: (meta["agentType"] as? String) ?? "agent", file: file, modified: modified, finished: finished))
+                                type: (meta["agentType"] as? String) ?? "agent", file: file, modified: modified,
+                                finished: finished || halted, stopped: halted))
         }
         return Array(out.sorted { $0.modified > $1.modified }.prefix(8))
+    }
+
+    /// Последняя запись агента может лечь в файл чуть позже сообщения об остановке.
+    static func isStopped(at stop: Date?, modified: Date) -> Bool {
+        stop.map { modified <= $0.addingTimeInterval(5) } ?? false
     }
 
     /// Запись переписки агента: его текст, вызов инструмента с результатом или итоговый отчет.

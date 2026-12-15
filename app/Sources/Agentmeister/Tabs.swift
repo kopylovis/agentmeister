@@ -1680,6 +1680,8 @@ final class Workspace: ObservableObject {
 
     private var subtaskTimer: Timer?
     private var subtaskPolling = false
+    /// Агенты, остановить которых их сессию уже попросили с телефона или другого Mac: второй раз не пишем.
+    var agentStopsAsked: [String: Date] = [:]
 
     /// Следить за фоновыми агентами и командами сессий раз в 3 секунды. Свой таймер, а не .task вида: телефон и другой
     /// Mac смотрят на подзадачи и тогда, когда полосы вкладок на экране нет, окно показывает другой Mac или закрыто.
@@ -1694,9 +1696,15 @@ final class Workspace: ObservableObject {
         trackSubtasks()
     }
 
+    /// Сначала команды: вместе с ними из переписки читается, каких агентов остановили.
+    nonisolated static func subtasks(of session: String) -> ([SubAgent], [BackgroundShell]) {
+        let shells = BackgroundShells.list(session)
+        return (SubAgents.list(session, stopped: BackgroundShells.stoppedAgents(session)), shells)
+    }
+
     /// Один опрос: прочитать переписки сессий вне главного потока и разложить найденное по вкладкам.
     @discardableResult
-    func trackSubtasks(_ list: @escaping @Sendable (String) -> ([SubAgent], [BackgroundShell]) = { (SubAgents.list($0), BackgroundShells.list($0)) }) -> Task<Void, Never>? {
+    func trackSubtasks(_ list: @escaping @Sendable (String) -> ([SubAgent], [BackgroundShell]) = Workspace.subtasks(of:)) -> Task<Void, Never>? {
         var asks: [(id: UUID, sid: String)] = []
         for tab in roots {
             if let sid = tab.sessionId, tab.spec.agent == .claude, tab.spec.utility == nil {

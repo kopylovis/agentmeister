@@ -83,12 +83,13 @@ extension RemoteSubtasks {
         agents = objects(o["agents"]).compactMap { a in
             guard let id = a["id"] as? String else { return nil }
             return Agent(id: id, text: a["text"] as? String ?? "", type: a["type"] as? String ?? "",
-                         done: a["done"] as? Bool ?? false, at: int(a["at"]) ?? 0)
+                         done: a["done"] as? Bool ?? false, at: int(a["at"]) ?? 0, stopped: a["stopped"] as? Bool ?? false)
         }
         shells = objects(o["shells"]).compactMap { s in
             guard let id = s["id"] as? String else { return nil }
             return Shell(id: id, text: s["text"] as? String ?? "", command: s["command"] as? String ?? "",
-                         state: s["state"] as? String ?? "running", code: int(s["code"]), at: int(s["at"]) ?? 0)
+                         state: s["state"] as? String ?? "running", code: int(s["code"]), at: int(s["at"]) ?? 0,
+                         stopped: s["stopped"] as? Bool ?? false)
         }
         if isEmpty { return nil }
     }
@@ -259,7 +260,7 @@ extension RemoteSubtaskDetail {
     init?(wire o: [String: Any]) {
         guard let kind = o["kind"] as? String else { return nil }
         self.init(text: o["text"] as? String ?? "",
-                  state: kind == "agent" ? (o["done"] as? Bool == true ? "ok" : "running") : o["state"] as? String ?? "running",
+                  state: o["stopped"] as? Bool == true ? "failed" : kind == "agent" ? (o["done"] as? Bool == true ? "ok" : "running") : o["state"] as? String ?? "running",
                   code: int(o["code"]), type: filled(o["type"]), prompt: filled(o["prompt"]), report: filled(o["report"]),
                   calls: max(0, int(o["calls"]) ?? 0), tokens: max(0, int(o["tokens"]) ?? 0), seconds: int(o["seconds"]).map { max(0, $0) },
                   model: filled(o["model"]), command: filled(o["command"]), output: o["output"] as? String)

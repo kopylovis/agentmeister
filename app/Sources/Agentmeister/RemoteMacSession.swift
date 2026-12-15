@@ -387,6 +387,11 @@ final class RemoteMacSession: ObservableObject {
         return detail
     }
 
+    /// Остановить подзадачу. true: это агент, его сессию попросили, и он закончится, когда она дойдет до просьбы.
+    func stopSubtask(_ tab: String, kind: String, item: String) async throws -> Bool {
+        try await ask("subtask-stop", ["tab": tab, "kind": kind, "item": item])["asked"] as? Bool ?? false
+    }
+
     /// Экран проекта: git, бэклог и параллельные задачи. agentmeister на том Mac собирает его секунды.
     func project(_ id: String) async throws -> RemoteProjectInfo {
         if let demoProject { return demoProject }

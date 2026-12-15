@@ -368,6 +368,8 @@ final class RemoteHost {
             if source != nil { out["queueEdit"] = true }
             // прочитанные заметки (notes-read)
             if source != nil { out["notesRead"] = true }
+            // остановка подзадач (subtask-stop)
+            if source != nil { out["subtaskStop"] = true }
             // экран проекта с диффом (project, changes, diff)
             if source != nil { out["changes"] = true }
             // параллельные задачи (parallel-new, parallel-open, parallel-finish, parallel-runs)
@@ -441,6 +443,10 @@ final class RemoteHost {
                 detail["tab"] = tab
                 answer(detail)
             }
+        case "subtask-stop":
+            guard let source else { return refuse("unsupported") }
+            let kind = msg["kind"] as? String ?? "", item = msg["item"] as? String ?? ""
+            later { await source.remoteSubtaskStop(tab, kind: kind, item: item).map { ["t": "ok", "asked": $0] } }
         case "send":
             guard let source else { return refuse("unsupported") }
             guard let text = msg["text"] as? String, let req = msg["req"] as? String, !req.isEmpty, req.count <= 64 else {

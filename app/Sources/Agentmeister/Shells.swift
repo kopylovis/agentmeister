@@ -31,6 +31,8 @@ enum BackgroundShells {
         /// Claude Code тоже может увести в фон, поэтому здесь все вызовы, а ответы без фона просто вытесняют старые.
         var pending: [String: (String, String, Date)] = [:]
         var shells: [String: BackgroundShell] = [:]
+        /// Остановленные задачи, которых нет среди команд: это фоновые агенты. id -> когда.
+        var stoppedAgents: [String: Date] = [:]
     }
 
     private static let lock = NSLock()
@@ -79,6 +81,15 @@ enum BackgroundShells {
         return Array(shown.sorted { $0.started > $1.started }.prefix(8))
     }
 
+    /// Фоновые агенты сессии, которых остановили (TaskStop): Claude Code не ставит им метку окончания, об остановке
+    /// говорит только переписка. Читает list, поэтому звать после него.
+    static func stoppedAgents(_ sessionId: String) -> [String: Date] {
+        guard let path = SessionContext.file(sessionId) else { return [:] }
+        lock.lock()
+        defer { lock.unlock() }
+        return cursors[path]?.stoppedAgents ?? [:]
+    }
+
     private static func read(_ path: String, into cursor: Cursor) {
         guard let handle = FileHandle(forReadingAtPath: path) else { return }
         defer { try? handle.close() }
@@ -88,6 +99,7 @@ enum BackgroundShells {
             cursor.offset = 0
             cursor.pending = [:]
             cursor.shells = [:]
+            cursor.stoppedAgents = [:]
         }
         guard size > cursor.offset else { return }
         try? handle.seek(toOffset: cursor.offset)
@@ -105,6 +117,13 @@ enum BackgroundShells {
         let cursor = Cursor()
         for line in transcript.split(separator: UInt8(ascii: "\n")) { parse(Data(line), into: cursor) }
         return cursor.shells.values.sorted { $0.started > $1.started }
+    }
+
+    /// То же об остановленных агентах, для тестов.
+    static func stoppedAgents(transcript: Data) -> [String: Date] {
+        let cursor = Cursor()
+        for line in transcript.split(separator: UInt8(ascii: "\n")) { parse(Data(line), into: cursor) }
+        return cursor.stoppedAgents
     }
 
     private static func parse(_ line: Data, into cursor: Cursor) {
@@ -146,6 +165,7 @@ enum BackgroundShells {
             for match in noticeRe.matches(in: raw, range: range) {
                 guard let idRange = Range(match.range(at: 1), in: raw), let statusRange = Range(match.range(at: 2), in: raw) else { continue }
                 let id = String(raw[idRange])
+                if cursor.shells[id] == nil, raw[statusRange] == "killed" { cursor.stoppedAgents[id] = time }
                 // уведомление приходит в переписку не один раз: время окончания берется первое
                 guard let shell = cursor.shells[id], shell.status == nil else { continue }
                 let code = Range(match.range(at: 3), in: raw).flatMap { Int(raw[$0]) }
@@ -154,8 +174,9 @@ enum BackgroundShells {
         }
         if hasStop {
             for block in content where block["type"] as? String == "tool_result" {
-                guard let id = first(stopRe, in: resultText(block["content"])),
-                      let shell = cursor.shells[id], shell.status == nil else { continue }
+                guard let id = first(stopRe, in: resultText(block["content"])) else { continue }
+                if cursor.shells[id] == nil { cursor.stoppedAgents[id] = time }
+                guard let shell = cursor.shells[id], shell.status == nil else { continue }
                 cursor.shells[id] = shell.finished("killed", code: nil, at: time)
             }
         }
