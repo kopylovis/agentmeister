@@ -434,6 +434,40 @@ enum RemoteQueue {
     }
 }
 
+/// Забрать сообщение очереди из поля Claude Code: дождаться его, запомнить и стереть. Пока текст стоит в поле, он не
+/// забран: следующий запрос ушел бы вместе с ним.
+struct RemoteQueueTake {
+    enum Act: Equatable { case wait, press(String), taken(String), failed(RemoteRefusal) }
+
+    private var opened = false
+    private var text: String?
+    private var ticks = 0
+    private var empty = 0
+
+    /// Зовут каждые 0,1 с с тем, что на экране: до 2,5 с на сообщение и до 4 с на очистку.
+    mutating func next(draft: String?, selecting: Bool) -> Act {
+        ticks += 1
+        if let text {
+            // один пустой кадр бывает посреди перерисовки
+            empty = draft == nil ? empty + 1 : 0
+            if empty >= 2 { return .taken(text) }
+            if ticks > 40 { return .failed(.draft) }
+            return draft != nil && ticks % 2 == 0 ? .press(RemoteInput.clearLine) : .wait
+        }
+        if let draft {
+            text = draft
+            ticks = 0
+            return .press(RemoteInput.clearLine)
+        }
+        if !opened, selecting {
+            // Enter только при этой подсказке: в пустом поле без выделения он отправил бы очередь сразу
+            opened = true
+            return .press("\r")
+        }
+        return ticks > 25 ? .failed(.gone) : .wait
+    }
+}
+
 enum RemoteInput {
     /// Клавиши, которые телефон может нажать во вкладке агента.
     /// y, n и цифры отвечают на диалоги Codex и Antigravity, у которых нет хука разрешений.
@@ -445,8 +479,9 @@ enum RemoteInput {
     /// начала, а все сообщение должно влезть в 64 КБ Noise вместе с экраном.
     static let promptLimit = 100
     static let promptText = 80
-    /// Ctrl+L: chat:clearInput у Claude Code. Очищает поле и не прерывает агента, в отличие от Ctrl+C.
-    static let clearInput = "\u{0c}"
+    /// Ctrl+E, Ctrl+U, Ctrl+K: стереть строку поля Claude Code по обе стороны курсора, на пустой строке перенос перед
+    /// ней или после нее. Агента это не прерывает, в отличие от Ctrl+C. Ctrl+L с 2.1.126 поле не очищает.
+    static let clearLine = "\u{05}\u{15}\u{0b}"
     /// Ctrl+X, Ctrl+S: «отправить сразу» в Claude Code.
     static let sendNowChord = ["\u{18}", "\u{13}"]
     /// Сколько строк истории над экраном телефон может попросить.
@@ -1276,31 +1311,23 @@ extension Workspace: RemoteTabSource {
         guard let screen = remoteScreen(id, from: nil, to: nil) else { return .noTab }
         if screen.draft != nil { return .draft }
         guard RemoteQueue.queued(screen.lines) else { return .gone }
+        var take = RemoteQueueTake()
         t.view.send(txt: RemoteInput.keys["up"] ?? "")
-        var opened = false
-        var text: String?
-        // экран Claude Code перерисовывается не сразу: смотрим каждые 0,1 с, до 2,5 с на сообщение и 1,5 с на очистку
-        func step(_ n: Int) {
+        // экран Claude Code перерисовывается не сразу: смотрим каждые 0,1 с
+        func step() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak t] in
                 guard let self, let t, t.running else { return done(.failure(.exited)) }
                 let now = self.remoteScreen(id, from: nil, to: nil)
-                if let taken = text {
-                    if now?.draft == nil || n >= 15 { return done(.success(taken)) }
-                } else if let draft = now?.draft {
-                    text = draft
-                    t.view.send(txt: RemoteInput.clearInput)
-                    return step(0)
-                } else if !opened, let now, RemoteQueue.selecting(now.lines) {
-                    // Enter только при этой подсказке: в пустом поле без выделения он отправил бы очередь сразу
-                    opened = true
-                    t.view.send(txt: "\r")
-                } else if n >= 25 {
-                    return done(.failure(.gone))
+                switch take.next(draft: now?.draft, selecting: now.map { RemoteQueue.selecting($0.lines) } ?? false) {
+                case .wait: break
+                case .press(let keys): t.view.send(txt: keys)
+                case .taken(let text): return done(.success(text))
+                case .failed(let why): return done(.failure(why))
                 }
-                step(n + 1)
+                step()
             }
         }
-        step(0)
+        step()
         return nil
     }
 }
