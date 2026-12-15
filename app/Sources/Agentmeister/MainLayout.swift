@@ -373,7 +373,10 @@ struct SidebarRail: View {
             .scrollIndicators(.never)
             .safeAreaBar(edge: .top, spacing: 0) {
                 // место светофора: ровное размытие и линия на всю ширину рельсы, как у host-run снизу
-                Color.clear.frame(height: 40).frame(maxWidth: .infinity).background(WindowDragArea())
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: 40).frame(maxWidth: .infinity).background(WindowDragArea())
+                    MacSwitcher(compact: true).padding(.bottom, 8)
+                }
                     .overlay(alignment: .bottom) { Rectangle().fill(Ink.hairline).frame(height: 1) }
                     .blurBar(edge: .top, fade: false)
             }

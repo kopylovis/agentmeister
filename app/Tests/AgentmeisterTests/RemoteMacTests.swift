@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Foundation
 import Testing
@@ -610,4 +611,223 @@ private final class RealHost {
     far.host.update(phones: [])
     try await until("отозван") { if case .offline(_, true) = s.connection { return true } else { return false } }
     s.stop()
+}
+
+// MARK: режим окна
+
+@MainActor
+private func mode(_ net: Net, _ keys: FakeKeys) -> RemoteMacMode {
+    RemoteMacMode(store: RemoteMacStore(dir: NSTemporaryDirectory() + "remote-mac-mode-" + UUID().uuidString), keys: keys,
+                  dial: { net.dial($0) }, now: { net.t })
+}
+
+/// Окно управляет другим Mac, а под ним осталась открытая вкладка этого. Ни одна команда меню до нее не доходит.
+@MainActor
+@Test func remoteModeKeepsMenuCommandsAwayFromTheHiddenLocalTab() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    // пока окно показывает этот Mac, режим не забирает ничего
+    for action in ShortcutAction.allCases { #expect(!m.run(action) && !m.disabled(action)) }
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    // связи еще нет: команды уже не местные
+    #expect(m.run(.closeTab) && m.run(.restart) && m.closing == nil)
+    try await until("вкладки") { m.connected && m.selected == "a" }
+    let same: Set<ShortcutAction> = [.sidebar, .library, .usage, .showApp]
+    for action in ShortcutAction.allCases where action != .closeTab && action != .newSession && action != .newTab {
+        #expect(m.run(action) == !same.contains(action), "\(action)")
+    }
+    for action in [ShortcutAction.restart, .newTerminal, .parallel, .ask, .shot, .editInput, .translateInput, .palette, .browser] {
+        #expect(m.disabled(action), "\(action)")
+    }
+    m.select("a")
+    #expect(m.run(.closeTab) && m.closing?.id == "a")
+    m.closing = nil
+    // терминал того Mac отсюда не закрыть, и вместо него не закрывается местная вкладка
+    m.select("t")
+    #expect(m.disabled(.closeTab) && m.run(.closeTab) && m.closing == nil)
+    #expect(m.run(.newSession) && m.showNewSession)
+}
+
+@MainActor
+@Test func remoteModeAsksAgainOnlyAfterLeavingOrLocking() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    let mac = try await paired(net, keys)
+    #expect(keys.asked == 1)
+    // сразу после сопряжения второй раз не спрашиваем
+    m.enter(mac)
+    try await until("связь") { m.connected }
+    #expect(keys.asked == 1)
+    m.screenLocked()
+    #expect(m.session?.connection == .locked && !m.connected && m.session?.shownTabs.isEmpty == true)
+    m.session?.start()
+    try await until("связь после блокировки") { m.connected }
+    #expect(keys.asked == 2)
+    m.leave()
+    #expect(!m.active && m.selected == nil && m.feed == nil)
+    m.enter(mac)
+    try await until("связь после входа") { m.connected }
+    #expect(keys.asked == 3)
+    m.leave()
+}
+
+@MainActor
+@Test func remoteModeMovesToTheNeighbourAndToATabOpenedFromHere() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("вкладки") { m.selected == "a" }
+    m.opened("new")
+    #expect(m.selected == "a")
+    net.tabs.tabs.append(RemoteTab(id: "new", title: "", project: "ledger", agent: "claude", status: "idle", direct: false,
+                                   subscription: nil, exit: nil, strict: false, readOnly: false))
+    net.host.refreshTabs()
+    try await until("новая вкладка") { m.selected == "new" }
+    net.tabs.tabs.removeAll { $0.id == "new" }
+    net.host.refreshTabs()
+    try await until("соседняя вкладка") { m.selected == "t" }
+}
+
+@MainActor
+@Test func remoteFeedShowsTheScreenAndReportsARefusal() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("экран") { m.feed?.lines.isEmpty == false }
+    let feed = try #require(m.feed)
+    // верх экрана тот Mac срезал под предел сообщения, номера строк при этом свои
+    let first = try #require(feed.lines.first)
+    #expect(first.text == "строка \(first.row - 1000)" && feed.lines.last?.row == 4999 && feed.canLoadEarlier)
+    let sent = await feed.act { try await $0.send("a", text: "проверь") }
+    #expect(sent && feed.actionError == nil && net.tabs.typed.last?.0 == "a")
+    let refused = await feed.act { try await $0.send("t", text: "ls") }
+    #expect(!refused && feed.actionError == "read-only" && net.tabs.typed.allSatisfy { $0.0 == "a" })
+    // вкладку сменили: прежняя лента больше не опрашивает
+    m.select("t")
+    #expect(m.feed !== feed && m.feed?.tab == "t")
+}
+
+@MainActor
+@Test func remoteTabsKeepChildrenNextToTheirParent() {
+    func tab(_ id: String, _ parent: String? = nil) -> RemoteTab {
+        RemoteTab(id: id, title: "", project: "", agent: "claude", status: "idle", direct: false, subscription: nil, exit: nil,
+                  strict: false, readOnly: false, parent: parent)
+    }
+    #expect(RemoteMacMode.ordered([tab("a"), tab("b"), tab("c", "a"), tab("d", "нет")]).map(\.id) == ["a", "c", "b", "d"])
+    // родители по кругу не теряются и не зацикливают
+    #expect(RemoteMacMode.ordered([tab("a", "b"), tab("b", "a")]).map(\.id).sorted() == ["a", "b"])
+    let before = [tab("a"), tab("b"), tab("c")]
+    #expect(RemoteMacMode.next(selected: "b", before: before, now: [tab("a"), tab("c")]) == "c")
+    #expect(RemoteMacMode.next(selected: "c", before: before, now: [tab("a"), tab("b")]) == "b")
+    #expect(RemoteMacMode.next(selected: "a", before: before, now: []) == nil)
+}
+
+@MainActor
+@Test func remoteModeLeavesNoLocalTabInFront() {
+    _ = NSApplication.shared
+    let workspace = Workspace()
+    let tab = TerminalTab(spec: LaunchSpec(projectName: "test", projectPath: "/tmp", demoScreen: "/dev/null"))
+    defer { tab.terminate() }
+    workspace.tabs = [tab]
+    workspace.selected = tab.id
+    #expect(workspace.frontTab(remote: false) == tab.id.uuidString.lowercased())
+    #expect(workspace.frontTab(remote: true).isEmpty)
+}
+
+private func screen(_ rows: Range<Int>, oldest: Int = 0) -> RemoteScreen {
+    var s = RemoteScreen(lines: rows.map { "строка \($0)" })
+    s.rows = Array(rows)
+    s.oldest = oldest
+    return s
+}
+
+@Test func remoteScrollbackHasNoHolesAndNoDoubles() {
+    var b = RemoteMacScrollback()
+    b.show(screen(100..<140))
+    #expect(b.first == 100 && b.gap(before: screen(100..<140)) == nil)
+    // экран ушел ниже, чем он высотой: пропущенное догружается
+    let next = screen(190..<230)
+    #expect(b.gap(before: next) == 100..<190)
+    b.append(screen(100..<190))
+    b.show(next)
+    #expect(b.lines.map(\.row) == Array(100..<230))
+    let joined = b.prepend(screen(60..<100), before: 100)
+    #expect(joined)
+    #expect(b.lines.map(\.row) == Array(60..<230))
+    // кусок пришел поздно, когда история уже началась с другой строки
+    let late = b.prepend(screen(60..<100), before: 100)
+    #expect(!late)
+    // от пропущенного пришел только низ: старое выше дыры не склеивается
+    var cut = RemoteMacScrollback()
+    cut.show(screen(0..<40))
+    cut.append(screen(60..<90))
+    cut.show(screen(90..<130))
+    #expect(cut.lines.map(\.row) == Array(60..<130))
+    // /clear: экран вернулся выше, строки под ним больше не те
+    b.show(screen(80..<90))
+    #expect(b.lines.map(\.row) == Array(60..<90))
+    b.show(RemoteScreen(lines: []))
+    #expect(b.lines.isEmpty && b.first == nil)
+}
+
+@Test func remoteScreenReplacesOnlyWhatChanged() {
+    let old = RemoteMacScrollback.lines(screen(0..<10))
+    var new = old
+    new[9].text = "готово"
+    #expect(RemoteScreenEdit(from: old, to: new) == RemoteScreenEdit(head: 9, tail: 0))
+    #expect(RemoteScreenEdit(from: Array(old[5...]), to: old) == RemoteScreenEdit(head: 0, tail: 5))
+    #expect(RemoteScreenEdit(from: old, to: old) == RemoteScreenEdit(head: 10, tail: 0))
+    #expect(RemoteScreenEdit(from: [], to: old) == RemoteScreenEdit(head: 0, tail: 0))
+}
+
+@MainActor
+@Test func remotePaintReadsPaletteColorsAndSurvivesOddRuns() {
+    let theme = TerminalThemes.resolve("dark", windowDark: true), font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    let paint = RemoteMacPaint(theme: theme, font: font, bold: font, columns: 20)
+    #expect(paint.color("a1") != nil && paint.color("#ff0000") == NSColor(hex: 0xFF0000))
+    #expect(paint.color("a196") == NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+    #expect(paint.color("a256") == nil && paint.color("a-1") == nil && paint.color("красный") == nil)
+    let rule = RemoteLine(row: 0, text: String(repeating: "─", count: 200), runs: [.init(start: 0, length: 200, color: "a2", flags: 1)], fill: nil)
+    #expect(paint.attributed(rule).string.count == 21)
+    let text = RemoteLine(row: 0, text: String(repeating: "слово ", count: 20), runs: [.init(start: 500, length: 5, color: nil, flags: 0)], fill: "#101010")
+    #expect(paint.attributed(text).string.count == 121)
+    // тема того Mac темная, окно светлое: текст остается читаемым и на фоне окна, и на темной подложке diff
+    let light = RemoteMacPaint(theme: TerminalThemes.resolve("light", windowDark: false), font: font, bold: font, columns: 80)
+    for (fill, back) in [(nil, NSColor.white), ("#234a30", NSColor(hex: 0x234A30))] as [(String?, NSColor)] {
+        let line = light.attributed(RemoteLine(row: 0, text: "abcd", runs: [.init(start: 0, length: 2, color: "a15", flags: 0)], fill: fill))
+        for i in [0, 3] {
+            let fg = line.attribute(.foregroundColor, at: i, effectiveRange: nil) as? NSColor
+            #expect(RemoteMacPaint.contrast(fg ?? back, back) > 4)
+        }
+    }
+}
+
+@Test func remoteQuestionNeedsAnAnswerToEveryPart() {
+    let text = #"[{"question":"Где?","options":[{"label":"Тут"},{"label":"Там"}],"multiSelect":true},{"question":"Когда?","options":[]}]"#
+    let q = RemoteQuestion.parse(text)
+    #expect(q.count == 2 && q[0].options.map(\.label) == ["Тут", "Там"] && RemoteQuestion.parse("{").isEmpty)
+    #expect(RemoteQuestion.answers(q, picked: [0: ["Там"]], own: [:]) == nil)
+    #expect(RemoteQuestion.answers(q, picked: [0: ["Там", "Тут"]], own: [1: " завтра "]) == ["Где?": "Тут, Там", "Когда?": "завтра"])
+}
+
+@Test func remotePromptHistoryReturnsToTheDraft() {
+    var h = RemotePromptHistory(items: ["новый", "старый"])
+    let steps: [(older: Bool, now: String, next: String?)] = [
+        (false, "черновик", nil), (true, "черновик", "новый"), (true, "новый", "старый"), (true, "старый", nil),
+        (false, "старый", "новый"), (false, "новый", "черновик"),
+    ]
+    for step in steps {
+        let next = h.move(older: step.older, current: step.now)
+        #expect(next == step.next)
+    }
+}
+
+@MainActor
+@Test func remoteSessionNeverStartsOnADirectRoute() {
+    let routes = RemoteRoutes(subs: [.init(name: "work", exit: "SE")], cascadeExit: "KZ",
+                              defaults: ["claude": .init(mode: "proxy", via: "work"), "codex": .init(mode: "direct"), "agy": .init(mode: "ask"),
+                                         "ori": .init(mode: "proxy", via: "удалена")])
+    #expect(RemoteNewSessionSheet.initialRoute(routes, agent: "claude") == "work")
+    #expect(RemoteNewSessionSheet.initialRoute(routes, agent: "codex") == "")
+    #expect(RemoteNewSessionSheet.initialRoute(routes, agent: "agy") == nil)
+    #expect(RemoteNewSessionSheet.initialRoute(routes, agent: "ori") == "")
 }

@@ -1,0 +1,71 @@
+import Foundation
+
+/// Сцены remote-mac*: окно управляет другим Mac. Данные выдуманы, сети нет.
+extension RemoteMacMode {
+    func demo(scene: String, l: L) {
+        func tab(_ id: String, _ title: String, _ project: String, _ agent: String, _ status: String, sub: String? = nil) -> RemoteTab {
+            RemoteTab(id: id, title: title, project: project, agent: agent, status: status, direct: false, subscription: sub,
+                      exit: "KZ", strict: false, readOnly: agent == "terminal", cascade: sub == nil)
+        }
+        let mac = RemoteMac(name: "Mac mini", relay: "https://relay.example.com", mailbox: "demo", macKey: "", token: "", phoneId: "demo",
+                            pairedAt: 1_765_000_000, key: .init(kind: "demo", data: ""))
+        var tabs = [tab("a", l.t("Повтор вебхуков при 5xx", "Retry webhooks on 5xx"), "ledger-api", "claude", "busy"),
+                    tab("b", l.t("Миграция схемы счетов", "Invoice schema migration"), "ledger-api", "codex", "idle"),
+                    tab("c", l.t("Экран оплаты", "Checkout screen"), "storefront", "claude", "waiting"),
+                    tab("d", "zsh", "storefront", "terminal", "unknown")]
+        tabs[0].ring = [.init(id: "1", state: "running"), .init(id: "2", state: "done")]
+        let connection: RemoteMacSession.Connection = scene == "remote-mac-offline" ? .offline(retryIn: 8, noAccess: true)
+            : scene == "remote-mac-locked" ? .locked : .online
+        var approvals: [RemoteApproval] = []
+        if scene == "remote-mac-question" {
+            let options = [["label": l.t("Экспоненциальная пауза", "Exponential backoff")], ["label": l.t("Каждые 30 секунд", "Every 30 seconds")]]
+            let question: [[String: Any]] = [["question": l.t("Как повторять вебхук?", "How should the webhook retry?"), "options": options]]
+            let text = (try? JSONSerialization.data(withJSONObject: question)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+            approvals = [RemoteApproval(rid: "1", sid: "", tool: "AskUserQuestion", text: text, note: "", cut: false, warning: "",
+                                        project: "ledger-api", title: tabs[0].title, agent: "claude", at: 0, tab: "a")]
+        } else if scene == "remote-mac" {
+            approvals = [RemoteApproval(rid: "2", sid: "", tool: "Bash", text: "npm run test -- webhooks", note: "", cut: false, warning: "",
+                                        project: "storefront", title: tabs[2].title, agent: "claude", at: 0, tab: "c")]
+        }
+        var hello = RemoteMacHello()
+        hello.agents = ["claude", "codex"]
+        demo(mac: mac, connection: connection, hello: hello, tabs: tabs, approvals: approvals,
+             projects: [.init(id: "1", name: "ledger-api", icon: nil), .init(id: "2", name: "storefront", icon: nil), .init(id: "3", name: "infra", icon: nil)],
+             screen: Self.demoScreen(l))
+        switch scene {
+        case "remote-mac-pair":
+            leave()
+            showPairing = true
+        case "remote-mac-new": askNewSession()
+        case "remote-mac-return": DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.leave() }
+        default: break
+        }
+    }
+
+    private static func demoScreen(_ l: L) -> RemoteScreen {
+        func run(_ text: String, _ part: String, _ color: String?, _ flags: Int = 0) -> RemoteScreen.Run {
+            let r = (text as NSString).range(of: part)
+            return .init(start: r.location, length: r.length, color: color, flags: flags)
+        }
+        let ask = "> " + l.t("Повторяй вебхук, если сервер ответил 5xx", "Retry the webhook when the server answers 5xx")
+        let say = "⏺ " + l.t("Добавлю паузу между попытками и тест на нее.", "I'll add a pause between tries and a test for it.")
+        let edit = "⏺ Update(src/webhooks/retry.ts)"
+        let old = "  12 -  await send(event)"
+        let new = "  12 +  await withRetry(() => send(event), { tries: 5 })"
+        let work = "✻ " + l.t("Проверяю…", "Testing…") + " (12s · esc to interrupt)"
+        let rule = String(repeating: "─", count: 220)
+        let lines = [ask, "", say, "", edit, "  ⎿  Updated with 1 addition and 1 removal", old, new, "", work, "", rule]
+        var s = RemoteScreen(lines: lines, runs: [
+            [run(ask, ask, nil, 1)], [], [run(say, "⏺", "a15")], [], [run(edit, "⏺", "a2"), run(edit, "Update", nil, 1)], [], [], [], [],
+            [run(work, work, "#d77757")], [], [run(rule, rule, nil, 2)],
+        ], suggestion: nil, meter: nil)
+        s.fills = [nil, nil, nil, nil, nil, nil, "#5a2a30", "#234a30", nil, nil, nil, nil]
+        s.rows = Array(0..<lines.count)
+        s.oldest = 0
+        var meter = RemoteMeter()
+        meter.context = .init(used: 84_000, size: 200_000)
+        meter.limits = [.init(kind: "five_hour", used: 41, resets: 0), .init(kind: "seven_day", used: 63, resets: 0)]
+        s.meter = meter
+        return s
+    }
+}

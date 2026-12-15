@@ -1,0 +1,417 @@
+import AppKit
+import Combine
+import SwiftUI
+
+/// Каким Mac управляет главное окно: этим или другим (remote/PROTOCOL.md, роль «другой Mac»). Переключение меняет
+/// только содержимое окна: агенты этого Mac работают дальше. Режим не переживает перезапуск, приложение всегда
+/// открывается на этом Mac, поэтому Touch ID сам по себе при запуске не появляется.
+@MainActor
+final class RemoteMacMode: ObservableObject {
+    static let shared = RemoteMacMode()
+
+    /// Сопряженные Mac из macs.json.
+    @Published private(set) var macs: [RemoteMac] = []
+    /// Список не прочитался: файл испорчен. Новое сопряжение его не перезапишет.
+    @Published private(set) var listBroken = false
+    /// Сеанс с Mac, которым управляет окно. nil: окно показывает этот Mac.
+    @Published private(set) var session: RemoteMacSession?
+    /// Открытая вкладка того Mac.
+    @Published private(set) var selected: String?
+    @Published var showPairing = false
+    @Published var showNewSession = false
+    /// Проект, с которым откроется лист новой сессии (id на том Mac).
+    @Published var newSessionProject: String?
+    /// Вкладка, которую просят закрыть: агент на том Mac завершится, поэтому сначала вопрос.
+    @Published var closing: RemoteTab?
+    @Published private(set) var feed: RemoteMacFeed?
+    /// Связь есть, команды пройдут. Отдельно от сеанса: его обратный отсчет каждую секунду перестраивал бы меню.
+    @Published private(set) var connected = false
+
+    /// Неотправленные запросы, у каждой вкладки свой. Не @Published: иначе каждая буква перерисовывала бы окно.
+    var drafts: [String: String] = [:]
+
+    private let store: RemoteMacStore
+    private let dial: RelayDialer
+    private let now: () -> Date
+    private(set) var keys: RemoteMacKeys
+    private var watch: Set<AnyCancellable> = []
+    private var known: [RemoteTab] = []
+    /// Вкладка, которую только что открыли отсюда: список с ней приходит позже ответа.
+    private var opening: String?
+
+    var active: Bool { session != nil }
+    var mac: RemoteMac? { session?.mac }
+    var tab: RemoteTab? { session?.tabs.first { $0.id == selected } }
+
+    init(store: RemoteMacStore = RemoteMacStore(), keys: RemoteMacKeys? = nil,
+         dial: @escaping RelayDialer = { URLRelaySocket($0) }, now: @escaping () -> Date = Date.init) {
+        self.store = store
+        self.now = now
+        self.dial = dial
+        self.keys = keys ?? EnclaveMacKeys(reason: {
+            L(UserDefaults.standard.string(forKey: "lastLang") ?? "en").t("управлять другим Mac", "control another Mac")
+        })
+        reload()
+        observeSystem()
+    }
+
+    /// Блокировка экрана закрывает канал и забывает проверку Touch ID. Сон рвет соединение без сообщения, поэтому
+    /// после пробуждения не ждем паузы между попытками.
+    private func observeSystem() {
+        DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsLocked"))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.screenLocked() } }.store(in: &watch)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.session?.retryNow() } }.store(in: &watch)
+    }
+
+    func screenLocked() {
+        keys.lock()
+        session?.lock()
+    }
+
+    // MARK: список
+
+    func reload() {
+        if Demo.active { return }
+        do {
+            macs = try store.load()
+            listBroken = false
+        } catch {
+            macs = []
+            listBroken = true
+        }
+    }
+
+    func save(_ mac: RemoteMac) throws {
+        try store.put(mac)
+        reload()
+    }
+
+    /// Забыть Mac здесь. На нем доступ остается, пока его не отзовут там.
+    func forget(_ mac: RemoteMac) throws {
+        if self.mac?.id == mac.id { leave() }
+        try store.forget(mac.id)
+        reload()
+    }
+
+    /// Сопряжение с новым Mac. После него окно сразу переходит к нему без второго вопроса Touch ID.
+    func pairing() -> RemoteMacPairing {
+        RemoteMacPairing(keys: keys, dial: dial, save: { [weak self] in try self?.save($0) })
+    }
+
+    // MARK: режим
+
+    func enter(_ mac: RemoteMac) {
+        // тот же ящик с новым сопряжением это уже другой ключ, сеанс нужен новый
+        if self.mac?.phoneId == mac.phoneId { return }
+        session?.stop()
+        let s = RemoteMacSession(mac, keys: keys, dial: dial, now: now)
+        attach(s)
+        s.start()
+    }
+
+    /// Вернуться к этому Mac. Следующий вход снова спросит Touch ID.
+    func leave() {
+        guard active else { return }
+        session?.stop()
+        keys.lock()
+        detach()
+    }
+
+    private func attach(_ s: RemoteMacSession) {
+        detach()
+        session = s
+        s.$tabs.sink { [weak self] in self?.tabsChanged($0) }.store(in: &sessionWatch)
+        s.$connection.map { $0 == .online }.removeDuplicates().sink { [weak self] in self?.connected = $0 }.store(in: &sessionWatch)
+    }
+
+    private var sessionWatch: Set<AnyCancellable> = []
+
+    private func detach() {
+        sessionWatch = []
+        feed?.stop()
+        feed = nil
+        session = nil
+        connected = false
+        selected = nil
+        known = []
+        drafts = [:]
+        opening = nil
+        closing = nil
+        showNewSession = false
+        newSessionProject = nil
+    }
+
+    // MARK: вкладки
+
+    /// Верхний ряд: вкладки агентов. Параллельные задачи с открытым родителем стоят сразу за ним.
+    static func ordered(_ tabs: [RemoteTab]) -> [RemoteTab] {
+        let ids = Set(tabs.map(\.id))
+        let children = Dictionary(grouping: tabs.filter { $0.parent.map(ids.contains) == true && $0.parent != $0.id }, by: { $0.parent! })
+        var out: [RemoteTab] = []
+        func add(_ t: RemoteTab) {
+            guard !out.contains(where: { $0.id == t.id }) else { return }
+            out.append(t)
+            children[t.id]?.forEach(add)
+        }
+        tabs.filter { $0.parent.map(ids.contains) != true || $0.parent == $0.id }.forEach(add)
+        // родители по кругу: такого быть не должно, но вкладку лучше показать, чем потерять
+        tabs.forEach(add)
+        return out
+    }
+
+    /// Какую вкладку открыть, когда список изменился: прежнюю, а если ее закрыли, соседнюю.
+    static func next(selected: String?, before: [RemoteTab], now: [RemoteTab]) -> String? {
+        if let selected, now.contains(where: { $0.id == selected }) { return selected }
+        let i = before.firstIndex { $0.id == selected } ?? 0
+        return now.isEmpty ? nil : now[min(i, now.count - 1)].id
+    }
+
+    private func tabsChanged(_ raw: [RemoteTab]) {
+        let now = Self.ordered(raw)
+        if let opening, now.contains(where: { $0.id == opening }) {
+            self.opening = nil
+            select(opening)
+        } else if opening == nil || selected == nil || !now.contains(where: { $0.id == selected }) {
+            select(Self.next(selected: selected, before: known, now: now))
+        }
+        known = now
+    }
+
+    func select(_ id: String?) {
+        guard id != selected || (id != nil && feed == nil) else { return }
+        selected = id
+        feed?.stop()
+        guard let id, let session else { return feed = nil }
+        let f = RemoteMacFeed(session: session, tab: id)
+        feed = f
+        f.start()
+    }
+
+    /// Вкладка открылась по нашей просьбе: показать ее, как только она придет в списке.
+    func opened(_ id: String) {
+        if known.contains(where: { $0.id == id }) { select(id) } else { opening = id }
+    }
+
+    func select(number n: Int) {
+        // как в Safari: ⌘9 это последняя
+        guard !known.isEmpty, n == 9 || n <= known.count else { return }
+        select(n == 9 ? known.last?.id : known[n - 1].id)
+    }
+
+    func selectNeighbor(_ step: Int) {
+        guard let i = known.firstIndex(where: { $0.id == selected }) else { return }
+        select(known[(i + step + known.count) % known.count].id)
+    }
+
+    func selectWaiting() {
+        if let t = known.first(where: { $0.status == "waiting" }) { select(t.id) }
+    }
+
+    func askNewSession(project: String? = nil) {
+        guard connected else { return }
+        newSessionProject = project
+        showNewSession = true
+    }
+
+    /// Лист сопряжения закрыли, а к тому Mac не перешли: проверка Touch ID дальше не действует.
+    func pairingClosed() {
+        if !active { keys.lock() }
+    }
+
+    // MARK: команды меню
+
+    /// Что делает сочетание главного окна, пока оно управляет другим Mac.
+    enum Command { case there, same, off }
+
+    /// Перечислены все действия: новое не соберется, пока для него не решено, можно ли его на другом Mac.
+    static func command(_ action: ShortcutAction) -> Command {
+        switch action {
+        case .newSession, .newTab, .closeTab, .nextTab, .previousTab, .waitingTab: .there
+        // боковая панель есть в обоих режимах, остальные открывают свои окна этого Mac
+        case .sidebar, .library, .usage, .showApp: .same
+        case .newTerminal, .previousPrompt, .nextPrompt, .restart, .parallel, .palette, .ask, .shot, .translateInput,
+             .editInput, .inspector, .browser: .off
+        }
+    }
+
+    func disabled(_ action: ShortcutAction) -> Bool {
+        guard active else { return false }
+        switch Self.command(action) {
+        case .same: return false
+        case .off: return true
+        case .there: return !connected || action == .closeTab && tab?.readOnly != false
+        }
+    }
+
+    /// Выполнить действие на том Mac. true: локальной вкладке оно не достается, даже если здесь делать нечего.
+    /// false: окно показывает этот Mac или действие от режима не зависит.
+    func run(_ action: ShortcutAction) -> Bool {
+        guard active, Self.command(action) != .same else { return false }
+        guard !disabled(action) else { return true }
+        switch action {
+        case .newSession, .newTab: askNewSession()
+        case .closeTab: closing = tab
+        case .nextTab: selectNeighbor(1)
+        case .previousTab: selectNeighbor(-1)
+        case .waitingTab: selectWaiting()
+        default: break
+        }
+        return true
+    }
+
+    // MARK: демо
+
+    func demo(mac: RemoteMac, connection: RemoteMacSession.Connection, hello: RemoteMacHello, tabs: [RemoteTab],
+              approvals: [RemoteApproval], projects: [RemoteProject], screen: RemoteScreen) {
+        macs = [mac]
+        let s = RemoteMacSession(mac, keys: keys, dial: dial)
+        attach(s)
+        s.demo(connection: connection, hello: hello, tabs: tabs, approvals: approvals, projects: projects)
+        feed?.demo(screen)
+    }
+}
+
+/// Экран открытой вкладки другого Mac: снимок по опросу, подгруженная история и отправка.
+@MainActor
+final class RemoteMacFeed: ObservableObject {
+    /// После изменения экрана спрашиваем чаще: агент пишет. Тихий экран и окно в фоне реже.
+    static let quick = 0.5, calm = 1.5, background = 4.0
+    static let step = 300
+
+    @Published private(set) var screen: RemoteScreen?
+    /// История и экран одним списком.
+    @Published private(set) var lines: [RemoteLine] = []
+    @Published private(set) var error: String?
+    @Published private(set) var sending = false
+    @Published private(set) var loadingEarlier = false
+
+    let tab: String
+    private weak var session: RemoteMacSession?
+    private var job: Task<Void, Never>?
+    private var wake: CheckedContinuation<Void, Never>?
+    private var sleepNumber = 0
+    /// Разбудили, пока опрос шел: следующую паузу пропустить.
+    private var poked = false
+    private var scroll = RemoteMacScrollback()
+
+    init(session: RemoteMacSession, tab: String) {
+        self.session = session
+        self.tab = tab
+    }
+
+    func start() {
+        guard job == nil, !Demo.active else { return }
+        job = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let delay = await self?.poll() else { return }
+                await self?.pause(delay)
+            }
+        }
+    }
+
+    func stop() {
+        job?.cancel()
+        job = nil
+        poke()
+    }
+
+    /// Не ждать паузы: отправили запрос или нажали клавишу.
+    func poke() {
+        guard let wake else { return poked = true }
+        self.wake = nil
+        wake.resume()
+    }
+
+    private func pause(_ seconds: Double) async {
+        guard !Task.isCancelled else { return }
+        if poked { return poked = false }
+        sleepNumber += 1
+        let n = sleepNumber
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, self.sleepNumber == n else { return }
+            self.poke()
+        }
+        await withCheckedContinuation { wake = $0 }
+    }
+
+    private func poll() async -> Double {
+        guard let session, session.connection == .online else { return Self.quick }
+        do {
+            let next = try await session.screen(tab)
+            guard !Task.isCancelled else { return 0 }
+            // строки, которые ушли с экрана с прошлого раза: без них в тексте была бы дыра
+            if let gap = scroll.gap(before: next) {
+                let chunk = try await session.history(tab, from: gap.lowerBound, to: gap.upperBound)
+                guard !Task.isCancelled else { return 0 }
+                scroll.append(chunk)
+            }
+            let changed = next != screen
+            if changed {
+                scroll.show(next)
+                screen = next
+                lines = scroll.lines
+            }
+            if error != nil { error = nil }
+            return !NSApp.isActive ? Self.background : changed ? Self.quick : Self.calm
+        } catch RemoteMacError.refused(let code) {
+            if error != code { error = code }
+        } catch {
+            // связь: о ней говорит сам сеанс
+        }
+        return Self.calm
+    }
+
+    var canLoadEarlier: Bool {
+        guard let first = scroll.first, let oldest = screen?.oldest else { return false }
+        return first > oldest
+    }
+
+    /// Долистали до верха: еще строки истории.
+    func loadEarlier() {
+        guard !loadingEarlier, canLoadEarlier, let session, let first = scroll.first, let oldest = screen?.oldest else { return }
+        loadingEarlier = true
+        Task {
+            defer { loadingEarlier = false }
+            guard let chunk = try? await session.history(tab, from: max(oldest, first - Self.step), to: first) else { return }
+            if scroll.prepend(chunk, before: first) { lines = scroll.lines }
+        }
+    }
+
+    /// Действие во вкладке и сразу свежий экран. Ошибка остается на экране до следующего удачного действия.
+    @discardableResult
+    func act(_ work: (RemoteMacSession) async throws -> Void) async -> Bool {
+        guard let session, !sending else { return false }
+        sending = true
+        defer { sending = false }
+        do {
+            try await work(session)
+            actionError = nil
+            poke()
+            return true
+        } catch RemoteMacError.refused("gone") {
+            // на вопрос уже ответили там: свежий экран это покажет
+            poke()
+            return false
+        } catch RemoteMacError.refused(let code) {
+            actionError = code
+        } catch RemoteMacError.tooLong {
+            actionError = "too-long"
+        } catch {
+            actionError = "link"
+        }
+        return false
+    }
+
+    /// Почему последнее действие не прошло: код отказа, too-long или link.
+    @Published var actionError: String?
+
+    func demo(_ screen: RemoteScreen) {
+        scroll.show(screen)
+        self.screen = screen
+        lines = scroll.lines
+    }
+}

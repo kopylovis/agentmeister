@@ -344,7 +344,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, LocalProcessT
 
     /// Агент закончил, пока вкладка в фоне: звонок на вкладке, если в настройках звонок подсвечивает вкладку.
     func markCompletion() {
-        if Workspace.main?.selected != id && TerminalPrefs.bell == "tab" { rang = true }
+        if (Workspace.main?.selected != id || RemoteMacMode.shared.active) && TerminalPrefs.bell == "tab" { rang = true }
     }
 
     deinit {
@@ -1398,6 +1398,8 @@ final class Workspace: ObservableObject {
 
     /// select: false оставляет выбранной нынешнюю вкладку. Так открываются вкладки, которые попросил агент.
     func open(_ spec: LaunchSpec, select: Bool = true) {
+        // вкладку открыл человек: показать ее, а не оставить за окном другого Mac. Запросы агентов идут с select: false
+        if select { RemoteMacMode.shared.leave() }
         // Сессия уже открыта во вкладке: переходим к ней, а не запускаем второй Claude на той же переписке
         if let sid = spec.resumeId, let tab = tabs.first(where: { $0.sessionId == sid && $0.running }) {
             selected = tab.id
@@ -1720,10 +1722,13 @@ final class Workspace: ObservableObject {
     /// Обмен с редактором editor/agentmeister при переводе строки ввода: edit-<вкладка>.json, .status.json и .cancel.
     static let translateDir = (appDir as NSString).appendingPathComponent("translate")
 
+    /// Вкладка перед глазами. Окно управляет другим Mac: ни одна, и о своих агентах хук уведомит как обычно.
+    func frontTab(remote: Bool) -> String { remote ? "" : current?.id.uuidString.lowercased() ?? "" }
+
     /// Записать, какая вкладка выбрана и активно ли окно. Хук уведомлений не шлет уведомление о вкладке,
     /// на которую ты и так смотришь.
     func writeFront(active: Bool) {
-        let front: [String: Any] = ["tab": current?.id.uuidString.lowercased() ?? "", "active": active,
+        let front: [String: Any] = ["tab": frontTab(remote: RemoteMacMode.shared.active), "active": active,
                                     "at": Date().timeIntervalSince1970]
         try? FileManager.default.createDirectory(atPath: Self.appDir, withIntermediateDirectories: true)
         if let data = try? JSONSerialization.data(withJSONObject: front) {
@@ -1752,6 +1757,7 @@ final class Workspace: ObservableObject {
             return false
         }
         current?.rang = false
+        RemoteMacMode.shared.leave()
         Self.bringMainWindowForward()
         return true
     }

@@ -1391,7 +1391,7 @@ app through TestFlight; [remote.monoroh.com](https://remote.monoroh.com) explain
   nor which phone connected: the two talk Noise (`remote/PROTOCOL.md`). The Mac connects out to it, the app opens no
   listening port.
 - **Setup.** Settings › Remote access (or `agentmeister remote relay <url> --page <url>`, `agentmeister remote on`).
-- **Pairing.** Pair a phone shows a QR code for 2 minutes. Scan it in the app or with the camera, then type the six
+- **Pairing.** Pair a phone or a Mac shows a QR code for 2 minutes. Scan it in the app or with the camera, then type the six
   digits from the phone on the Mac. Up to 3 phones, each with its own key; revoke one in the same pane or with
   `agentmeister remote forget <id>`.
 - **Tabs and screens.** Tabs with their status, route and project icon; the tab's screen with colors, rewrapped
@@ -1426,3 +1426,17 @@ macOS rounds the corners. Notify rebuilds the helper when the PNG changes. Notif
 show the previous icon until you log out or restart.
 
 Log: `~/Library/Logs/mnrh-claude-restart.log`.
+
+### Control another Mac
+
+The main window can control another Mac the way the phone does. The switcher above the projects picks whose tabs the
+window shows. Agents on this Mac keep running, and their notifications keep coming.
+
+1. On the Mac you want to control: Settings › Remote access, Pair a phone or a Mac, Copy link. Access must be on there.
+2. On this Mac: the switcher, Connect another Mac, paste the link, and type the six digits it shows on the other Mac.
+   Do it while both Macs are near you, the link works for two minutes.
+
+You see the tabs and their screens, send prompts, answer questions, plans and permission requests, and open, resume and
+close sessions. Sessions open only through that Mac's proxy. Terminal tabs are view-only. The key lives in the Secure
+Enclave and works after Touch ID or your password: when you switch to the other Mac and again after the screen locks.
+To close access, revoke this Mac in the other one's settings. It counts towards the same limit of 3 devices as phones.

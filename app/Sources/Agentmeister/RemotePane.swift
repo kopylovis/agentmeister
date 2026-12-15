@@ -38,7 +38,7 @@ struct RemotePane: View {
         PaneTitle(l.t("Удаленный доступ", "Remote access"))
         if let r = data?.remote {
             GlassSection {
-                row(l.t("Доступ с телефона", "Access from the phone"),
+                row(l.t("Доступ с телефона и другого Mac", "Access from a phone or another Mac"),
                     l.t("Телефон видит вкладки и отвечает агентам через твой ретранслятор. Сам телефон к Anthropic, OpenAI и Google не ходит: к ним ходит только Mac, своим маршрутом.",
                         "The phone sees the tabs and answers agents through your relay. The phone itself never talks to Anthropic, OpenAI or Google: only the Mac does, on its own route.")) {
                     HeaderSwitch(label: "remote", on: r.enabled) { run(["remote", $0 ? "on" : "off"]) }
@@ -120,6 +120,7 @@ struct RemotePane: View {
                 }
             }
             phones(r)
+            OtherMacsSection(l: l)
             Note(text: l.t("Запросы разрешения Claude Code приходят и на телефон, пока он сопряжен. Засчитывается первый ответ: в терминале, на телефоне или в Telegram. Ответ телефона Mac записывает в папку, закрытую для сессий в песочнице proxy, и подписывает тем, что показал, так что агент не ответит за тебя.",
                            "Claude Code permission requests also go to the phone while one is paired. The first answer counts: in the terminal, on the phone or in Telegram. The Mac writes the phone's answer to a folder proxied sessions can't write to and binds it to what it showed, so the agent can't answer for you."))
             Note(text: l.t("Ключ Mac, токен и список телефонов лежат в ~/.config/agentmeister/remote. Сессиям в песочнице proxy эта папка закрыта и на чтение, и на запись. Вкладки напрямую и Antigravity идут без песочницы и видят ее, как и остальные секреты на этом Mac.",
@@ -133,25 +134,25 @@ struct RemotePane: View {
     private func phones(_ r: SettingsData.Remote) -> some View {
         GlassSection(spacing: 10) {
             HStack {
-                Text(l.t("Телефоны", "Phones")).font(.system(size: 13, weight: .semibold))
+                Text(l.t("Кто управляет этим Mac", "Who controls this Mac")).font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Button {
                     bridge.startPairing()
                     pairingOpen = true
-                } label: { Label(l.t("Подключить телефон", "Pair a phone"), systemImage: "qrcode") }
+                } label: { Label(l.t("Подключить телефон или Mac", "Pair a phone or a Mac"), systemImage: "qrcode") }
                 .buttonStyle(PillStyle(small: true))
                 .disabled(bridge.status != .online && !Demo.active)
                 .help(bridge.status == .online ? "" : l.t("Сначала включи доступ и дождись подключения к ретранслятору",
                                                           "Turn access on and wait for the relay connection first"))
             }
             if r.phones.isEmpty {
-                Text(l.t("Пока ни одного. Телефон подключается по QR, код с его экрана вводится здесь.",
-                         "None yet. A phone pairs with a QR code, and you type the code from its screen here."))
+                Text(l.t("Пока никого. Телефон подключается по QR, другой Mac по ссылке, а код с его экрана вводится здесь.",
+                         "No one yet. A phone pairs with a QR code, another Mac with a link, and you type the code from its screen here."))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
             ForEach(r.phones) { p in
                 HStack(spacing: 10) {
-                    Image(systemName: "iphone").foregroundStyle(Ink.muted)
+                    Image(systemName: p.device?.contains("Mac") == true ? "laptopcomputer" : "iphone").foregroundStyle(Ink.muted).frame(width: 18)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.title(l)).font(.system(size: 13, weight: .medium))
                         Text(p.subtitle(l)).font(.system(size: 11)).foregroundStyle(Ink.muted)
@@ -228,11 +229,11 @@ struct RemotePairSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(l.t("Подключить телефон", "Pair a phone")).font(.system(size: 17, weight: .semibold))
+            Text(l.t("Подключить телефон или Mac", "Pair a phone or a Mac")).font(.system(size: 17, weight: .semibold))
             switch bridge.pairing {
             case .waiting(let link, let expires):
-                Text(l.t("Отсканируй код в приложении Agentmeister на телефоне или камерой: ссылка откроет приложение.",
-                         "Scan the code in the Agentmeister app on the phone, or with the camera: the link opens the app."))
+                Text(l.t("Отсканируй код в приложении Agentmeister на телефоне или камерой: ссылка откроет приложение. Для другого Mac скопируй ссылку и вставь ее там, в переключателе Mac над проектами.",
+                         "Scan the code in the Agentmeister app on the phone, or with the camera: the link opens the app. For another Mac, copy the link and paste it there, in the Mac switcher above the projects."))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()
@@ -250,10 +251,10 @@ struct RemotePairSheet: View {
                     .buttonStyle(PillStyle(small: true))
                 }
             case .confirm(let device, let attempts, _):
-                Text(l.t("Телефон прошел проверку. Введи шесть цифр с его экрана.", "The phone got through. Type the six digits from its screen."))
+                Text(l.t("Устройство прошло проверку. Введи шесть цифр с его экрана.", "The device got through. Type the six digits from its screen."))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted)
                 if !device.isEmpty {
-                    Text(l.t("Модель со слов телефона: ", "Model, as the phone says: ") + device)
+                    Text(l.t("Название с его слов: ", "It calls itself: ") + device)
                         .font(.system(size: 12)).foregroundStyle(Ink.text2)
                 }
                 TextField("123 456", text: $code)
@@ -261,17 +262,17 @@ struct RemotePairSheet: View {
                     .font(.system(size: 22, weight: .semibold, design: .monospaced))
                     .frame(width: 160)
                     .onSubmit(confirm)
-                TextField(l.t("Имя телефона (необязательно)", "Phone name (optional)"), text: $name)
+                TextField(l.t("Имя (необязательно)", "Name (optional)"), text: $name)
                     .textFieldStyle(.roundedBorder).frame(width: 260)
                 if attempts < 3 {
                     Text(l.t("Код не совпал. Осталось попыток: \(attempts)", "The code didn't match. Tries left: \(attempts)"))
                         .font(.system(size: 12)).foregroundStyle(Ink.red)
                 }
-                Text(l.t("Если цифры на телефоне другие или телефона рядом нет, отмени: QR мог увидеть кто-то еще.",
-                         "If the phone shows other digits or isn't with you, cancel: someone else may have seen the QR code."))
+                Text(l.t("Если цифры там другие или устройства рядом нет, отмени: код мог увидеть кто-то еще.",
+                         "If it shows other digits or isn't with you, cancel: someone else may have seen the code."))
                     .font(.system(size: 11)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             case .paired(let who):
-                Label(l.t("Телефон подключен", "Phone paired") + (who.isEmpty ? "" : ": " + who), systemImage: "checkmark.circle.fill")
+                Label(l.t("Подключено", "Paired") + (who.isEmpty ? "" : ": " + who), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Ink.teal)
             case .failed(let why):
                 Label(reason(why), systemImage: "exclamationmark.triangle").foregroundStyle(Ink.red)
@@ -313,7 +314,7 @@ struct RemotePairSheet: View {
 }
 
 /// Сколько осталось до конца срока QR.
-private struct Countdown: View {
+struct Countdown: View {
     let until: Date
     let l: L
 

@@ -1,0 +1,909 @@
+import SwiftUI
+
+// Второе лицо главного окна: управление другим Mac. Отдельное дерево видов, а не подмена локальных вкладок: локальная
+// вкладка владеет процессом и терминалом, и команда, попавшая не туда, остановила бы агента, которого не видно.
+
+enum RemoteMacText {
+    /// Почему действие не прошло: код отказа того Mac, too-long или link.
+    static func refusal(_ code: String, _ l: L) -> String {
+        switch code {
+        case "no-tab": l.t("Этой вкладки на том Mac уже нет", "That tab is gone on the other Mac")
+        case "read-only": l.t("Эту вкладку отсюда можно только смотреть", "This tab is view only from here")
+        case "exited": l.t("Процесс во вкладке завершился", "The process in the tab has exited")
+        case "bad-text": l.t("Запрос пустой или длиннее 16 000 знаков", "The prompt is empty or longer than 16,000 characters")
+        case "too-long": l.t("Запрос слишком длинный для одного сообщения", "The prompt is too long for one message")
+        case "gone": l.t("Этого на том Mac уже нет", "That's already gone on the other Mac")
+        case "live": l.t("Эта сессия уже идет в другом окне того Mac", "That session is already running in another window of that Mac")
+        case "no-project": l.t("Этого проекта на том Mac нет", "That project isn't on the other Mac")
+        case "bad-agent": l.t("Такого агента на том Mac нет", "That agent isn't on the other Mac")
+        case "route": l.t("Отсюда сессии открываются только через proxy. Выбери маршрут через proxy",
+                          "Sessions open only via proxy from here. Pick a proxy route")
+        case "no-model": l.t("На том Mac не выбрана модель для Ori", "No Ori model is chosen on the other Mac")
+        case "link": l.t("Нет связи с тем Mac, запрос не подтвержден", "No link to the other Mac, the request isn't confirmed")
+        case "unsupported": l.t("На том Mac старая версия Agentmeister, она этого не умеет",
+                                "The other Mac runs an older Agentmeister that can't do this")
+        default: l.t("Тот Mac отказал: \(code)", "The other Mac refused: \(code)")
+        }
+    }
+
+    static func status(_ c: RemoteMacSession.Connection, _ l: L) -> String {
+        switch c {
+        case .paused: l.t("отключен", "disconnected")
+        case .connecting: l.t("подключается", "connecting")
+        case .online: l.t("на связи", "online")
+        case .offline: l.t("нет связи", "offline")
+        case .locked: l.t("заперто", "locked")
+        case .keyLost: l.t("нужно сопрячь заново", "needs pairing again")
+        }
+    }
+
+    static func route(_ t: RemoteTab, _ l: L) -> String {
+        if t.direct { return l.direct }
+        let via = t.cascade ? l.t("каскад", "cascade") : t.subscription
+        return ["proxy", via, t.exit].compactMap { $0 }.joined(separator: " ")
+    }
+}
+
+/// Каким Mac управляет окно. Стоит вверху боковой панели в обоих режимах, поэтому место возврата всегда одно.
+struct MacSwitcher: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject private var mode = RemoteMacMode.shared
+    /// В узкой рельсе только значок.
+    var compact = false
+    var l: L { L(backend.state.lang) }
+
+    private var name: String { mode.mac?.name ?? l.t("Этот Mac", "This Mac") }
+
+    var body: some View {
+        Menu {
+            Toggle(l.t("Этот Mac", "This Mac"), isOn: Binding(get: { !mode.active }, set: { _ in mode.leave() }))
+            ForEach(mode.macs) { mac in
+                Toggle(mac.name, isOn: Binding(get: { mode.mac?.id == mac.id }, set: { _ in mode.enter(mac) }))
+            }
+            Divider()
+            Button(l.t("Подключить другой Mac…", "Connect another Mac…")) { mode.showPairing = true }
+        } label: {
+            if compact {
+                Image(systemName: mode.active ? "display" : "laptopcomputer")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(mode.active ? Ink.modeOn : Ink.text2)
+                    .frame(width: 46, height: 36)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(mode.active ? Ink.modeOnBg : Ink.modeOffBg))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(mode.active ? Ink.modeOnBorder : Ink.modeOffBorder))
+                    .overlay(alignment: .bottomTrailing) {
+                        if let s = mode.session { RemoteLinkDot(session: s, size: 8).offset(x: 2, y: 2) }
+                    }
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: mode.active ? "display" : "laptopcomputer").font(.system(size: 12, weight: .medium))
+                        .frame(width: 18)
+                    Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    if let s = mode.session { RemoteLinkDot(session: s) }
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.faint)
+                }
+                .foregroundStyle(mode.active ? Ink.modeOn : Ink.text2)
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(RoundedRectangle(cornerRadius: 10).fill(mode.active ? Ink.modeOnBg : Ink.modeOffBg))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(mode.active ? Ink.modeOnBorder : Ink.modeOffBorder))
+                .contentShape(Rectangle())
+            }
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.hover(10, .overlay))
+        .help(mode.active ? l.t("Окно управляет \(name). Агенты этого Mac работают дальше", "The window controls \(name). This Mac's agents keep running")
+              : l.t("Каким Mac управляет окно", "Which Mac this window controls"))
+        .accessibilityLabel(l.t("Окно управляет: \(name)", "The window controls: \(name)"))
+    }
+}
+
+private struct RemoteLinkDot: View {
+    @ObservedObject var session: RemoteMacSession
+    var size: CGFloat = 7
+
+    var body: some View {
+        let c = session.connection
+        GlowDot(color: c == .online ? SessionDot.idle : c == .connecting ? SessionDot.busy : Ink.amberDot, size: size)
+    }
+}
+
+extension RemoteMacSession {
+    /// Вкладки для показа. Заперто: названия сессий тоже скрыты.
+    var shownTabs: [RemoteTab] {
+        connection == .locked || connection == .keyLost ? [] : RemoteMacMode.ordered(tabs)
+    }
+}
+
+/// Раскладка окна, которое управляет другим Mac: те же карточки, что у CardsLayout, без панели сессии.
+struct RemoteMacLayout: View {
+    @EnvironmentObject var ui: UIState
+    @ObservedObject var session: RemoteMacSession
+    @AppStorage("layout.sidebarWidth") private var savedWidth = 250.0
+    @State private var dragged: Double?
+
+    private static let gap = CardsLayout<EmptyView>.gap
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = dragged ?? savedWidth
+            let wide = !ui.sidebarCollapsed && geo.size.width - Self.gap * 2 >= width + CardsLayout<EmptyView>.mainMin + Self.gap
+            HStack(spacing: 0) {
+                Group {
+                    if wide { RemoteMacSidebar(session: session) } else { RemoteMacRail(session: session) }
+                }
+                .frame(width: wide ? width : CardsLayout<EmptyView>.railWidth)
+                .clipShape(.windowCard)
+                .glassEffect(.regular, in: .windowCard)
+                if wide {
+                    ResizeHandle(width: width, range: 200...380, sign: 1) { w, done in
+                        if done { savedWidth = w; dragged = nil } else { dragged = w }
+                    }
+                } else {
+                    Color.clear.frame(width: Self.gap)
+                }
+                VStack(spacing: 10) {
+                    RemoteMacHeader(session: session)
+                    RemoteMacDetail(session: session)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .padding(.horizontal, 4)
+                .frame(minWidth: CardsLayout<EmptyView>.mainMin, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+            .padding(Self.gap)
+            .animation(.snappy(duration: 0.25), value: wide)
+        }
+    }
+}
+
+struct RemoteMacHeader: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject var session: RemoteMacSession
+    var l: L { L(backend.state.lang) }
+
+    private var subtitle: String {
+        guard session.connection == .online else { return RemoteMacText.status(session.connection, l) }
+        let waiting = session.tabs.filter { $0.status == "waiting" }.count
+        let count = l.tabs(session.tabs.count)
+        return waiting > 0 ? count + ", " + l.t("\(waiting) ждет ответа", "\(waiting) waiting for you") : count
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SidebarToggle()
+                .padding(3)
+                .glassEffect(.regular, in: .capsule)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(session.mac.name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                Text(subtitle).font(.system(size: 11)).foregroundStyle(Ink.muted)
+            }
+            .fixedSize()
+            .padding(.horizontal, 6)
+            Spacer(minLength: 12)
+            Button(l.t("Вернуться на этот Mac", "Back to this Mac")) { RemoteMacMode.shared.leave() }
+                .buttonStyle(PillStyle(small: true))
+            Button {
+                RemoteMacMode.shared.askNewSession(project: nil)
+            } label: {
+                Label(l.newSession, systemImage: "plus").labelStyle(.titleAndIcon).fixedSize()
+                    .fontWeight(.medium)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 28)
+                    .background(Capsule().fill(Color.accentColor))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.hoverCapsule(.brighten))
+            .shortcutHelp(l.t("Новая сессия на \(session.mac.name)", "New session on \(session.mac.name)"), .newSession)
+            .disabled(session.connection != .online)
+            .opacity(session.connection == .online ? 1 : 0.5)
+            .padding(3)
+            .glassEffect(.regular, in: .capsule)
+        }
+        .frame(height: 40)
+        .padding(.top, 2)
+        .background(WindowDragArea())
+    }
+}
+
+// MARK: - Боковая панель
+
+/// Вкладки того Mac по проектам, внизу сколько агентов работает на этом.
+struct RemoteMacSidebar: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject var session: RemoteMacSession
+    @ObservedObject private var mode = RemoteMacMode.shared
+    /// Проекты без вкладок, для новой сессии в один клик.
+    @State private var projects: [RemoteProject] = []
+    var l: L { L(backend.state.lang) }
+
+    private var groups: [(name: String, tabs: [RemoteTab])] {
+        var out: [(name: String, tabs: [RemoteTab])] = []
+        for t in session.shownTabs {
+            if let i = out.firstIndex(where: { $0.name == t.project }) { out[i].tabs.append(t) } else { out.append((t.project, [t])) }
+        }
+        return out
+    }
+
+    var body: some View {
+        let groups = self.groups
+        let idle = session.connection == .locked ? [] : projects.filter { p in !groups.contains { $0.name == p.name } }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(groups, id: \.name) { group in
+                    projectRow(group.name, count: group.tabs.count)
+                    ForEach(group.tabs, id: \.id) { t in tabRow(t) }
+                }
+                if !idle.isEmpty {
+                    SectionCaption(text: l.t("Без вкладок", "No tabs open")).padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 2)
+                    ForEach(idle, id: \.id) { p in projectRow(p.name, count: 0, id: p.id) }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 40).frame(maxWidth: .infinity).background(WindowDragArea())
+                MacSwitcher().padding(.horizontal, 10).padding(.bottom, 8)
+            }
+            .blurBar(edge: .top)
+        }
+        .safeAreaBar(edge: .bottom, spacing: 0) { LocalAgentsRow().padding(.horizontal, 8).padding(.bottom, 8) }
+        .task(id: session.connection == .online) {
+            guard session.connection == .online else { return }
+            if let found = try? await session.projects() { projects = found.projects }
+        }
+    }
+
+    private func projectRow(_ name: String, count: Int, id: String? = nil) -> some View {
+        Button {
+            mode.askNewSession(project: id ?? projects.first { $0.name == name }?.id)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "folder").font(.system(size: 12)).foregroundStyle(Ink.muted).frame(width: 18)
+                Text(name).font(.system(size: 13)).foregroundStyle(count > 0 ? Ink.text : Ink.muted).lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "plus").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.faint)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.hover(8))
+        .help(l.t("Новая сессия в \(name)", "New session in \(name)"))
+    }
+
+    private func tabRow(_ t: RemoteTab) -> some View {
+        Button { mode.select(t.id) } label: {
+            HStack(spacing: 8) {
+                RemoteTabDot(tab: t).frame(width: 18)
+                Text(t.title.isEmpty ? l.untitled : t.title).font(.system(size: 12)).foregroundStyle(Ink.text2)
+                    .lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 10)
+            .padding(.leading, t.parent == nil ? 16 : 30)
+            .frame(height: 26)
+            .modifier(HoverFill(selected: t.id == mode.selected, radius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(t.title)
+    }
+}
+
+/// Узкая рельса: переключатель и вкладки значками агентов.
+struct RemoteMacRail: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject var session: RemoteMacSession
+    @ObservedObject private var mode = RemoteMacMode.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                ForEach(session.shownTabs, id: \.id) { t in
+                    Button { mode.select(t.id) } label: {
+                        AgentBadge(agent: LaunchSpec.Agent(rawValue: t.agent), size: 26)
+                            .frame(width: 46, height: 44)
+                            .modifier(HoverFill(selected: t.id == mode.selected, radius: 12))
+                            .overlay(alignment: .bottomTrailing) {
+                                RemoteTabDot(tab: t).padding(2)
+                                    .background(Circle().fill(Color(nsColor: .windowBackgroundColor))).offset(x: -1, y: -1)
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(t.title + "\n" + t.project)
+                }
+            }
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.never)
+        .frame(maxHeight: .infinity)
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 40).frame(maxWidth: .infinity).background(WindowDragArea())
+                MacSwitcher(compact: true).padding(.bottom, 8)
+            }
+            .overlay(alignment: .bottom) { Rectangle().fill(Ink.hairline).frame(height: 1) }
+            .blurBar(edge: .top, fade: false)
+        }
+    }
+}
+
+struct RemoteTabDot: View {
+    let tab: RemoteTab
+
+    var body: some View {
+        if tab.status == "exited" {
+            Image(systemName: "stop.circle").font(.system(size: 10)).foregroundStyle(Ink.faint)
+        } else if tab.status == "unknown" || tab.agent == "terminal" {
+            SessionDot(status: nil, open: false)
+        } else {
+            // подзадачи в работе: сам агент свободен, но дело еще идет
+            SessionDot(status: tab.status == "idle" && tab.working > 0 ? "busy" : tab.status)
+        }
+    }
+}
+
+/// Сколько агентов работает на этом Mac, пока окно занято другим. Клик возвращает к ним.
+struct LocalAgentsRow: View {
+    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var workspace: Workspace
+    var l: L { L(backend.state.lang) }
+
+    var body: some View {
+        // статус вкладки меняется в ней самой, а не в Workspace, поэтому раз в две секунды
+        TimelineView(.periodic(from: .now, by: 2)) { _ in
+            let running = workspace.tabs.filter { $0.running && $0.spec.utility == nil && !$0.spec.terminal }
+            let waiting = running.filter { $0.status == "waiting" }.count
+            Button { RemoteMacMode.shared.leave() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "laptopcomputer").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(l.t("Этот Mac", "This Mac")).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text2)
+                        Text(running.isEmpty ? l.t("агентов нет", "no agents")
+                             : l.t("агентов: \(running.count)", "agents: \(running.count)")
+                             + (waiting > 0 ? l.t(", ждут ответа: \(waiting)", ", waiting: \(waiting)") : ""))
+                            .font(.system(size: 11)).foregroundStyle(waiting > 0 ? Ink.amber : Ink.faint)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.faint)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.hover(12, .overlay))
+            .glassEffect(.regular, in: .windowCard)
+            .help(l.t("Вернуться на этот Mac", "Back to this Mac"))
+        }
+    }
+}
+
+// MARK: - Вкладки и экран
+
+struct RemoteMacDetail: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject var session: RemoteMacSession
+    @ObservedObject private var mode = RemoteMacMode.shared
+    var l: L { L(backend.state.lang) }
+
+    var body: some View {
+        switch session.connection {
+        // после блокировки переписка с экрана уходит: ее видно только после проверки
+        case .locked: locked
+        case .keyLost: keyLost
+        default:
+            if let tab = mode.tab, let feed = mode.feed {
+                VStack(spacing: 10) {
+                    RemoteTabStrip(session: session)
+                    if session.connection != .online { RemoteOfflineBar(session: session) }
+                    RemoteTabBody(session: session, tab: tab, feed: feed).id(tab.id)
+                }
+            } else if session.connection == .online {
+                ContentUnavailableView {
+                    Label(l.noTabs, systemImage: "terminal")
+                } description: {
+                    Text(l.t("На \(session.mac.name) вкладок нет или они скрыты от подключений.", "No tabs on \(session.mac.name), or they are hidden from connections."))
+                } actions: {
+                    Button(l.newSession) { mode.askNewSession() }.buttonStyle(PillStyle(prominent: true))
+                }
+            } else {
+                VStack(spacing: 16) {
+                    if session.connection == .connecting { ProgressView() }
+                    RemoteOfflineBar(session: session).frame(maxWidth: 560)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private var locked: some View {
+        ContentUnavailableView {
+            Label(l.t("Управление заперто", "Control is locked"), systemImage: "touchid")
+        } description: {
+            Text(l.t("Чтобы управлять \(session.mac.name), подтверди, что это ты: Touch ID или пароль этого Mac.",
+                     "To control \(session.mac.name), confirm it's you with Touch ID or this Mac's password."))
+        } actions: {
+            HStack {
+                Button(l.t("Вернуться на этот Mac", "Back to this Mac")) { mode.leave() }.buttonStyle(PillStyle())
+                Button(l.t("Открыть", "Unlock")) { session.start() }.buttonStyle(PillStyle(prominent: true)).keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private var keyLost: some View {
+        ContentUnavailableView {
+            Label(l.t("Ключ не открывается", "The key can't be opened"), systemImage: "key.slash")
+        } description: {
+            Text(l.t("Ключ для \(session.mac.name) работает только на том Mac, где его создали. Подключи \(session.mac.name) заново.",
+                     "The key for \(session.mac.name) works only on the Mac it was created on. Pair \(session.mac.name) again."))
+        } actions: {
+            HStack {
+                Button(l.t("Вернуться на этот Mac", "Back to this Mac")) { mode.leave() }.buttonStyle(PillStyle())
+                Button(l.t("Подключить заново…", "Pair again…")) { mode.showPairing = true }.buttonStyle(PillStyle(prominent: true))
+            }
+        }
+    }
+}
+
+/// Нет связи: что известно и когда следующая попытка.
+struct RemoteOfflineBar: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject var session: RemoteMacSession
+    var l: L { L(backend.state.lang) }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.warn)
+                if let detail { Text(detail).font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true) }
+            }
+            Spacer(minLength: 8)
+            if case .offline = session.connection {
+                Button(l.t("Повторить", "Retry")) { session.retryNow() }.buttonStyle(PillStyle(small: true))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Ink.warnChip))
+    }
+
+    private var title: String {
+        switch session.connection {
+        case .offline(_, true): l.t("\(session.mac.name) не отвечает", "\(session.mac.name) isn't responding")
+        case .offline: l.t("Нет связи с ретранслятором", "Can't reach the relay")
+        default: l.t("Подключаюсь к \(session.mac.name)", "Connecting to \(session.mac.name)")
+        }
+    }
+
+    private var detail: String? {
+        switch session.connection {
+        case .offline(let n, true):
+            l.t("Он выключен, спит, без сети или отозвал этот Mac: отсюда причину не узнать. Следующая попытка через \(n) с.",
+                "It's off, asleep, offline or has revoked this Mac: there's no way to tell from here. Next try in \(n) s.")
+        case .offline(let n, false): l.t("Следующая попытка через \(n) с.", "Next try in \(n) s.")
+        default: nil
+        }
+    }
+}
+
+struct RemoteTabStrip: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject var session: RemoteMacSession
+    @ObservedObject private var mode = RemoteMacMode.shared
+    var l: L { L(backend.state.lang) }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 2) {
+                        ForEach(session.shownTabs, id: \.id) { t in
+                            RemoteTabChip(tab: t, selected: t.id == mode.selected, online: session.connection == .online)
+                        }
+                    }
+                }
+                .onChange(of: mode.selected, initial: true) { _, id in
+                    if let id { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id) } }
+                }
+            }
+            Button { mode.askNewSession() } label: {
+                Image(systemName: "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text2)
+                    .frame(width: 32, height: 32).contentShape(Circle())
+            }
+            .buttonStyle(.hoverCircle())
+            .disabled(session.connection != .online)
+            .help(l.newSession)
+            .accessibilityLabel(l.newSession)
+        }
+        .padding(4)
+        .glassEffect(.regular, in: Capsule())
+    }
+}
+
+struct RemoteTabChip: View {
+    @EnvironmentObject var backend: Backend
+    @Environment(\.colorScheme) private var scheme
+    let tab: RemoteTab
+    let selected: Bool
+    let online: Bool
+    @State private var hover = false
+    @State private var batch = SubtaskBatch()
+    var l: L { L(backend.state.lang) }
+
+    private var live: [SubtaskBatch.Item] {
+        tab.ring.map { .init(id: $0.id, running: $0.state == "running", failed: $0.state == "failed") }
+    }
+
+    var body: some View {
+        // терминалы тот Mac отсюда закрыть не даст
+        let closable = hover && online && !tab.readOnly
+        let ring = batch.segments(live)
+        Button { RemoteMacMode.shared.select(tab.id) } label: {
+            HStack(spacing: 9) {
+                ZStack {
+                    AgentBadge(agent: LaunchSpec.Agent(rawValue: tab.agent), size: 20).opacity(closable ? 0 : 1)
+                    Button { RemoteMacMode.shared.closing = tab } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 20, height: 20)
+                            .background(Circle().fill(Ink.chip))
+                    }
+                    .buttonStyle(.hoverCircle(.overlay))
+                    .accessibilityLabel(l.closeTab)
+                    .opacity(closable ? 1 : 0)
+                    .allowsHitTesting(closable)
+                    .accessibilityHidden(!closable)
+                }
+                .frame(width: 20, height: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tab.title.isEmpty ? l.untitled : tab.title).lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(tab.project).lineLimit(1).layoutPriority(-1)
+                        Text("·").foregroundStyle(Ink.faint)
+                        Text(tab.readOnly ? l.t("только просмотр", "view only") : RemoteMacText.route(tab, l))
+                            .foregroundStyle(tab.readOnly ? Ink.faint : tab.direct ? Ink.direct : Ink.teal).fixedSize()
+                    }
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(selected ? Ink.label : Ink.faint)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                ZStack {
+                    if ring.isEmpty {
+                        RemoteTabDot(tab: tab)
+                    } else {
+                        SubtaskRing(segments: ring, scheme: scheme)
+                        if tab.status == "waiting" || tab.status == "busy" { SessionDot(status: tab.status, size: 6) }
+                    }
+                }
+                .frame(width: 20, height: 20)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(selected ? Ink.strong : Ink.muted)
+            .padding(.leading, 12)
+            .padding(.trailing, 14)
+            .frame(minWidth: 160, maxWidth: 240, minHeight: 44, maxHeight: 44)
+            .background {
+                Capsule().fill(selected ? Ink.thumb : hover ? Ink.chip : .clear)
+                    .overlay { if selected { Capsule().strokeBorder(Ink.hairline) } }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(tab.title + "\n" + tab.project)
+        .contextMenu {
+            Button(l.closeTab + "…") { RemoteMacMode.shared.closing = tab }.disabled(!online || tab.readOnly)
+        }
+        .onChange(of: live, initial: true) { _, now in batch.update(now) }
+        .task(id: batch.hideAt) {
+            guard let at = batch.hideAt else { return }
+            guard (try? await Task.sleep(for: .seconds(max(0, at.timeIntervalSinceNow)))) != nil else { return }
+            batch.expire()
+        }
+    }
+}
+
+/// Открытая вкладка: сведения, экран, то, что ждет ответа, и поле запроса.
+struct RemoteTabBody: View {
+    @EnvironmentObject var backend: Backend
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject var session: RemoteMacSession
+    let tab: RemoteTab
+    @ObservedObject var feed: RemoteMacFeed
+    @AppStorage(TerminalPrefs.fontKey) private var fontName = "SF Mono"
+    @AppStorage(TerminalPrefs.sizeKey) private var fontSize = 13.0
+    var l: L { L(backend.state.lang) }
+
+    private var online: Bool { session.connection == .online }
+
+    var body: some View {
+        // запрос без вкладки (host-run, сессия в терминале) показываем в любой: иначе его никто не увидит
+        let mine = session.approvals.filter { $0.tab == tab.id || $0.tab == nil }
+        let elsewhere = session.approvals.filter { $0.tab != nil && $0.tab != tab.id }
+        let dark = scheme == .dark
+        VStack(spacing: 10) {
+            info
+            ZStack {
+                let theme = TerminalThemes.resolve(TerminalPrefs.colors, windowDark: dark)
+                Color(nsColor: theme.background)
+                if let error = feed.error {
+                    Text(RemoteMacText.refusal(error, l)).font(.system(size: 13)).foregroundStyle(Color(nsColor: theme.foreground))
+                } else if feed.screen == nil {
+                    if online { ProgressView() }
+                } else {
+                    RemoteScreenView(lines: feed.lines, dark: dark,
+                                     style: [theme.key, fontName, String(fontSize), TerminalPrefs.themeSelection].joined(separator: "|"),
+                                     canLoadEarlier: feed.canLoadEarlier) { feed.loadEarlier() }
+                        .opacity(online ? 1 : 0.55)
+                }
+            }
+            .overlay(alignment: .top) {
+                if feed.loadingEarlier { ProgressView().controlSize(.small).padding(8) }
+            }
+            .clipShape(.windowCard)
+            ForEach(elsewhere, id: \.rid) { a in otherTab(a) }
+            ForEach(mine, id: \.rid) { a in RemoteApprovalCard(approval: a, session: session, l: l).id(a.rid) }
+            if online, let choice = feed.screen?.choice { choiceCard(choice) }
+            if online, let card = feed.screen?.card { noteCard(card) }
+            if tab.readOnly {
+                Text(l.t("Терминал: отсюда его можно только смотреть", "A terminal: view only from here"))
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.bottom, 6)
+            } else {
+                RemoteComposer(session: session, tab: tab, feed: feed, l: l)
+            }
+        }
+    }
+
+    private var info: some View {
+        HStack(spacing: 8) {
+            Chip { Text(tab.project).lineLimit(1) }
+            if !tab.readOnly {
+                Chip(background: tab.direct ? Ink.warnChip : Ink.tealChip, foreground: tab.direct ? Ink.direct : Ink.teal) {
+                    Text(RemoteMacText.route(tab, l) + (tab.strict ? " · " + l.t("строго", "strict") : "")).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if let meter = feed.screen?.meter {
+                if let c = meter.context {
+                    Chip(foreground: c.over ? Ink.amber : Ink.muted) {
+                        Text(l.t("контекст ", "context ") + "\(c.used / 1000)k" + (c.size.map { " / \($0 / 1000)k" } ?? ""))
+                    }
+                }
+                ForEach(meter.limits, id: \.kind) { limit in
+                    Chip(foreground: limit.used >= 80 ? Ink.amber : Ink.muted) {
+                        Text((limit.kind == "five_hour" ? l.t("5 ч", "5 h") : limit.kind == "seven_day" ? l.t("неделя", "week") : "Fable")
+                             + " \(Int(limit.used))%")
+                    }
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 4)
+    }
+
+    private func otherTab(_ a: RemoteApproval) -> some View {
+        Button { RemoteMacMode.shared.select(a.tab) } label: {
+            HStack(spacing: 8) {
+                SessionDot(status: "waiting")
+                Text(l.t("Ждет ответа в другой вкладке: ", "Waiting in another tab: ") + [a.project, a.tool].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 12)).foregroundStyle(Ink.text2).lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.faint)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.hover(12, .overlay))
+        .background(RoundedRectangle(cornerRadius: 12).fill(Ink.card))
+    }
+
+    private func choiceCard(_ c: RemoteChoice) -> some View {
+        RemoteCardFrame {
+            if let title = c.title { Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.muted) }
+            Text(c.question).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.text).textSelection(.enabled)
+            FlowLayout {
+                ForEach(c.options, id: \.key) { o in
+                    Button(o.label.isEmpty ? o.key : o.label) { Task { await feed.act { try await $0.choose(tab.id, c, key: o.key) } } }
+                        .buttonStyle(PillStyle(small: true)).disabled(feed.sending)
+                }
+            }
+        }
+    }
+
+    private func noteCard(_ c: RemoteCard) -> some View {
+        RemoteCardFrame {
+            Text(c.tag).font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.amber)
+            Text(c.headline).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.text).textSelection(.enabled)
+            if let detail = c.detail { ScrollView { MarkdownText(text: detail, size: 12).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 160) }
+            FlowLayout {
+                ForEach(c.options, id: \.key) { o in
+                    Button(o.label.isEmpty ? o.key : o.label) { Task { await feed.act { try await $0.press(tab.id, c, key: o.key) } } }
+                        .buttonStyle(PillStyle(small: true)).disabled(feed.sending)
+                }
+            }
+        }
+    }
+}
+
+/// Карточка под экраном: то, на что агент ждет ответа.
+struct RemoteCardFrame<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Ink.card))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Ink.modeOnBorder))
+    }
+}
+
+/// Запрос разрешения, вопрос или план с того Mac. Сочетаний клавиш у кнопок нет: Enter в поле запроса рядом, и случайное
+/// нажатие разрешило бы команду.
+struct RemoteApprovalCard: View {
+    let approval: RemoteApproval
+    @ObservedObject var session: RemoteMacSession
+    let l: L
+    @State private var busy = false
+    @State private var error: String?
+    /// Выбранные варианты по номеру вопроса и свой текст.
+    @State private var picked: [Int: Set<String>] = [:]
+    @State private var own: [Int: String] = [:]
+    @State private var note = ""
+
+    private var questions: [RemoteQuestion] { RemoteQuestion.parse(approval.text) }
+
+    var body: some View {
+        RemoteCardFrame {
+            HStack(spacing: 8) {
+                SessionDot(status: "waiting")
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
+                Spacer(minLength: 8)
+                Text([approval.project, approval.title].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 11)).foregroundStyle(Ink.faint).lineLimit(1)
+            }
+            switch approval.kind {
+            case "question" where !questions.isEmpty: questionBody
+            case "plan":
+                scrolling(height: 260) { MarkdownText(text: approval.text, size: 12) }
+                TextField(l.t("Что поправить, если отклоняешь", "What to change, if you reject it"), text: $note).textFieldStyle(.roundedBorder)
+                buttons(allow: l.t("Принять план", "Approve plan"), message: note)
+            default:
+                if !approval.note.isEmpty { Text(approval.note).font(.system(size: 12)).foregroundStyle(Ink.text2) }
+                scrolling(height: 140) {
+                    Text(approval.text).font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.text).textSelection(.enabled)
+                }
+                buttons(allow: l.t("Разрешить", "Allow"), message: nil)
+            }
+            if approval.cut {
+                Text(l.t("Показано не все: целиком запрос виден на том Mac", "Not everything is shown: the full request is on the other Mac"))
+                    .font(.system(size: 12)).foregroundStyle(Ink.amber)
+            }
+            if !approval.warning.isEmpty { Text(approval.warning).font(.system(size: 12)).foregroundStyle(Ink.red) }
+            if let error { Text(RemoteMacText.refusal(error, l)).font(.system(size: 12)).foregroundStyle(Ink.red) }
+        }
+    }
+
+    private var title: String {
+        switch approval.kind {
+        case "question": l.t("Агент спрашивает", "The agent asks")
+        case "plan": l.t("План на проверку", "A plan to review")
+        default: l.t("Нужно разрешение: ", "Permission needed: ") + approval.tool
+        }
+    }
+
+    private func scrolling<V: View>(height: CGFloat, @ViewBuilder _ content: () -> V) -> some View {
+        ViewThatFits(in: .vertical) {
+            content().frame(maxWidth: .infinity, alignment: .leading)
+            ScrollView { content().frame(maxWidth: .infinity, alignment: .leading) }
+        }
+        .frame(maxHeight: height)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Ink.field))
+    }
+
+    private func buttons(allow: String, message: String?) -> some View {
+        HStack(spacing: 8) {
+            Spacer()
+            Button(l.t("Отклонить", "Deny")) { send(allow: false, message: message) }.buttonStyle(PillStyle(small: true))
+            Button(allow) { send(allow: true) }.buttonStyle(PillStyle(prominent: true, small: true))
+        }
+        .disabled(busy || session.connection != .online)
+    }
+
+    @ViewBuilder private var questionBody: some View {
+        let answers = RemoteQuestion.answers(questions, picked: picked, own: own)
+        ForEach(Array(questions.enumerated()), id: \.offset) { i, q in
+            VStack(alignment: .leading, spacing: 6) {
+                Text(q.question).font(.system(size: 13)).foregroundStyle(Ink.text).textSelection(.enabled)
+                FlowLayout {
+                    ForEach(q.options, id: \.label) { o in
+                        let on = picked[i]?.contains(o.label) == true
+                        Button(o.label) {
+                            if q.multiSelect {
+                                picked[i, default: []].formSymmetricDifference([o.label])
+                            } else {
+                                picked[i] = on ? [] : [o.label]
+                                own[i] = nil
+                            }
+                        }
+                        .buttonStyle(ChipStyle(on: on))
+                        .help(o.description)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                TextField(l.t("Свой ответ", "Your own answer"), text: Binding(get: { own[i] ?? "" }, set: { text in
+                    own[i] = text
+                    if !q.multiSelect && !text.isEmpty { picked[i] = [] }
+                }))
+                .textFieldStyle(.roundedBorder)
+            }
+        }
+        HStack(spacing: 8) {
+            Spacer()
+            Button(l.t("Не отвечать", "Dismiss")) { send(allow: false) }.buttonStyle(PillStyle(small: true))
+            Button(l.t("Ответить", "Answer")) { send(allow: true, answers: answers) }
+                .buttonStyle(PillStyle(prominent: true, small: true)).disabled(answers == nil)
+        }
+        .disabled(busy || session.connection != .online)
+    }
+
+    private func send(allow: Bool, answers: [String: String]? = nil, message: String? = nil) {
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                try await session.answer(approval.rid, allow: allow, answers: answers, message: message)
+            } catch RemoteMacError.refused("gone") {
+                // ответили в другом месте, карточка уже ушла
+            } catch RemoteMacError.refused(let code) {
+                error = code
+            } catch {
+                self.error = "link"
+            }
+        }
+    }
+}
+
+/// Вопрос AskUserQuestion из текста запроса.
+struct RemoteQuestion: Equatable {
+    struct Option: Equatable {
+        var label: String
+        var description: String
+    }
+    var question: String
+    var options: [Option]
+    var multiSelect: Bool
+
+    static func parse(_ text: String) -> [RemoteQuestion] {
+        let raw = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [[String: Any]] ?? []
+        return raw.compactMap { o in
+            guard let q = o["question"] as? String, !q.isEmpty else { return nil }
+            let options = (o["options"] as? [[String: Any]] ?? []).compactMap { x in
+                (x["label"] as? String).map { Option(label: $0, description: x["description"] as? String ?? "") }
+            }
+            return RemoteQuestion(question: q, options: options, multiSelect: o["multiSelect"] as? Bool ?? false)
+        }
+    }
+
+    /// Ответы в порядке вариантов, свой текст в конце. nil: ответили не на все.
+    static func answers(_ questions: [RemoteQuestion], picked: [Int: Set<String>], own: [Int: String]) -> [String: String]? {
+        var out: [String: String] = [:]
+        for (i, q) in questions.enumerated() {
+            let chosen = q.options.map(\.label).filter { picked[i]?.contains($0) == true }
+            let text = (own[i] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let all = chosen + (text.isEmpty ? [] : [text])
+            guard !all.isEmpty else { return nil }
+            out[q.question] = all.joined(separator: ", ")
+        }
+        return out
+    }
+}
