@@ -885,7 +885,8 @@ extension Workspace: RemoteTabSource {
         for t in tabs where !hidden.contains(t.id.uuidString) {
             if let sid = t.sessionId { bySession[sid] = t.id.uuidString }
         }
-        return RemoteNote.fit(store.entries.map { e in RemoteNote.from(e, tab: e.session.flatMap { bySession[$0] }) })
+        let secret = RemoteBridge.shared.hiddenSessions
+        return RemoteNote.fit(store.entries.filter { $0.session.map(secret.contains) != true }.map { e in RemoteNote.from(e, tab: e.session.flatMap { bySession[$0] }) })
     }
 
     /// Последний ответ агента вкладки для push: у Claude Code и Codex из переписки. У Ori, пока он ждет ответа,
@@ -1151,7 +1152,8 @@ extension Workspace: RemoteTabSource {
         let ori = (state.oriSessions ?? []).filter { p.contains($0.cwd) }
         let saved = kind == .ori ? ori : kind == nil ? (state.sessions(in: p) + ori).sorted { $0.mtime > $1.mtime }
             : state.sessions(in: p, agent: kind)
-        return .success(RemoteSession.list(saved, tabs: remoteSessionTabs, elsewhere: remoteSessionsElsewhere))
+        let hidden = RemoteBridge.shared.hiddenSessions
+        return .success(RemoteSession.list(saved.filter { !hidden.contains($0.id) }, tabs: remoteSessionTabs, elsewhere: remoteSessionsElsewhere))
     }
 
     func remoteCanTranslate() -> Bool { TranslateKey.saved }
@@ -1178,7 +1180,7 @@ extension Workspace: RemoteTabSource {
               let p = state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
         guard let a = LaunchSpec.Agent(rawValue: agent) else { return .failure(.badAgent) }
         let known = a == .ori ? (state.oriSessions ?? []).filter { p.contains($0.cwd) } : state.sessions(in: p, agent: a)
-        guard let saved = known.first(where: { $0.id == session }) else { return .failure(.gone) }
+        guard !RemoteBridge.shared.hiddenSessions.contains(session), let saved = known.first(where: { $0.id == session }) else { return .failure(.gone) }
         // уже открыта: та же вкладка, какой бы маршрут у нее ни был, второй агент на переписке не нужен
         if let tab = remoteSessionTabs[session] { return .success(tab) }
         if remoteSessionsElsewhere.contains(session) { return .failure(.live) }

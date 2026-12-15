@@ -1,6 +1,7 @@
 import Foundation
 
-// Поиск по перепискам того Mac и их чтение (`search`, `read`). Сессии скрытых вкладок не находятся и не читаются.
+// Поиск по перепискам того Mac и их чтение (`search`, `read`). Сессии скрытых вкладок, и
+// закрытых тоже, не находятся и не читаются.
 
 /// Найденная сессия.
 struct RemoteFound: Equatable, Identifiable {
@@ -85,16 +86,10 @@ struct RemoteTranscript: Equatable {
 }
 
 extension Workspace {
-    /// Сессии вкладок, скрытых от других устройств.
-    private var hiddenSessions: Set<String> {
-        let hidden = RemoteBridge.shared.hiddenTabs
-        return Set(tabs.filter { hidden.contains($0.id.uuidString) }.compactMap(\.sessionId))
-    }
-
     func remoteSearch(_ query: String) async -> Result<RemoteSearchResults, RemoteRefusal> {
         guard let found: SearchResults = await Backend.json(["app-state", "search", query]) else { return .failure(.failed) }
         guard let state = Backend.main?.state else { return .failure(.failed) }
-        let hidden = hiddenSessions, open = remoteSessionTabs, elsewhere = remoteSessionsElsewhere
+        let hidden = RemoteBridge.shared.hiddenSessions, open = remoteSessionTabs, elsewhere = remoteSessionsElsewhere
         func line(_ s: String, _ n: Int) -> String {
             String(s.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces).prefix(n))
         }
@@ -112,7 +107,7 @@ extension Workspace {
     func remoteRead(_ session: String) async -> Result<RemoteTranscript, RemoteRefusal> {
         guard let found: SessionPreview = await Backend.json(["app-state", "read", session]) else { return .failure(.failed) }
         // agentmeister находит сессию и по началу id: сверяем то, что нашлось, а не то, что просили
-        guard let id = found.id, id == session, !hiddenSessions.contains(id), let messages = found.messages else { return .failure(.gone) }
+        guard let id = found.id, id == session, !RemoteBridge.shared.hiddenSessions.contains(id), let messages = found.messages else { return .failure(.gone) }
         return .success(RemoteTranscript(title: String((found.title ?? "").prefix(200)), total: found.total ?? messages.count, messages: messages.map {
             .init(n: $0.at, role: $0.role, at: $0.time.map { Int($0) }, text: $0.text)
         }).fit())

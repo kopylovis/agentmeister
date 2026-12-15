@@ -1404,7 +1404,8 @@ app through TestFlight; [remote.monoroh.com](https://remote.monoroh.com) explain
   own buttons; new host-run commands, allowed from the phone or the Mac window, whichever answers first.
 - **Sessions.** Start a session on the agent's default proxied route (never direct) and close agent tabs.
   Terminal tabs are view-only. The phone button on each tab picks Agentmeister or Claude Remote Control and can
-  hide the tab from the phone.
+  hide the tab from the phone. A hidden conversation stays out of the session list, notes and search after the tab is
+  closed; to show it again, resume it on the Mac and show the tab.
 - **Browser through the proxy.** With Browser from the phone turned on in Remote access, the app opens sites
   through the Mac's proxy: the tab's subscription, or the cascade when opened from New. Sites see the proxy exit
   and its time zone, WebRTC is off so the phone's address stays hidden, and the language stays the phone's.

@@ -47,6 +47,8 @@ struct RemoteTabPopover: View {
                         bridge.setHidden(tab.id, !hidden)
                     }
                     .buttonStyle(PillStyle(small: true))
+                    .help(l.t("Скрытая переписка не видна телефону и другому Mac и после закрытия вкладки",
+                              "A hidden conversation stays invisible to the phone and another Mac after the tab is closed"))
                 }
             }
         }
