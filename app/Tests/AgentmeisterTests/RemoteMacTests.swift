@@ -1667,6 +1667,84 @@ private func screen(_ rows: Range<Int>, oldest: Int = 0) -> RemoteScreen {
     #expect(RemoteNewSessionSheet.initialRoute(routes, agent: "ori") == "")
 }
 
+/// Клавиши поля запроса: Esc и ⌃C всегда агенту, стрелки, Enter и Tab только из пустого поля и когда у агента меню.
+@Test func remoteTypingKnowsWhichKeysAreForTheAgent() {
+    let idle = RemoteScreen(lines: ["⏺ Готово", "  esc to interrupt · Enter to steer · Tab to queue", ""])
+    let menus = [
+        ["Select model", "❯ 1. Opus", "  2. Sonnet", "", "Enter to confirm · Esc to exit", "", ""],
+        ["Resume session", "  Press enter to confirm or esc to go back"],
+    ].map { RemoteScreen(lines: $0) }
+    var waiting = idle
+    waiting.draft = "заметка"
+    var dialog = idle
+    dialog.choice = RemoteChoice(kind: "dialog", title: nil, question: "Do you want to proceed?", options: [])
+    for key in ["esc", "ctrl-c"] {
+        #expect(RemoteTyping.forAgent(key, empty: false, screen: nil) && RemoteTyping.forAgent(key, empty: true, screen: idle))
+    }
+    for key in ["up", "down", "enter", "tab"] {
+        #expect(!RemoteTyping.forAgent(key, empty: true, screen: idle) && !RemoteTyping.forAgent(key, empty: true, screen: nil))
+        for screen in menus + [dialog] {
+            #expect(RemoteTyping.forAgent(key, empty: true, screen: screen) && !RemoteTyping.forAgent(key, empty: false, screen: screen))
+        }
+        #expect(RemoteTyping.forAgent(key, empty: true, screen: waiting) == (key == "enter"))
+    }
+    // те же слова выше по экрану остались от ответа агента
+    #expect(!RemoteTyping.menu(RemoteScreen(lines: ["Press Enter to confirm"] + (1...8).map { "строка \($0)" })))
+}
+
+/// Нажатия уходят по порядку, даже когда их больше, чем успевает подтвердить тот Mac.
+@MainActor
+@Test func remoteFeedSendsEveryKeyInOrder() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("экран") { m.feed?.lines.isEmpty == false }
+    let feed = try #require(m.feed)
+    let pressed = ["down", "down", "up", "tab", "enter", "esc", "ctrl-c"]
+    pressed.forEach(feed.press)
+    try await until("все клавиши") { net.tabs.typed.count >= pressed.count }
+    #expect(net.tabs.typed.map(\.1) == pressed.map { RemoteInput.keys[$0]! } && feed.actionError == nil)
+}
+
+/// Поле получает настоящие нажатия: Esc, ⌃C в русской раскладке, и набор после клика по тексту экрана.
+@MainActor
+@Test func remotePromptFieldHandsKeysToTheAgent() throws {
+    var pressed: [String] = [], sent = 0, menu = true
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: RemotePromptField(
+        text: .constant(""), height: .constant(22), onSend: { _ in sent += 1 }, onHistory: { _ in false }, onTab: { false },
+        onKey: { key in
+            guard menu || key == "esc" || key == "ctrl-c" else { return false }
+            pressed.append(key)
+            return true
+        }, onFiles: { _ in }))
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    let field = try #require(RemotePromptField.Field.current)
+    #expect(field.window === window && window.makeFirstResponder(field))
+    func press(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = [], to view: NSView) throws {
+        view.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+                                                         context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)))
+    }
+    try press(53, "\u{1b}", to: field)
+    try press(8, "с", .control, to: field)
+    try press(126, "\u{F700}", [.function, .numericPad], to: field)
+    try press(125, "\u{F701}", [.function, .numericPad], to: field)
+    try press(48, "\t", to: field)
+    try press(36, "\r", to: field)
+    #expect(pressed == ["esc", "ctrl-c", "up", "down", "tab", "enter"] && sent == 0)
+    menu = false
+    try press(36, "\r", to: field)
+    #expect(sent == 1 && pressed.count == 6)
+
+    let screen = RemoteTextView(frame: NSRect(x: 0, y: 50, width: 400, height: 100))
+    host.addSubview(screen)
+    #expect(window.makeFirstResponder(screen))
+    try press(53, "\u{1b}", to: screen)
+    #expect(pressed.last == "esc" && pressed.count == 7 && window.firstResponder === field)
+}
+
 /// Полоса над чужой вкладкой ходит по запросам так же, как ⌘↑ и ⌘↓ у своей.
 @MainActor
 @Test func remotePromptBarFollowsTheTopOfTheScreen() {

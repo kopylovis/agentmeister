@@ -29,7 +29,7 @@ enum RemoteMacText {
                             "The browser for the phone and another Mac is off on that Mac. Turn it on there: Settings → Remote access")
         case "no-proxy": l.t("На том Mac не настроен proxy, страницу открыть не через что", "That Mac has no proxy set up, so there's nothing to open the page through")
         case "away": l.t("Окно больше не управляет тем Mac. Перейди к нему и нажми «Повторить»", "The window no longer controls that Mac. Switch to it and press Retry")
-        case "draft": l.t("На том Mac в поле стоит текст. Сотри его там или кнопкой ⌃C и повтори", "The prompt on that Mac has text in it. Clear it there or with ⌃C and try again")
+        case "draft": l.t("На том Mac в поле стоит текст. Сотри его там или нажми ⌃C в поле запроса и повтори", "The prompt on that Mac has text in it. Clear it there or press ⌃C in the prompt field and try again")
         case "bad-file": l.t("Тот Mac не принял файл: передача прервалась или файл для него велик",
                              "The other Mac didn't take the file: the transfer broke off or the file is too big for it")
         case "too-big": l.t("Файл больше 100 МБ", "The file is larger than 100 MB")

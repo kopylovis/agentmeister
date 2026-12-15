@@ -699,6 +699,26 @@ final class RemoteMacFeed: ObservableObject {
         return false
     }
 
+    private var keys: [String] = []
+    private var pressing = false
+
+    /// Клавиша агенту. Стрелки нажимают быстрее, чем отвечает тот Mac, поэтому они уходят по очереди и не теряются.
+    func press(_ key: String) {
+        guard let session, keys.count < 30 else { return }
+        keys.append(key)
+        guard !pressing else { return }
+        pressing = true
+        Task {
+            defer { pressing = false }
+            while !keys.isEmpty {
+                // еще идет другое действие, например запрос
+                if sending { try? await Task.sleep(for: .milliseconds(30)); continue }
+                let key = keys.removeFirst()
+                guard self.session === session, await act({ try await $0.key(self.tab, key) }) else { return keys = [] }
+            }
+        }
+    }
+
     /// Почему последнее действие не прошло: код отказа, too-long или link.
     @Published var actionError: String?
 
