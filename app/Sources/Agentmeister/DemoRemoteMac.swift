@@ -115,10 +115,15 @@ extension RemoteMacMode {
         case "remote-mac-composer":
             insert(l.t("Сверь с логом и снимком", "Check it against the log and the screenshot"), into: "a")
             func file(_ name: String, _ state: RemoteAttachments.State) -> RemoteAttachments.Item {
-                .init(url: URL(fileURLWithPath: "/tmp/" + name), state: state)
+                .init(url: URL(fileURLWithPath: NSTemporaryDirectory() + name), state: state)
+            }
+            for (icon, name) in [("ledger-api", "checkout.png"), ("orbit-ios", "error.png"), ("atlas-web", "cart.png")] {
+                guard let from = Demo.file("icons/\(icon).png") else { continue }
+                try? FileManager.default.removeItem(atPath: NSTemporaryDirectory() + name)
+                try? FileManager.default.copyItem(atPath: from, toPath: NSTemporaryDirectory() + name)
             }
             if let session {
-                attachments("a", session).demo([file("webhooks.log", .ready("/x")), file("checkout.png", .sending(0.4)),
+                attachments("a", session).demo([file("webhooks.log", .ready("/x")), file("checkout.png", .ready("/y")), file("error.png", .sending(0.4)), file("cart.png", .failed("cut-off")),
                                                 file("crash.ips", .failed("cut-off"))])
             }
         case "remote-mac-pair":

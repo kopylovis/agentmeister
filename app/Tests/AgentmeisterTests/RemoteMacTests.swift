@@ -1745,6 +1745,20 @@ private func screen(_ rows: Range<Int>, oldest: Int = 0) -> RemoteScreen {
     #expect(pressed.last == "esc" && pressed.count == 7 && window.firstResponder === field)
 }
 
+@MainActor
+@Test func attachedImagesHaveThumbnails() throws {
+    let file = URL(fileURLWithPath: NSTemporaryDirectory() + "thumb-" + UUID().uuidString + ".png")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 800, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    try #require(rep.representation(using: .png, properties: [:])).write(to: file)
+    let small = try #require(ImageFiles.thumbnail(file, side: 156))
+    #expect(small.width == 156 && small.height == 104)
+    #expect(ImageFiles.thumbnail(URL(fileURLWithPath: "/dev/null"), side: 156) == nil)
+    #expect(RemoteAttachments.Item(url: file).isImage && RemoteAttachments.Item(url: URL(fileURLWithPath: "/x/a.HEIC")).isImage)
+    #expect(!RemoteAttachments.Item(url: URL(fileURLWithPath: "/x/webhooks.log")).isImage && !RemoteAttachments.Item(url: URL(fileURLWithPath: "/x/Makefile")).isImage)
+}
+
 /// Полоса над чужой вкладкой ходит по запросам так же, как ⌘↑ и ⌘↓ у своей.
 @MainActor
 @Test func remotePromptBarFollowsTheTopOfTheScreen() {
