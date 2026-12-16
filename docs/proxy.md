@@ -353,6 +353,10 @@ sheet picks the Agentmeister window or the Chrome profile and the route (the cas
 Chrome only), and an empty address opens a page with the window's exit. The route badge in the browser window reopens
 the page through another subscription.
 
+The window has tabs. ⌘T opens one, ⌘W closes it, ⌃Tab goes to the next, and ⌘-click opens a link in the background.
+Pages a site opens in a new window become tabs too. Closing the window stops its pages along with their sound. The
+tabs come back the next time it opens, and each loads when you get to it.
+
 From a session, sandboxed one included, `agentmeister browse [url] [--via <sub>|cascade] [--chrome]` opens it, by
 default on the session's own route, and Claude has the same as the `open_browser` MCP tool. Neither of them opens
 around the proxy.

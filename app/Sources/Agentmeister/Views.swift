@@ -135,6 +135,9 @@ struct MainView: View {
             case "browser-start":
                 // окно браузера без ссылки на каскаде: стартовая страница выхода и бейдж маршрута
                 ProxyBrowser.shared.open(nil)
+            case "browser-tabs":
+                ProxyBrowser.shared.open(nil)
+                ProxyBrowser.shared.demoTabs()
             case "onboarding-proxy", "onboarding-agents", "onboarding-signin":
                 // мастер первого запуска на шаге агентов, proxy или входа (с нуля 2, 3 и 4)
                 ui.onboardingStep = ["onboarding-agents": 2, "onboarding-signin": 4][Demo.scene] ?? 3

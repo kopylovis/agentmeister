@@ -72,7 +72,7 @@ the Mac and show the tab.
 ### Browser on the phone
 
 With Browser through this Mac's proxy turned on in Remote access, the app opens sites through the Mac's proxy.
-They go through the tab's subscription, or through the cascade when opened from New. Sites see the proxy exit and its
+They go through the tab's subscription, or through the route chosen in New, where no session is needed. Sites see the proxy exit and its
 time zone, WebRTC is off so the phone's address stays hidden, and the language stays the phone's.
 
 ### Push and phone lock
@@ -123,6 +123,11 @@ such as an inserted note, is sent with the same buttons.
 
 The menu bar panel follows the window. It lists that Mac's tabs, New session opens there, and this Mac shrinks to one
 row that brings the window back. The icon shows when an agent waits on either Mac.
+
+The globe in the header, ⇧⌘B and the menu bar open a browser through that Mac's proxy, without an agent tab. Pick the
+cascade or one of its subscriptions, and sites see that Mac's exit. Browser through this Mac's proxy has to be on there,
+in Settings › Remote access. If no proxied session is running there, that Mac starts its proxy first, which takes a few
+seconds.
 
 The bulb in the header opens that Mac's Claude Code notes, and a note can go straight into the prompt of its tab. ⌘F
 searches the tab's screen and its history, ⌘K opens that Mac's tabs, projects and slash commands. The magnifier in the

@@ -492,6 +492,9 @@ struct RemoteMacSheets: ViewModifier {
             .sheet(isPresented: $mode.showSearch) {
                 if let session = mode.session { RemoteSearchSheet(session: session, query: mode.searchQuery, l: l) }
             }
+            .sheet(isPresented: $mode.showBrowser) {
+                if let session = mode.session { RemoteBrowserSheet(session: session, l: l) }
+            }
             .sheet(isPresented: $mode.showParallel) {
                 if let session = mode.session { RemoteParallelSheet(session: session, initialProject: mode.newSessionProject, l: l) }
             }
@@ -633,6 +636,77 @@ struct RemoteMacPairSheet: View {
     }
 }
 
+/// Окно браузера через proxy другого Mac без вкладки агента: маршрут того Mac и адрес.
+struct RemoteBrowserSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var session: RemoteMacSession
+    let l: L
+    @State private var loaded = false
+    @State private var routes: RemoteRoutes?
+    /// "" каскад, иначе подписка. nil: там настроено спрашивать, и маршрут еще не выбран.
+    @State private var via: String?
+    @State private var text = ""
+    @State private var error: String?
+
+    private var bad: Bool { !text.trimmingCharacters(in: .whitespaces).isEmpty && BrowserLauncher.address(text) == nil }
+    private var ready: Bool { session.connection == .online && routes != nil && via != nil && !bad }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(l.t("Браузер через \(session.mac.name)", "Browser through \(session.mac.name)")).font(.system(size: 17, weight: .semibold))
+            if let routes {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(l.route).font(.system(size: 12)).foregroundStyle(Ink.label).padding(.horizontal, 4)
+                    SegmentedCapsule(selection: $via, options: RemoteNewSessionSheet.options(routes, l))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField(l.t("Адрес", "Address"), text: $text, prompt: Text(l.t("адрес, можно оставить пустым", "address, can be left empty")))
+                        .textFieldStyle(.plain)
+                        .onSubmit { open() }
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(Capsule().fill(Ink.field))
+                        .overlay(Capsule().strokeBorder(bad ? Ink.redBorder : Ink.fieldBorder))
+                    Text(l.t("сайты видят выход того Mac, у каждого маршрута свои cookie", "sites see that Mac's exit, each route keeps its own cookies"))
+                        .font(.system(size: 11)).foregroundStyle(Ink.faint).padding(.horizontal, 4)
+                }
+            } else if loaded {
+                Text(RemoteMacText.refusal("no-proxy", l)).font(.system(size: 12)).foregroundStyle(Ink.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if error == nil {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 100)
+            }
+            if let error { Text(error).font(.system(size: 12)).foregroundStyle(Ink.red) }
+            HStack(spacing: 8) {
+                Spacer()
+                PillButton(title: l.cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                PillButton(title: l.t("Открыть  ↩", "Open  ↩"), prominent: true) { open() }.keyboardShortcut(.defaultAction).disabled(!ready)
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+        .task {
+            do {
+                routes = try await session.projects().routes
+                via = routes.flatMap { RemoteNewSessionSheet.initialRoute($0, agent: "browser") }
+                loaded = true
+            } catch RemoteMacError.refused(let code) {
+                error = RemoteMacText.refusal(code, l)
+            } catch {
+                self.error = RemoteMacText.refusal("link", l)
+            }
+        }
+    }
+
+    private func open() {
+        guard ready, let via else { return }
+        let url = BrowserLauncher.address(text), mac = session.mac
+        dismiss()
+        ProxyBrowser.shared.open(url, via: via, mac: mac)
+    }
+}
+
 /// Новая сессия на другом Mac. Напрямую отсюда не открыть: только через proxy того Mac.
 struct RemoteNewSessionSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -663,6 +737,12 @@ struct RemoteNewSessionSheet: View {
         case "proxy": return d.via.flatMap { v in routes.subs.contains { $0.name == v } ? v : nil } ?? ""
         default: return ""
         }
+    }
+
+    /// Маршруты того Mac для переключателя: каскад и подписки с их странами.
+    static func options(_ routes: RemoteRoutes, _ l: L) -> [(String?, String, Color?)] {
+        [("", l.t("Каскад", "Cascade") + (routes.cascadeExit.map { " " + $0 } ?? ""), Ink.teal)]
+            + routes.subs.map { ($0.name, $0.name + ($0.exit.map { " " + $0 } ?? ""), Ink.teal) }
     }
 
     private var chosen: RemoteSession? { sessions?.first { $0.id == picked } }
@@ -712,8 +792,7 @@ struct RemoteNewSessionSheet: View {
                     if let routes {
                         GridRow {
                             Text(l.route).foregroundStyle(Ink.muted)
-                            SegmentedCapsule(selection: $via, options: [(String?.some(""), l.t("Каскад", "Cascade") + (routes.cascadeExit.map { " " + $0 } ?? ""), Ink.teal)]
-                                + routes.subs.map { (String?.some($0.name), $0.name + ($0.exit.map { " " + $0 } ?? ""), Ink.teal) })
+                            SegmentedCapsule(selection: $via, options: RemoteNewSessionSheet.options(routes, l))
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }

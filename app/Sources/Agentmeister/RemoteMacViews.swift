@@ -28,6 +28,8 @@ enum RemoteMacText {
         case "web-off": l.t("На том Mac выключен браузер для телефона и другого Mac. Включи его там: Настройки → Удаленный доступ",
                             "The browser for the phone and another Mac is off on that Mac. Turn it on there: Settings → Remote access")
         case "no-proxy": l.t("На том Mac не настроен proxy, страницу открыть не через что", "That Mac has no proxy set up, so there's nothing to open the page through")
+        case "proxy-starting": l.t("На том Mac еще запускается proxy, повтори через несколько секунд", "The proxy on that Mac is still starting, try again in a few seconds")
+        case "proxy-down": l.t("На том Mac не поднялся proxy", "The proxy on that Mac didn't start")
         case "away": l.t("Окно больше не управляет тем Mac. Перейди к нему и нажми «Повторить»", "The window no longer controls that Mac. Switch to it and press Retry")
         case "draft": l.t("На том Mac в поле стоит текст. Сотри его там или нажми ⌃C в поле запроса и повтори", "The prompt on that Mac has text in it. Clear it there or press ⌃C in the prompt field and try again")
         case "bad-file": l.t("Тот Mac не принял файл: передача прервалась или файл для него велик",
@@ -215,6 +217,10 @@ struct RemoteMacHeader: View {
                     .accessibilityLabel(l.t("Найти в переписках", "Search conversations"))
                     .disabled(session.connection != .online)
             }
+            Button { RemoteMacMode.shared.askBrowser() } label: { Label(l.t("Браузер", "Browser"), systemImage: "globe") }
+                .buttonStyle(ChipStyle(iconOnly: true))
+                .help(l.t("Браузер через proxy на \(session.mac.name)", "Browser through the proxy on \(session.mac.name)"))
+                .disabled(session.connection != .online)
             if !session.shownNotes.isEmpty { RemoteNotesChip(session: session) }
             Button(l.t("Вернуться на этот Mac", "Back to this Mac")) { RemoteMacMode.shared.leave() }
                 .buttonStyle(PillStyle(small: true))

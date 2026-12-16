@@ -1140,7 +1140,7 @@ private final class AlertRig {
     for action in ShortcutAction.allCases where action != .closeTab && action != .newSession && action != .newTab {
         #expect(m.run(action) == !same.contains(action), "\(action)")
     }
-    for action in [ShortcutAction.restart, .newTerminal, .ask, .shot, .editInput, .browser] {
+    for action in [ShortcutAction.restart, .newTerminal, .ask, .shot, .editInput] {
         #expect(m.disabled(action), "\(action)")
     }
     m.select("a")
@@ -1149,7 +1149,7 @@ private final class AlertRig {
     // терминал того Mac отсюда не закрыть, и вместо него не закрывается местная вкладка
     m.select("t")
     #expect(m.disabled(.closeTab) && m.run(.closeTab) && m.closing == nil)
-    #expect(m.run(.newSession) && m.showNewSession)
+    #expect(m.run(.newSession) && m.showNewSession && m.showBrowser)
     #expect(m.showPalette && m.showParallel && m.sheetOpen)
 }
 
@@ -1974,7 +1974,14 @@ private final class EchoWeb: RemoteWebSource {
     #expect(!tunnel.running)
     web.refuse = nil
 
+    // без сессий proxy на том Mac сначала поднимается: ждем, а не показываем отказ
+    web.refuse = .proxyStarting
+    Task {
+        try? await Task.sleep(for: .milliseconds(700))
+        web.refuse = nil
+    }
     let port = try await tunnel.start()
+    #expect(web.vias.count > 3)
     #expect(tunnel.running && tunnel.route?.zone == "Asia/Almaty" && tunnel.route?.exit == "KZ")
     #expect(try await tunnel.start() == port && web.vias.allSatisfy { $0 == "home" })
 
@@ -2069,7 +2076,7 @@ private final class PageWeb: RemoteWebSource {
     var here = true
     let tunnel = RemoteMacTunnel(macName: "Mac mini", via: "") { here ? s : nil }
     let model = BrowserModel(store: .nonPersistent(), port: 1, remote: tunnel)
-    model.holdsProxy = true
+    model.exit.holdsProxy = true
     model.load(URL(string: "http://example.com/")!)
     #expect(model.starting)
     for _ in 0..<500 where model.webView.title != "тот Mac" { try await Task.sleep(for: .milliseconds(20)) }
@@ -2094,6 +2101,6 @@ private final class PageWeb: RemoteWebSource {
     #expect(model.error?.contains("Mac mini") == true && web.streams.count == streams)
     #expect(BrowserModel.loopback(URL(string: "http://[::1]:80/")!) && BrowserModel.loopback(URL(string: "http://a.localhost/")!)
             && BrowserModel.loopback(URL(string: "http://127.1.2.3/")!) && !BrowserModel.loopback(URL(string: "http://192.168.1.2/")!))
-    model.unhold()
+    model.close()
     #expect(!tunnel.running)
 }

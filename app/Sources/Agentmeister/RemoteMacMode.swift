@@ -25,6 +25,8 @@ final class RemoteMacMode: ObservableObject {
     @Published var newSessionBranch: String?
     @Published var showParallel = false
     @Published var showSearch = false
+    /// Лист "Браузер через proxy" того Mac.
+    @Published var showBrowser = false
     /// С каким запросом откроется поиск по перепискам.
     private(set) var searchQuery = ""
     /// Вкладка, которую просят закрыть: агент на том Mac завершится, поэтому сначала вопрос.
@@ -67,7 +69,7 @@ final class RemoteMacMode: ObservableObject {
     var active: Bool { session != nil }
     var mac: RemoteMac? { session?.mac }
     /// Поверх открытого листа SwiftUI второй не покажет.
-    var sheetOpen: Bool { showPairing || showNewSession || showParallel || showSearch || showNotes || showPalette }
+    var sheetOpen: Bool { showPairing || showNewSession || showParallel || showSearch || showBrowser || showNotes || showPalette }
     var canFind: Bool { feed != nil && review == nil && session?.shownTabs.isEmpty == false }
     var tab: RemoteTab? { session?.tabs.first { $0.id == selected } }
 
@@ -299,6 +301,7 @@ final class RemoteMacMode: ObservableObject {
         showNewSession = false
         showParallel = false
         showSearch = false
+        showBrowser = false
         searchQuery = ""
         showNotes = false
         showPalette = false
@@ -449,6 +452,12 @@ final class RemoteMacMode: ObservableObject {
         showNewSession = true
     }
 
+    /// Браузер через proxy того Mac, без вкладки агента.
+    func askBrowser() {
+        guard connected else { return }
+        showBrowser = true
+    }
+
     /// Поиск по перепискам того Mac.
     func askSearch(_ query: String = "") {
         guard connected, session?.hello.canSearch == true else { return }
@@ -478,11 +487,11 @@ final class RemoteMacMode: ObservableObject {
     static func command(_ action: ShortcutAction) -> Command {
         switch action {
         case .newSession, .newTab, .closeTab, .nextTab, .previousTab, .waitingTab, .translateInput, .palette, .parallel,
-             .previousPrompt, .nextPrompt: .there
+             .previousPrompt, .nextPrompt, .browser: .there
         // боковая панель есть в обоих режимах, остальные открывают свои окна этого Mac
         case .sidebar, .library, .usage, .showApp: .same
         case .newTerminal, .restart, .ask, .shot, .editInput,
-             .inspector, .browser: .off
+             .inspector: .off
         }
     }
 
@@ -518,6 +527,7 @@ final class RemoteMacMode: ObservableObject {
         case .translateInput: translateRequests += 1
         case .palette: showPalette = true
         case .parallel: askParallel()
+        case .browser: askBrowser()
         case .previousPrompt: feed?.prompts.jump(forward: false)
         case .nextPrompt: feed?.prompts.jump(forward: true)
         default: break
