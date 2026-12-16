@@ -18,7 +18,12 @@ extension RemoteMacMode {
         tabs[0].awake = true
         tabs[0].canStrict = true
         tabs[0].ring = [.init(id: "1", state: "running"), .init(id: "2", state: "done")]
-        let connection: RemoteMacSession.Connection = scene == "remote-mac-offline" ? .offline(retryIn: 8, noAccess: true)
+        // первое подключение: вкладок с прошлого раза еще нет
+        let first = ["remote-mac-connecting", "remote-mac-silent", "remote-mac-no-relay"].contains(scene)
+        if first { tabs = [] }
+        let connection: RemoteMacSession.Connection = scene == "remote-mac-connecting" ? .connecting
+            : scene == "remote-mac-no-relay" ? .offline(retryIn: 8, noAccess: false)
+            : scene == "remote-mac-offline" || scene == "remote-mac-silent" ? .offline(retryIn: 8, noAccess: true)
             : scene == "remote-mac-locked" ? .locked : .online
         var approvals: [RemoteApproval] = []
         if scene == "remote-mac-question" {
@@ -57,8 +62,8 @@ extension RemoteMacMode {
              ],
              screen: Self.demoScreen(l, queued: scene == "remote-mac-composer", long: scene == "remote-mac-prompts", full: scene == "remote-mac", draft: scene == "remote-mac-draft",
                                      transcript: scene == "remote-mac-transcript"))
-        session?.status = RemoteStatus(modes: ["humanize": true, "translate": true, "guard": true, "notify": true, "buildlog": false, "lid": false],
-                                       update: .init(version: "1.75.0", state: .current))
+        if !first { session?.status = RemoteStatus(modes: ["humanize": true, "translate": true, "guard": true, "notify": true, "buildlog": false, "lid": false],
+                                       update: .init(version: "1.75.0", state: .current)) }
         session?.demoSubtask = RemoteSubtaskDetail(
             text: l.t("Найти все вызовы send без повтора", "Find every send without a retry"), state: "running", type: "Explore",
             prompt: l.t("Найди в src/ все места, где send(event) вызывается без withRetry. Верни файл и строку.",
