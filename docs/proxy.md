@@ -350,8 +350,11 @@ Proxy and host-run › Proxy browser lets you pick.
 
 The browser also opens without a link with ⇧⌘B, from the "+" menu in the tab bar or from the menu bar icon. The ⇧⌘B
 sheet picks the Agentmeister window or the Chrome profile and the route (the cascade, one subscription, or direct for
-Chrome only), and an empty address opens a page with the window's exit. The route badge in the browser window reopens
-the page through another subscription.
+Chrome only), and an empty address opens a page with the window's exit. Its IP and WebRTC buttons open browserleaks.com
+to check what sites see. The route badge in the browser window reopens the page through another subscription.
+
+The address bar works like the one in Chrome. A domain, an IP or a full link opens, anything else goes to Google search.
+A leading `?` always searches. The address field of the ⇧⌘B sheet follows the same rules.
 
 The window has tabs. ⌘T opens one, ⌘W closes it, ⌃Tab goes to the next, and ⌘-click opens a link in the background.
 Pages a site opens in a new window become tabs too. Closing the window stops its pages along with their sound. The

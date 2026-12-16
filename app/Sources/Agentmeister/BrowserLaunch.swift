@@ -128,15 +128,6 @@ enum BrowserLauncher {
             ProxyBrowser.shared.open(url, port: port, via: route.via)
         }
     }
-
-    /// Адрес из поля: полный адрес или домен, к нему дописывается https://. Пустое поле дает nil.
-    static func address(_ text: String) -> URL? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        guard let url = URL(string: trimmed.contains("://") ? trimmed : "https://" + trimmed),
-              ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host() != nil else { return nil }
-        return url
-    }
 }
 
 /// ⌘⇧B: новое окно браузера без ссылки. Где открыть (окно Agentmeister или профиль Chrome) плитками, маршрут
@@ -157,7 +148,7 @@ struct NewBrowserSheet: View {
     private var proxyReady: Bool { proxy?.configured == true }
     private var chromeName: String? { ChromeProfile.app != nil ? ChromeProfile.name : nil }
     private var routes: [BrowserRoute] { BrowserRoute.choices(proxy, chrome: chrome) }
-    private var typedBad: Bool { !text.trimmingCharacters(in: .whitespaces).isEmpty && BrowserLauncher.address(text) == nil }
+    private var typedBad: Bool { !text.trimmingCharacters(in: .whitespaces).isEmpty && BrowserAddress.url(text) == nil }
     private var canOpen: Bool {
         guard let route else { return false }
         return routes.contains(route) && !route.blocked(proxy) && !typedBad
@@ -190,7 +181,7 @@ struct NewBrowserSheet: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 TextField(l.t("Адрес", "Address"), text: $text,
-                          prompt: Text(l.t("адрес, можно оставить пустым", "address, can be left empty")))
+                          prompt: Text(l.t("адрес или запрос, можно оставить пустым", "address or search, can be left empty")))
                     .textFieldStyle(.plain)
                     .focused($addressFocused)
                     .onSubmit { if canOpen { open() } }
@@ -318,7 +309,7 @@ struct NewBrowserSheet: View {
 
     private func open() {
         guard canOpen else { return }
-        let url = BrowserLauncher.address(text)
+        let url = BrowserAddress.url(text)
         let proxy = proxy
         dismiss()
         guard let route else { return }
