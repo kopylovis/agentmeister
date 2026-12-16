@@ -229,14 +229,15 @@ struct RemoteMacHeader: View {
             .padding(.horizontal, 6)
             Spacer(minLength: 12)
             if session.hello.canSearch {
-                Chip(action: { RemoteMacMode.shared.askSearch() }) { Image(systemName: "magnifyingglass") }
+                Chip(height: 28, action: { RemoteMacMode.shared.askSearch() }) { Image(systemName: "magnifyingglass") }
                     .fixedSize()
                     .help(l.t("Найти в переписках на \(session.mac.name)", "Search conversations on \(session.mac.name)"))
                     .accessibilityLabel(l.t("Найти в переписках", "Search conversations"))
                     .disabled(session.connection != .online)
             }
-            Button { RemoteMacMode.shared.askBrowser() } label: { Label(l.t("Браузер", "Browser"), systemImage: "globe") }
-                .buttonStyle(ChipStyle(iconOnly: true))
+            Chip(height: 28, action: { RemoteMacMode.shared.askBrowser() }) { Image(systemName: "globe") }
+                .fixedSize()
+                .accessibilityLabel(l.t("Браузер", "Browser"))
                 .help(l.t("Браузер через proxy на \(session.mac.name)", "Browser through the proxy on \(session.mac.name)"))
                 .disabled(session.connection != .online)
             if !session.shownNotes.isEmpty { RemoteNotesChip(session: session) }
@@ -257,8 +258,6 @@ struct RemoteMacHeader: View {
             .shortcutHelp(l.t("Новая сессия на \(session.mac.name)", "New session on \(session.mac.name)"), .newSession)
             .disabled(session.connection != .online)
             .opacity(session.connection == .online ? 1 : 0.5)
-            .padding(3)
-            .glassEffect(.regular, in: .capsule)
         }
         .frame(height: 40)
         .padding(.top, 2)
@@ -352,6 +351,7 @@ struct RemoteMacSidebar: View {
         Button { mode.select(t.id) } label: {
             HStack(spacing: 8) {
                 RemoteTabDot(tab: t).frame(width: 18)
+                AgentBadge(agent: LaunchSpec.Agent(rawValue: t.agent), size: 14)
                 Text(t.title.isEmpty ? l.untitled : t.title).font(.system(size: 12)).foregroundStyle(Ink.text2)
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
@@ -367,7 +367,7 @@ struct RemoteMacSidebar: View {
     }
 }
 
-/// Узкая рельса: переключатель и вкладки значками агентов.
+/// Узкая рельса: переключатель и вкладки значками своих проектов.
 struct RemoteMacRail: View {
     @EnvironmentObject var backend: Backend
     @ObservedObject var session: RemoteMacSession
@@ -378,7 +378,7 @@ struct RemoteMacRail: View {
             VStack(spacing: 8) {
                 ForEach(session.shownTabs, id: \.id) { t in
                     Button { mode.select(t.id) } label: {
-                        AgentBadge(agent: LaunchSpec.Agent(rawValue: t.agent), size: 26)
+                        RemoteProjectIcon(session: session, icon: t.icon, size: 26)
                             .frame(width: 46, height: 44)
                             .modifier(HoverFill(selected: t.id == mode.selected, radius: 12))
                             .overlay(alignment: .bottomTrailing) {
@@ -389,6 +389,7 @@ struct RemoteMacRail: View {
                     }
                     .buttonStyle(.plain)
                     .help(t.title + "\n" + t.project)
+                    .accessibilityLabel(t.project + ", " + t.title)
                 }
             }
             .padding(.vertical, 6)

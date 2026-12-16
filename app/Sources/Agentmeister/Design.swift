@@ -237,6 +237,7 @@ struct Chip<Content: View>: View {
     var background: Color = Ink.chip
     var foreground: Color = Ink.text2
     var mono = false
+    var height: CGFloat = 26
     /// С действием чип становится кнопкой: под курсором рамка и рука, по клику действие.
     var action: (() -> Void)? = nil
     @ViewBuilder let content: () -> Content
@@ -258,7 +259,7 @@ struct Chip<Content: View>: View {
             .font(mono ? .system(size: 12, design: .monospaced) : .system(size: 12))
             .foregroundStyle(foreground)
             .padding(.horizontal, 12)
-            .frame(height: 26)
+            .frame(height: height)
             .background(Capsule().fill(background))
             .overlay(Capsule().strokeBorder(hover ? Ink.buttonBorder : .clear))
             .brightness(hover ? 0.04 : 0)
