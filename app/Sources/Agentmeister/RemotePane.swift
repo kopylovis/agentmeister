@@ -21,6 +21,7 @@ struct RemotePane: View {
     @State private var relayOpen = false
     @State private var pushOpen = false
     @State private var revoking: SettingsData.Remote.Phone?
+    @State private var renaming: SettingsData.Remote.Phone?
     @ObservedObject private var macs = RemoteMacMode.shared
     @Environment(\.openWindow) private var openWindow
     @AppStorage(RemoteWeb.enabledKey) private var webOn = false
@@ -93,7 +94,7 @@ struct RemotePane: View {
                 HeaderSwitch(label: l.t("Удаленный доступ", "Remote access"), on: r.enabled) { run(["remote", $0 ? "on" : "off"]) }
             }
             RemoteScheme(mac: bridge.status, relay: r.relay.map(Self.host) ?? l.t("не выбран", "not chosen"),
-                         key: keyShort(r.key), devices: r.phones.count, onlyPhones: !r.phones.contains(where: \.isMac), live: bridge.live, l: l)
+                         key: keyShort(r.key), phones: r.phones.count { !$0.isMac }, macs: r.phones.count { $0.isMac }, live: bridge.live, l: l)
             if let error {
                 Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled)
             }
@@ -151,10 +152,23 @@ struct RemotePane: View {
             }
             ForEach(r.phones) { p in
                 DeviceRow(icon: p.isMac ? "laptopcomputer" : "iphone", title: p.title(l), detail: p.subtitle(l, online: bridge.livePhones.contains(p.id))) {
+                    Button { renaming = p } label: { Label(l.t("Переименовать \(p.title(l))", "Rename \(p.title(l))"), systemImage: "pencil") }
+                        .buttonStyle(ChipStyle(iconOnly: true)).help(l.rename)
                     Button(l.t("Отозвать", "Revoke")) { revoking = p }.buttonStyle(PillStyle(small: true))
                 }
             }
             OtherMacRows(l: l)
+        }
+        // другой Mac назвался, новое устройство сопрягли из другого окна
+        .onChange(of: bridge.phones) { Task { await reload() } }
+        .sheet(item: $renaming) { p in
+            RenameDeviceSheet(current: p.name ?? "", fallback: p.device ?? "", l: l) { name in
+                let r = await Task.detached(priority: .userInitiated) { Backend.runForText(["remote", "rename", p.id, name]) }.value
+                // список держит и мост: пусть перечитает его раньше, чем запишет свой
+                bridge.poll()
+                await reload()
+                return r.ok ? nil : (r.text.isEmpty ? l.t("Не получилось", "It didn't work") : r.text)
+            }
         }
         .sheet(item: $secret) { SecretSheet(request: $0, l: l) { Task { await reload() } } }
         .sheet(isPresented: $pairingOpen, onDismiss: {
@@ -176,6 +190,7 @@ struct RemotePane: View {
             // без ключа подключиться нельзя, поэтому строка, где его задают, сразу раскрыта
             relayOpen = !hasKey(r) || Demo.scene == "settings-remote-details"
             pushOpen = Demo.scene == "settings-remote-details"
+            if Demo.scene == "settings-remote-rename" { renaming = r.phones.last }
             DispatchQueue.main.async { edited = false }
         }
     }
@@ -329,8 +344,8 @@ struct RemoteScheme: View {
     let mac: RemoteBridge.Status
     let relay: String
     let key: String
-    let devices: Int
-    let onlyPhones: Bool
+    let phones: Int
+    let macs: Int
     let live: Int
     let l: L
 
@@ -344,11 +359,15 @@ struct RemoteScheme: View {
         }
     }
 
-    private var deviceTitle: String {
-        if devices == 0 { return l.t("Телефон", "Phone") }
-        return onlyPhones ? l.count(devices, "телефон", "телефона", "телефонов", "phone", "phones")
-            : l.count(devices, "устройство", "устройства", "устройств", "device", "devices")
+    /// "2 телефона и 1 Mac", "1 Mac", а пока никого нет, просто "Телефон".
+    static func deviceTitle(phones: Int, macs: Int, _ l: L) -> String {
+        let some = [phones == 0 ? nil : l.count(phones, "телефон", "телефона", "телефонов", "phone", "phones"),
+                    macs == 0 ? nil : l.count(macs, "Mac", "Mac", "Mac", "Mac", "Macs")].compactMap { $0 }
+        return some.isEmpty ? l.t("Телефон", "Phone") : some.joined(separator: l.t(" и ", " and "))
     }
+
+    private var devices: Int { phones + macs }
+    private var deviceIcon: String { macs == 0 ? "iphone" : phones == 0 ? "laptopcomputer" : "laptopcomputer.and.iphone" }
 
     var body: some View {
         let relayTone = Self.relayTone(mac), far: Tone = mac == .online && live > 0 ? .on : .off
@@ -357,7 +376,7 @@ struct RemoteScheme: View {
             line(relayTone)
             node("server.rack", l.t("Ретранслятор", "Relay"), relay, relayTone)
             line(far)
-            node("iphone", deviceTitle, devices == 0 ? l.t("еще не подключен", "not connected yet") : live > 0 ? l.t("на связи \(live)", "\(live) online") : l.t("нет на связи", "none online"), far)
+            node(deviceIcon, Self.deviceTitle(phones: phones, macs: macs, l), devices == 0 ? l.t("еще не подключен", "not connected yet") : live > 0 ? l.t("на связи \(live)", "\(live) online") : l.t("нет на связи", "none online"), far)
         }
     }
 
@@ -416,6 +435,58 @@ extension DeviceRow where Title == AnyView {
     }
 }
 
+/// Имя телефона или другого Mac в списке. Пустое возвращает то, как устройство назвало себя само.
+struct RenameDeviceSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let fallback: String
+    let l: L
+    /// Текст ошибки или nil.
+    let save: (String) async -> String?
+    @State private var name: String
+    @State private var busy = false
+    @State private var error: String?
+
+    init(current: String, fallback: String, l: L, save: @escaping (String) async -> String?) {
+        (self.fallback, self.l, self.save) = (fallback, l, save)
+        _name = State(initialValue: current.isEmpty ? fallback : current)
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var blocked: Bool { busy || trimmed.isEmpty && fallback.isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(l.t("Переименовать устройство", "Rename the device")).font(.system(size: 17, weight: .semibold))
+            TextField(fallback.isEmpty ? l.t("Имя", "Name") : fallback, text: $name)
+                .textFieldStyle(.plain).font(.system(size: 13)).onSubmit(submit)
+                .padding(.horizontal, 14).frame(height: 34)
+                .background(Capsule().fill(Ink.field)).overlay(Capsule().strokeBorder(Ink.fieldBorder))
+            Text(fallback.isEmpty ? l.t("Имя видно только на этом Mac.", "Only this Mac shows this name.")
+                : l.t("Имя видно только на этом Mac. С пустым полем вернется \"\(fallback)\".", "Only this Mac shows this name. Leave it empty to go back to \"\(fallback)\"."))
+                .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            if let error { Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled) }
+            HStack(spacing: 8) {
+                Spacer()
+                Button(l.cancel) { dismiss() }.buttonStyle(PillStyle()).keyboardShortcut(.cancelAction)
+                Button(l.t("Сохранить", "Save"), action: submit).buttonStyle(PillStyle(prominent: true))
+                    .disabled(blocked).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 420)
+    }
+
+    private func submit() {
+        guard !blocked else { return }
+        busy = true
+        Task {
+            error = await save(trimmed == fallback ? "" : trimmed)
+            busy = false
+            if error == nil { dismiss() }
+        }
+    }
+}
+
 /// Круглая кнопка с тремя точками и меню действий строки.
 struct DotsMenu<Items: View>: View {
     let help: String
@@ -462,7 +533,8 @@ struct FoldRow<Content: View>: View {
 extension SettingsData.Remote.Phone {
     func title(_ l: L) -> String { name.flatMap { $0.isEmpty ? nil : $0 } ?? device.flatMap { $0.isEmpty ? nil : $0 } ?? l.t("Телефон", "Phone") }
 
-    var isMac: Bool { device?.contains("Mac") == true }
+    /// Mac прежней версии себя не называл, у него остается имя компьютера.
+    var isMac: Bool { mac == true || device?.contains("Mac") == true }
 
     func subtitle(_ l: L, online: Bool) -> String {
         var parts: [String] = []

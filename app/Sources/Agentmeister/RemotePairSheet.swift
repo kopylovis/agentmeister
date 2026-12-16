@@ -24,8 +24,8 @@ struct RemotePairSheet: View {
                               "No relay connection, reconnecting. The code will work once it's back."), systemImage: "wifi.exclamationmark")
                         .font(.system(size: 12)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
                 }
-            case .confirm(let device, let attempts, _):
-                confirmation(device, attempts)
+            case .confirm(let device, let mac, let attempts, _):
+                confirmation(device, mac, attempts)
             case .paired(let who):
                 title(l.t("Устройство подключено", "Device connected"))
                 Label(who.isEmpty ? l.t("Готово", "Done") : who, systemImage: "checkmark.circle.fill")
@@ -129,8 +129,8 @@ struct RemotePairSheet: View {
     }
 
     @ViewBuilder
-    private func confirmation(_ device: String, _ attempts: Int) -> some View {
-        let isMac = device.contains("Mac")
+    private func confirmation(_ device: String, _ mac: Bool, _ attempts: Int) -> some View {
+        let isMac = mac || device.contains("Mac")
         title(isMac ? l.t("Введи код с другого Mac", "Type the code from the other Mac") : l.t("Введи код с телефона", "Type the code from the phone"))
         if !device.isEmpty {
             HStack(spacing: 10) {
@@ -147,7 +147,7 @@ struct RemotePairSheet: View {
             Text(l.t("Код не совпал. Осталось попыток: \(attempts)", "The code didn't match. Tries left: \(attempts)"))
                 .font(.system(size: 12)).foregroundStyle(Ink.red)
         }
-        TextField(l.t("Имя, например Рабочий телефон", "A name, such as Work phone"), text: $name)
+        TextField(isMac ? l.t("Имя, например Рабочий Mac", "A name, such as Work Mac") : l.t("Имя, например Рабочий телефон", "A name, such as Work phone"), text: $name)
             .textFieldStyle(.plain).font(.system(size: 13)).onSubmit(confirm)
             .padding(.horizontal, 14).frame(height: 34)
             .background(Capsule().fill(Ink.field)).overlay(Capsule().strokeBorder(Ink.fieldBorder))

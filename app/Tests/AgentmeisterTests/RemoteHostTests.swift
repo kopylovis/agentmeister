@@ -119,6 +119,10 @@ private func sha(_ token: String) -> String { Data(SHA256.hash(data: Data(token.
     // после сопряжения канал живой
     rig.data(7, try phone.seal(["t": "hello"]))
     #expect(try phone.open(try #require(rig.lastData(7)))["t"] as? String == "hello")
+    // Mac, сопряженный до этой метки, называет себя в hello
+    #expect(saved.kind == nil)
+    rig.data(7, try phone.seal(["t": "hello", "kind": "mac"]))
+    #expect(rig.saved.last?.first?.kind == "mac")
 }
 
 @MainActor

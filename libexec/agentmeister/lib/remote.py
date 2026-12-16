@@ -8,7 +8,7 @@
     relay.json   {"url", "page", "mailbox", "enabled"}
     admin-token  токен администратора ретранслятора или ключ администратора (ama_…)
     access-key   ключ пользователя (amr_…) к чужому ретранслятору, его выдает хозяин ретранслятора
-    phones.json  {"phones": [{"id", "name", "device", "pub", "token_sha256", "added"}]}: открытые ключи
+    phones.json  {"phones": [{"id", "name", "device", "pub", "token_sha256", "added", "kind"}]}: открытые ключи
                  телефонов и хеши их токенов, сами токены только на телефонах
     mac-key      постоянный ключ Mac, его создает приложение (Secure Enclave или программный)
 """
@@ -294,6 +294,21 @@ def forget(phone_id):
     write_json(PHONES, {"phones": left}, mode=0o600, newline=True, indent=1)
 
 
+def rename(phone_id, name):
+    """Имя телефона или другого Mac в списке. Пустое возвращает то, как устройство назвало себя само."""
+    name = "".join(c for c in name if c.isprintable()).strip()[:40].strip()
+    all_ = phones()
+    p = next((p for p in all_ if p["id"] == phone_id), None)
+    if p is None:
+        raise RemoteError(tr(f"Устройства {phone_id} нет", f"No device {phone_id}"))
+    if name:
+        p["name"] = name
+    else:
+        p.pop("name", None)
+    write_json(PHONES, {"phones": all_}, mode=0o600, newline=True, indent=1)
+    return name or p.get("device") or phone_id
+
+
 FCM = os.path.join(REMOTE_DIR, "fcm.json")
 FCM_FIELDS = ("project_id", "client_email", "private_key", "token_uri")
 
@@ -338,6 +353,8 @@ def state():
             "token": has_token(), "accessKey": has_access_key(), "key": mac_key_kind(), "shared": r["url"] == DEFAULT_RELAY, "push": push_project(),
             "phones": [{"id": p["id"], "name": p.get("name") or "", "device": p.get("device") or "",
                         "added": p.get("added") or 0,
+                        # другой Mac: назвал себя сам или прислал ключ уведомлений, у телефона его не бывает
+                        "mac": p.get("kind") == "mac" or bool(p.get("alertPub")),
                         # push: none, plain (без текста) или text (телефон прислал ключ push)
                         "push": "text" if p.get("pushKey") and p.get("fcm") else "plain" if p.get("fcm") else "none"}
                        for p in phones()]}
@@ -373,7 +390,8 @@ agentmeister remote keys revoke <id>      отозвать ключ, Mac с ни
 agentmeister remote keys approve <id>     выдать ключ по заявке с сайта
 agentmeister remote keys dismiss <id>     удалить заявку
 agentmeister remote on|off                включить или выключить
-agentmeister remote forget <id>           отозвать телефон
+agentmeister remote rename <id> <имя>     назвать телефон или другой Mac, "" вернет его собственное имя
+agentmeister remote forget <id>           отозвать телефон или другой Mac
 agentmeister remote push <файл>|off       ключ сервисного аккаунта Firebase для push без содержимого
 agentmeister remote state                 JSON для приложения""", """agentmeister remote                       status
 agentmeister remote relay default         the shared Agentmeister relay (relay.monoroh.com)
@@ -387,7 +405,8 @@ agentmeister remote keys revoke <id>      revoke a key, its Macs disconnect at o
 agentmeister remote keys approve <id>     issue a key for a request from the site
 agentmeister remote keys dismiss <id>     remove a request
 agentmeister remote on|off                turn on or off
-agentmeister remote forget <id>           revoke a phone
+agentmeister remote rename <id> <name>    name a phone or another Mac, "" brings its own name back
+agentmeister remote forget <id>           revoke a phone or another Mac
 agentmeister remote push <file>|off       Firebase service account key for content-free push
 agentmeister remote state                 JSON for the app""")
 
@@ -424,7 +443,9 @@ def main(argv):
                 ensure_approve_hook()
         elif cmd == "forget" and len(args) == 1:
             forget(args[0])
-            print(tr("✓ телефон отозван", "✓ phone revoked"))
+            print(tr("✓ устройство отозвано", "✓ device revoked"))
+        elif cmd == "rename" and len(args) >= 2:
+            print(tr("✓ теперь это ", "✓ now it's ") + rename(args[0], " ".join(args[1:])))
         elif cmd == "push" and len(args) == 1:
             if args[0] == "off":
                 push_off()

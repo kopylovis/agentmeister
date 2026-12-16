@@ -20,7 +20,7 @@ import Testing
     #expect(list.defaults == .standard)
     #expect(list.keys.map(\.isAdmin) == [false, true])
     #expect(list.keys[0].limits == RelayLimits(macs: 1, phones: 0, rate: 2_500_000))
-    #expect(list.keys[0].subtitle(L("en")) == "online · Macs 2 of 1 · phones 1 · 2.5 MB/s")
+    #expect(list.keys[0].subtitle(L("en")) == "online · Macs 2 of 1 · devices 1 · 2.5 MB/s")
     #expect(list.keys[1].subtitle(L("en")) == "hasn't connected yet · no limits")
     #expect(RelayKey(id: "cc", name: "Max", limits: .guest).subtitle(L("ru")) == "еще не подключался · 1 Mac · 2 телефона · 1 МБ/с")
     #expect(RelayKeyList.parse("The relay is unreachable") == nil)
@@ -61,6 +61,22 @@ import Testing
     #expect(CodeTimer.share(60, of: 120) == 0.5)
     #expect(CodeTimer.share(-3, of: 120) == 0)
     #expect(CodeTimer.share(500, of: 120) == 1)
+}
+
+@Test func schemeCountsPhonesAndMacsApart() {
+    let ru = L("ru"), en = L("en")
+    #expect(RemoteScheme.deviceTitle(phones: 2, macs: 1, ru) == "2 телефона и 1 Mac")
+    #expect(RemoteScheme.deviceTitle(phones: 2, macs: 1, en) == "2 phones and 1 Mac")
+    #expect(RemoteScheme.deviceTitle(phones: 0, macs: 2, en) == "2 Macs")
+    #expect(RemoteScheme.deviceTitle(phones: 1, macs: 0, ru) == "1 телефон")
+    #expect(RemoteScheme.deviceTitle(phones: 0, macs: 0, ru) == "Телефон")
+}
+
+@Test func anotherMacIsKnownByItsMarkNotItsName() throws {
+    func phone(_ json: String) throws -> SettingsData.Remote.Phone { try JSONDecoder().decode(SettingsData.Remote.Phone.self, from: Data(json.utf8)) }
+    #expect(try phone(#"{"id":"a","device":"mbp-14-7c21","mac":true}"#).isMac)
+    #expect(try phone(#"{"id":"a","device":"MacBook Air"}"#).isMac)
+    #expect(try !phone(#"{"id":"a","device":"iPhone","mac":false}"#).isMac)
 }
 
 @Test func schemeShowsWhereTheConnectionBreaks() {

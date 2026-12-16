@@ -60,7 +60,7 @@ agentmeister host-run <name>  a listed command outside the proxy sandbox
 agentmeister browse [url]   Agentmeister browser through the proxy, --via <sub>, --chrome (browse -h)
 
 # Phone
-agentmeister remote         remote access from the phone: relay, token, on|off, forget <phone>
+agentmeister remote         remote access from the phone: relay, token, on|off, rename, forget
 
 # Project tools
 agentmeister brief          where we left off: git, last session, backlog

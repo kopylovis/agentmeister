@@ -221,6 +221,8 @@ struct SettingsData: Decodable {
             var added: Double? = nil
             /// none, plain (push без текста) или text (с названием сессии и запросом).
             var push: String? = nil
+            /// Это другой Mac, он управляет этим.
+            var mac: Bool? = nil
         }
         var relay: String? = nil
         var page: String? = nil

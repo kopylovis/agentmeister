@@ -797,6 +797,7 @@ struct OtherMacRows: View {
     @Environment(\.openWindow) private var openWindow
     let l: L
     @State private var forgetting: RemoteMac?
+    @State private var renaming: RemoteMac?
     @State private var error: String?
 
     /// Главное окно могли закрыть, а лист сопряжения висит на нем.
@@ -839,12 +840,18 @@ struct OtherMacRows: View {
                             Text(l.t("Ключ уведомлений открывается без Touch ID, и агенты этого Mac без песочницы могут прочитать их текст",
                                      "The notification key opens without Touch ID, so agents on this Mac outside the sandbox can read the text"))
                         }
+                        Button { renaming = mac } label: { Label(l.t("Переименовать…", "Rename…"), systemImage: "pencil") }
                         Divider()
                         Button(role: .destructive) { forgetting = mac } label: { Label(l.t("Забыть…", "Forget…"), systemImage: "trash") }
                     }
                 }
             }
             if let error { Text(error).font(.system(size: 12)).foregroundStyle(Ink.red) }
+        }
+        .sheet(item: $renaming) { mac in
+            RenameDeviceSheet(current: mac.name, fallback: "", l: l) { name in
+                do { try mode.rename(mac, to: name); return nil } catch { return l.t("Не получилось сохранить список", "Couldn't save the list") }
+            }
         }
         .confirmationDialog(l.t("Забыть этот Mac?", "Forget this Mac?"),
                             isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), presenting: forgetting) { mac in

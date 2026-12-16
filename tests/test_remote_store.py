@@ -203,11 +203,30 @@ class Store(unittest.TestCase):
             self.assertNotIn(secret, text)
         self.assertEqual(s["key"], "enclave")
         self.assertEqual([p["id"] for p in s["phones"]], ["p1", "p2"])
+        self.assertEqual([p["mac"] for p in s["phones"]], [False, False])
+        self.assertEqual(self.run_cli("rename", "p1", "Рабочий", "телефон\n")[0], 0)
+        self.assertEqual(remote.phones()[0], {"id": "p1", "name": "Рабочий телефон", "device": "iPhone", "pub": "AAAA",
+                                              "token_sha256": "ab", "added": 1765500000})
+        self.assertEqual(self.run_cli("rename", "p1", "я" * 60)[0], 0)
+        self.assertEqual(remote.phones()[0]["name"], "я" * 40)
+        self.assertEqual(self.run_cli("rename", "p1", "")[0], 0)
+        self.assertNotIn("name", remote.phones()[0])
+        self.assertEqual(self.run_cli("rename", "nope", "x")[0], 1)
+        self.assertEqual(self.run_cli("rename", "p1")[0], 2)
         self.assertEqual(self.run_cli("forget", "p1")[0], 0)
         self.assertEqual([p["id"] for p in remote.phones()], ["p2"])
         self.assertEqual(self.run_cli("forget", "nope")[0], 1)
         code, out, _ = self.run_cli("state")
         self.assertEqual(json.loads(out)["phones"][0]["name"], "iPad")
+
+    def test_another_mac_is_not_a_phone(self):
+        os.makedirs(self.dir, exist_ok=True)
+        with open(remote.PHONES, "w") as f:
+            json.dump({"phones": [{"id": "p1", "device": "mbp-1", "kind": "mac"}, {"id": "p2", "device": "mbp-2", "alertPub": "CCCC"},
+                                  {"id": "p3", "device": "Pixel"}]}, f)
+        s = remote.state()
+        self.assertEqual([p["mac"] for p in s["phones"]], [True, True, False])
+        self.assertNotIn("CCCC", json.dumps(s))
 
     def test_status_and_sandbox_message(self):
         code, out, _ = self.run_cli()

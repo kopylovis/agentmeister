@@ -261,7 +261,7 @@ private func approval(_ rid: String) -> RemoteApproval {
     p.start(net.link)
     try await until("код") { sas(p) != nil }
     let digits = try #require(sas(p))
-    #expect(net.states.last == .confirm(device: "MacBook Air", attemptsLeft: 3, expires: net.t.addingTimeInterval(120)))
+    #expect(net.states.last == .confirm(device: "MacBook Air", mac: true, attemptsLeft: 3, expires: net.t.addingTimeInterval(120)))
     net.host.confirm(code: digits == "000000" ? "111111" : "000000")
     try await Task.sleep(for: .milliseconds(30))
     #expect(sas(p) == digits && saved.macs.isEmpty)
@@ -271,6 +271,7 @@ private func approval(_ rid: String) -> RemoteApproval {
     #expect(p.step == .paired(mac))
     #expect(mac.relay == "https://relay.example" && mac.mailbox == box && mac.macKey == net.macKey.publicKey.b64u)
     let phone = try #require(net.phones.first)
+    #expect(phone.kind == "mac")
     #expect(mac.phoneId == phone.id && NoiseCrypto.sha256(Data(mac.token.utf8)).hex == phone.token_sha256)
     #expect(try keys.open(mac.key).publicKey.b64u == phone.pub)
     #expect(!"\(mac)".contains(mac.token))
@@ -1015,6 +1016,9 @@ private final class AlertRig {
     m.open(phoneId: rig.mac.phoneId, tab: tabB.lowercased())
     try await until("вкладка из баннера") { m.connected && m.selected == tabB }
     #expect(m.alerts.unseen.isEmpty && m.alerts.states.isEmpty && net.live.count == 1 && net.host.liveCount == 1)
+    // имя меняется посреди сеанса, канал при этом живет
+    try m.rename(rig.mac, to: " Рабочий ")
+    #expect(m.macs[0].name == "Рабочий" && m.mac?.name == "Рабочий" && m.connected)
     m.windowFront = { true }
     net.host.alert(rig.event("waiting", tabB, after: 100))  // эта вкладка перед глазами
     net.host.alert(rig.event("waiting", tabA, after: 101))
