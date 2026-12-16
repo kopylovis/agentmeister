@@ -1412,8 +1412,30 @@ private func textView(_ text: String) -> NSTextView {
     var other = s.notes[0]
     other.tab = "t"
     #expect(m.tab(for: other) == nil)
-    m.insert(s.notes[0].entry.offerText, into: "a")
+    let note = s.notes[0].entry
+    await m.insertNote(note, into: "a")
     #expect(m.drafts["a"]?.contains("> Heads up · Фикс по догадке") == true && net.tabs.typed.isEmpty)
+    // второй клик по той же заметке ничего не добавляет
+    await m.insertNote(note, into: "a")
+    #expect(m.drafts["a"] == note.offerText)
+    // потом ее вставила и кнопка на карточке: здешняя копия уходит
+    m.draftChanged("другой текст", in: "a")
+    #expect(m.drafts["a"] == note.offerText)
+    let there = "Here is a note:\n> Heads up · " + note.headline.replacingOccurrences(of: " ", with: "\n", options: [], range: note.headline.range(of: " "))
+    m.draftChanged(there, in: "a")
+    #expect(m.drafts["a"] == nil)
+    // дописанную руками не трогаем
+    await m.insertNote(note, into: "a")
+    m.drafts["a"]! += "сделай так"
+    m.draftChanged(there, in: "a")
+    #expect(m.drafts["a"]?.hasSuffix("сделай так") == true)
+    m.drafts["a"] = nil
+    // уже стоит в поле на том Mac: переходим во вкладку и ждем ее экран, но не вписываем
+    net.tabs.draft = there
+    m.select("t")
+    await m.insertNote(note, into: "a")
+    #expect(m.selected == "a" && m.drafts["a"] == nil && m.feed?.screen?.draft == there)
+    net.tabs.draft = nil
 
     // прочитанное помнится и после перезапуска, а после блокировки заметок не видно
     #expect(m.isNew(s.notes[0]) && net.tabs.notesRead.isEmpty)

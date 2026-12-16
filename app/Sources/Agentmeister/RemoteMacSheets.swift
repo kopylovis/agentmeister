@@ -146,6 +146,7 @@ struct RemoteComposer: View {
             guard wantsCommands, let found = try? await session.commands(tab.id) else { return }
             slash.commands = found
         }
+        .onChange(of: feed.screen?.draft) { mode.draftChanged(feed.screen?.draft, in: tab.id) }
         .onChange(of: mode.draftPushes) { text = mode.drafts[tab.id] ?? "" }
         .onChange(of: mode.translateRequests) { translate() }
     }

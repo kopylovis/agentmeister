@@ -239,6 +239,8 @@ final class FakeTabs: RemoteTabSource {
     var outputs: [String: @Sendable () -> Void] = [:]
     var screensAsked = 0
     var suggestion: String?
+    /// Что стоит в поле агента на том Mac.
+    var draft: String?
     func remoteOutput(_ id: String, _ handler: (@Sendable () -> Void)?) -> Bool {
         guard handler == nil || tabs.contains(where: { $0.id == id }) else { return false }
         outputs[id] = handler
@@ -253,6 +255,7 @@ final class FakeTabs: RemoteTabSource {
         s.oldest = 10
         s.prompts = [PromptMark(row: 1200, text: "проверь все")]
         s.suggestion = suggestion
+        s.draft = draft
         return s
     }
     var sentNow: [Bool] = []

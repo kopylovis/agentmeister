@@ -769,12 +769,14 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     }
 
     /// Вставить заметку Heads up в строку ввода, как вставку из буфера: Claude Code включает bracketed paste,
-    /// и переводы строк внутри не отправляют сообщение. Вкладка выходит вперед, фокус в терминале.
-    func insertNote(_ text: String, workspace: Workspace) {
+    /// и переводы строк внутри не отправляют сообщение. Вкладка выходит вперед, фокус в терминале. Заметка, которая уже
+    /// стоит в поле, второй раз не вставляется.
+    func insertNote(_ note: HeadsUpData.Entry, workspace: Workspace) {
         workspace.selected = id
         Workspace.bringMainWindowForward()
         view.window?.makeFirstResponder(view)
-        view.pasteText(text)
+        guard !RemoteInput.holds(workspace.remoteScreen(id.uuidString, from: nil, to: nil)?.draft, note: note.headline) else { return }
+        view.pasteText(note.offerText)
     }
 
     // MARK: Перевод строки ввода (⌘⇧T)
