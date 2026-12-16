@@ -241,7 +241,10 @@ def switch(on, gui=False):
 
 
 def main(args, sandboxed=False):
-    """agentmeister proxy shield [on|off] [--gui]"""
+    """agentmeister proxy shield [on|off] [--gui], --json отдает состояние приложению"""
+    if args == ["--json"]:
+        print(json.dumps(status()))
+        return 0
     gui = "--gui" in args
     args = [a for a in args if a != "--gui"]
     if args not in ([], ["on"], ["off"]):

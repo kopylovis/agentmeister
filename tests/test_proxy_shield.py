@@ -183,6 +183,11 @@ class Status(unittest.TestCase):
             self.assertEqual((info["on"], info["ok"], info["problem"]), (True, problem is None, problem))
             self.assertTrue(shield.describe(info))
 
+    def test_json_for_the_app(self):
+        with mock.patch("builtins.print") as out:
+            self.assertEqual(shield.main(["--json"]), 0)
+        self.assertEqual(json.loads(out.call_args.args[0]), shield.status())
+
     def test_script_from_another_version(self):
         self.install()
         with open(shield.SCRIPT, "a") as f:
