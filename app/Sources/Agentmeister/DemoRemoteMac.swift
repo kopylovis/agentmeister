@@ -116,6 +116,7 @@ extension RemoteMacMode {
                 + [.init(name: "release-notes", description: l.t("Что нового для магазинов приложений", "What's new for the app stores"), source: "user"),
                    .init(name: "replay-webhook", description: l.t("Повторить доставку вебхука по его id", "Deliver a webhook again by its id"), source: "project")]
             insert("/re", into: "a")
+        case "remote-mac-translate": insert("Проверь повтор вебхуков", into: "a")
         case "remote-mac-project": review = .project("1")
         case "remote-mac-parallel":
             review = .project("1")

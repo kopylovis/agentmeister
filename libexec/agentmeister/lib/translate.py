@@ -212,6 +212,18 @@ class HTTPFailure(RuntimeError):
         self.code = code
 
 
+def provider_message(body):
+    """Что пошло не так словами провайдера. Google и OpenRouter кладут их в error.message, Google еще и в список."""
+    try:
+        data = json.loads(body)
+        data = data[0] if isinstance(data, list) else data
+        error = data.get("error", data)
+        text = error if isinstance(error, str) else error.get("message")
+    except (ValueError, AttributeError, IndexError, KeyError, TypeError):
+        text = None
+    return " ".join((text if isinstance(text, str) and text.strip() else body).split())[:200]
+
+
 def transient(e):
     """Ошибка, после которой стоит спросить еще раз: таймаут, сеть, 429 и 5xx. Неверный ключ повтор не исправит."""
     return isinstance(e, OSError) or isinstance(e, HTTPFailure) and (e.code == 429 or e.code >= 500)
@@ -237,7 +249,7 @@ def translate(text, key=None, timeout=TIMEOUT, name=None):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        raise HTTPFailure(e.code, f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:200]}") from None
+        raise HTTPFailure(e.code, f"HTTP {e.code}: {provider_message(e.read(20_000).decode('utf-8', 'replace'))}") from None
     choice = data["choices"][0]
     if choice.get("finish_reason") == "length":
         raise RuntimeError(tr("перевод обрезан", "translation was cut off"))

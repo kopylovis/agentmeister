@@ -349,6 +349,15 @@ class Providers(unittest.TestCase):
         hang.set()
         self.assertEqual(calls, ["google", "google"])
 
+    def test_provider_error_is_one_readable_line(self):
+        google = '[{\n  "error": {\n    "code": 503,\n    "message": "This model is experiencing high demand.\\nTry again later.",\n    "status": "UNAVAILABLE"\n  }\n}\n]'
+        self.assertEqual(t.provider_message(google), "This model is experiencing high demand. Try again later.")
+        self.assertEqual(t.provider_message('{"error": {"message": "No auth credentials found", "code": 401}}'), "No auth credentials found")
+        self.assertEqual(t.provider_message('{"error": "bad key"}'), "bad key")
+        for odd in ("<html>\n  502 Bad Gateway</html>", "[]", "null", '{"error": {"message": null}}', ""):
+            self.assertEqual(t.provider_message(odd), " ".join(odd.split()))
+        self.assertEqual(len(t.provider_message("x" * 999)), 200)
+
     def test_overloaded_model_is_retried(self):
         calls = []
 
