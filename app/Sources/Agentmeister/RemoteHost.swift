@@ -24,8 +24,8 @@ enum RemotePairing: Equatable {
     case idle
     /// QR показан: ссылка на страницу телефона с кодом сопряжения после #.
     case waiting(link: String, expires: Date)
-    /// Телефон прошел рукопожатие: нужно вписать шесть цифр с его экрана. device прислал сам телефон.
-    case confirm(device: String, attemptsLeft: Int, expires: Date)
+    /// Телефон прошел рукопожатие: нужно вписать шесть цифр с его экрана. device и mac прислал он сам.
+    case confirm(device: String, mac: Bool = false, attemptsLeft: Int, expires: Date)
     case paired(name: String)
     case failed(Failure)
 
@@ -52,6 +52,8 @@ final class RemoteHost {
         var pairing = false
         var phonePub: Data?
         var device = ""
+        /// Сопрягается другой Mac, с его слов.
+        var isMac = false
         var sas = ""
         /// Телефон спросил список вкладок: дальше Mac сам присылает его, когда он меняется.
         var watching = false
@@ -304,13 +306,20 @@ final class RemoteHost {
             ch.phase = .live
             if ch.pairing {
                 guard let offer, offer.sid == ch.sid else { return drop(ch.sid, tellRelay: true) }
-                return onPairing(.confirm(device: ch.device, attemptsLeft: offer.attempts, expires: offer.expires))
+                ch.isMac = msg["kind"] as? String == "mac"
+                return onPairing(.confirm(device: ch.device, mac: ch.isMac, attemptsLeft: offer.attempts, expires: offer.expires))
             }
             // после сна того Mac прежний канал еще числится живым и занимает место на ретрансляторе
             if ch.alertsOnly { dropAlerts(of: ch.phoneId, except: ch.sid) }
             onLiveChanged(liveCount)
         }
         if ch.pairing && ch.phoneId == nil { return }  // пока код не введен, канал пропускает только ожидание
+        if msg["t"] as? String == "hello", msg["kind"] as? String == "mac",
+           let i = phones.firstIndex(where: { $0.id == ch.phoneId }), phones[i].kind != "mac" {
+            // сопрягли до того, как Mac стал себя называть
+            phones[i].kind = "mac"
+            onPhonesChanged(phones)
+        }
         handle(ch, msg)
     }
 
@@ -904,12 +913,12 @@ final class RemoteHost {
             o.attempts -= 1
             offer = o
             if o.attempts <= 0 { return failPairing(.wrongCode) }
-            return onPairing(.confirm(device: ch.device, attemptsLeft: o.attempts, expires: o.expires))
+            return onPairing(.confirm(device: ch.device, mac: ch.isMac, attemptsLeft: o.attempts, expires: o.expires))
         }
         let token = Data.random(32).b64u
         let phone = RemoteStore.Phone(id: Data.random(4).hex, name: name.isEmpty ? nil : String(name.prefix(40)),
                                       device: ch.device, pub: pub.b64u, token_sha256: Self.hash(token).hex,
-                                      added: now().timeIntervalSince1970)
+                                      added: now().timeIntervalSince1970, kind: ch.isMac ? "mac" : nil)
         offer = nil
         sendFrame(Data([RelayFrame.tokenDel]) + Self.hash(o.token))
         sendFrame(RelayFrame.tokenAdd(Self.hash(token), once: false, expires: 0))

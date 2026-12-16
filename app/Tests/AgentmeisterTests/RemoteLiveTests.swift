@@ -91,7 +91,7 @@ func remoteLivePairingThroughTheRealRelay() async throws {
     let ch = try hs.split()
     try await phone.send(.data(try NoiseCrypto.seal(ch.send, Data(#"{"t":"hello"}"#.utf8))))
     try await waitFor("confirm") { if case .confirm = bridge.pairing { return true } else { return false } }
-    guard case .confirm(let device, _, _) = bridge.pairing else { return }
+    guard case .confirm(let device, _, _, _) = bridge.pairing else { return }
     #expect(device == "Live test")
 
     bridge.confirm(code: NoiseCrypto.sas(try hs.handshakeHash), name: "live")

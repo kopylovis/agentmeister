@@ -98,7 +98,10 @@ until `x`. A new QR code, closing the window with the QR code or locking the Mac
    is cut to 40 characters and control characters are removed. Until the code is entered correctly, the channel passes
    nothing but waiting. If the code is entered incorrectly three times, "Cancel" is clicked or 2 minutes run out, the
    channel is closed and the phone's key is forgotten.
-5. The phone's first transport message is `{"t": "hello"}`. Only after it does the Mac ask for the code.
+5. The phone's first transport message is `{"t": "hello"}`. Only after it does the Mac ask for the code. Another Mac
+   adds `"kind": "mac"` to every `hello`, here and in sessions, and the Mac stores that in `phones.json`. The
+   computer's name alone doesn't tell a Mac from a phone. A Mac that doesn't send `kind` is recognized by its
+   notification key (`alertPub`).
 6. After confirmation the Mac saves the phone's key, the model and the date, and removes the one-time token from
    the relay. Over the channel it gives the phone a permanent relay token,
    `{"t": "paired", "id", "token", "relay", "mailbox", "name"}`, where `name` is the Mac's name. Only the token's hash stays on the relay (section 7).

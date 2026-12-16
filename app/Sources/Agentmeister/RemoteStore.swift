@@ -61,6 +61,8 @@ enum RemoteStore {
         var next: String?
         /// Ключ уведомлений другого Mac (запрос `alerts`): канал с ним только слушает события, запросов не принимает.
         var alertPub: String?
+        /// "mac" у другого Mac: он называет себя так в `hello`. По имени компьютера его от телефона не отличить.
+        var kind: String?
     }
 
     private struct PhonesFile: Codable { var phones: [Phone] }

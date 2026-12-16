@@ -35,12 +35,12 @@ struct RelayKey: Decodable, Identifiable, Equatable {
 
     var isAdmin: Bool { role == .admin }
 
-    /// "на связи · Mac 1 из 3 · телефонов 1 из 4 · 2 МБ/с", а пока никто не подключен, день и пределы.
+    /// "на связи · Mac 1 из 3 · устройств 1 из 4 · 2 МБ/с", а пока никто не подключен, день и пределы.
     func subtitle(_ l: L) -> String {
         guard online > 0 else { return presence(l) + " · " + (limits.map { $0.text(l) } ?? l.t("без пределов", "no limits")) }
         func used(_ n: Int, of limit: Int) -> String { limit == 0 ? "\(n)" : l.t("\(n) из \(limit)", "\(n) of \(limit)") }
         var parts = [l.t("на связи", "online"), l.t("Mac ", "Macs ") + used(online, of: limits?.macs ?? 0),
-                     l.t("телефонов ", "phones ") + used(onlinePhones ?? 0, of: limits?.phones ?? 0)]
+                     l.t("устройств ", "devices ") + used(onlinePhones ?? 0, of: limits?.phones ?? 0)]
         if let rate = limits?.rate, rate > 0 { parts.append(RelayLimits.speed(rate, l)) }
         return parts.joined(separator: " · ")
     }
@@ -193,6 +193,12 @@ struct RelayKeysSection: View {
     @State private var issued: IssuedRelayKey?
     @State private var revoking: RelayKey?
     @State private var open = Demo.scene.hasPrefix("settings-remote-key")
+    /// Правка на ходу: список, который запросили до нее, уже устарел.
+    @State private var edits = 0
+    @State private var failures = 0
+
+    /// Перезапускает опрос, когда меняется ретранслятор или раздел раскрыли.
+    private struct Poll: Equatable { let relay: String; let open: Bool }
 
     private var summary: String {
         guard let list else { return error == nil ? "" : l.t("не загрузились", "didn't load") }
@@ -224,9 +230,14 @@ struct RelayKeysSection: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .task(id: relay) {
+        .task(id: Poll(relay: relay, open: open)) {
             await load()
-            guard Demo.active, let r = list?.requests?.first else { return }
+            // кто на связи и новые заявки: ретранслятор сам о них не сообщает
+            while !Demo.active {
+                do { try await Task.sleep(for: .seconds(open ? 5 : 30)) } catch { return }
+                if !busy, NSApp.occlusionState.contains(.visible) { await load(quiet: true) }
+            }
+            guard let r = list?.requests?.first else { return }
             if Demo.scene == "settings-remote-key-new" { task = .request(r) }
             if Demo.scene == "settings-remote-key-limits" { task = list?.keys.last.map { .edit($0) } }
             if Demo.scene == "settings-remote-key-issued" {
@@ -291,7 +302,8 @@ struct RelayKeysSection: View {
         await Task.detached(priority: .userInitiated) { Backend.runForText(["remote", "keys"] + args) }.value
     }
 
-    private func load() async {
+    /// quiet: опрос по таймеру. Разовый сбой сети он не показывает, список остается прежним.
+    private func load(quiet: Bool = false) async {
         if Demo.active {
             let now = Date().timeIntervalSince1970
             list = RelayKeyList(required: true, keys: [
@@ -302,9 +314,13 @@ struct RelayKeysSection: View {
                                        about: l.t("Пишу на Kotlin, хочу отвечать агентам с телефона в дороге", "Kotlin developer, I'd like to answer agents from my phone on the go"))])
             return
         }
+        let before = edits
         let r = await command(["--json"])
+        guard before == edits, !Task.isCancelled else { return }
         let got = r.ok ? RelayKeyList.parse(r.text) : nil
-        if let got { list = got }
+        failures = got == nil ? failures + 1 : 0
+        if let got, got != list { list = got }
+        if quiet, got == nil, failures < 3 { return }
         error = got == nil ? (r.text.isEmpty ? l.t("Не получилось", "It didn't work") : r.text) : nil
     }
 
@@ -313,6 +329,7 @@ struct RelayKeysSection: View {
         if Demo.active { return nil }
         let r = await command(t.arguments(name: name, role: role, limits: limits))
         guard r.ok else { return r.text.isEmpty ? l.t("Не получилось", "It didn't work") : r.text }
+        edits += 1
         await load()
         if case .edit = t { return nil }
         guard let key = r.text.split(separator: "\n").last.map(String.init), key.hasPrefix("amr_") || key.hasPrefix("ama_") else { return r.text }
@@ -330,6 +347,7 @@ struct RelayKeysSection: View {
         Task {
             let r = await command(args)
             busy = false
+            edits += 1
             await load()
             if !r.ok { error = r.text }
         }

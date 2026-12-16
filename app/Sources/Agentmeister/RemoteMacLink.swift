@@ -121,7 +121,7 @@ final class RemoteMacLink {
             let link = RemoteMacLink(channel, send: ciphers.send, recv: ciphers.recv, onMessage: onMessage)
             Task { await link.readLoop() }
             // сеанс живой только после первого сообщения этой стороны, до него тот Mac ничего не шлет
-            let reply = try await link.request("hello", fields, timeout: timeout)
+            let reply = try await link.request("hello", fields.merging(["kind": "mac"]) { $1 }, timeout: timeout)
             guard reply["t"] as? String == "hello" else { throw RemoteMacError.broken("unexpected hello") }
             link.hello = RemoteMacHello(reply)
             return link

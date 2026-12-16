@@ -242,6 +242,14 @@ final class RemoteMacMode: ObservableObject {
         try? save(fresh)
     }
 
+    /// Имя этого Mac здесь. Сам он о нем не знает.
+    func rename(_ mac: RemoteMac, to name: String) throws {
+        guard let name = RemoteMacHello.clean(name), var fresh = try store.load().first(where: { $0.id == mac.id }) else { return }
+        fresh.name = name
+        try save(fresh)
+        session?.renamed(fresh)
+    }
+
     /// Ключ уведомлений работает без Touch ID, поэтому у выключенных его здесь нет. На том Mac он отзывается сразу, если
     /// окно им управляет, иначе при следующем переходе. Включенные начнутся тогда же: новый ключ надо передать.
     func setAlerts(_ mac: RemoteMac, on: Bool) {

@@ -24,8 +24,8 @@ The Android app comes by invitation through Firebase App Distribution, ask for o
 2. Press Connect and choose Phone by QR code. The code works for 2 minutes.
 3. Scan the code in the app or with the camera, then type the six digits from the phone on the Mac.
 
-Each phone gets its own key. The relay decides how many devices can be online at once, usually 4. To revoke a phone,
-use the same pane or `agentmeister remote forget <id>`.
+Each phone gets its own key. The relay decides how many devices can be online at once, usually 4. The same pane renames
+and revokes devices, in the terminal it is `agentmeister remote rename <id> <name>` and `agentmeister remote forget <id>`.
 
 <p>
   <img src="screenshots/settings-remote-dark.png#gh-dark-mode-only" width="720" alt="Remote access settings with the Mac, the relay and a phone online"><img src="screenshots/settings-remote-light.png#gh-light-mode-only" width="720" alt="Remote access settings with the Mac, the relay and a phone online">

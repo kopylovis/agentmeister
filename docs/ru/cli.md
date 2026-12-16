@@ -62,7 +62,7 @@ agentmeister host-run <имя>  команда из белого списка в
 agentmeister browse [адрес]  браузер Agentmeister через proxy, --via <подписка>, --chrome (browse -h)
 
 # Телефон
-agentmeister remote         удаленный доступ с телефона: relay, token, on|off, forget <телефон>
+agentmeister remote         удаленный доступ с телефона: relay, token, on|off, rename, forget
 
 # Инструменты проекта
 agentmeister brief          где мы остановились: git, прошлая сессия, бэклог

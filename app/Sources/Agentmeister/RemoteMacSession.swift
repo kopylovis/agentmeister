@@ -38,7 +38,8 @@ final class RemoteMacSession: ObservableObject {
     @Published private(set) var notes: [RemoteNote] = []
     @Published private(set) var hello = RemoteMacHello()
 
-    let mac: RemoteMac
+    /// Меняется только имя, его можно поправить в настройках посреди сеанса.
+    @Published private(set) var mac: RemoteMac
     /// Событие того Mac для уведомления.
     var onAlert: ([String: Any]) -> Void = { _ in }
     /// Экран этой вкладки на том Mac изменился.
@@ -56,6 +57,10 @@ final class RemoteMacSession: ObservableObject {
     private var link: RemoteMacLink?
     /// Номер запуска: задача, которую остановили, состояние нового запуска не трогает.
     private var generation = 0
+
+    func renamed(_ fresh: RemoteMac) {
+        if fresh.id == mac.id { mac.name = fresh.name }
+    }
 
     init(_ mac: RemoteMac, keys: RemoteMacKeys, dial: @escaping RelayDialer = { URLRelaySocket($0) },
          now: @escaping () -> Date = Date.init, timing: Timing = Timing()) {
