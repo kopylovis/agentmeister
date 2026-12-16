@@ -3,6 +3,29 @@ import SwiftUI
 
 // MARK: - Поле запроса
 
+/// Перевод не вышел: причина в рамке, повтор и крестик.
+struct TranslateFailure: View {
+    let reason: String
+    let canRetry: Bool
+    let l: L
+    let retry: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(Ink.amber)
+            Text(reason).font(.system(size: 12)).foregroundStyle(Ink.text2).textSelection(.enabled).lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(l.t("Повторить", "Retry"), action: retry).buttonStyle(PillStyle(small: true)).disabled(!canRetry)
+            Button(action: dismiss) { Label(l.t("Скрыть", "Dismiss"), systemImage: "xmark") }.buttonStyle(ChipStyle(iconOnly: true))
+        }
+        .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.warnChip))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Ink.amber.opacity(0.35)))
+    }
+}
+
 /// Запрос агенту на другом Mac. Текст остается в поле, пока тот Mac не подтвердил, что принял его.
 struct RemoteComposer: View {
     @ObservedObject var session: RemoteMacSession
@@ -26,6 +49,10 @@ struct RemoteComposer: View {
         self.files = files
         self.l = l
         _text = State(initialValue: RemoteMacMode.shared.drafts[tab.id] ?? "")
+        if Demo.scene == "remote-mac-translate" {
+            _translateError = State(initialValue: l.t("Перевод не удался, HTTP 503: ", "Translation failed: HTTP 503: ")
+                                    + "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.")
+        }
     }
 
     private var ready: Bool {
@@ -102,7 +129,8 @@ struct RemoteComposer: View {
             if translating {
                 Text(l.t("Перевожу…", "Translating…")).font(.system(size: 12)).foregroundStyle(Ink.muted)
             } else if let translateError {
-                Text(translateError).font(.system(size: 12)).foregroundStyle(Ink.amber)
+                TranslateFailure(reason: translateError, canRetry: session.connection == .online && TranslateFieldButton.needsTranslation(text), l: l,
+                                 retry: { translate() }, dismiss: { self.translateError = nil })
             }
         }
         .padding(14)
