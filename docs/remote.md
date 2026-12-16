@@ -15,6 +15,7 @@ The Android app comes by invitation through Firebase App Distribution, ask for o
 <p>
   <img src="screenshots/iphone-tabs-dark.png#gh-dark-mode-only" width="260" alt="Tabs on an iPhone"><img src="screenshots/iphone-tabs-light.png#gh-light-mode-only" width="260" alt="Tabs on an iPhone">
   <img src="screenshots/iphone-approval-dark.png#gh-dark-mode-only" width="260" alt="A permission request on an iPhone"><img src="screenshots/iphone-approval-light.png#gh-light-mode-only" width="260" alt="A permission request on an iPhone">
+  <img src="screenshots/iphone-project-dark.png#gh-dark-mode-only" width="260" alt="A project on an iPhone"><img src="screenshots/iphone-project-light.png#gh-light-mode-only" width="260" alt="A project on an iPhone">
 </p>
 
 ### Connecting a phone
@@ -62,6 +63,20 @@ phone or the Mac window, whichever answers first.
 The agent can't forge a permission answer. The Mac writes the phone's answer into
 `~/.config/agentmeister/remote-answers`, which proxied sessions can't write, and binds it to a hash of what the phone
 was shown. The first answer counts, whether it comes from the terminal, the phone or Telegram.
+
+### Projects, parallel tasks and search
+
+The Projects page shows the Mac's projects. A project has its branch, uncommitted changes, backlog and recent commits,
+and a tap on a file opens its diff. Changes in a tab's menu shows the same for that tab's working copy.
+
+From a project you can start a [parallel task](claude-code.md#parallel-tasks), which gives Claude Code its own branch and worktree, with a
+copy of an open tab's conversation if you want one. When it's done, merge it through a PR or locally, or drop it. The app
+warns you first if dropping would lose work.
+
+The magnifier searches all Claude Code and Codex conversations on the Mac. You can read the end of one and resume it.
+
+Settings on the phone switch the Mac's [modes](modes.md) and update Agentmeister there. Parallel tasks and search need
+Agentmeister 1.71 or newer on the Mac, modes and updates need 1.75.
 
 ### Hiding a tab
 

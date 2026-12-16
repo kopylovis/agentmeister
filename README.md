@@ -71,6 +71,7 @@ of the exit country. [Claude Desktop through the proxy](docs/proxy.md#claude-des
 ## Phone and another Mac
 
 The phone app shows the Mac's tabs and lets you answer permission requests, send prompts and files and start sessions.
+It also has the projects with their diffs, parallel tasks and search across conversations.
 Only the Mac talks to the AI services, so the phone doesn't reveal your region. The same window on one Mac can also
 control another.
 

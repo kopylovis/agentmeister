@@ -16,6 +16,7 @@
 <p>
   <img src="../screenshots/ru/iphone-tabs-dark.png#gh-dark-mode-only" width="260" alt="Вкладки на iPhone"><img src="../screenshots/ru/iphone-tabs-light.png#gh-light-mode-only" width="260" alt="Вкладки на iPhone">
   <img src="../screenshots/ru/iphone-approval-dark.png#gh-dark-mode-only" width="260" alt="Запрос разрешения на iPhone"><img src="../screenshots/ru/iphone-approval-light.png#gh-light-mode-only" width="260" alt="Запрос разрешения на iPhone">
+  <img src="../screenshots/ru/iphone-project-dark.png#gh-dark-mode-only" width="260" alt="Проект на iPhone"><img src="../screenshots/ru/iphone-project-light.png#gh-light-mode-only" width="260" alt="Проект на iPhone">
 </p>
 
 <p>
@@ -60,6 +61,20 @@ Noise ([remote/PROTOCOL.ru.md](../../remote/PROTOCOL.ru.md)). Mac подключ
 Кнопка телефона на вкладке выбирает Agentmeister или Claude Remote Control и прячет вкладку с телефона. Скрытая
 переписка не появится в списке сессий, заметках и поиске и после закрытия вкладки. Чтобы показать ее снова, продолжи
 ее на Mac и покажи вкладку.
+
+### Проекты, параллельные задачи и поиск
+
+На странице "Проекты" видны проекты Mac. В проекте есть ветка, незакоммиченные изменения, бэклог и последние коммиты,
+касание файла открывает его дифф. То же для рабочей копии вкладки открывает пункт "Изменения" в ее меню.
+
+Из проекта можно начать [параллельную задачу](claude-code.md#параллельные-задачи), тогда Claude Code работает в своей ветке и worktree, а при
+желании получает копию разговора открытой вкладки. Готовую задачу можно влить через PR или локально либо выбросить.
+Если при этом пропадет работа, приложение предупредит.
+
+Лупа ищет по всем перепискам Claude Code и Codex на Mac. Конец найденной переписки можно прочитать, а сессию продолжить.
+
+В настройках телефона переключаются [режимы](modes.md) Mac и обновляется Agentmeister на нем. Параллельным задачам и
+поиску нужен Agentmeister 1.71 или новее на Mac, режимам и обновлению 1.75.
 
 ### Сайты через proxy Mac
 
