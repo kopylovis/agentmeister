@@ -27,6 +27,10 @@ The Android app comes by invitation through Firebase App Distribution, ask for o
 Each phone gets its own key. The relay decides how many devices can be online at once, usually 4. To revoke a phone,
 use the same pane or `agentmeister remote forget <id>`.
 
+<p>
+  <img src="screenshots/settings-remote-dark.png#gh-dark-mode-only" width="720" alt="Remote access settings with the Mac, the relay and a phone online"><img src="screenshots/settings-remote-light.png#gh-light-mode-only" width="720" alt="Remote access settings with the Mac, the relay and a phone online">
+</p>
+
 ### Relay
 
 The Mac and the phone meet on a relay. By default it is the shared `relay.monoroh.com`, which needs a key
