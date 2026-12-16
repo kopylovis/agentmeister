@@ -499,12 +499,9 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
         }
     }
 
-    /// Строка адреса: полный адрес, домен или поиск не нужен, достаточно дописать https://.
+    /// Строка адреса: адрес открывается, остальное ищет Google.
     func go(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
-        let withScheme = trimmed.contains("://") ? trimmed : "https://" + trimmed
-        if let url = URL(string: withScheme) { load(url) }
+        if let url = BrowserAddress.url(text) { load(url) }
     }
 
     func reload() {
@@ -622,9 +619,7 @@ struct BrowserStartPage: View {
             if let zone = model.identity.zone {
                 Label(zone, systemImage: "clock").font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
-            Text(l.t("Адрес вводится в строке сверху, ⌘L", "Type an address in the bar above, ⌘L"))
-                .font(.system(size: 12))
-                .foregroundStyle(Ink.faint)
+            checks
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -644,13 +639,35 @@ struct BrowserStartPage: View {
             if let zone = model.identity.zone {
                 Label(zone, systemImage: "clock").font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
-            Text(l.t("Адрес вводится в строке сверху, ⌘L", "Type an address in the bar above, ⌘L"))
-                .font(.system(size: 12))
-                .foregroundStyle(Ink.faint)
+            checks
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
+    }
+
+    /// Проверить выход на сайте: какой IP он видит и не выдает ли настоящий WebRTC.
+    private var checks: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 10) {
+                ForEach(BrowserAddress.checks, id: \.title) { check in
+                    Button { model.load(check.url) } label: {
+                        Label(check.title, systemImage: check.icon)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Ink.text2)
+                            .padding(.horizontal, 16)
+                            .frame(height: 34)
+                            .background(Capsule().fill(Ink.chip))
+                    }
+                    .buttonStyle(.hover(17, .overlay))
+                    .help(check.url.absoluteString)
+                }
+            }
+            Text(l.t("Адрес или запрос для Google вводится в строке сверху, ⌘L", "Type an address or a Google search in the bar above, ⌘L"))
+                .font(.system(size: 12))
+                .foregroundStyle(Ink.faint)
+        }
+        .padding(.top, 10)
     }
 
     private func chip(_ text: String, _ ink: Color, _ fill: Color) -> some View {
@@ -691,7 +708,7 @@ struct BrowserView: View {
                     .padding(.vertical, 6)
                     .glassEffect(.regular, in: .capsule)
                 }
-                TextField(l.t("Адрес", "Address"), text: $editing)
+                TextField(l.t("Адрес или поиск в Google", "Address or Google search"), text: $editing)
                     .textFieldStyle(.plain)
                     .focused($addressFocused)
                     .onSubmit { model.go(editing); addressFocused = false }

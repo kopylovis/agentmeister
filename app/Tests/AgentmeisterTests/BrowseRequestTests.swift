@@ -47,11 +47,29 @@ private func parse(_ text: String) -> BrowseRequest? { BrowseRequest.parse(URL(s
     #expect(request.resolve(tabProxied: false, tabVia: nil, proxy: nil) == nil)
 }
 
-@MainActor
-@Test func browserAddressAddsScheme() {
-    #expect(BrowserLauncher.address("github.com/login") == URL(string: "https://github.com/login"))
-    #expect(BrowserLauncher.address("  ") == nil)
-    #expect(BrowserLauncher.address("ftp://example.com") == nil)
+@Test(arguments: [
+    ("github.com/login", "https://github.com/login"), (" Example.com ", "https://Example.com"), ("http://intra.lan/a", "http://intra.lan/a"),
+    ("localhost:3000", "https://localhost:3000"), ("nas:5000/x", "https://nas:5000/x"), ("nas/", "https://nas/"),
+    ("192.168.1.1", "https://192.168.1.1"), ("[::1]:80", "https://[::1]:80"), ("example.com?q=a", "https://example.com?q=a"),
+    ("raw.example.com/main.js", "https://raw.example.com/main.js"),
+])
+func browserOpensAddresses(_ text: String, _ url: String) {
+    #expect(BrowserAddress.url(text)?.absoluteString == url)
+}
+
+@Test(arguments: [
+    ("swift", "swift"), ("погода в Тбилиси", "%D0%BF%D0%BE%D0%B3%D0%BE%D0%B4%D0%B0%20%D0%B2%20%D0%A2%D0%B1%D0%B8%D0%BB%D0%B8%D1%81%D0%B8"),
+    ("c++ a&b=c#d", "c%2B%2B%20a%26b%3Dc%23d"), ("what is github.com", "what%20is%20github.com"), ("node.js", "node.js"), ("3.14", "3.14"),
+    ("and/or", "and%2For"), ("me@example.com", "me%40example.com"), ("error: no such module", "error%3A%20no%20such%20module"),
+    ("javascript:alert(1)", "javascript%3Aalert%281%29"), ("hm...", "hm..."), ("? github.com", "github.com"), ("256.1.1.1", "256.1.1.1"),
+])
+func browserSearchesTheRest(_ text: String, _ query: String) {
+    #expect(BrowserAddress.url(text)?.absoluteString == "https://www.google.com/search?q=" + query)
+}
+
+@Test(arguments: ["  ", "?", "ftp://example.com", "file:///etc/hosts", "https://"])
+func browserIgnoresTheUnopenable(_ text: String) {
+    #expect(BrowserAddress.url(text) == nil)
 }
 
 @Test func browseRejectsSubscriptionNamesThatAreNotNames() {

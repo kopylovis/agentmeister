@@ -655,7 +655,7 @@ struct RemoteBrowserSheet: View {
     @State private var text = ""
     @State private var error: String?
 
-    private var bad: Bool { !text.trimmingCharacters(in: .whitespaces).isEmpty && BrowserLauncher.address(text) == nil }
+    private var bad: Bool { !text.trimmingCharacters(in: .whitespaces).isEmpty && BrowserAddress.url(text) == nil }
     private var ready: Bool { session.connection == .online && routes != nil && via != nil && !bad }
 
     var body: some View {
@@ -668,7 +668,7 @@ struct RemoteBrowserSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    TextField(l.t("Адрес", "Address"), text: $text, prompt: Text(l.t("адрес, можно оставить пустым", "address, can be left empty")))
+                    TextField(l.t("Адрес", "Address"), text: $text, prompt: Text(l.t("адрес или запрос, можно оставить пустым", "address or search, can be left empty")))
                         .textFieldStyle(.plain)
                         .onSubmit { open() }
                         .padding(.horizontal, 14)
@@ -708,7 +708,7 @@ struct RemoteBrowserSheet: View {
 
     private func open() {
         guard ready, let via else { return }
-        let url = BrowserLauncher.address(text), mac = session.mac
+        let url = BrowserAddress.url(text), mac = session.mac
         dismiss()
         ProxyBrowser.shared.open(url, via: via, mac: mac)
     }
