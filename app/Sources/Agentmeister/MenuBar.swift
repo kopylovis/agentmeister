@@ -434,7 +434,14 @@ struct MenuBarPanel: View {
                 // окно браузера сразу на выбранном маршруте, без главного окна и листа
                 let proxy = backend.state.proxy
                 let routes = BrowserRoute.choices(proxy, chrome: false)
-                if !routes.isEmpty {
+                if mode.active {
+                    MenuBarFooterButton(icon: "globe", title: l.t("Браузер", "Browser")) {
+                        showMain()
+                        mode.askBrowser()
+                    }
+                    .disabled(!mode.connected)
+                    .opacity(mode.connected ? 1 : 0.5)
+                } else if !routes.isEmpty {
                     Menu {
                         ForEach(routes, id: \.self) { route in
                             Button(route.label(l, proxy)) {

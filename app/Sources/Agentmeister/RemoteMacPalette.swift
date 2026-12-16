@@ -69,6 +69,7 @@ struct RemoteMacPalette: View {
         if session.hello.canSearch {
             tool("conversations", l.t("Найти в переписках", "Search conversations"), session.mac.name, sheet: true) { mode.askSearch() }
         }
+        tool("browser", l.t("Браузер через proxy", "Proxy browser"), session.mac.name, label(.browser), sheet: true) { mode.askBrowser() }
         if session.tabs.contains(where: { $0.status == "waiting" }) {
             tool("waiting", l.t("К вкладке, которая ждет ответа", "Go to the tab waiting for you"), "", label(.waitingTab)) { mode.selectWaiting() }
         }
