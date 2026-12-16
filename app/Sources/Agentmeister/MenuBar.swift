@@ -17,18 +17,22 @@ enum MenuBarPrefs {
 }
 
 /// Сводное состояние сессий для значка: ждущая важнее работающей, работающая важнее простоя.
-enum MenuBarStatus {
+enum MenuBarStatus: Equatable {
     case idle, busy, waiting
 
+    /// Этот Mac и тот, которым управляет окно: ждет любой из них, значок тоже ждет.
+    static func sum(_ statuses: [String?]) -> MenuBarStatus {
+        statuses.contains("waiting") ? .waiting : statuses.contains("busy") ? .busy : .idle
+    }
+
     @MainActor
-    static func of(_ workspace: Workspace, _ state: AppState) -> MenuBarStatus {
+    static func of(_ workspace: Workspace, _ state: AppState, other: MenuBarStatus = .idle) -> MenuBarStatus {
         let (tabs, others) = workspace.openSessions(state)
         // реестр Claude Code знает и наши вкладки, поэтому статусы берутся и из него: вкладка узнает свой статус
         // только после sync, а значок перерисовывается по новому состоянию сразу
         let statuses = tabs.map(\.status) + others.map(\.status) + state.live.map(\.status)
-        if statuses.contains("waiting") { return .waiting }
-        if statuses.contains("busy") { return .busy }
-        return .idle
+        let here = sum(statuses)
+        return here == .waiting || other == .waiting ? .waiting : here == .busy || other == .busy ? .busy : .idle
     }
 
     /// Значок для строки меню, готовый для каждого статуса.
@@ -141,9 +145,11 @@ struct MenuBarLabel: View {
     @State private var frame = 0
     @State private var ticker: AnyCancellable?
     @ObservedObject private var screen = ScreenAwake.shared
+    @ObservedObject private var mode = RemoteMacMode.shared
+    @ObservedObject private var alerts = RemoteMacMode.shared.alerts
 
     var body: some View {
-        let status = MenuBarStatus.of(workspace, backend.state)
+        let status = MenuBarStatus.of(workspace, backend.state, other: alerts.unseen.isEmpty ? mode.menuStatus : .waiting)
         let l = L(backend.state.lang)
         Image(nsImage: status == .busy ? MenuBarGlyph.spinner[frame % MenuBarGlyph.spinner.count] : status.image)
             .accessibilityLabel("Agentmeister, " + (status == .waiting ? l.waiting : status == .busy ? l.working : l.idle))
@@ -164,7 +170,8 @@ struct MenuBarLabel: View {
     }
 }
 
-/// Панель значка: шириной 300, сессии сверху (ждущие первыми), под ними proxy, host-run и кнопки.
+/// Панель значка: шириной 300, сессии сверху (ждущие первыми), под ними proxy, host-run и кнопки. Показывает тот же Mac,
+/// что и окно: пока оно управляет другим, сверху его вкладки, а этот Mac сжат в одну строку.
 struct MenuBarPanel: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
@@ -172,6 +179,7 @@ struct MenuBarPanel: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var mode = RemoteMacMode.shared
 
     /// Агенты со свернутыми подзадачами и агенты, у которых показаны все подзадачи, а не первые три.
     @State private var collapsed: Set<UUID> = []
@@ -221,38 +229,79 @@ struct MenuBarPanel: View {
         }.map(\.element)
     }
 
+    /// "открыто 3, ждет 1" справа в заголовке.
+    static func summary(open: Int, waiting: Int, _ l: L) -> String {
+        l.t("открыто \(open)", "\(open) open") + (waiting > 0 ? l.t(waiting == 1 ? ", ждет 1" : ", ждут \(waiting)", ", \(waiting) waiting") : "")
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let session = mode.session {
+                RemoteMenuSessions(session: session, l: l) { tab in
+                    if let tab { mode.select(tab) }
+                    showMain()
+                }
+                VStack(spacing: 2) {
+                    thisMacRow
+                    OtherMacLines(l: l, enter: enter)
+                }
+            } else {
+                thisMac
+            }
+            actions
+        }
+        .padding(12)
+        .frame(width: 300)
+    }
+
+    private func enter(_ mac: RemoteMac) {
+        showMain()
+        mode.enter(mac)
+    }
+
+    /// Этот Mac одной строкой, клик возвращает к нему окно.
+    private var thisMacRow: some View {
+        let items = entries
+        let all = items.flatMap { $0.tab == nil ? [$0.status] : [$0.tab?.status] + $0.subtasks.map(\.status) }
+        let waiting = all.filter { $0 == "waiting" }.count, busy = all.filter { $0 == "busy" }.count
+        return MenuBarLine(dot: waiting > 0 ? Ink.amberDot : busy > 0 ? SessionDot.busy : Ink.dotOff, glow: waiting + busy > 0, icon: "laptopcomputer",
+                           title: l.t("Этот Mac", "This Mac"),
+                           trailing: waiting > 0 ? l.t("ждут ответа: \(waiting)", "\(waiting) waiting") : busy > 0 ? l.t("работают: \(busy)", "\(busy) working")
+                               : items.isEmpty ? l.t("вкладок нет", "no tabs") : l.t("открыто \(items.count)", "\(items.count) open"),
+                           tint: Ink.muted, trailingTint: waiting > 0 ? Ink.amber : Ink.faint,
+                           help: l.t("Вернуть окно на этот Mac", "Switch the window back to this Mac")) {
+            mode.leave()
+            showMain()
+        }
+    }
+
+    @ViewBuilder
+    private var thisMac: some View {
         let items = entries
         // ждущие считаются вместе с подзадачами, а "открыто" считает только агентов
         let waiting = items.map { entry in
             (entry.tab.map { $0.status == "waiting" ? 1 : 0 } ?? (entry.status == "waiting" ? 1 : 0))
                 + entry.subtasks.filter { $0.status == "waiting" }.count
         }.reduce(0, +)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("Agentmeister").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
-                Spacer()
-                if !items.isEmpty {
-                    Text(l.t("открыто \(items.count)", "\(items.count) open")
-                         + (waiting > 0 ? l.t(waiting == 1 ? ", ждет 1" : ", ждут \(waiting)", ", \(waiting) waiting") : ""))
-                        .font(.system(size: 11))
-                        .foregroundStyle(waiting > 0 ? Ink.amber : Ink.faint)
-                }
+        HStack(spacing: 8) {
+            Text("Agentmeister").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
+            Spacer()
+            if !items.isEmpty {
+                Text(Self.summary(open: items.count, waiting: waiting, l))
+                    .font(.system(size: 11))
+                    .foregroundStyle(waiting > 0 ? Ink.amber : Ink.faint)
             }
-            .padding(.horizontal, 4)
-
-            sessions(items)
-
-            VStack(spacing: 2) {
-                proxyRow
-                hostRunRow
-                RemoteMenuRow(l: l) { openSettingsPane("remote") }
-            }
-
-            actions
         }
-        .padding(12)
-        .frame(width: 300)
+        .padding(.horizontal, 4)
+
+        sessions(items)
+
+        VStack(spacing: 2) {
+            OtherMacLines(l: l, enter: enter)
+            proxyRow
+            hostRunRow
+            RemoteMenuRow(l: l) { openSettingsPane("remote") }
+        }
     }
 
     // MARK: Сессии
@@ -355,13 +404,16 @@ struct MenuBarPanel: View {
         VStack(spacing: 8) {
             Button {
                 showMain()
+                if mode.active { return mode.askNewSession() }
                 ui.newSessionProject = workspace.current?.spec.projectPath
                 ui.showNewSession = true
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
-                    Text(l.newSession).font(.system(size: 12, weight: .medium))
+                    Text(mode.mac.map { l.t("Новая сессия на \($0.name)", "New session on \($0.name)") } ?? l.newSession)
+                        .font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 }
+                .padding(.horizontal, 12)
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 30)
@@ -369,6 +421,8 @@ struct MenuBarPanel: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.hoverCapsule(.brighten))
+            .disabled(mode.active && !mode.connected)
+            .opacity(mode.active && !mode.connected ? 0.5 : 1)
             .padding(.top, 2)
 
             Rectangle().fill(Ink.hairline).frame(height: 1).padding(.horizontal, 4)
@@ -470,29 +524,43 @@ private struct MenuBarSubtaskRow: View {
     /// Последняя в группе: линия дерева заканчивается уголком.
     let last: Bool
     let action: () -> Void
-    @State private var hover = false
 
     var body: some View {
         let l = L(backend.state.lang)
         let parts = tab.spec.projectName.components(separatedBy: " · ")
         let branch = parts.count > 1 ? parts.last! : nil
         let status = tab.running ? l.statusTitle(tab.status) : l.t("готово", "done")
+        MenuBarSubtask(title: tab.title, detail: [branch, status].compactMap { $0 }.joined(separator: " · "), status: tab.status,
+                       running: tab.running, last: last, action: action)
+    }
+}
+
+struct MenuBarSubtask: View {
+    let title: String
+    let detail: String
+    let status: String?
+    let running: Bool
+    let last: Bool
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 TreeLine(last: last).frame(width: 14, height: 32)
                 Group {
-                    if !tab.running {
+                    if !running {
                         Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Ink.teal)
                     } else {
-                        SessionDot(status: tab.status, size: 6)
+                        SessionDot(status: status, size: 6)
                     }
                 }
                 .frame(width: 8)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(tab.title).font(.system(size: 12)).foregroundStyle(Ink.text).lineLimit(1)
-                    Text([branch, status].compactMap { $0 }.joined(separator: " · "))
+                    Text(title).font(.system(size: 12)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text(detail)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(tab.status == "waiting" ? Ink.amber : Ink.muted)
+                        .foregroundStyle(status == "waiting" ? Ink.amber : Ink.muted)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -511,7 +579,7 @@ private struct MenuBarSubtaskRow: View {
 }
 
 /// "еще N" под тремя первыми подзадачами: раскрывает весь список.
-private struct MenuBarMoreRow: View {
+struct MenuBarMoreRow: View {
     let count: Int
     let l: L
     let action: () -> Void
@@ -557,9 +625,10 @@ private struct TreeLine: View {
 }
 
 /// Строка сессии: точка статуса, значок агента, заголовок и "проект · статус". Подсветка под курсором.
-private struct MenuBarRow: View {
+struct MenuBarRow: View {
     let status: String?
-    let agent: LaunchSpec.Agent
+    /// nil: терминал.
+    let agent: LaunchSpec.Agent?
     let title: String
     let detail: String
     let elsewhere: Bool
@@ -605,13 +674,14 @@ private struct MenuBarRow: View {
 }
 
 /// Строка состояния под списком: точка, значок, текст и справа короткое состояние. Клик ведет в настройки.
-private struct MenuBarLine: View {
+struct MenuBarLine: View {
     let dot: Color
     var glow = true
     let icon: String
     let title: String
     let trailing: String
     let tint: Color
+    var trailingTint = Ink.faint
     let help: String
     let action: () -> Void
     @State private var hover = false
@@ -623,7 +693,7 @@ private struct MenuBarLine: View {
                 Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(tint)
                 Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(tint).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(trailing).font(.system(size: 11)).foregroundStyle(Ink.faint).lineLimit(1)
+                Text(trailing).font(.system(size: 11)).foregroundStyle(trailingTint).lineLimit(1)
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.faint)
             }
             .padding(.horizontal, 10)

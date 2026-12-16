@@ -148,7 +148,10 @@ struct MainView: View {
                 openWindow(id: "library")
             case "rail":
                 ui.sidebarCollapsed = true
-            case "menubar":
+            case "menubar", "menubar-remote", "menubar-remote-offline", "menubar-remote-locked":
+                if Demo.scene != "menubar" {
+                    RemoteMacMode.shared.demo(scene: Demo.scene.replacingOccurrences(of: "menubar-remote", with: "remote-mac"), l: L(backend.state.lang))
+                }
                 // панель строки меню в обычном окне: в демо значка в строке меню нет
                 let panel = NSHostingView(rootView: MenuBarPanel().environmentObject(backend).environmentObject(workspace)
                     .environmentObject(ui).frame(width: 340))

@@ -42,6 +42,8 @@ final class RemoteMacMode: ObservableObject {
     @Published private(set) var feed: RemoteMacFeed?
     /// Связь есть, команды пройдут. Отдельно от сеанса: его обратный отсчет каждую секунду перестраивал бы меню.
     @Published private(set) var connected = false
+    /// Статус вкладок того Mac для значка в строке меню. Без связи спокойный: что там сейчас, неизвестно.
+    @Published private(set) var menuStatus = MenuBarStatus.idle
 
     /// Неотправленные запросы, у каждой вкладки свой. Не @Published: иначе каждая буква перерисовывала бы окно.
     var drafts: [String: String] = [:]
@@ -187,6 +189,9 @@ final class RemoteMacMode: ObservableObject {
                 self?.tellNotesRead()
             }
         }.store(in: &sessionWatch)
+        s.$tabs.combineLatest(s.$connection).map { tabs, connection in
+            connection == .online ? MenuBarStatus.sum(tabs.map(RemoteMenuSessions.status)) : .idle
+        }.removeDuplicates().sink { [weak self] in self?.menuStatus = $0 }.store(in: &sessionWatch)
         // заперто или на паузе: сеанса нет, уведомления снова идут своим каналом
         s.$connection.map(Self.holds).removeDuplicates().sink { [weak self] in
             guard let self else { return }
@@ -280,6 +285,7 @@ final class RemoteMacMode: ObservableObject {
         feed = nil
         session = nil
         connected = false
+        menuStatus = .idle
         selected = nil
         known = []
         drafts = [:]
