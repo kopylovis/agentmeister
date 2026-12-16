@@ -257,7 +257,7 @@ old connection to expire.
 `{"t": type, "id": request number, ...}`. The phone sends requests, the Mac answers with the same `id`. The Mac sends events
 without `id`. A refusal is `{"t": "error", "id": ..., "error": code}`. The codes are `no-tab`, `read-only`, `exited`, `bad-text`,
 `bad-key`, `no-project`, `bad-agent`, `route`, `bad-request`, `bad-file`, `no-icon`, `gone`, `live`, `no-key`, `draft`,
-`no-model`, `no-git`, `failed`, `busy`, `running`, `waiting`, `web-off`, `no-proxy`, `not-allowed`, `unsupported`.
+`no-model`, `no-git`, `failed`, `busy`, `running`, `waiting`, `web-off`, `no-proxy`, `proxy-starting`, `proxy-down`, `not-allowed`, `unsupported`.
 
 | Request | Answer | What it does |
 |---|---|---|
@@ -443,13 +443,15 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
 The browser in the phone app goes online through the Mac's proxy, like proxy browser. The WebView points at a local proxy on the
 phone (`127.0.0.1`), which carries each of its connections as a stream over the channel to the mihomo HTTP port on the Mac. mihomo itself
 parses CONNECT and regular requests, the Mac only moves bytes. It is off until "Browser through this Mac's proxy" is turned on
-on the Mac (Settings › Remote access). Another Mac opens links from tabs the same way, through
+on the Mac (Settings › Remote access). Another Mac opens links from tabs or a browser without a tab the same way, through
 its own port on `127.0.0.1` and a window with its own cookies. `localhost` doesn't open from there, because WebKit reaches it bypassing the proxy.
 
 - `web-open {via?}`, answered with `web {sid, zone?, language?, exit?}`, opens a new stream to the route's port. `via` is the subscription (of the tab
   it was opened from, or the choice in the "New" sheet), `""` or an unknown one is the cascade, and without it the browser's default route. `zone` and `language` are those of the exit country, and the phone
   substitutes the time zone in pages, like the built-in browser window on the Mac. The refusals are `web-off`, `no-proxy`, `busy` (more
-  than 48 streams per phone).
+  than 48 streams per phone). Without a proxied session the Mac first starts mihomo and checks the exit, then answers. If that takes
+  more than 12 s, the refusal is `proxy-starting` and the stream is to be asked for again, and `proxy-down` means it didn't start. The Mac
+  lets mihomo go five minutes after the last stream of the route.
 - `web-data {sid, data}` has no answer and carries bytes in base64, no more than 24 KB at a time. The Mac sends its bytes back the same way, with the event
   `web-data {sid, data}`.
 - `web-close {sid}` has no answer and closes the stream. When mihomo closes the connection, the event is `web-closed {sid}`. When the channel

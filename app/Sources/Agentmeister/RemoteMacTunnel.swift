@@ -18,6 +18,7 @@ enum RemoteWebEvent: Equatable { case data(Data), closed }
 final class RemoteMacTunnel {
     /// В base64 с JSON кусок помещается в одно сообщение Noise.
     nonisolated static let chunk = 24 * 1024
+    static let startTimeout: TimeInterval = 70
 
     let macName: String
     /// Подписка вкладки, "" каскад.
@@ -49,7 +50,16 @@ final class RemoteMacTunnel {
 
     /// Порт локального proxy.
     func start() async throws -> Int {
-        try await probe()
+        // без сессий тот Mac сначала поднимает mihomo и проверяет страну выхода
+        let deadline = Date().addingTimeInterval(Self.startTimeout)
+        while true {
+            do {
+                try await probe()
+                break
+            } catch RemoteMacError.refused("proxy-starting") where Date() < deadline {
+                try await Task.sleep(for: .milliseconds(300))
+            }
+        }
         if let port { return port }
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
@@ -122,7 +132,7 @@ final class RemoteMacTunnel {
         for _ in 0..<40 {
             do {
                 return try await s.webOpen(via: via)
-            } catch RemoteMacError.refused("busy") {
+            } catch RemoteMacError.refused(let code) where code == "busy" || code == "proxy-starting" {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard streams[id] != nil else { return nil }
             } catch {

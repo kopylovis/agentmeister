@@ -77,6 +77,8 @@ enum RemoteRefusal: String, Error {
     case webOff = "web-off"
     /// Proxy на Mac не настроен: браузеру некуда идти, напрямую он не ходит.
     case noProxy = "no-proxy"
+    /// mihomo на Mac еще поднимается, спросить снова через секунду. И не поднялся.
+    case proxyStarting = "proxy-starting", proxyDown = "proxy-down"
     /// Подзадачи, о которой спросил телефон, уже нет (агента или команду убрали из ряда). У продолжения сессии:
     /// такой сохраненной сессии в проекте нет.
     case gone
