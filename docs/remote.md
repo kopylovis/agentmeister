@@ -121,6 +121,9 @@ takes messages back from the Claude Code queue. Esc, ⌃C and ⌃O in the prompt
 agent shows a menu, so do the up and down arrows, Enter and Tab. Text that already stands in the prompt on that Mac,
 such as an inserted note, is sent with the same buttons.
 
+The menu bar panel follows the window. It lists that Mac's tabs, New session opens there, and this Mac shrinks to one
+row that brings the window back. The icon shows when an agent waits on either Mac.
+
 The bulb in the header opens that Mac's Claude Code notes, and a note can go straight into the prompt of its tab. ⌘F
 searches the tab's screen and its history, ⌘K opens that Mac's tabs, projects and slash commands. The magnifier in the
 header searches every conversation on that Mac, shows how the found one ended and resumes it.
