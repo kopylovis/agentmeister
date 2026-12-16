@@ -29,8 +29,18 @@ struct RemoteComposer: View {
     }
 
     private var ready: Bool {
-        session.connection == .online && !feed.sending && !translating && files.allReady
+        guard session.connection == .online, !feed.sending, !translating else { return false }
+        return waiting != nil || files.allReady
             && (!files.items.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    /// Текст, который уже стоит в поле на том Mac, когда здесь пусто: например, заметка из Claude Code. Отправка нажимает
+    /// там Enter.
+    private var waiting: String? { text.isEmpty && files.items.isEmpty ? feed.screen?.draft : nil }
+
+    /// Claude Code показывает всю переписку (⌃O).
+    private var transcript: Bool {
+        session.connection == .online && tab.agent == "claude" && feed.screen.map { RemoteInput.transcript($0.lines) } == true
     }
 
     private var wantsCommands: Bool {
@@ -48,10 +58,12 @@ struct RemoteComposer: View {
         VStack(alignment: .leading, spacing: 8) {
             if let draft = feed.screen?.draft {
                 // тот Mac допишет запрос после этого текста
-                Text(l.t("На том Mac в поле уже есть текст, запрос уйдет вместе с ним: ", "The prompt on that Mac already has text, yours is sent along with it: ") + draft)
+                Text((waiting != nil ? l.t("В поле на том Mac: ", "In the prompt on that Mac: ")
+                      : l.t("На том Mac в поле уже есть текст, запрос уйдет вместе с ним: ", "The prompt on that Mac already has text, yours is sent along with it: ")) + draft)
                     .font(.system(size: 11)).foregroundStyle(Ink.muted).lineLimit(1)
             }
             if let queue { queueRow(queue) }
+            if transcript { transcriptRow }
             RemoteAttachmentStrip(files: files, l: l)
             let commands = slash.matches(text)
             if !commands.isEmpty { RemoteSlashList(items: commands, cursor: slash.cursor, l: l, pick: pickCommand) }
@@ -78,7 +90,7 @@ struct RemoteComposer: View {
                 // сразу умеет только Claude Code, у остальных агентов запрос встал бы в очередь
                 if tab.status == "busy" && tab.agent == "claude" {
                     Button(l.t("Сразу  ⌘↩", "Now  ⌘↩")) { send(now: true) }
-                        .buttonStyle(PillStyle(small: true)).disabled(!ready)
+                        .buttonStyle(PillStyle(small: true)).disabled(!ready || waiting != nil && !session.hello.keys.contains(RemoteInput.sendNowKey))
                         .help(l.t("Не ждать, пока агент закончит ход", "Don't wait for the agent to finish its turn"))
                 }
                 Button(tab.status == "busy" ? l.t("В очередь  ↩", "Queue  ↩") : l.t("Отправить  ↩", "Send  ↩")) { send(now: false) }
@@ -108,6 +120,16 @@ struct RemoteComposer: View {
         }
         .onChange(of: mode.draftPushes) { text = mode.drafts[tab.id] ?? "" }
         .onChange(of: mode.translateRequests) { translate() }
+    }
+
+    private var transcriptRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "text.alignleft").font(.system(size: 11)).foregroundStyle(Ink.muted)
+            Text(l.t("Открыта вся переписка. Новый запрос ее закроет", "The full transcript is open. A new prompt closes it"))
+                .font(.system(size: 12)).foregroundStyle(Ink.text2).lineLimit(1)
+            Spacer(minLength: 8)
+            Button(l.t("Закрыть  ⌃O", "Close  ⌃O")) { feed.press("ctrl-o") }.buttonStyle(PillStyle(small: true)).disabled(feed.sending)
+        }
     }
 
     private func queueRow(_ messages: [String]) -> some View {
@@ -160,6 +182,10 @@ struct RemoteComposer: View {
         case .none: break
         }
         guard RemoteTyping.forAgent(key, empty: text.isEmpty && files.items.isEmpty, screen: feed.screen) else { return false }
+        if RemoteInput.extraKeys.contains(key), session.connection == .online, !session.hello.keys.contains(key) {
+            feed.actionError = "unsupported"
+            return true
+        }
         if session.connection == .online { feed.press(key) }
         return true
     }
@@ -167,6 +193,12 @@ struct RemoteComposer: View {
     private func send(now: Bool) {
         guard ready else { return }
         let now = now && tab.agent == "claude"
+        if waiting != nil {
+            if !now { feed.press("enter") }
+            else if session.hello.keys.contains(RemoteInput.sendNowKey) { feed.press(RemoteInput.sendNowKey) }
+            else { feed.actionError = "unsupported" }
+            return
+        }
         let sent = text, attached = Set(files.items.map(\.id)), prompt = RemoteAttachments.compose(text, paths: files.paths)
         Task {
             guard await feed.act({ try await $0.send(tab.id, text: prompt, now: now) }) else { return }
@@ -220,11 +252,12 @@ enum RemoteTyping {
         }
     }
 
-    /// Esc и ⌃C уходят всегда. Стрелки, Enter и Tab нужны самому полю, агенту они идут из пустого, когда у него открыто
+    /// Esc, ⌃C и ⌃O уходят всегда, ⌃E только при открытой переписке: в поле он ставит курсор в конец строки. Стрелки, Enter и Tab нужны самому полю, агенту они идут из пустого, когда у него открыто
     /// меню. Enter еще отправляет текст, который уже стоит в поле на том Mac.
     static func forAgent(_ key: String, empty: Bool, screen: RemoteScreen?) -> Bool {
-        if key == "esc" || key == "ctrl-c" { return true }
+        if ["esc", "ctrl-c", "ctrl-o"].contains(key) { return true }
         guard empty, let screen else { return false }
+        if key == "ctrl-e" { return RemoteInput.transcript(screen.lines) }
         return menu(screen) || (key == "enter" && screen.draft != nil)
     }
 }
@@ -264,7 +297,7 @@ struct RemotePromptField: NSViewRepresentable {
     let onSend: (_ now: Bool) -> Void
     let onHistory: (_ older: Bool) -> Bool
     let onTab: () -> Bool
-    /// Клавиша для агента: esc, ctrl-c, up, down, enter, tab. false: ее обработает само поле.
+    /// Клавиша для агента: esc, ctrl-c, ctrl-o, ctrl-e, up, down, enter, tab. false: ее обработает само поле.
     let onKey: (String) -> Bool
     let onFiles: ([URL]) -> Void
 
@@ -274,9 +307,11 @@ struct RemotePromptField: NSViewRepresentable {
         var onCommandReturn: () -> Void = {}
         var onKey: (String) -> Bool = { _ in false }
 
-        // по коду клавиши: в русской раскладке на ней буква с
+        // по коду клавиши: в русской раскладке на этих клавишах другие буквы
+        private static let control: [UInt16: String] = [8: "ctrl-c", 31: "ctrl-o", 14: "ctrl-e"]
+
         override func keyDown(with event: NSEvent) {
-            if event.keyCode == 8, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .control, onKey("ctrl-c") { return }
+            if let key = Self.control[event.keyCode], event.modifierFlags.intersection([.command, .control, .option, .shift]) == .control, onKey(key) { return }
             super.keyDown(with: event)
         }
         var onFiles: ([URL]) -> Void = { _ in }

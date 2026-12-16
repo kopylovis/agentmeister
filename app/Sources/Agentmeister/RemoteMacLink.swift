@@ -20,6 +20,8 @@ struct RemoteMacHello: Equatable {
     var canWatch = false
     /// Тот Mac умеет слать уведомления другому Mac.
     var canAlert = false
+    /// Клавиши, которые тот Mac понимает сверх первых версий.
+    var keys: Set<String> = []
     /// Его часы в момент ответа.
     var at: Double?
     /// Агенты, которые стоят на том Mac: claude, codex, agy, ori.
@@ -38,6 +40,7 @@ struct RemoteMacHello: Equatable {
         canSearch = o["search"] as? Bool ?? false
         canWatch = o["screenEvents"] as? Bool ?? false
         canAlert = o["alerts"] as? Bool ?? false
+        keys = Set((o["keys"] as? [Any] ?? []).prefix(32).compactMap { $0 as? String })
         at = (o["at"] as? NSNumber)?.doubleValue
         agents = (o["agents"] as? [Any] ?? []).compactMap { $0 as? String }.filter { $0.count <= 16 }
         oriModel = (o["oriModel"] as? String).flatMap { $0.isEmpty || $0.count > 200 ? nil : $0 }

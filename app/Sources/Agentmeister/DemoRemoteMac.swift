@@ -37,6 +37,7 @@ extension RemoteMacMode {
         hello.agents = ["claude", "codex"]
         hello.canTranslate = true
         hello.canQueueEdit = true
+        hello.keys = Set(RemoteInput.extraKeys)
         hello.canStopSubtasks = true
         hello.canReview = true
         hello.canParallel = true
@@ -54,7 +55,8 @@ extension RemoteMacMode {
                 .init(id: "3", tag: "Heads up", headline: l.t("Снимок экрана оплаты снят до смены шрифта", "The checkout snapshot predates the font change"),
                       project: "storefront", tab: "c", at: 1_764_900_000, detail: nil, read: false, times: 1),
              ],
-             screen: Self.demoScreen(l, queued: scene == "remote-mac-composer", long: scene == "remote-mac-prompts", full: scene == "remote-mac"))
+             screen: Self.demoScreen(l, queued: scene == "remote-mac-composer", long: scene == "remote-mac-prompts", full: scene == "remote-mac", draft: scene == "remote-mac-draft",
+                                     transcript: scene == "remote-mac-transcript"))
         session?.demoSubtask = RemoteSubtaskDetail(
             text: l.t("Найти все вызовы send без повтора", "Find every send without a retry"), state: "running", type: "Explore",
             prompt: l.t("Найди в src/ все места, где send(event) вызывается без withRetry. Верни файл и строку.",
@@ -154,7 +156,7 @@ extension RemoteMacMode {
         }
     }
 
-    private static func demoScreen(_ l: L, queued: Bool, long: Bool, full: Bool = false) -> RemoteScreen {
+    private static func demoScreen(_ l: L, queued: Bool, long: Bool, full: Bool = false, draft: Bool = false, transcript: Bool = false) -> RemoteScreen {
         func run(_ text: String, _ part: String, _ color: String?, _ flags: Int = 0) -> RemoteScreen.Run {
             let r = (text as NSString).range(of: part)
             return .init(start: r.location, length: r.length, color: color, flags: flags)
@@ -210,6 +212,13 @@ extension RemoteMacMode {
                 s.fills = block.map { _ in nil } + s.fills
             }
             s.prompts = s.lines.indices.filter { s.lines[$0].hasPrefix("> ") }.map { PromptMark(row: $0, text: String(s.lines[$0].dropFirst(2))) }
+        }
+        if draft { s.draft = l.t("Заметка от второго агента: повтор без ключа спишет деньги дважды", "Here is a note offered by a side agent: a retry without a key charges twice") }
+        if transcript {
+            let hint = "  Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all"
+            s.lines.append(hint)
+            s.runs.append([run(hint, hint, nil, 2)])
+            s.fills.append(nil)
         }
         s.rows = Array(0..<s.lines.count)
         s.oldest = 0

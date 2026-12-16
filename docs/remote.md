@@ -116,8 +116,10 @@ soon as the agent prints something.
 
 Files up to 100 MB go with the prompt. Paste them with ⌘V, drop them on the tab or use the paperclip. The file is
 copied to the other Mac, and the agent gets its path there. ⌘⇧T translates the prompt with that Mac's key, and Edit
-takes messages back from the Claude Code queue. Esc and ⌃C in the prompt field go to the agent, as in its terminal.
-While the field is empty and the agent shows a menu, so do the up and down arrows, Enter and Tab.
+takes messages back from the Claude Code queue. Esc, ⌃C and ⌃O in the prompt field go to the agent, as in its terminal.
+⌃O opens and closes Claude Code's full transcript, and a new prompt closes it too. While the field is empty and the
+agent shows a menu, so do the up and down arrows, Enter and Tab. Text that already stands in the prompt on that Mac,
+such as an inserted note, is sent with the same buttons.
 
 The bulb in the header opens that Mac's Claude Code notes, and a note can go straight into the prompt of its tab. ⌘F
 searches the tab's screen and its history, ⌘K opens that Mac's tabs, projects and slash commands. The magnifier in the

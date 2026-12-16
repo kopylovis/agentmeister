@@ -846,6 +846,8 @@ final class FakeApprovals: RemoteApprovalSource {
         return try phone.open(try #require(rig.lastData(1)))
     }
     #expect(try ask(["t": "hello", "id": 1])["queueEdit"] as? Bool == true)
+    #expect(RemoteMacHello(try ask(["t": "hello", "id": 1])).keys == ["ctrl-o", "ctrl-e", "send-now"])
+    #expect(RemoteMacHello().keys.isEmpty)
     let taken = try ask(["t": "queue-edit", "id": 2, "tab": "a"])
     #expect(taken["t"] as? String == "queue-text" && taken["text"] as? String == "fix the flaky test")
     #expect(try ask(["t": "queue-edit", "id": 3, "tab": "a"])["error"] as? String == "gone")
