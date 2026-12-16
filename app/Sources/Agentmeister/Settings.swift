@@ -1523,6 +1523,15 @@ struct ProxyProtection: View {
             }
             strictCheckNote
             if let shield = proxy.shield { shieldRow(shield) }
+            if ClaudeDesktop.app != nil || Demo.active {
+                SettingsRow(l.t("Claude Desktop через proxy", "Claude Desktop through the proxy"),
+                            l.t("Открывает Claude Desktop через маршрут сессий Claude, с часовым поясом и языком страны выхода. Нужен включенный щит выше. Если открыть Claude Desktop из Dock, proxy у него не будет.",
+                                "Opens Claude Desktop through the route of Claude sessions, with the exit country's time zone and language. Needs the shield above. Opened from the Dock, Claude Desktop doesn't use the proxy."),
+                            titleFont: .system(size: 13)) {
+                    Button(l.t("Открыть", "Open")) { ClaudeDesktop.open(backend.state) }
+                        .buttonStyle(PillStyle(small: true))
+                }
+            }
             SettingsRow(l.t("Часовой пояс сессий", "Session time zone"), zoneNote, titleFont: .system(size: 13)) {
                 Picker(l.t("Часовой пояс сессий", "Session time zone"), selection: Binding(
                     get: { mode },

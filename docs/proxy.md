@@ -245,6 +245,21 @@ counter went up. The check sends nothing to Anthropic's servers. `/etc/pf.conf` 
 `agentmeister proxy shield off` before removing Agentmeister, or the launchd job stays behind. After the Mac boots, the
 shield takes effect once launchd starts the job.
 
+### Claude Desktop through the proxy
+
+The "Open" button in the "Claude Desktop through the proxy" row (Settings, Proxy, or the command palette) starts Claude
+Desktop through mihomo on the same route as Claude sessions. The app gets the exit country's time zone, language and
+region, and Claude Code inside it gets the proxy address in its environment. `proxy timezone` and `proxy locale` apply
+here too. An interface language that Claude Desktop already remembers doesn't change.
+
+Without the shield the button doesn't open Claude Desktop. Its updater ignores the proxy and connects to
+`api.anthropic.com` directly, and the shield refuses those connections. So Claude Desktop updates only while a VPN is on
+in TUN mode.
+
+mihomo runs while both Claude Desktop and Agentmeister are open. If you quit Agentmeister, Claude Desktop loses its
+network. From the Dock it starts without the proxy, and the button offers to restart it. The sign-in page opens in the
+default browser, which goes around the proxy, so with the shield on you can sign in only while a VPN is on.
+
 ## Commands outside the sandbox
 
 Claude runs commands that break in the sandbox, such as xcodebuild with Swift packages or firebase-tools, through

@@ -265,6 +265,13 @@ struct PaletteView: View {
                                shortcut: keys.label(.browser), remember: true) {
             afterClose { ui.showBrowser = true }
         })
+        if ClaudeDesktop.app != nil && backend.state.proxy?.configured == true {
+            out.append(PaletteItem(id: "w-claude-desktop", group: .app, title: l.t("Claude Desktop через proxy", "Claude Desktop through the proxy"),
+                                   detail: l.t("с поясом и языком страны выхода", "with the exit country's time zone and language"), remember: true) {
+                let state = backend.state
+                afterClose { ClaudeDesktop.open(state) }
+            })
+        }
         out.append(PaletteItem(id: "w-inspector", group: .app, title: l.inspector,
                                detail: ui.showInspector ? l.t("скрыть", "hide") : l.t("показать", "show"),
                                shortcut: keys.label(.inspector)) {
