@@ -18,6 +18,10 @@
   <img src="../screenshots/ru/iphone-approval-dark.png#gh-dark-mode-only" width="260" alt="Запрос разрешения на iPhone"><img src="../screenshots/ru/iphone-approval-light.png#gh-light-mode-only" width="260" alt="Запрос разрешения на iPhone">
 </p>
 
+<p>
+  <img src="../screenshots/ru/settings-remote-dark.png#gh-dark-mode-only" width="720" alt="Настройки удаленного доступа, на связи Mac, ретранслятор и телефон"><img src="../screenshots/ru/settings-remote-light.png#gh-light-mode-only" width="720" alt="Настройки удаленного доступа, на связи Mac, ретранслятор и телефон">
+</p>
+
 ### Ретранслятор
 
 Mac и телефон встречаются на ретрансляторе. По умолчанию это общий `relay.monoroh.com`, к нему нужен ключ
