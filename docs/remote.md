@@ -32,6 +32,12 @@ and revokes devices, in the terminal it is `agentmeister remote rename <id> <nam
   <img src="screenshots/settings-remote-dark.png#gh-dark-mode-only" width="720" alt="Remote access settings with the Mac, the relay and a phone online"><img src="screenshots/settings-remote-light.png#gh-light-mode-only" width="720" alt="Remote access settings with the Mac, the relay and a phone online">
 </p>
 
+### Several Macs
+
+A phone can pair with several Macs. Tap the Mac name above the tabs to switch or to pair one more. The phone stays
+connected to one Mac at a time and learns about the others from notifications, which name the Mac and open it when
+tapped. Settings have a page for each Mac with its name, notifications, key check and disconnecting.
+
 ### Relay
 
 The Mac and the phone meet on a relay. By default it is the shared `relay.monoroh.com`, which needs a key
@@ -44,14 +50,16 @@ The relay only connects them and sees neither content nor which phone connected,
 ### Tabs and prompts
 
 The app shows tabs with their status, route and project icon, and the tab's screen with colors, rewrapped to the
-phone's width, with history above it that keeps your place. The context and plan limits show as bars.
+phone's width, with history above it that keeps your place. New output shows at once if the Mac runs Agentmeister 1.68
+or newer. Find in the tab menu searches the tab and its history. The context and plan limits show as bars.
 
 You can prompt agent tabs, attach files and photos, pick slash commands and past prompts, and take the agent's
 suggestion. Long press on send gives Send now (Ctrl+Enter in Claude Code) for a busy agent. Text already in the Claude
 Code input on the Mac, such as a note after Chat in main session, shows above the prompt bar, and your prompt follows
 it. The keys are Esc, Ctrl-C, arrows, y/n and digits.
 
-You can start a session on the agent's default proxied route (never direct) and close agent tabs. Terminal tabs are
+You can start a session on the agent's default proxied route (never direct) and close agent tabs. A new Ori Code session
+can use any OpenRouter model, the Mac's default is filled in. Terminal tabs are
 view-only.
 
 ### Answers
