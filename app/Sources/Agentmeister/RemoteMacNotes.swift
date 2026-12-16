@@ -13,7 +13,7 @@ struct RemoteNotesChip: View {
         let label = l.t("Заметки Claude Code с \(session.mac.name)", "Claude Code notes from \(session.mac.name)")
             + (fresh > 0 ? l.t(", новых: \(fresh)", ", new: \(fresh)") : "")
         Chip(background: fresh > 0 ? Ink.claudeBadgeBg : Ink.chip, foreground: fresh > 0 ? Ink.claudeBadge : Ink.text2,
-             action: { mode.showNotes = true }) {
+             height: 28, action: { mode.showNotes = true }) {
             Image(systemName: "lightbulb")
             if fresh > 0 { Text("\(fresh)").monospacedDigit() }
         }
