@@ -582,11 +582,7 @@ struct RemoteMacDetail: View {
                     Button(l.newSession) { mode.askNewSession() }.buttonStyle(PillStyle(prominent: true))
                 }
             } else {
-                VStack(spacing: 16) {
-                    if session.connection == .connecting { ProgressView() }
-                    RemoteOfflineBar(session: session).frame(maxWidth: 560)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                RemoteConnectingView(session: session, l: l)
             }
         }
     }
@@ -642,8 +638,8 @@ struct RemoteOfflineBar: View {
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.warn)
-                if let detail { Text(detail).font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true) }
+                Text(RemoteLinkText.title(session, network: network.online, l)).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.warn)
+                if let detail = RemoteLinkText.detail(session, network: network.online, l) { Text(detail).font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 8)
             if case .offline = session.connection {
@@ -653,26 +649,6 @@ struct RemoteOfflineBar: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 14).fill(Ink.warnChip))
-    }
-
-    private var title: String {
-        guard network.online else { return l.t("На этом Mac нет сети", "This Mac is offline") }
-        return switch session.connection {
-        case .offline(_, true): l.t("\(session.mac.name) не отвечает", "\(session.mac.name) isn't responding")
-        case .offline: l.t("Нет связи с ретранслятором", "Can't reach the relay")
-        default: l.t("Подключаюсь к \(session.mac.name)", "Connecting to \(session.mac.name)")
-        }
-    }
-
-    private var detail: String? {
-        guard network.online else { return l.t("Подключусь сам, когда сеть вернется.", "It reconnects by itself once the network is back.") }
-        return switch session.connection {
-        case .offline(let n, true):
-            l.t("Он выключен, спит, без сети или отозвал этот Mac: отсюда причину не узнать. Следующая попытка через \(n) с.",
-                "It's off, asleep, offline or has revoked this Mac: there's no way to tell from here. Next try in \(n) s.")
-        case .offline(let n, false): l.t("Следующая попытка через \(n) с.", "Next try in \(n) s.")
-        default: nil
-        }
     }
 }
 

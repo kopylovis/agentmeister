@@ -17,6 +17,9 @@ final class RemoteMacSession: ObservableObject {
         case keyLost
     }
 
+    /// Что идет сейчас, пока связь connecting: ключ, ретранслятор, ответ того Mac, его вкладки.
+    enum Step { case key, relay, mac, tabs }
+
     struct Timing {
         var request: TimeInterval = RemoteMacLink.requestTimeout
         /// Сколько запрос ждет связи, если ее сейчас нет.
@@ -30,6 +33,7 @@ final class RemoteMacSession: ObservableObject {
     }
 
     @Published private(set) var connection = Connection.paused
+    @Published private(set) var step = Step.key
     /// Вкладки того Mac. Без связи остается последний список: окно показывает, что было.
     @Published private(set) var tabs: [RemoteTab] = []
     /// Запросы разрешения. Без связи пусто: ответить на них нельзя.
@@ -118,13 +122,16 @@ final class RemoteMacSession: ObservableObject {
     private func run(_ gen: Int) async {
         var failures = 0
         while gen == generation {
+            step = .key
             connection = .connecting
             var noAccess = false
             do {
                 try await keys.unlock()
                 guard gen == generation else { return }
                 let key = try keys.open(mac.key)
-                let l = try await RemoteMacLink.connect(mac, key: key, dial: dial, now: now, timeout: timing.request) { [weak self] message in
+                let l = try await RemoteMacLink.connect(mac, key: key, dial: dial, now: now, timeout: timing.request, onStep: { [weak self] in
+                    if let self, gen == self.generation { self.step = $0 }
+                }) { [weak self] message in
                     guard let self, gen == self.generation else { return }
                     self.apply(message)
                 }
@@ -159,6 +166,7 @@ final class RemoteMacSession: ObservableObject {
     private func serve(_ l: RemoteMacLink, _ gen: Int) async -> Error {
         link = l
         hello = l.hello
+        step = .tabs
         do {
             try await l.request("tabs", timeout: timing.request)
             // ответы разбирает apply, по порядку прихода вместе с событиями
@@ -227,8 +235,9 @@ final class RemoteMacSession: ObservableObject {
 
     /// Для снимков экрана в демо: состояние без сети.
     func demo(connection: Connection, hello: RemoteMacHello, tabs: [RemoteTab], approvals: [RemoteApproval], projects: [RemoteProject],
-              notes: [RemoteNote]) {
+              notes: [RemoteNote], step: Step = .mac) {
         self.hello = hello
+        self.step = step
         self.tabs = tabs
         self.approvals = approvals
         self.connection = connection

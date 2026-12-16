@@ -116,10 +116,13 @@ final class RemoteMacLink {
     /// подключения: если ключ заперт, сеть не трогаем.
     static func connect(_ mac: RemoteMac, key: NoiseKey, dial: RelayDialer, now: () -> Date = Date.init,
                         timeout: TimeInterval = requestTimeout, hello fields: [String: Any] = [:],
+                        onStep: (RemoteMacSession.Step) -> Void = { _ in },
                         onMessage: @escaping ([String: Any]) -> Void = { _ in }) async throws -> RemoteMacLink {
         let hs = try NoiseHandshake(pattern: .ik, initiator: true, mailbox: mac.mailbox, s: key, remoteStatic: Data(b64u: mac.macKey))
         let msg1 = try await RemoteMacHandshake.write(hs, ["ts": Int(now().timeIntervalSince1970)])
+        onStep(.relay)
         let channel = try await RelayChannel.open(dial, relay: mac.relay, mailbox: mac.mailbox, token: mac.token, timeout: timeout)
+        onStep(.mac)
         do {
             channel.send(msg1)
             try await RemoteMacHandshake.read(hs, channel.receive(timeout: timeout))

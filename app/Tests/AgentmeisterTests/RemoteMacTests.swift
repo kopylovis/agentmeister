@@ -716,6 +716,31 @@ private func repository(_ files: [String: String]) throws -> String {
 }
 
 @MainActor
+@Test func remoteMacShowsHowFarTheConnectionGot() async throws {
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)
+    var steps: [RemoteMacSession.Step] = []
+    let sink = s.$step.removeDuplicates().sink { steps.append($0) }
+    defer { sink.cancel() }
+    s.start()
+    try await until("связь") { s.connection == .online }
+    #expect(steps == [.key, .relay, .mac, .tabs])
+    s.stop()
+
+    func path(_ c: RemoteMacSession.Connection, _ step: RemoteMacSession.Step = .key, network: Bool = true) -> [String] {
+        let p = RemotePath(c, step: step, network: network)
+        return ["\(p.here)", "\(p.toRelay)", "\(p.relay)", "\(p.toMac)", "\(p.there)"]
+    }
+    #expect(path(.connecting) == ["on", "off", "off", "off", "off"])
+    #expect(path(.connecting, .relay) == ["on", "running", "waiting", "off", "off"])
+    #expect(path(.connecting, .mac) == ["on", "on", "on", "running", "waiting"])
+    #expect(path(.connecting, .tabs) == ["on", "on", "on", "on", "on"])
+    // шаг прошлой попытки на обрыв не влияет
+    #expect(path(.offline(retryIn: 3, noAccess: true), .tabs) == ["on", "on", "on", "broken", "off"])
+    #expect(path(.offline(retryIn: 3, noAccess: false), .mac) == ["on", "broken", "off", "off", "off"])
+    #expect(path(.connecting, .mac, network: false) == ["trouble", "off", "off", "off", "off"])
+}
+
+@MainActor
 @Test func networkWatchReportsOnlyRealChanges() async throws {
     let w = NetworkWatch()
     var count = 0

@@ -108,6 +108,9 @@ The key lives in the Secure Enclave and works after Touch ID or your password, w
 again after the screen locks. To close access, revoke this Mac in the other one's settings. On the relay it takes one
 device slot, like a phone.
 
+While it connects, the window draws the path from this Mac through the relay to the other one. If the connection fails,
+the break is on the part that didn't answer.
+
 ### Working with its tabs
 
 You see the tabs and their screens, send prompts, answer questions, plans and permission requests, and open, resume
