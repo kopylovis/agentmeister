@@ -54,6 +54,11 @@ agentmeister setup
 вкладки другую. Ссылки из вкладки открываются во встроенном браузере с тем же выходом. [Подробнее о
 proxy](docs/ru/proxy.md).
 
+Claude Desktop, claude.ai в обычном браузере и прямые сессии через этот proxy не идут. Для них в Настройках есть
+переключатель "Адреса Claude только через VPN". С ним системный фильтр отклоняет любое подключение к опубликованным
+адресам Claude вне туннеля VPN, и при обрыве VPN они к Claude напрямую не уйдут. По умолчанию он выключен, для
+включения нужен пароль администратора. [Как устроен щит](docs/ru/proxy.md#щит-claude-для-всего-mac).
+
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/ru/settings-dark.png#gh-dark-mode-only" alt="Настройки proxy с выходом, маршрутом по умолчанию и тремя подписками"><img src="docs/screenshots/ru/settings-light.png#gh-light-mode-only" alt="Настройки proxy с выходом, маршрутом по умолчанию и тремя подписками"></td>
