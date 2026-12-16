@@ -377,6 +377,8 @@ final class RemoteHost {
             out["at"] = now().timeIntervalSince1970
             // плашка «В очереди» с правкой сообщения на телефоне
             if source != nil { out["queueEdit"] = true }
+            // клавиши сверх старого списка
+            if source != nil { out["keys"] = RemoteInput.extraKeys }
             // прочитанные заметки (notes-read)
             if source != nil { out["notesRead"] = true }
             // остановка подзадач (subtask-stop)

@@ -1682,7 +1682,7 @@ private func screen(_ rows: Range<Int>, oldest: Int = 0) -> RemoteScreen {
     waiting.draft = "заметка"
     var dialog = idle
     dialog.choice = RemoteChoice(kind: "dialog", title: nil, question: "Do you want to proceed?", options: [])
-    for key in ["esc", "ctrl-c"] {
+    for key in ["esc", "ctrl-c", "ctrl-o"] {
         #expect(RemoteTyping.forAgent(key, empty: false, screen: nil) && RemoteTyping.forAgent(key, empty: true, screen: idle))
     }
     for key in ["up", "down", "enter", "tab"] {
@@ -1692,6 +1692,11 @@ private func screen(_ rows: Range<Int>, oldest: Int = 0) -> RemoteScreen {
         }
         #expect(RemoteTyping.forAgent(key, empty: true, screen: waiting) == (key == "enter"))
     }
+    // ⌃E нужен самому полю, агенту он уходит только из открытой переписки
+    let transcript = RemoteScreen(lines: ["⏺ Готово", "", "  Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all", ""])
+    #expect(RemoteTyping.forAgent("ctrl-e", empty: true, screen: transcript) && !RemoteTyping.forAgent("ctrl-e", empty: false, screen: transcript))
+    #expect(!RemoteTyping.forAgent("ctrl-e", empty: true, screen: idle) && !RemoteInput.transcript(idle.lines))
+    #expect(!RemoteInput.transcript(["Showing detailed transcript"] + (1...8).map { "строка \($0)" }))
     // те же слова выше по экрану остались от ответа агента
     #expect(!RemoteTyping.menu(RemoteScreen(lines: ["Press Enter to confirm"] + (1...8).map { "строка \($0)" })))
 }

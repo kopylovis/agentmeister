@@ -487,7 +487,16 @@ enum RemoteInput {
     /// y, n и цифры отвечают на диалоги Codex и Antigravity, у которых нет хука разрешений.
     static let keys: [String: String] = ["esc": "\u{1b}", "ctrl-c": "\u{03}", "up": "\u{1b}[A", "down": "\u{1b}[B",
                                          "enter": "\r", "tab": "\t", "y": "y", "n": "n", "1": "1", "2": "2", "3": "3",
-                                         "4": "4", "5": "5", "0": "0"]
+                                         "4": "4", "5": "5", "0": "0", "ctrl-o": "\u{0f}", "ctrl-e": "\u{05}"]
+    /// Клавиши, которых старые версии не знают: уходят в ответе hello. send-now отправляет текст, который уже стоит в
+    /// поле Claude Code, не дожидаясь конца хода.
+    static let extraKeys = ["ctrl-o", "ctrl-e", sendNowKey]
+    static let sendNowKey = "send-now"
+
+    /// На экране вся переписка, которую Claude Code открывает по Ctrl+O. Поля ввода под ней нет, внизу своя подсказка.
+    static func transcript(_ lines: [String]) -> Bool {
+        lines.reversed().lazy.filter { !$0.allSatisfy(\.isWhitespace) }.prefix(4).contains { $0.contains("Showing detailed transcript") }
+    }
     static let maxText = 16_000
     /// Сколько последних запросов вкладки уходит на телефон с экраном и сколько знаков их текста: заголовку хватает
     /// начала, а все сообщение должно влезть в 64 КБ Noise вместе с экраном.
@@ -1039,7 +1048,8 @@ extension Workspace: RemoteTabSource {
                                          })
         }
         if agent == "claude" {
-            let dialog = composer == screen.lines.count && !viaSheet ? RemoteInput.dialogChoice(screen.lines) : nil
+            // нумерованный список из переписки не вопрос
+            let dialog = composer == screen.lines.count && !viaSheet && !RemoteInput.transcript(screen.lines) ? RemoteInput.dialogChoice(screen.lines) : nil
             let verdict = RemoteBridge.shared.dialogs.check(id, dialog)
             if verdict == .started { RemoteBridge.shared.expectApproval(id) }
             if composer == screen.lines.count { screen.choice = verdict == .show ? dialog : nil }
@@ -1152,24 +1162,47 @@ extension Workspace: RemoteTabSource {
         case .failure(let r): return r
         case .success(let t):
             guard let clean = RemoteInput.clean(text) else { return .badText }
+            // при открытой переписке поля нет, и буквы запроса стали бы ее командами: сначала закрываем
+            if RouteTarget(t.spec.agent).rawValue == "claude", transcriptOpen(id) {
+                t.view.send(txt: RemoteInput.keys["ctrl-o"] ?? "")
+                afterTranscript(id, t) { [weak self] in _ = self?.remoteSend(id, text: text, now: now) }
+                return nil
+            }
             // в поле ввода на Mac уже есть текст (заметка после Chat in main session): запрос идет после него абзацем
             let typed = remoteScreen(id, from: nil, to: nil)?.draft == nil ? clean : "\n\n" + clean
             t.view.send(txt: RemoteInput.typed(typed))
             // /exit с телефона: вкладка закроется, когда агент завершится
             if TypedLine.asksToExit(typed, terminal: t.spec.terminal) { t.exitAskedAt = Date() }
             let sendNow = now && RouteTarget(t.spec.agent).rawValue == "claude"
-            DispatchQueue.main.asyncAfter(deadline: .now() + RemoteInput.enterDelay(typed)) { [weak t] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + RemoteInput.enterDelay(typed)) { [weak self, weak t] in
                 guard let t, t.running else { return }
-                guard sendNow else { return t.view.send(txt: "\r") }
-                // chat:sendNow у Claude Code: Ctrl+Enter или аккорд Ctrl+X Ctrl+S. Аккорд из простых управляющих
-                // байтов доходит из любого терминала, Ctrl+Enter без расширенного протокола клавиатуры нет
-                t.view.send(txt: RemoteInput.sendNowChord[0])
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak t] in
-                    guard let t, t.running else { return }
-                    t.view.send(txt: RemoteInput.sendNowChord[1])
-                }
+                if sendNow { self?.pressSendNow(t) } else { t.view.send(txt: "\r") }
             }
             return nil
+        }
+    }
+
+    /// chat:sendNow у Claude Code: Ctrl+Enter или аккорд Ctrl+X Ctrl+S. Аккорд из простых управляющих байтов доходит из
+    /// любого терминала, Ctrl+Enter без расширенного протокола клавиатуры нет.
+    private func pressSendNow(_ t: TerminalTab) {
+        t.view.send(txt: RemoteInput.sendNowChord[0])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak t] in
+            guard let t, t.running else { return }
+            t.view.send(txt: RemoteInput.sendNowChord[1])
+        }
+    }
+
+    private func transcriptOpen(_ id: String) -> Bool { RemoteInput.transcript(remoteScreen(id, from: nil, to: nil)?.lines ?? []) }
+
+    /// Ждать, пока Claude Code закроет переписку: длинную он перерисовывает не сразу. Через 15 секунд бросаем, запрос
+    /// в открытую переписку не печатаем.
+    private func afterTranscript(_ id: String, _ t: TerminalTab, tries: Int = 150, then: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak t] in
+            guard let self, let t, t.running, tries > 0 else { return }
+            if self.transcriptOpen(id) { self.afterTranscript(id, t, tries: tries - 1, then: then) } else {
+                // поле появляется вместе с последней перерисовкой
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { then() }
+            }
         }
     }
 
@@ -1374,6 +1407,11 @@ extension Workspace: RemoteTabSource {
         switch agentTab(id) {
         case .failure(let r): return r
         case .success(let t):
+            if key == RemoteInput.sendNowKey {
+                guard RouteTarget(t.spec.agent).rawValue == "claude" else { return .badKey }
+                pressSendNow(t)
+                return nil
+            }
             guard let seq = RemoteInput.keys[key] else { return .badKey }
             t.view.send(txt: seq)
             return nil
