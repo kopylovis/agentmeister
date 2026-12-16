@@ -434,6 +434,16 @@ struct RemoteMacFooter: View {
     var body: some View {
         if let status = session.shownStatus {
             VStack(alignment: .leading, spacing: 10) {
+                // без имени режимы и версию принимают за свои
+                Label {
+                    Text(l.t("Удаленный Mac · \(session.mac.name)", "Remote Mac · \(session.mac.name)"))
+                } icon: {
+                    Image(systemName: "laptopcomputer")
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Ink.teal)
+                .lineLimit(1)
+                .help(l.t("Режимы и обновление здесь относятся к \(session.mac.name)", "The modes and the update here belong to \(session.mac.name)"))
                 if !status.modes.isEmpty {
                     CollapsibleHeader(title: l.modes, open: $modesOpen,
                                       summary: SidebarFooter.order.filter { status.modes[$0] == true }.joined(separator: " · "), animated: false)
