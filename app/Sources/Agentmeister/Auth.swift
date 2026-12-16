@@ -252,7 +252,7 @@ final class AuthFlow: ObservableObject {
             if phase != .done { login.terminate() }
         }
         login = nil
-        browser?.webView.stopLoading()
+        browser?.close()
         browser = nil
     }
 

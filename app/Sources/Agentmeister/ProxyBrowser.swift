@@ -88,7 +88,7 @@ final class ProxyBrowser {
     /// Открытое раньше окно выходит вперед и загружает страницу. false: такого нет.
     private func raise(_ key: WindowKey, _ url: URL?) -> Bool {
         guard let entry = windows[key] else { return false }
-        // закрытое окно отпустило proxy: открытое снова держит его опять
+        // proxy мог упасть, пока окно стояло открытым
         entry.model.hold()
         if let url { entry.model.load(url) }
         entry.window.makeKeyAndOrderFront(nil)
@@ -110,9 +110,20 @@ final class ProxyBrowser {
         window.title = fallback
         // NSHostingView в своем NSWindow не берет navigationTitle, заголовок для меню Window ставим сами
         let watch = model.$title.sink { [weak window] title in window?.title = title.isEmpty ? fallback : title }
-        // окно закрыли: mihomo ему больше не нужен, без сессий он остановится
+        // окно закрыли: страница уходит вместе с ним, иначе звук играл бы дальше, а mihomo без сессий остановится.
+        // Куки остаются в хранилище, следующее открытие создает окно заново
         let close = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
-            .sink { [weak model] _ in MainActor.assumeIsolated { model?.unhold() } }
+            .sink { [weak self, weak model, weak window] _ in
+                MainActor.assumeIsolated {
+                    model?.close()
+                    let closed = self?.windows.removeValue(forKey: key)
+                    // AppKit еще закрывает это окно, отпускаем его после
+                    DispatchQueue.main.async {
+                        window?.contentView = nil
+                        _ = closed
+                    }
+                }
+            }
         windows[key] = (window, model, watch, close)
         model.hold()
         if let url { model.load(url) }
@@ -319,6 +330,15 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         ticket = nil
         holdError = problem
         proxyUp = false
+    }
+
+    /// Конец окна. Пустая страница вытесняет открытую вместе со всем, что в ней играло, в том числе картинку в картинке.
+    func close() {
+        unhold()
+        webView.stopLoading()
+        webView.pauseAllMediaPlayback(completionHandler: nil)
+        webView.closeAllMediaPresentations(completionHandler: nil)
+        webView.loadHTMLString("", baseURL: nil)
     }
 
     func unhold() {
