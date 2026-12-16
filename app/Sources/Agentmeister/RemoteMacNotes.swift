@@ -83,18 +83,16 @@ struct RemoteNotesSheet: View {
     }
 
     private func action(_ n: RemoteNote) -> HeadsUpRow.Action {
-        let text = n.entry.offerText
         if let tab = mode.tab(for: n) {
             return .init(title: l.t("Вставить во вкладку", "Insert into its tab"),
                          help: l.t("Вписать заметку в запрос вкладки \"\(tab.title)\", не отправляя", "Add the note to the prompt of \"\(tab.title)\" without sending it")) {
                 dismiss()
-                mode.select(tab.id)
-                mode.insert(text, into: tab.id)
+                Task { await mode.insertNote(n.entry, into: tab.id) }
             }
         }
         return .init(title: l.t("Скопировать", "Copy"), help: l.t("Сессия закрыта. Скопировать заметку", "The session is closed. Copy the note")) {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            NSPasteboard.general.setString(n.entry.offerText, forType: .string)
         }
     }
 }

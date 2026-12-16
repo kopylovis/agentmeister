@@ -331,7 +331,7 @@ struct HeadsUpSheet: View {
             return HeadsUpRow.Action(title: l.t("Вставить во вкладку", "Insert into its tab"),
                                      help: l.t("Вписать заметку в строку ввода этой сессии, не отправляя", "Type the note into this session's input without sending it")) {
                 dismiss()
-                tab.insertNote(e.offerText, workspace: workspace)
+                tab.insertNote(e, workspace: workspace)
             }
         }
         return HeadsUpRow.Action(title: l.t("Скопировать", "Copy"),
@@ -548,7 +548,7 @@ struct SessionHeadsUpChip: View {
                                        title: l.t("В строку ввода", "Insert into input"),
                                        help: l.t("Вписать заметку в строку ввода, не отправляя. Enter нажмешь сам", "Type the note into the input without sending it. You press Enter yourself")) {
                                            open = false
-                                           tab.insertNote(e.offerText, workspace: workspace)
+                                           tab.insertNote(e, workspace: workspace)
                                        } : nil)
                     }
                 }

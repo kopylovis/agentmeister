@@ -913,6 +913,15 @@ enum RemoteInput {
     }
 
     /// Серый цвет: 8 и оттенки 240–250 палитры или #rrggbb с почти равными каналами в середине яркости.
+    /// Заметка уже стоит в этом тексте: ее вставила кнопка на карточке Claude Code или такая же кнопка раньше. Поле
+    /// переносит строки по-своему, поэтому пробелы не сравниваются.
+    static func holds(_ draft: String?, note headline: String) -> Bool {
+        func tight(_ s: String) -> String { s.filter { !$0.isWhitespace } }
+        guard let draft else { return false }
+        let wanted = tight(headline)
+        return !wanted.isEmpty && tight(draft).contains(wanted)
+    }
+
     static func gray(_ color: String?) -> Bool {
         guard let c = color else { return false }
         if c.hasPrefix("a"), let n = Int(c.dropFirst()) { return n == 8 || (240...250).contains(n) }

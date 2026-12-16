@@ -49,6 +49,8 @@ final class RemoteMacMode: ObservableObject {
 
     /// Неотправленные запросы, у каждой вкладки свой. Не @Published: иначе каждая буква перерисовывала бы окно.
     var drafts: [String: String] = [:]
+    /// Заметки, которые вписала сюда кнопка листа.
+    private var inserted: [String: HeadsUpData.Entry] = [:]
     /// Черновик поменяли не из поля: оно берет его заново.
     @Published private(set) var draftPushes = 0
     /// ⌘⇧T в меню: перевести то, что в поле запроса.
@@ -291,6 +293,7 @@ final class RemoteMacMode: ObservableObject {
         selected = nil
         known = []
         drafts = [:]
+        inserted = [:]
         files.values.forEach { $0.stop() }
         files = [:]
         opening = nil
@@ -419,6 +422,29 @@ final class RemoteMacMode: ObservableObject {
         guard active, !text.isEmpty else { return }
         let old = drafts[tab] ?? ""
         drafts[tab] = old.isEmpty ? text : first ? text + separator + old : old + (old.last?.isWhitespace == true ? "" : "\n") + text
+        draftPushes += 1
+    }
+
+    /// Заметка в запрос ее вкладки. На том Mac она уже может стоять в поле (Chat in main session на карточке), тогда
+    /// второй раз не вписываем: запрос уйдет вместе с тем, что там стоит.
+    func insertNote(_ note: HeadsUpData.Entry, into tab: String) async {
+        select(tab)
+        guard !RemoteInput.holds(drafts[tab], note: note.headline) else { return }
+        // экран вкладки, на которую только что перешли, приходит не сразу
+        for _ in 0..<20 where selected == tab && feed?.screen == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        guard selected == tab, !RemoteInput.holds(feed?.screen?.draft, note: note.headline),
+              !RemoteInput.holds(drafts[tab], note: note.headline) else { return }
+        insert(note.offerText, into: tab)
+        inserted[tab] = note
+    }
+
+    /// Обратный порядок: заметку вписали здесь, а потом нажали кнопку на карточке, и она встала и в поле на том Mac.
+    /// Нетронутую здешнюю убираем.
+    func draftChanged(_ draft: String?, in tab: String) {
+        guard let note = inserted[tab], RemoteInput.holds(draft, note: note.headline) else { return }
+        inserted[tab] = nil
+        guard drafts[tab] == note.offerText else { return }
+        drafts[tab] = nil
         draftPushes += 1
     }
 
