@@ -1398,6 +1398,12 @@ private final class FakeWeb: RemoteWebSource {
     var on = true
     var streams: [FakeWebStream] = []
     var vias: [String?] = []
+    /// mihomo поднимается: ответ ждет здесь.
+    var slow = false
+    var late: (() -> Void)?
+    func webRoute(via: String?, done: @escaping @MainActor (Result<RemoteWebRoute, RemoteRefusal>) -> Void) {
+        if slow { late = { done(self.webRoute(via: via)) } } else { done(webRoute(via: via)) }
+    }
     func webRoute(via: String?) -> Result<RemoteWebRoute, RemoteRefusal> {
         vias.append(via)
         return on ? .success(RemoteWebRoute(port: 7890, zone: "Asia/Almaty", language: "en-US", exit: "KZ")) : .failure(.webOff)
@@ -1442,6 +1448,15 @@ private final class FakeWeb: RemoteWebSource {
     _ = try ask(["t": "web-open", "id": 2])
     rig.data(1, try phone.seal(["t": "web-close", "sid": 2]))
     #expect(web.streams[1].closed)
+    // mihomo еще поднимается: ответ приходит позже, а ушедшему телефону поток не открывается
+    web.slow = true
+    let silent = rig.frames.count
+    rig.data(1, try phone.seal(["t": "web-open", "id": 7]))
+    #expect(rig.frames.count == silent)
+    web.late?()
+    let slow = try phone.open(try #require(rig.lastData(1)))
+    #expect(slow["id"] as? Int == 7 && slow["sid"] as? Int == 3 && web.streams.count == 3)
+    web.slow = false
     web.on = false
     #expect(try ask(["t": "web-open", "id": 3])["error"] as? String == "web-off")
 }

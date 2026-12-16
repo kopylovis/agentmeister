@@ -62,6 +62,8 @@ final class RemoteHost {
         /// Потоки браузера телефона этого канала (web-open): номер → соединение с mihomo.
         var web: [Int: RemoteWebStream] = [:]
         var nextWeb = 1
+        /// Потоки, которые ждут mihomo.
+        var webWaiting = 0
         /// Ответы, которые еще готовятся: git и agentmeister работают не мгновенно.
         var pending = 0
         /// Поиск по перепискам: новый запрос снимает прошлый, иначе по мере набора они шли бы все разом.
@@ -699,22 +701,28 @@ final class RemoteHost {
             answer(["t": "ok"])
         case "web-open":
             guard let web else { return refuse("unsupported") }
-            guard ch.web.count < Self.webStreams else { return refuse("busy") }
-            switch web.webRoute(via: msg["via"] as? String) {
-            case .failure(let r): refuse(r.rawValue)
-            case .success(let route):
-                let stream = ch.nextWeb
-                ch.nextWeb += 1
-                let sid = ch.sid
-                ch.web[stream] = web.connect(port: route.port, onData: { [weak self] data in
-                    self?.webEvent(sid, ["t": "web-data", "sid": stream, "data": data.base64EncodedString()])
-                }, onClose: { [weak self] in
-                    self?.webClosed(sid, stream)
-                })
-                var out = route.json
-                out["t"] = "web"
-                out["sid"] = stream
-                answer(out)
+            guard ch.web.count + ch.webWaiting < Self.webStreams else { return refuse("busy") }
+            let sid = ch.sid
+            ch.webWaiting += 1
+            web.webRoute(via: msg["via"] as? String) { [weak self, weak ch] result in
+                // mihomo мог подниматься секунды: канал за это время закрылся или сменился
+                guard let self, let ch, self.channels[sid] === ch else { return }
+                ch.webWaiting -= 1
+                switch result {
+                case .failure(let r): refuse(r.rawValue)
+                case .success(let route):
+                    let stream = ch.nextWeb
+                    ch.nextWeb += 1
+                    ch.web[stream] = web.connect(port: route.port, onData: { [weak self] data in
+                        self?.webEvent(sid, ["t": "web-data", "sid": stream, "data": data.base64EncodedString()])
+                    }, onClose: { [weak self] in
+                        self?.webClosed(sid, stream)
+                    })
+                    var out = route.json
+                    out["t"] = "web"
+                    out["sid"] = stream
+                    answer(out)
+                }
             }
         case "web-data":
             // без ответа: байты идут потоком, порядок держит канал
