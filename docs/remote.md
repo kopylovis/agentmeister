@@ -135,6 +135,10 @@ header searches every conversation on that Mac, shows how the found one ended an
 
 The tab's menu has Stay awake and Strict mode, and the switcher's menu can restart Agentmeister on the other Mac.
 
+The bottom of the sidebar shows that Mac's modes, so humanize, guard and the rest are switched there from here. Below
+them you can check that Mac for an Agentmeister update and install the downloaded one, which restarts it. Both Macs need
+1.75.0 or newer for this.
+
 ### Subtasks and changes
 
 The row under the tabs shows the agent's subtasks. Click a background agent for its task and report, or a command for

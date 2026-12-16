@@ -35,6 +35,10 @@ final class RemoteMacMode: ObservableObject {
     @Published var review: RemotePlace?
     /// Спросить, перезапускать ли Agentmeister на том Mac.
     @Published var confirmingRestart = false
+    /// Версия, которую просят поставить на том Mac.
+    @Published var confirmingUpdate: String?
+    /// Режимы, которые тот Mac сейчас переключает.
+    @Published private(set) var switching: Set<String> = []
     /// Почему тот Mac не сделал то, о чем просили из меню: код отказа или link.
     @Published var failure: String?
     @Published var showNotes = false
@@ -300,6 +304,8 @@ final class RemoteMacMode: ObservableObject {
         closing = nil
         review = nil
         confirmingRestart = false
+        confirmingUpdate = nil
+        switching = []
         failure = nil
         showNewSession = false
         showParallel = false
@@ -455,6 +461,15 @@ final class RemoteMacMode: ObservableObject {
         // чужой сеанс: вид еще рисуется, а окно уже ушло от этого Mac
         if session === self.session { files[tab] = a }
         return a
+    }
+
+    func setMode(_ name: String, on: Bool) {
+        guard !switching.contains(name) else { return }
+        switching.insert(name)
+        perform { [weak self] session in
+            defer { if self?.session === session { self?.switching.remove(name) } }
+            try await session.setMode(name, on: on)
+        }
     }
 
     /// Действие из меню. Места под ошибку у меню нет, ее показывает окно.

@@ -62,6 +62,8 @@ final class RemoteHost {
         /// Потоки браузера телефона этого канала (web-open): номер → соединение с mihomo.
         var web: [Int: RemoteWebStream] = [:]
         var nextWeb = 1
+        /// Спрашивал режимы и обновление, дальше получает их сам.
+        var wantsStatus = false
         /// Потоки, которые ждут mihomo.
         var webWaiting = 0
         /// Ответы, которые еще готовятся: git и agentmeister работают не мгновенно.
@@ -108,6 +110,7 @@ final class RemoteHost {
     static let pendingLimit = 32
     private var lastTabs: [RemoteTab]?
     private var lastNotes: [RemoteNote]?
+    private var lastStatus: RemoteStatus?
     /// Номера недавних запросов send: повтор после обрыва связи не отправит запрос агенту второй раз.
     private var seenRequests: [String] = []
     /// Последние события для других Mac: после сна и обрыва связи досылаем те, что еще в силе.
@@ -374,6 +377,8 @@ final class RemoteHost {
             if source?.remoteCanTranslate() == true { out["translate"] = true }
             // кнопка перезапуска Agentmeister на главной телефона
             if source != nil { out["restart"] = true }
+            // режимы и обновления (status, mode-set, update)
+            if source != nil { out["status"] = true }
             // уведомления для другого Mac; at: время этого Mac, раньше него пропущенного нет
             out["alerts"] = true
             out["at"] = now().timeIntervalSince1970
@@ -586,6 +591,35 @@ final class RemoteHost {
             let notes = source.remoteNotes()
             lastNotes = notes
             answer(["t": "notes", "items": notes.map(\.json)])
+        case "status":
+            guard let source else { return refuse("unsupported") }
+            let status = source.remoteStatus()
+            if lastStatus == nil { lastStatus = status }
+            ch.wantsStatus = true
+            ch.watching = true
+            answer(status.json.merging(["t": "status"]) { _, t in t })
+        case "mode-set":
+            guard let source else { return refuse("unsupported") }
+            guard let name = msg["mode"] as? String, let on = msg["on"] as? Bool else { return refuse("bad-request") }
+            later { [weak self] in
+                if let r = await source.remoteMode(name, on: on) { return .failure(r) }
+                self?.refreshTabs()
+                return .success(["t": "ok"])
+            }
+        case "update":
+            guard let source else { return refuse("unsupported") }
+            let install = msg["install"] as? Bool ?? false
+            if install {
+                guard source.remoteStatus().update?.ready != nil else { return refuse("gone") }
+                // ответ должен уйти раньше, чем приложение закроется
+                answer(["t": "ok"])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { _ = source.remoteUpdate(install: true) } }
+            } else if let r = source.remoteUpdate(install: false) {
+                refuse(r.rawValue)
+            } else {
+                answer(["t": "ok"])
+                refreshTabs()
+            }
         case "notes-read":
             // заметку прочли на телефоне или другом Mac: здесь и у остальных она больше не новая
             guard let source else { return refuse("unsupported") }
@@ -857,6 +891,7 @@ final class RemoteHost {
         guard let source, channels.values.contains(where: { $0.watching && $0.phase == .live && $0.phoneId != nil }) else {
             lastTabs = nil
             lastNotes = nil
+            lastStatus = nil
             return
         }
         let tabs = source.remoteTabs()
@@ -864,6 +899,16 @@ final class RemoteHost {
             lastTabs = tabs
             let event: [String: Any] = ["t": "tabs", "tabs": tabs.map(\.json)]
             for ch in channels.values where ch.watching && ch.phase == .live && ch.phoneId != nil { reply(ch, event) }
+        }
+        // режимы и обновление только тем, кто их спрашивал
+        let asking = channels.values.filter { $0.wantsStatus && $0.phase == .live && $0.phoneId != nil }
+        if !asking.isEmpty {
+            let status = source.remoteStatus()
+            if status != lastStatus {
+                lastStatus = status
+                let event = status.json.merging(["t": "status"]) { _, t in t }
+                for ch in asking { reply(ch, event) }
+            }
         }
         // заметки шлем только тем, кто уже спрашивал их (lastNotes не nil): старый телефон про notes не знает
         guard lastNotes != nil else { return }

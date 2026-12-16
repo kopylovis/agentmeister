@@ -719,6 +719,62 @@ struct Sidebar: View {
     }
 }
 
+/// Режим в боковой панели: имя, короткое описание и переключатель. Нажимается вся строка.
+struct ModeRow: View {
+    let name: String
+    let on: Bool
+    let hint: String
+    let l: L
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(on ? Ink.modeOn : Ink.text2)
+                    Text(hint).font(.system(size: 11)).foregroundStyle(Ink.faint).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Capsule()
+                    .fill(on ? Color.accentColor : Ink.modeOffBorder)
+                    .frame(width: 22, height: 13)
+                    .overlay(alignment: on ? .trailing : .leading) {
+                        Circle().fill(.white).frame(width: 9, height: 9).padding(2)
+                    }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 10).fill(on ? Ink.modeOnBg : Ink.modeOffBg))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(on ? Ink.modeOnBorder : Ink.modeOffBorder))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.hover(10, .overlay))
+        .help(l.modeTitle(name))
+        .accessibilityLabel(name + ", " + hint)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Строка под режимами: значок, текст и стрелка, нажимается целиком.
+struct FooterRow<Content: View>: View {
+    var arrow = true
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 8) {
+            content()
+            Spacer(minLength: 4)
+            if arrow { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.faint) }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(Ink.muted)
+        .lineLimit(1)
+        .padding(.horizontal, 6)
+        .frame(height: 28)
+        .contentShape(Rectangle())
+    }
+}
+
 /// Низ боковой панели: режимы капсулами и состояние host-run.
 struct SidebarFooter: View {
     @EnvironmentObject var backend: Backend
@@ -729,31 +785,16 @@ struct SidebarFooter: View {
 
     var l: L { L(backend.state.lang) }
 
-    /// Короткое описание режима под его именем.
-    private func modeHint(_ key: String) -> String { Self.hint(key, l) }
-
-    /// Строка под режимами: значок, текст и стрелка, нажимается целиком.
-    private func footerRow<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: 8) {
-            content()
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.faint)
-        }
-        .font(.system(size: 12))
-        .foregroundStyle(Ink.muted)
-        .lineLimit(1)
-        .padding(.horizontal, 6)
-        .frame(height: 28)
-        .contentShape(Rectangle())
-    }
+    private func footerRow<Content: View>(@ViewBuilder _ content: @escaping () -> Content) -> some View { FooterRow(content: content) }
 
     /// То же описание для узкой панели проектов (RailStatusButton).
-    static func hint(_ key: String, _ l: L) -> String {
+    /// translateKey: есть ли ключ перевода на том Mac, чьи это режимы.
+    static func hint(_ key: String, _ l: L, translateKey: Bool? = nil) -> String {
         switch key {
         case "humanize": return l.t("текст без примет нейросети", "writing without AI tells")
         case "translate":
             let key = ShortcutStore.shared.label(.translateInput)
-            return TranslateKey.saved ? l.t("\(key) переводит ввод", "\(key) translates the input") : l.t("\(key), нет ключа", "\(key), no key")
+            return translateKey ?? TranslateKey.saved ? l.t("\(key) переводит ввод", "\(key) translates the input") : l.t("\(key), нет ключа", "\(key), no key")
         case "guard": return l.t("спросит перед опасной командой", "asks before risky commands")
         case "notify": return l.t("скажет, что агент ждет", "pings when an agent waits")
         case "buildlog": return l.t("выжимка длинных сборок", "digest of long builds")
@@ -775,32 +816,7 @@ struct SidebarFooter: View {
 
                 ForEach(Self.order.filter { backend.state.modes[$0] != nil }, id: \.self) { key in
                     let on = backend.state.modes[key] ?? false
-                    Button {
-                        backend.setMode(key, on: !on)
-                    } label: {
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(key).font(.system(size: 12, weight: .medium)).foregroundStyle(on ? Ink.modeOn : Ink.text2)
-                                Text(modeHint(key)).font(.system(size: 11)).foregroundStyle(Ink.faint).lineLimit(1)
-                            }
-                            Spacer(minLength: 4)
-                            Capsule()
-                                .fill(on ? Color.accentColor : Ink.modeOffBorder)
-                                .frame(width: 22, height: 13)
-                                .overlay(alignment: on ? .trailing : .leading) {
-                                    Circle().fill(.white).frame(width: 9, height: 9).padding(2)
-                                }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(on ? Ink.modeOnBg : Ink.modeOffBg))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(on ? Ink.modeOnBorder : Ink.modeOffBorder))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.hover(10, .overlay))
-                    .help(l.modeTitle(key))
-                    .accessibilityLabel(key + ", " + modeHint(key))
-                    .accessibilityAddTraits(on ? .isSelected : [])
+                    ModeRow(name: key, on: on, hint: Self.hint(key, l), l: l) { backend.setMode(key, on: !on) }
                 }
             }
             // проявляется сам, раскладка вокруг меняется сразу (см. transaction ниже)

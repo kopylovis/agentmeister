@@ -1531,6 +1531,51 @@ private func uploadsDir(_ net: Net) -> String {
 }
 
 @MainActor
+@Test func remoteMacSwitchesModesAndUpdates() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    m.enter(try await paired(net, keys))
+    defer { m.leave() }
+    try await until("режимы") { m.connected && m.session?.status != nil }
+    let s = try #require(m.session)
+    #expect(s.status == net.tabs.status && s.shownStatus?.modes == ["humanize": false, "guard": true])
+    m.setMode("humanize", on: true)
+    #expect(m.switching == ["humanize"])
+    // новое состояние присылает тот Mac
+    try await until("включен") { s.status?.modes["humanize"] == true && m.switching.isEmpty }
+    #expect(net.tabs.status.modes["humanize"] == true && m.failure == nil)
+    // не вышло: строка возвращается, окно говорит об этом
+    m.setMode("guard", on: false)
+    try await until("отказ") { m.failure == "failed" && m.switching.isEmpty }
+    #expect(s.status?.modes["guard"] == true)
+    await #expect(throws: RemoteMacError.refused("bad-request")) { try await s.setMode("rm", on: true) }
+
+    try await s.update(install: false)
+    try await until("проверка") { s.status?.update?.state == .checking }
+    // ставить пока нечего
+    await #expect(throws: RemoteMacError.refused("gone")) { try await s.update(install: true) }
+    net.tabs.status.update = .init(version: "1.75.0", state: .found, found: "1.76.0", ready: "1.76.0")
+    net.host.refreshTabs()
+    try await until("скачана") { s.status?.update?.ready == "1.76.0" }
+    try await s.update(install: true)
+    try await until("ставится") { net.tabs.installs == 1 }
+    m.screenLocked()
+    #expect(s.shownStatus == nil)
+}
+
+@Test func remoteStatusTakesOnlyWhatItKnows() {
+    let full = RemoteStatus(modes: ["humanize": true, "lid": false], update: .init(version: "1.75.0", state: .found, found: "1.76.0", ready: nil, auto: false))
+    #expect(RemoteStatus(wire: full.json) == full)
+    let odd = RemoteStatus(wire: ["modes": ["humanize": true, "rm -rf": true, "guard": "yes"], "update": ["version": "1.0\nevil"]])
+    #expect(odd.modes == ["humanize": true] && odd.update == nil)
+    let l = L("en")
+    func text(_ u: RemoteStatus.Update) -> (String, Bool) { RemoteUpdateRow.text(u, l) }
+    #expect(text(.init(version: "1", state: .current)) == ("1 is the latest version", true))
+    #expect(text(.init(version: "1", state: .found, found: "2")).1 == false)
+    #expect(text(.init(version: "1", state: .found, found: "2", auto: false)).1 == true)
+    #expect(text(.init(version: "1", state: .checking, ready: "2")).0 == "Restart to update to 2")
+}
+
+@MainActor
 @Test func remoteMacTranslatesAndTakesTheQueueBack() async throws {
     let net = Net(), keys = FakeKeys(), m = mode(net, keys)
     m.enter(try await paired(net, keys))

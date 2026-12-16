@@ -107,6 +107,7 @@ struct MacSwitcher: View {
                         .frame(width: 18)
                     Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
+                    if mode.active { LocalWaitingDot() }
                     if fresh { GlowDot(color: Ink.amberDot, size: 7) }
                     if let s = mode.session { RemoteLinkDot(session: s) }
                     Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.faint)
@@ -128,6 +129,22 @@ struct MacSwitcher: View {
     }
 }
 
+/// Окно занято другим Mac, а на этом агент ждет ответа.
+private struct LocalWaitingDot: View {
+    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var workspace: Workspace
+
+    var body: some View {
+        // статус вкладки меняется в ней самой, а не в Workspace, поэтому раз в две секунды
+        TimelineView(.periodic(from: .now, by: 2)) { _ in
+            if workspace.tabs.contains(where: { $0.running && $0.spec.utility == nil && $0.status == "waiting" }) {
+                Image(systemName: "laptopcomputer").font(.system(size: 10)).foregroundStyle(Ink.amber)
+                    .help(L(backend.state.lang).t("На этом Mac агент ждет ответа", "An agent on this Mac is waiting for you"))
+            }
+        }
+    }
+}
+
 private struct RemoteLinkDot: View {
     @ObservedObject var session: RemoteMacSession
     var size: CGFloat = 7
@@ -142,6 +159,7 @@ extension RemoteMacSession {
     /// Вкладки для показа. Заперто: названия сессий тоже скрыты.
     var shownTabs: [RemoteTab] { hidden ? [] : RemoteMacMode.ordered(tabs) }
     var shownNotes: [RemoteNote] { hidden ? [] : notes }
+    var shownStatus: RemoteStatus? { hidden ? nil : status }
     private var hidden: Bool { connection == .locked || connection == .keyLost }
 }
 
@@ -292,7 +310,7 @@ struct RemoteMacSidebar: View {
             }
             .blurBar(edge: .top)
         }
-        .safeAreaBar(edge: .bottom, spacing: 0) { LocalAgentsRow().padding(.horizontal, 8).padding(.bottom, 8) }
+        .safeAreaBar(edge: .bottom, spacing: 0) { RemoteMacFooter(session: session) }
         .task(id: session.connection == .online) {
             guard session.connection == .online else { return }
             if let found = try? await session.projects() { projects = found.projects }
@@ -386,6 +404,7 @@ struct RemoteMacRail: View {
             .overlay(alignment: .bottom) { Rectangle().fill(Ink.hairline).frame(height: 1) }
             .blurBar(edge: .top, fade: false)
         }
+        .safeAreaBar(edge: .bottom, spacing: 0) { RemoteRailStatus(session: session) }
     }
 }
 
@@ -404,37 +423,128 @@ struct RemoteTabDot: View {
     }
 }
 
-/// Сколько агентов работает на этом Mac, пока окно занято другим. Клик возвращает к ним.
-struct LocalAgentsRow: View {
+/// Низ боковой панели: режимы и обновление того Mac, на тех же местах, что у этого.
+struct RemoteMacFooter: View {
     @EnvironmentObject var backend: Backend
-    @EnvironmentObject var workspace: Workspace
+    @ObservedObject var session: RemoteMacSession
+    @AppStorage("layout.modesOpen") private var modesOpen = true
     var l: L { L(backend.state.lang) }
 
     var body: some View {
-        // статус вкладки меняется в ней самой, а не в Workspace, поэтому раз в две секунды
-        TimelineView(.periodic(from: .now, by: 2)) { _ in
-            let running = workspace.tabs.filter { $0.running && $0.spec.utility == nil && !$0.spec.terminal }
-            let waiting = running.filter { $0.status == "waiting" }.count
-            Button { RemoteMacMode.shared.leave() } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "laptopcomputer").font(.system(size: 12)).foregroundStyle(Ink.muted)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(l.t("Этот Mac", "This Mac")).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text2)
-                        Text(running.isEmpty ? l.t("агентов нет", "no agents")
-                             : l.t("агентов: \(running.count)", "agents: \(running.count)")
-                             + (waiting > 0 ? l.t(", ждут ответа: \(waiting)", ", waiting: \(waiting)") : ""))
-                            .font(.system(size: 11)).foregroundStyle(waiting > 0 ? Ink.amber : Ink.faint)
-                    }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.faint)
+        if let status = session.shownStatus {
+            VStack(alignment: .leading, spacing: 10) {
+                if !status.modes.isEmpty {
+                    CollapsibleHeader(title: l.modes, open: $modesOpen,
+                                      summary: SidebarFooter.order.filter { status.modes[$0] == true }.joined(separator: " · "), animated: false)
+                    if modesOpen { RemoteModes(session: session, status: status, l: l) }
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 44)
-                .contentShape(Rectangle())
+                if let update = status.update {
+                    RemoteUpdateRow(session: session, update: update, l: l).padding(.top, 2).padding(.horizontal, -6)
+                }
             }
-            .buttonStyle(.hover(12, .overlay))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .transaction(value: modesOpen) { $0.animation = nil }
+            .padding(12)
             .glassEffect(.regular, in: .windowCard)
-            .help(l.t("Вернуться на этот Mac", "Back to this Mac"))
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
+        }
+    }
+}
+
+struct RemoteModes: View {
+    @ObservedObject var session: RemoteMacSession
+    @ObservedObject private var mode = RemoteMacMode.shared
+    let status: RemoteStatus
+    let l: L
+
+    var body: some View {
+        VStack(spacing: 4) {
+            ForEach(SidebarFooter.order.filter { status.modes[$0] != nil }, id: \.self) { key in
+                let on = status.modes[key] ?? false, switching = mode.switching.contains(key)
+                // пока тот Mac переключает, строка уже показывает новое положение
+                ModeRow(name: key, on: switching ? !on : on, hint: SidebarFooter.hint(key, l, translateKey: session.hello.canTranslate), l: l) {
+                    mode.setMode(key, on: !on)
+                }
+                .disabled(switching || session.connection != .online)
+                .opacity(switching || session.connection != .online ? 0.6 : 1)
+            }
+        }
+    }
+}
+
+/// Обновление Agentmeister на том Mac: проверка идет там, без окон.
+struct RemoteUpdateRow: View {
+    @ObservedObject var session: RemoteMacSession
+    let update: RemoteStatus.Update
+    let l: L
+
+    /// Подпись и можно ли нажать.
+    static func text(_ u: RemoteStatus.Update, _ l: L) -> (String, Bool) {
+        if let ready = u.ready { return (l.t("Перезапустить и обновить до \(ready)", "Restart to update to \(ready)"), true) }
+        switch u.state {
+        case .checking: return (l.t("Проверяю обновления…", "Checking for updates…"), false)
+        case .current: return (l.t("Стоит последняя версия, \(u.version)", "\(u.version) is the latest version"), true)
+        case .found where u.auto: return (l.t("Скачивается \(u.found ?? "")…", "Downloading \(u.found ?? "")…"), false)
+        case .found: return (l.t("Есть \(u.found ?? ""), ставится на том Mac", "\(u.found ?? "") is out, install it there"), true)
+        case .failed: return (l.t("Проверка не удалась, повторить", "The check failed, try again"), true)
+        case .idle: return (l.t("Проверить обновления…", "Check for Updates…"), true)
+        }
+    }
+
+    var body: some View {
+        let (text, active) = Self.text(update, l)
+        Button {
+            if let ready = update.ready { RemoteMacMode.shared.confirmingUpdate = ready } else { RemoteMacMode.shared.perform { try await $0.update(install: false) } }
+        } label: {
+            FooterRow(arrow: active) {
+                if update.ready != nil {
+                    Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
+                } else if !active {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: update.state == .current ? "checkmark.circle" : "arrow.triangle.2.circlepath")
+                }
+                Text(text)
+            }
+        }
+        .buttonStyle(.hover(8, .overlay))
+        .disabled(!active || session.connection != .online)
+        .help(l.t("На \(session.mac.name) стоит Agentmeister \(update.version)", "\(session.mac.name) runs Agentmeister \(update.version)"))
+    }
+}
+
+/// То же в узкой рельсе: кнопка с числом включенных режимов и окошко.
+struct RemoteRailStatus: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject var session: RemoteMacSession
+    @State private var open = false
+    var l: L { L(backend.state.lang) }
+
+    var body: some View {
+        if let status = session.shownStatus, !status.modes.isEmpty || status.update != nil {
+            let count = status.modes.values.filter { $0 }.count
+            Button { open.toggle() } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: status.update?.ready == nil ? "switch.2" : "arrow.down.circle.fill").font(.system(size: 12))
+                    Text("\(count) / \(status.modes.count)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                }
+                .foregroundStyle(open ? Ink.modeOn : Ink.text2)
+                .frame(width: 52, height: 44)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(open ? Ink.modeOnBg : Ink.chip))
+            }
+            .buttonStyle(.hover(10, .overlay))
+            .help(l.t("Режимы: включено \(count) из \(status.modes.count)", "Modes: \(count) of \(status.modes.count) on"))
+            .popover(isPresented: $open, arrowEdge: .trailing) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(l.t("Режимы на \(session.mac.name)", "Modes on \(session.mac.name)")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text2)
+                    RemoteModes(session: session, status: status, l: l)
+                    if let update = status.update { RemoteUpdateRow(session: session, update: update, l: l).padding(.horizontal, -6) }
+                }
+                .padding(14)
+                .frame(width: 280)
+            }
+            .padding(.bottom, 8)
         }
     }
 }

@@ -77,6 +77,7 @@ enum RemoteRefusal: String, Error {
     case webOff = "web-off"
     /// Proxy на Mac не настроен: браузеру некуда идти, напрямую он не ходит.
     case noProxy = "no-proxy"
+    case unsupported, badRequest = "bad-request"
     /// mihomo на Mac еще поднимается, спросить снова через секунду. И не поднялся.
     case proxyStarting = "proxy-starting", proxyDown = "proxy-down"
     /// Подзадачи, о которой спросил телефон, уже нет (агента или команду убрали из ряда). У продолжения сессии:
@@ -222,6 +223,12 @@ protocol RemoteTabSource: AnyObject {
     func remoteResume(project: String, agent: String, session: String, via: String?) -> Result<String, RemoteRefusal>
     /// Перезапустить Agentmeister, как «Перезапустить…» в меню приложения: вкладки и сессии вернутся сами.
     func remoteRestart()
+    /// Режимы и обновление Agentmeister.
+    func remoteStatus() -> RemoteStatus
+    /// Включить или выключить режим. Возвращается, когда команда отработала.
+    func remoteMode(_ name: String, on: Bool) async -> RemoteRefusal?
+    /// Проверить обновления, а с install поставить скачанное: приложение перезапустится.
+    func remoteUpdate(install: Bool) -> RemoteRefusal?
     /// На Mac есть ключ перевода: телефон тогда показывает кнопку перевода в строке ввода.
     func remoteCanTranslate() -> Bool
     /// Перевести запрос на английский, как ⌘⇧T в строке ввода Mac. Отказ сразу или nil, а потом [done] с переводом
@@ -270,6 +277,9 @@ protocol RemoteTabSource: AnyObject {
 
 extension RemoteTabSource {
     func remoteCanTranslate() -> Bool { false }
+    func remoteStatus() -> RemoteStatus { .init() }
+    func remoteMode(_ name: String, on: Bool) async -> RemoteRefusal? { .unsupported }
+    func remoteUpdate(install: Bool) -> RemoteRefusal? { .unsupported }
     func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal? { .noKey }
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> { .failure(.noTab) }
     func remoteSubtaskStop(_ id: String, kind: String, item: String) async -> Result<Bool, RemoteRefusal> { .failure(.noTab) }
@@ -1325,6 +1335,29 @@ extension Workspace: RemoteTabSource {
         // без вопроса о работающих агентах: телефон уже спросил и показал, сколько их
         AppDelegate.restarting = true
         AppDelegate.relaunch()
+    }
+
+    func remoteStatus() -> RemoteStatus {
+        let modes = Backend.main?.state.modes.filter { SidebarFooter.order.contains($0.key) } ?? [:]
+        return RemoteStatus(modes: modes, update: Updates.shared.remote)
+    }
+
+    func remoteMode(_ name: String, on: Bool) async -> RemoteRefusal? {
+        guard let backend = Backend.main, SidebarFooter.order.contains(name), backend.state.modes[name] != nil else { return .badRequest }
+        guard backend.state.modes[name] != on else { return nil }
+        guard await backend.perform([name, on ? "on" : "off"]) else { return .failed }
+        // состояние перечитывается отдельной командой
+        for _ in 0..<50 where Backend.main?.state.modes[name] != on { try? await Task.sleep(for: .milliseconds(100)) }
+        return Backend.main?.state.modes[name] == on ? nil : .failed
+    }
+
+    func remoteUpdate(install: Bool) -> RemoteRefusal? {
+        guard install else { return Updates.shared.checkQuietly() ? nil : .unsupported }
+        guard Updates.shared.ready != nil else { return .gone }
+        // вопрос о работающих агентах уже задал тот Mac, а здесь отвечать некому
+        AppDelegate.restarting = true
+        Updates.shared.installNow()
+        return nil
     }
 
     func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal? {

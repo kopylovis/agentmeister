@@ -315,6 +315,19 @@ final class FakeTabs: RemoteTabSource {
     }
     var restarts = 0
     func remoteRestart() { restarts += 1 }
+    var status = RemoteStatus(modes: ["humanize": false, "guard": true], update: .init(version: "1.75.0"))
+    var installs = 0
+    func remoteStatus() -> RemoteStatus { status }
+    func remoteMode(_ name: String, on: Bool) async -> RemoteRefusal? {
+        guard status.modes[name] != nil else { return .badRequest }
+        if name == "guard" { return .failed }
+        status.modes[name] = on
+        return nil
+    }
+    func remoteUpdate(install: Bool) -> RemoteRefusal? {
+        if install { installs += 1 } else { status.update?.state = .checking }
+        return nil
+    }
     func remoteCanTranslate() -> Bool { translateKey }
     func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal? {
         guard translateKey else { return .noKey }
