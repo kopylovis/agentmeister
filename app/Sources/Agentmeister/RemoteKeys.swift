@@ -143,7 +143,7 @@ struct IssuedRelayKey: Identifiable {
             3. В строке "Ключ ретранслятора" вставь ключ.
             4. Включи доступ и подключи телефон по QR.
 
-            Приглашение в приложение для телефона придет отдельным письмом. Ключ только для тебя, никому его не передавай.
+            Приложение для iPhone ставится по ссылке TestFlight на https://remote.monoroh.com/ru/. На Android приглашение придет отдельным письмом. Ключ только для тебя, никому его не передавай.
             """, """
             Hi! Here's your key to the Agentmeister relay:
             \(key)
@@ -153,7 +153,7 @@ struct IssuedRelayKey: Identifiable {
             3. Paste the key in the Relay key row.
             4. Turn access on and connect your phone with the QR code.
 
-            The invite to the phone app comes in a separate email. The key is only for you, so please don't pass it on.
+            The iPhone app installs from the TestFlight link on https://remote.monoroh.com. For Android, the invite comes in a separate email. The key is only for you, so please don't pass it on.
             """)
     }
 }
@@ -502,8 +502,8 @@ struct RelayKeySheet: View {
             Text(l.t("Второй раз ключ не показать. Если потеряется, выдай новый, а этот отзови.", "The key can't be shown again. If it gets lost, issue a new one and revoke this one."))
                 .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             if issued.shared, issued.isForOthers {
-                Label(l.t("Приложение ключ не дает. Пригласи человека отдельно в TestFlight или Firebase App Distribution.",
-                          "The key doesn't include the app. Invite the person separately in TestFlight or Firebase App Distribution."), systemImage: "iphone")
+                Label(l.t("На iPhone человек сам поставит приложение по ссылке TestFlight с remote.monoroh.com. На Android пригласи его в Firebase App Distribution.",
+                          "On an iPhone, they install the app from the TestFlight link on remote.monoroh.com. For Android, invite them in Firebase App Distribution."), systemImage: "iphone")
                     .font(.system(size: 12)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {

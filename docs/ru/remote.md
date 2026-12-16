@@ -9,8 +9,9 @@
 
 Приложение Agentmeister на телефоне видит вкладки Mac и отвечает агентам. Сам телефон к Anthropic, OpenAI и Google
 не ходит, к ним ходит только Mac, своим маршрутом, и телефон не выдает твой регион. Работает для Claude Code, Codex
-и Antigravity. Тестировщики получают приложение для Android через Firebase App Distribution, для iPhone через
-TestFlight. Как подключиться, написано на [remote.monoroh.com](https://remote.monoroh.com/ru/).
+и Antigravity. Приложение для iPhone ставится [из TestFlight](https://testflight.apple.com/join/vsGDyrRV).
+На Android оно приходит по приглашению через Firebase App Distribution, попроси его
+[на сайте](https://remote.monoroh.com/ru/access/).
 
 <p>
   <img src="../screenshots/ru/iphone-tabs-dark.png#gh-dark-mode-only" width="260" alt="Вкладки на iPhone"><img src="../screenshots/ru/iphone-tabs-light.png#gh-light-mode-only" width="260" alt="Вкладки на iPhone">

@@ -71,6 +71,9 @@ proxy](docs/ru/proxy.md).
 можно [попросить на сайте](https://remote.monoroh.com/ru/access/). Свой ретранслятор состоит из одного файла на Python.
 [Как подключить телефон или Mac](docs/ru/remote.md).
 
+Приложение для iPhone ставится [из TestFlight](https://testflight.apple.com/join/vsGDyrRV). На Android оно пока по приглашению, попроси
+его [на сайте](https://remote.monoroh.com/ru/access/).
+
 <table>
   <tr>
     <td width="25%"><img src="docs/screenshots/ru/phone-tabs-dark.png#gh-dark-mode-only" alt="Вкладки на телефоне"><img src="docs/screenshots/ru/phone-tabs-light.png#gh-light-mode-only" alt="Вкладки на телефоне"></td>

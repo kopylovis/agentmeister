@@ -70,6 +70,9 @@ The devices meet on a relay that can't read their messages. The shared relay nee
 [ask for on the site](https://remote.monoroh.com/access/), and your own relay is one Python file.
 [How to connect a phone or a Mac](docs/remote.md).
 
+Install the iPhone app [from TestFlight](https://testflight.apple.com/join/vsGDyrRV). The Android app is by invitation, ask for one
+[on the site](https://remote.monoroh.com/access/).
+
 <table>
   <tr>
     <td width="25%"><img src="docs/screenshots/phone-tabs-dark.png#gh-dark-mode-only" alt="Tabs on the phone"><img src="docs/screenshots/phone-tabs-light.png#gh-light-mode-only" alt="Tabs on the phone"></td>

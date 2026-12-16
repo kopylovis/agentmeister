@@ -8,8 +8,9 @@ Answering agents from the Agentmeister phone app, and controlling another Mac fr
 
 The Agentmeister app for Android and iPhone sees the Mac's tabs and answers agents without the phone ever talking to
 Anthropic, OpenAI or Google. Only the Mac does, on its own route, so the phone doesn't reveal your region. It works for
-Claude Code, Codex and Antigravity. Testers get the Android app through Firebase App Distribution and the iPhone app
-through TestFlight, and [remote.monoroh.com](https://remote.monoroh.com) explains how to join.
+Claude Code, Codex and Antigravity. The iPhone app installs [from TestFlight](https://testflight.apple.com/join/vsGDyrRV).
+The Android app comes by invitation through Firebase App Distribution, ask for one
+[on the site](https://remote.monoroh.com/access/).
 
 <p>
   <img src="screenshots/iphone-tabs-dark.png#gh-dark-mode-only" width="260" alt="Tabs on an iPhone"><img src="screenshots/iphone-tabs-light.png#gh-light-mode-only" width="260" alt="Tabs on an iPhone">
