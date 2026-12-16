@@ -18,6 +18,9 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
     /// Скачанная версия, которая ждет выхода из приложения.
     @Published private(set) var ready: String?
     private var install: (() -> Void)?
+    /// Чем кончилась последняя проверка, для другого Mac: окон Sparkle ему не видно.
+    @Published private(set) var last = RemoteStatus.Update.State.idle
+    private var found: String?
 
     static var distributed: Bool {
         Bundle.main.object(forInfoDictionaryKey: "AgentmeisterDistribution") as? Bool == true
@@ -55,6 +58,23 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
         controller?.checkForUpdates(nil)
     }
 
+    /// Проверить без окон: спросил другой Mac, а за этим может никого не быть. Новая версия скачается сама, если так
+    /// стоит в настройках, иначе о ней только сообщаем.
+    func checkQuietly() -> Bool {
+        guard let updater = controller?.updater else { return false }
+        guard ready == nil, !updater.sessionInProgress else { return true }
+        last = .checking
+        found = nil
+        if updater.automaticallyDownloadsUpdates { updater.checkForUpdatesInBackground() } else { updater.checkForUpdateInformation() }
+        return true
+    }
+
+    /// Для другого Mac. nil: эта сборка через Sparkle не обновляется.
+    var remote: RemoteStatus.Update? {
+        guard available, let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return nil }
+        return .init(version: version, state: last, found: found, ready: ready, auto: autoInstall)
+    }
+
     /// Поставить скачанную версию сейчас: приложение закроется (с вопросом, если агенты заняты) и откроется снова.
     func installNow() {
         install?()
@@ -70,6 +90,23 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
             ready = version
         }
         return true
+    }
+
+    nonisolated func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        let version = item.displayVersionString
+        MainActor.assumeIsolated {
+            found = version
+            last = .found
+        }
+    }
+
+    nonisolated func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
+        MainActor.assumeIsolated { last = .current }
+    }
+
+    /// Проверка кончилась, а ответа не было: нет сети или appcast не открылся.
+    nonisolated func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        MainActor.assumeIsolated { if last == .checking { last = .failed } }
     }
 
     // MARK: SPUStandardUserDriverDelegate

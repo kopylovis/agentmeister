@@ -36,6 +36,8 @@ final class RemoteMacSession: ObservableObject {
     @Published private(set) var approvals: [RemoteApproval] = []
     /// Заметки Claude Code с того Mac, новые первыми. Без связи остаются последние.
     @Published private(set) var notes: [RemoteNote] = []
+    /// Режимы и обновление. nil: тот Mac старой версии или еще не ответил.
+    @Published var status: RemoteStatus?
     @Published private(set) var hello = RemoteMacHello()
 
     /// Меняется только имя, его можно поправить в настройках посреди сеанса.
@@ -160,7 +162,7 @@ final class RemoteMacSession: ObservableObject {
         do {
             try await l.request("tabs", timeout: timing.request)
             // ответы разбирает apply, по порядку прихода вместе с событиями
-            for type in ["approvals", "notes"] {
+            for type in ["approvals", "notes"] + (l.hello.canStatus ? ["status"] : []) {
                 do { try await l.request(type, timeout: timing.request) } catch RemoteMacError.refused {}
             }
             if gen == generation { connection = .online }
@@ -196,6 +198,9 @@ final class RemoteMacSession: ObservableObject {
         case "notes":
             let next = RemoteMacWire.notes(message)
             if next != notes { notes = next }
+        case "status":
+            let next = RemoteStatus(wire: message)
+            if next != status { status = next }
         case "approval-needed":
             guard let a = (message["approval"] as? [String: Any]).flatMap(RemoteApproval.init(wire:)) else { return }
             approvals = approvals.filter { $0.rid != a.rid } + [a]
@@ -492,6 +497,12 @@ final class RemoteMacSession: ObservableObject {
 
     /// Перезапустить Agentmeister на том Mac. Связь после ответа рвется, и сеанс подключается заново сам.
     func restart() async throws { _ = try await ask("app-restart") }
+
+    /// Переключить режим на том Mac. Новое состояние он присылает сам.
+    func setMode(_ name: String, on: Bool) async throws { _ = try await ask("mode-set", ["mode": name, "on": on]) }
+
+    /// Проверить там обновления или поставить скачанное, тогда Agentmeister перезапустится и связь вернется сама.
+    func update(install: Bool) async throws { _ = try await ask("update", ["install": install]) }
 
     /// Закрыть вкладку: агент на том Mac завершится.
     func close(_ tab: String) async throws { _ = try await ask("close", ["tab": tab]) }

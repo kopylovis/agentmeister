@@ -57,6 +57,8 @@ extension RemoteMacMode {
              ],
              screen: Self.demoScreen(l, queued: scene == "remote-mac-composer", long: scene == "remote-mac-prompts", full: scene == "remote-mac", draft: scene == "remote-mac-draft",
                                      transcript: scene == "remote-mac-transcript"))
+        session?.status = RemoteStatus(modes: ["humanize": true, "translate": true, "guard": true, "notify": true, "buildlog": false, "lid": false],
+                                       update: .init(version: "1.75.0", state: .current))
         session?.demoSubtask = RemoteSubtaskDetail(
             text: l.t("Найти все вызовы send без повтора", "Find every send without a retry"), state: "running", type: "Explore",
             prompt: l.t("Найди в src/ все места, где send(event) вызывается без withRetry. Верни файл и строку.",

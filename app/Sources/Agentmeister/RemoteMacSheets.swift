@@ -519,6 +519,12 @@ struct RemoteMacSheets: ViewModifier {
                 Button(l.t("Перезапустить", "Restart"), role: .destructive) { mode.perform { try await $0.restart() } }
                 Button(l.cancel, role: .cancel) {}
             } message: { Text(restartText) }
+            .confirmationDialog(l.t("Обновить Agentmeister на \(mode.mac?.name ?? "")?", "Update Agentmeister on \(mode.mac?.name ?? "")?"),
+                                isPresented: Binding(get: { mode.confirmingUpdate != nil }, set: { if !$0 { mode.confirmingUpdate = nil } }),
+                                presenting: mode.confirmingUpdate) { version in
+                Button(l.t("Перезапустить и обновить до \(version)", "Restart to update to \(version)")) { mode.perform { try await $0.update(install: true) } }
+                Button(l.cancel, role: .cancel) {}
+            } message: { _ in Text(restartText) }
             .alert(l.t("Не получилось", "That didn't work"),
                    isPresented: Binding(get: { mode.failure != nil }, set: { if !$0 { mode.failure = nil } })) {
                 Button("OK", role: .cancel) {}
