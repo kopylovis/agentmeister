@@ -3366,6 +3366,10 @@ agentmeister proxy strict [on|off]
                                   строгий режим для всех сессий Claude Code через proxy, как -x --strict:
                                   без прямой сети, кроме localhost, и без DNS системы. ssh, scp, sftp и git
                                   по ssh идут через mihomo, локальная сеть по IP доступна напрямую
+agentmeister proxy shield [on|off] [--gui]
+                                  щит Claude для всего Mac: фильтр PF пускает к адресам Claude только через
+                                  туннель VPN, и для Claude Desktop, и для браузеров. Спросит пароль
+                                  администратора, с --gui в окне macOS. Сессии через proxy не затрагивает
 agentmeister proxy timezone [auto|off|<пояс>]
                                   часовой пояс сессий: auto по стране выхода (по умолчанию),
                                   off как у Mac, или свой, например Asia/Almaty
@@ -3432,6 +3436,11 @@ agentmeister proxy strict [on|off]
                                   strict mode for every proxied Claude Code session, like -x --strict: no
                                   direct network except localhost and no system DNS. ssh, scp, sftp and git
                                   over ssh go through mihomo, the local network by IP stays reachable directly
+agentmeister proxy shield [on|off] [--gui]
+                                  Claude shield for the whole Mac: a PF filter lets Claude addresses through
+                                  only over a VPN tunnel, for Claude Desktop and browsers too. Asks for the
+                                  administrator password, with --gui in a macOS window. Proxied sessions
+                                  aren't affected
 agentmeister proxy timezone [auto|off|<zone>]
                                   time zone of sessions: auto from the exit country (default),
                                   off keeps the Mac's, or your own, e.g. Asia/Almaty
@@ -3777,6 +3786,9 @@ def main(argv):
         return pin_cmd(rest)
     if cmd == "strict" and len(rest) <= 1:
         return strict_cmd(rest[0].strip() if rest else None)
+    if cmd == "shield":
+        import proxy_shield
+        return proxy_shield.main(rest, sandboxed=in_session())
     if cmd == "timezone" and len(rest) <= 1:
         return timezone_cmd(rest[0].strip() if rest else None)
     if cmd == "locale" and len(rest) <= 1:

@@ -973,6 +973,8 @@ def settings():
                 sub["servers"] = proxy.server_names(sub["name"])
             # проверка песочницы перед последним запуском строгой сессии: когда, все ли закрыто
             base["strictCheck"] = proxy.read_strict_check()
+            # щит Claude (proxy shield): фильтр PF для программ вне сессий
+            base["shield"] = __import__("proxy_shield").status()
         return base
 
     part("notify", notify)

@@ -171,6 +171,15 @@ struct SettingsData: Decodable {
             let failed: [String]?
         }
         var strictCheck: StrictCheck? = nil
+        /// Щит Claude (proxy shield): фильтр PF, который пускает к адресам Claude только через VPN. nil в старом ответе.
+        struct Shield: Decodable {
+            let on: Bool
+            let ok: Bool
+            /// stale, off, open или outdated, nil без проблем.
+            let problem: String?
+            let time: Int?
+        }
+        var shield: Shield? = nil
         /// proxy locale, nil в старом ответе.
         var locale: String? = nil
         var localeName: String? = nil
@@ -1513,6 +1522,7 @@ struct ProxyProtection: View {
                 }
             }
             strictCheckNote
+            if let shield = proxy.shield { shieldRow(shield) }
             SettingsRow(l.t("Часовой пояс сессий", "Session time zone"), zoneNote, titleFont: .system(size: 13)) {
                 Picker(l.t("Часовой пояс сессий", "Session time zone"), selection: Binding(
                     get: { mode },
@@ -1581,6 +1591,56 @@ struct ProxyProtection: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Ink.muted)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Щит Claude: переключатель ставит и убирает задание root через окно пароля macOS, поэтому идет командой с листом.
+    @ViewBuilder private func shieldRow(_ shield: SettingsData.Proxy.Shield) -> some View {
+        let on = ["proxy", "shield", "on", "--gui"], off = ["proxy", "shield", "off", "--gui"]
+        SettingsRow(l.t("Адреса Claude только через VPN", "Claude addresses only through a VPN"),
+                    l.t("Для всего Mac, включая Claude Desktop, claude.ai в обычном браузере и сессии напрямую: без VPN в режиме TUN они к Claude не подключатся. Сессии через proxy работают как раньше. Нужен пароль администратора.",
+                        "For the whole Mac, including Claude Desktop, claude.ai in a regular browser and direct sessions: without a VPN in TUN mode they can't reach Claude. Proxied sessions work as before. Needs the administrator password."),
+                    titleFont: .system(size: 13)) {
+            HStack(spacing: 12) {
+                if [on, off].contains(where: { runs.latest($0)?.phase == .running }) {
+                    ProgressView().controlSize(.small)
+                } else if shield.on && !shield.ok {
+                    Button(l.t("Исправить", "Fix")) { runShield(on) }
+                        .buttonStyle(PillStyle(small: true))
+                }
+                Toggle(l.t("Адреса Claude только через VPN", "Claude addresses only through a VPN"), isOn: Binding(
+                    get: { shield.on },
+                    set: { runShield($0 ? on : off) }))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+            }
+        }
+        if shield.on {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: shield.ok ? "checkmark.shield" : "exclamationmark.shield")
+                    .foregroundStyle(shield.ok ? Ink.teal : Ink.red)
+                Text(shieldNote(shield))
+                    .font(.system(size: 12))
+                    .foregroundStyle(shield.ok ? Ink.muted : Ink.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func runShield(_ args: [String]) {
+        CommandRuns.shared.start(args, title: l.t("Адреса Claude только через VPN", "Claude addresses only through a VPN"),
+                                 icon: "lock.shield", host: host, sheet: true) { await reload() }
+    }
+
+    private func shieldNote(_ shield: SettingsData.Proxy.Shield) -> String {
+        switch shield.problem {
+        case nil: return l.t("Фильтр на месте, проверяется раз в минуту.", "The filter is in place, checked once a minute.")
+        case "stale": return l.t("Фильтр давно не отвечал. Проверь, не выключен ли он в Системных настройках, Объекты входа.",
+                                 "The filter hasn't answered for a while. Check that it isn't turned off in System Settings, Login Items.")
+        case "outdated": return l.t("Фильтр от другой версии Agentmeister, обнови его.",
+                                    "The filter is from another Agentmeister version, update it.")
+        case "open": return l.t("Проверочное подключение мимо VPN не остановлено.", "The test connection around the VPN wasn't stopped.")
+        default: return l.t("Фильтр установлен, но его правила не действуют.", "The filter is installed, but its rules aren't in force.")
         }
     }
 

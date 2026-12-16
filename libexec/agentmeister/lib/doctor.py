@@ -434,6 +434,13 @@ def check_proxy():
     return [("ok", tr("прокси не настроен, agentmeister -x недоступен", "proxy not configured, agentmeister -x is unavailable"))]
 
 
+def check_shield():
+    import proxy_shield
+    info = proxy_shield.status()
+    # выключенный щит не проблема, строки о нем нет
+    return [("ok" if info["ok"] else "warn", proxy_shield.describe(info))] if info["on"] else []
+
+
 def check_lid():
     import claude_lid
     if not claude_lid.switched_on():
@@ -469,7 +476,7 @@ def check_modes():
 
 
 CHECKS = [check_install, check_commands, check_settings, check_iterm, check_mcp, check_codex, check_agy, check_ori, check_zsh,
-          check_notify, check_proxy,
+          check_notify, check_proxy, check_shield,
           check_lid, check_modes]
 
 

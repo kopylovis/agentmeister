@@ -220,6 +220,31 @@ result.
 The sandbox part of these checks (direct TCP and UDP, system DNS, localhost, about 60 ms) also runs before every strict
 session starts. If something gets out past the proxy, the session doesn't start.
 
+## Claude shield for the whole Mac
+
+The sandbox covers agentmeister's proxied sessions. Claude Desktop, claude.ai in a regular browser and `claude` from a
+plain terminal go around it. `agentmeister proxy shield on` (the "Claude addresses only through a VPN" switch in
+Settings, Proxy) closes their direct path. A PF filter lets packets to Claude addresses out only on a tunnel interface
+(`utun`, `ipsec`, `ppp`, `tun`) and refuses the rest. The shield is off by default.
+
+With the shield on, Claude Desktop, the browser and direct sessions reach Claude only while a VPN is on in TUN mode.
+Proxied sessions work as before, because mihomo connects to its own server. The shield doesn't check that VPN's
+country or IP.
+
+It covers [Anthropic's inbound networks](https://platform.claude.com/docs/en/api/ip-addresses): `160.79.104.0/23`,
+`153.61.224.0/22` and `2607:6bc0::/48`. The Claude API, Console and claude.ai are there. Hosts on other addresses, such
+as `downloads.claude.ai` in Google Cloud, and Claude through AWS or Google Cloud stay open.
+
+Turning it on or off asks for the administrator password and can't be done from a proxied session. The shield installs
+the script `/Library/PrivilegedHelperTools/com.agentmeister.shield` and a launchd job with the same name. Once a minute
+the script loads the rules, turns PF back on if another program turned it off, and checks the block. For the check it
+connects around the tunnel to `192.0.2.1` (a documentation address, RFC 5737) and looks at whether the kernel's block
+counter went up. The check sends nothing to Anthropic's servers. `/etc/pf.conf` isn't changed.
+
+`agentmeister proxy shield` shows the state, and problems appear in Settings and `agentmeister doctor`. Run
+`agentmeister proxy shield off` before removing Agentmeister, or the launchd job stays behind. After the Mac boots, the
+shield takes effect once launchd starts the job.
+
 ## Commands outside the sandbox
 
 Claude runs commands that break in the sandbox, such as xcodebuild with Swift packages or firebase-tools, through
