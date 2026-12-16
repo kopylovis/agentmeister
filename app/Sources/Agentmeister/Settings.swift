@@ -1525,8 +1525,8 @@ struct ProxyProtection: View {
             if let shield = proxy.shield { shieldRow(shield) }
             if ClaudeDesktop.app != nil || Demo.active {
                 SettingsRow(l.t("Claude Desktop через proxy", "Claude Desktop through the proxy"),
-                            l.t("Открывает Claude Desktop через маршрут сессий Claude, с часовым поясом и языком страны выхода. Нужен включенный щит выше. Если открыть Claude Desktop из Dock, proxy у него не будет.",
-                                "Opens Claude Desktop through the route of Claude sessions, with the exit country's time zone and language. Needs the shield above. Opened from the Dock, Claude Desktop doesn't use the proxy."),
+                            l.t("Открывает Claude Desktop тем же маршрутом, что и сессии Claude, с часовым поясом и языком страны выхода. VPN не нужен, но нужна блокировка выше, потому что автообновление Claude Desktop идет мимо proxy. Из Dock он открывается без proxy.",
+                                "Opens Claude Desktop on the same route as Claude sessions, with the exit country's time zone and language. No VPN needed, but the block above has to be on, because Claude Desktop's updater goes around the proxy. Opened from the Dock, it doesn't use the proxy."),
                             titleFont: .system(size: 13)) {
                     Button(l.t("Открыть", "Open")) { ClaudeDesktop.open(backend.state) }
                         .buttonStyle(PillStyle(small: true))
@@ -1606,9 +1606,9 @@ struct ProxyProtection: View {
     /// Щит Claude: переключатель ставит и убирает задание root через окно пароля macOS, поэтому идет командой с листом.
     @ViewBuilder private func shieldRow(_ shield: SettingsData.Proxy.Shield) -> some View {
         let on = ["proxy", "shield", "on", "--gui"], off = ["proxy", "shield", "off", "--gui"]
-        SettingsRow(l.t("Адреса Claude только через VPN", "Claude addresses only through a VPN"),
-                    l.t("Для всего Mac, включая Claude Desktop, claude.ai в обычном браузере и сессии напрямую: без VPN в режиме TUN они к Claude не подключатся. Сессии через proxy работают как раньше. Нужен пароль администратора.",
-                        "For the whole Mac, including Claude Desktop, claude.ai in a regular browser and direct sessions: without a VPN in TUN mode they can't reach Claude. Proxied sessions work as before. Needs the administrator password."),
+        SettingsRow(l.t("Блокировать Claude без VPN и proxy", "Block Claude without a VPN or proxy"),
+                    l.t("Только блокирует, сам через proxy ничего не направляет. Claude Desktop, браузер и прямые сессии не смогут подключиться к Claude напрямую. Через VPN в режиме TUN или proxy Agentmeister все работает. Нужен пароль администратора.",
+                        "Only blocks, doesn't send anything through the proxy. Claude Desktop, browsers and direct sessions can't connect to Claude directly. Through a VPN in TUN mode or Agentmeister's proxy everything works. Needs the administrator password."),
                     titleFont: .system(size: 13)) {
             HStack(spacing: 12) {
                 if [on, off].contains(where: { runs.latest($0)?.phase == .running }) {
@@ -1617,7 +1617,7 @@ struct ProxyProtection: View {
                     Button(l.t("Исправить", "Fix")) { runShield(on) }
                         .buttonStyle(PillStyle(small: true))
                 }
-                Toggle(l.t("Адреса Claude только через VPN", "Claude addresses only through a VPN"), isOn: Binding(
+                Toggle(l.t("Блокировать Claude без VPN и proxy", "Block Claude without a VPN or proxy"), isOn: Binding(
                     get: { shield.on },
                     set: { runShield($0 ? on : off) }))
                     .toggleStyle(.switch)
@@ -1637,7 +1637,7 @@ struct ProxyProtection: View {
     }
 
     private func runShield(_ args: [String]) {
-        CommandRuns.shared.start(args, title: l.t("Адреса Claude только через VPN", "Claude addresses only through a VPN"),
+        CommandRuns.shared.start(args, title: l.t("Блокировать Claude без VPN и proxy", "Block Claude without a VPN or proxy"),
                                  icon: "lock.shield", host: host, sheet: true) { await reload() }
     }
 

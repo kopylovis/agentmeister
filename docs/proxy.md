@@ -223,11 +223,13 @@ session starts. If something gets out past the proxy, the session doesn't start.
 ## Claude shield for the whole Mac
 
 The sandbox covers agentmeister's proxied sessions. Claude Desktop, claude.ai in a regular browser and `claude` from a
-plain terminal go around it. `agentmeister proxy shield on` (the "Claude addresses only through a VPN" switch in
+plain terminal go around it. `agentmeister proxy shield on` (the "Block Claude without a VPN or proxy" switch in
 Settings, Proxy) closes their direct path. A PF filter lets packets to Claude addresses out only on a tunnel interface
 (`utun`, `ipsec`, `ppp`, `tun`) and refuses the rest. The shield is off by default.
 
-With the shield on, Claude Desktop, the browser and direct sessions reach Claude only while a VPN is on in TUN mode.
+The shield only blocks, it doesn't send anything through the proxy. With it on, the browser, direct sessions and a Claude
+Desktop opened from the Dock reach Claude only while a VPN is on in TUN mode. Claude Desktop opened [with the
+button](#claude-desktop-through-the-proxy) goes through mihomo and needs no VPN.
 Proxied sessions work as before, because mihomo connects to its own server. The shield doesn't check that VPN's
 country or IP.
 

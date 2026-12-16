@@ -53,10 +53,10 @@ The agent sees the time zone and language of the exit country. You can add sever
 pick another one for a single tab. Links from the tab open in a built-in browser with the same exit. [More about the
 proxy](docs/proxy.md).
 
-On their own, Claude Desktop, claude.ai in a regular browser and direct sessions don't go through this proxy. For them there is a
-switch in Settings, "Claude addresses only through a VPN". A system filter then refuses any connection to Claude's
-published addresses that isn't inside a VPN tunnel, so nothing slips out when the VPN drops. It's off by default and
-needs the administrator password. [How the shield works](docs/proxy.md#claude-shield-for-the-whole-mac).
+On their own, Claude Desktop, claude.ai in a regular browser and direct sessions don't go through this proxy. For them
+there is a switch in Settings, "Block Claude without a VPN or proxy". It only blocks and doesn't route anything. A system
+filter refuses direct connections to Claude's published addresses, so nothing slips out when the VPN drops. It's off by
+default and needs the administrator password. [How the shield works](docs/proxy.md#claude-shield-for-the-whole-mac).
 
 With the shield on, Agentmeister can also open Claude Desktop through the proxy, with the time zone, language and region
 of the exit country. [Claude Desktop through the proxy](docs/proxy.md#claude-desktop-through-the-proxy).

@@ -113,16 +113,16 @@ enum ClaudeDesktop {
     private static func ensureShield() async -> Bool {
         if shielded(await shield()) { return true }
         let question = NSAlert()
-        question.messageText = l.t("Сначала нужен щит", "The shield comes first")
+        question.messageText = l.t("Сначала нужна блокировка", "The block comes first")
         question.informativeText = l.t(
-            "Автообновление Claude Desktop не слушает proxy и подключается к Claude напрямую. Щит \"Адреса Claude только через VPN\" это закрывает, но для всего Mac: claude.ai в обычном браузере и прямые сессии без VPN тоже перестанут подключаться. Нужен пароль администратора.",
-            "Claude Desktop's updater ignores the proxy and connects to Claude directly. The \"Claude addresses only through a VPN\" shield closes that, but for the whole Mac: claude.ai in a regular browser and direct sessions stop connecting without a VPN too. Needs the administrator password.")
-        question.addButton(withTitle: l.t("Включить щит и открыть", "Turn the shield on and open"))
+            "Автообновление Claude Desktop не слушает proxy и подключается к Claude напрямую. Это закрывает переключатель \"Блокировать Claude без VPN и proxy\". Он действует на весь Mac, поэтому claude.ai в обычном браузере и прямые сессии без VPN тоже перестанут подключаться. Нужен пароль администратора.",
+            "Claude Desktop's updater ignores the proxy and connects to Claude directly. The \"Block Claude without a VPN or proxy\" switch closes that. It covers the whole Mac, so claude.ai in a regular browser and direct sessions stop connecting without a VPN too. Needs the administrator password.")
+        question.addButton(withTitle: l.t("Включить и открыть", "Turn on and open"))
         question.addButton(withTitle: l.cancel)
         guard question.runModal() == .alertFirstButtonReturn else { return false }
         let result = await Task.detached { Backend.runForText(["proxy", "shield", "on", "--gui"]) }.value
         if shielded(await shield()) { return true }
-        alert(l.t("Щит не включился, Claude Desktop не открыт", "The shield didn't turn on, Claude Desktop wasn't opened"), result.text)
+        alert(l.t("Блокировка не включилась, Claude Desktop не открыт", "The block didn't turn on, Claude Desktop wasn't opened"), result.text)
         return false
     }
 
