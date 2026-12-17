@@ -553,7 +553,8 @@ struct ProjectView: View {
             ForEach(todos, id: \.self) { item in
                 HStack(alignment: .top, spacing: 8) {
                     Button {
-                        if let n = item.n { run(["todo", "-p", path, "done", String(n)]) }
+                        // текстом, а не номером: список мог поменяться в другой сессии, и номер показал бы на чужую задачу
+                        if !item.done { run(["todo", "-p", path, "done", item.text]) }
                     } label: {
                         Image(systemName: item.done ? "checkmark.square.fill" : "square")
                             .foregroundStyle(item.done ? Ink.faint : Ink.muted)
