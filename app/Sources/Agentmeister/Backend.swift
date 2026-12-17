@@ -508,6 +508,14 @@ struct AppState: Decodable, Equatable {
     var models: [String: String?]?
     var errors: [String: String] = [:]
 
+    /// Агенты, чьих сессий в ответе нет из-за ошибки: пустой список тогда не значит, что сессий нет.
+    var unlistedAgents: Set<LaunchSpec.Agent> {
+        var out: Set<LaunchSpec.Agent> = []
+        if errors["sessions"] != nil { out.insert(.claude) }
+        if errors["codexSessions"] != nil { out.insert(.codex) }
+        return out
+    }
+
     /// Индексы сессий, их строит Backend после разбора ответа. В app-state такого поля нет.
     var index: Index?
 
