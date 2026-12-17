@@ -2924,6 +2924,8 @@ struct TabInspector: View {
     @AppStorage("inspector.collapsed") private var collapsed = ""
     /// Git и бэклог проекта вкладки из app-state project. Обновляются при смене вкладки и раз в минуту.
     @State private var project: ProjectData?
+    /// Папка, для которой показан project. tab в замыкании остается вкладкой, с которой его создали, а это меняется.
+    @State private var projectPath = ""
     /// Изменения рабочей копии: git status раз в 5 секунд, пока инспектор открыт.
     @State private var changes: GitChanges.Snapshot?
 
@@ -2963,7 +2965,7 @@ struct TabInspector: View {
                         VStack(alignment: .leading, spacing: 1) {
                             ForEach(todos.prefix(6), id: \.self) { item in
                                 Button {
-                                    if let n = item.n { markDone(n) }
+                                    if !item.done { markDone(item.text) }
                                 } label: {
                                     HStack(alignment: .top, spacing: 8) {
                                         Image(systemName: "square").foregroundStyle(Ink.muted)
@@ -3031,8 +3033,16 @@ struct TabInspector: View {
             }
         }
         .task(id: tab.spec.projectPath) {
+            // ветка и бэклог прошлого проекта не должны стоять под новой вкладкой, пока грузится ее проект
+            project = nil
+            let path = tab.spec.projectPath
+            projectPath = path
             while !Task.isCancelled {
-                if tab.spec.utility == nil { project = await Backend.json(["app-state", "project", tab.spec.projectPath]) }
+                if tab.spec.utility == nil {
+                    let fresh: ProjectData? = await Backend.json(["app-state", "project", path])
+                    if Task.isCancelled { return }
+                    if let fresh { project = fresh }
+                }
                 try? await Task.sleep(for: .seconds(60))
             }
         }
@@ -3168,11 +3178,14 @@ struct TabInspector: View {
         return tab.spec.modelFlag ?? (backend.state.models?[tab.spec.agent.rawValue] ?? nil)
     }
 
-    private func markDone(_ n: Int) {
+    /// Задача называется текстом, а не номером: список мог поменяться в другой сессии, пока он на экране.
+    private func markDone(_ text: String) {
         let path = tab.spec.projectPath
         Task {
-            _ = await backend.perform(["todo", "-p", path, "done", String(n)])
-            project = await Backend.json(["app-state", "project", path])
+            _ = await backend.perform(["todo", "-p", path, "done", text])
+            let fresh: ProjectData? = await Backend.json(["app-state", "project", path])
+            // пока шла команда, панель могла перейти к вкладке другого проекта
+            if let fresh, path == projectPath { project = fresh }
         }
     }
 }

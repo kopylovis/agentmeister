@@ -113,6 +113,12 @@ class Backlog(unittest.TestCase):
         self.assertNotIn("вторая", text)
         self.assertEqual([(it["text"], it["done"]) for it in mnrh_todo.load("/x/app")], [("первая", True)])
 
+    def test_whole_text_beats_a_part_of_another_task(self):
+        for text in ("тесты для proxy", "тесты"):
+            mnrh_todo.add("/x/app", text)
+        self.assertFalse(mnrh_todo.done("/x/app", "тесты")[1])
+        self.assertEqual([it["text"] for it in mnrh_todo.open_items("/x/app")], ["тесты для proxy"])
+
     def test_parallel_adds_lose_nothing(self):
         codes = at_once(f"import mnrh_todo; mnrh_todo.TODO_DIR = {self.dir!r}\n"
                         "for n in range(10): mnrh_todo.add('/x/app', f'task {sys.argv[1]}-{n}')", 6)

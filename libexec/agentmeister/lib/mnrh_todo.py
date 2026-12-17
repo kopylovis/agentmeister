@@ -77,6 +77,10 @@ def add(root, text):
 def pick(root, ref):
     opened = open_items(root)
     ref = str(ref).strip()
+    # задача целиком: приложение шлет текст, потому что номер на экране мог устареть, а одна задача бывает частью другой
+    same = [it for it in opened if it["text"] == ref]
+    if same:
+        return same[0], None
     if ref.isdigit() and 1 <= int(ref) <= len(opened):
         return opened[int(ref) - 1], None
     hits = [it for it in opened if ref.lower() in it["text"].lower()] if ref else []
