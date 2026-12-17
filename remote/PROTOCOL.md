@@ -149,12 +149,13 @@ Properties of IK that we accept
 
 `remote/relay/relay.py` runs on the Python standard library, and only push (`--fcm-key-file`) needs the `cryptography` package. It sits behind a reverse proxy with TLS and listens on a local port.
 Mailboxes, their owners, tokens and queues are kept in memory. The only file the relay writes to disk is `--keys-file`, with permissions 600. It holds
-the access keys (SHA-256 hash, name and limits) and the key requests. After the relay restarts, the Mac connects again and resends the phones' tokens.
+the access keys (SHA-256 hash, name and limits), the key requests and the owners of mailboxes that came with a key. After the relay restarts, the Mac connects again and resends the phones' tokens.
 The relay doesn't serve the phone's page (section 1). Its log gets the startup line and failures with the type of
 the error, without addresses, tokens or mailboxes (`keys not saved`, `request not saved`, `push failed`, `notify failed`). A query string (`?`) is
 forbidden, because tokens in it would end up in the reverse proxy's logs.
 
-A mailbox has an id of 22–64 characters from `[A-Za-z0-9_-]`. The Mac makes it up. A mailbox lives while its Mac is connected.
+A mailbox has an id of 22–64 characters from `[A-Za-z0-9_-]`. The Mac makes it from the mailbox secret,
+`base64url(SHA-256("agentmeister-mailbox/1" || 0x00 || secret)[0..24])`; Macs set up earlier keep their random id. A mailbox lives while its Mac is connected.
 
 The Mac uses `GET /v1/mailbox/{id}/host`, a WebSocket without an `Origin` header.
 
@@ -162,14 +163,16 @@ The Mac uses `GET /v1/mailbox/{id}/host`, a WebSocket without an `Origin` header
    relay is open (`--open`), `{"claim": "<mailbox secret, base64url of 32 bytes>"}`. The admin token
    is in a file on the relay (`--admin-token-file`, permissions 600), and on the Mac in `remote/admin-token`. The Mac creates
    the mailbox secret itself (`remote/mailbox-secret`). The first `claim` of a mailbox makes the sender its owner, and from
-   then on the relay lets in only the same secret (or the admin token). Owners live in memory and are forgotten
-   after 30 days without connections, and after a relay restart the mailbox again goes to the first one to come.
+   then on the relay lets in only the same secret (or the admin token). Owners are forgotten after 30 days without
+   connections. Owners that came with an access key are also in `--keys-file` (SHA-256 of the secret) and survive a relay
+   restart, the others live in memory. If the id is made from the secret (above), the mailbox always goes to the Mac with
+   that secret, and a stranger who took it first is disconnected with 4401.
    Only the Mac and its phones know the mailbox id. An address can have no more than `--max-mailboxes-per-ip` mailboxes.
    A user key from the relay's owner goes in the same place, `{"claim": "…", "key": "amr_…"}`. An admin key takes the
    token's place, `{"admin": "ama_…"}`. With `--require-key`, coming without a valid key or
    token gets a 4403 close. On the Mac the user key is in `remote/access-key` and the admin key in
    `remote/admin-token`, on the relay there is only their SHA-256.
-2. The answer is a binary frame `00` (READY) with a flags byte. Bit 0 means that the relay sends push, bit 1 that it understands PUSH_BOX (push with encrypted text). Without bit 1 the Mac sends only PUSH. If the mailbox is already held by another connection, the answer is a
+2. The answer is a binary frame `00` (READY) with a flags byte. Bit 0 means that the relay sends push, bit 1 that it understands PUSH_BOX (push with encrypted text), bit 2 that it understands PROBE. Without bit 1 the Mac sends only PUSH. If the mailbox is already held by another connection, the answer is a
    4409 close.
 3. After that all frames are binary, a type (1 byte) followed by the data.
 
@@ -184,6 +187,7 @@ The Mac uses `GET /v1/mailbox/{id}/host`, a WebSocket without an `Origin` header
 | `12` TOKENS_CLEAR | Mac | none |
 | `13` PUSH | Mac | event kind (1 approval, 2 waiting, 3 done) and the phone's FCM token in ASCII |
 | `14` PUSH_BOX | Mac | event kind, token length (2 bytes), FCM token in ASCII and `box` in ASCII (up to 2048 bytes), a push with encrypted text |
+| `15` PROBE | Mac | stream number. The relay pings the phone and, if there is no answer within 3 seconds, closes the stream (CLOSE). Only for a relay that set bit 2 in READY |
 
 The relay knows only the hashes of tokens, while the tokens themselves live on the Mac and the phones. For pairing the Mac
 adds a one-time token that expires in 2 minutes and puts it in the pairing code. After confirmation the Mac gives the

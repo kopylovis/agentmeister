@@ -166,7 +166,7 @@ class RelayTest(unittest.TestCase):
         h = self.ws(f"/v1/mailbox/{mbx}/host")
         self.assertEqual(h.status, 101)
         h.json({"admin": ADMIN})
-        self.assertEqual(h.recv(), (2, bytes([rl.READY, 0])))
+        self.assertEqual(h.recv(), (2, bytes([rl.READY, rl.READY_PROBE])))
         return h
 
     def add_token(self, h, tok, once=False, exp=0):
@@ -320,6 +320,17 @@ class RelayTest(unittest.TestCase):
         self.connected(h, tok)
         self.assertEqual(dead.recv(), (8, rl.OFFLINE))
 
+    def test_probe_tells_the_mac_about_a_silent_phone(self):
+        h, tok = self.host(), token()
+        self.add_token(h, tok)
+        live, live_sid = self.connected(h, tok)
+        live.stay_alive()
+        _, dead_sid = self.connected(h, tok)    # на ping не отвечает: телефон уснул или сменил сеть
+        for sid in (live_sid, dead_sid):
+            h.send(2, struct.pack("!BI", rl.PROBE, sid))
+        self.assertEqual(h.recv(), (2, struct.pack("!BI", rl.CLOSE, dead_sid)))
+        self.assertIn(live_sid, self.relay.mailboxes[MBX].clients)
+
     def test_client_limit(self):
         self.relay.open_hosts = False   # хозяин открытого ретранслятора без предела: test_admin_key_is_as_good_as_the_token
         h, tok = self.host(), token()
@@ -392,16 +403,35 @@ class OpenRelayTest(RelayTest):
     def test_first_claim_owns_the_mailbox(self):
         a, b = "A" * 43, "B" * 43
         h = self.claim(MBX, a)
-        self.assertEqual(h.recv(), (2, bytes([rl.READY, 0])))
+        self.assertEqual(h.recv(), (2, bytes([rl.READY, rl.READY_PROBE])))
         h.close()
         time.sleep(0.2)
         self.assertEqual(self.claim(MBX, b).recv(), (8, rl.BAD_AUTH))  # чужой секрет
         h2 = self.claim(MBX, a)
-        self.assertEqual(h2.recv(), (2, bytes([rl.READY, 0])))  # хозяин вернулся
+        self.assertEqual(h2.recv(), (2, bytes([rl.READY, rl.READY_PROBE])))  # хозяин вернулся
         # админ входит в любой ящик, как раньше
         h2.close()
         time.sleep(0.2)
         self.host()
+
+    def test_derived_mailbox_goes_back_to_its_mac(self):
+        """id ящика выведен из секрета: чужой Mac, который занял его первым, уходит."""
+        secret = "A" * 43
+        mbx = rl.own_id(secret)
+        self.assertRegex(mbx, rl.ID_RE)
+        stranger = self.claim(mbx, "B" * 43)
+        self.assertEqual(stranger.recv()[0], 2)
+        mine = self.claim(mbx, secret)
+        self.assertEqual(mine.recv()[0], 2)
+        self.assertEqual(stranger.recv(), (8, rl.BAD_AUTH))
+        mine.stay_alive()
+        self.assertEqual(self.claim(mbx, "B" * 43).recv(), (8, rl.BAD_AUTH))
+        self.assertEqual(self.claim(mbx, secret).recv(), (8, rl.BUSY))  # прежнее соединение живо, свое не выгоняем
+
+    def test_mac_and_relay_agree_on_the_mailbox_id(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "libexec", "agentmeister", "lib"))
+        import remote
+        self.assertEqual(remote.mailbox_id("A" * 43), rl.own_id("A" * 43))
 
     def test_bad_secret_and_closed_mode(self):
         self.assertEqual(self.claim(MBX, "short").recv(), (8, rl.BAD_AUTH))
@@ -474,6 +504,16 @@ class KeysTest(RelayTest):
         self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
         self.assertNotIn("sha256", self.admin(op="keys")[1]["keys"][0])
         self.assertEqual(rl.Keys(self.path).find(key)["name"], "A")
+
+    def test_owner_survives_a_restart(self):
+        got = self.admin(op="add", name="A")[1]
+        h = self.claim(MBX, got["key"])
+        self.assertEqual(h.recv()[0], 2)
+        with open(self.path) as f:
+            self.assertNotIn("A" * 43, f.read())
+        again = rl.Relay(rl.digest(ADMIN), open_hosts=True, keys=rl.Keys(self.path), require_key=True)
+        self.assertEqual(again.claim(MBX, "B" * 43, None), rl.BAD_AUTH)
+        self.assertIsNone(again.claim(MBX, "A" * 43, None))
 
     def test_revoke_drops_the_mac_at_once(self):
         got = self.admin(op="add", name="A")[1]
@@ -718,7 +758,7 @@ class PushTest(RelayTest):
     def test_ready_says_push_and_kinds_go_out_once_a_minute(self):
         h = self.ws(f"/v1/mailbox/{MBX}/host")
         h.json({"admin": ADMIN})
-        self.assertEqual(h.recv(), (2, bytes([rl.READY, rl.READY_PUSH | rl.READY_PUSH_BOX])))
+        self.assertEqual(h.recv(), (2, bytes([rl.READY, rl.READY_PROBE | rl.READY_PUSH | rl.READY_PUSH_BOX])))
         tok = "fcm-token-" + "x" * 30
         self.push(h, 1, tok)
         self.push(h, 1, tok)            # тот же вид в ту же минуту
@@ -758,7 +798,7 @@ class PushTest(RelayTest):
         h = self.ws(f"/v1/mailbox/{mbx}/host")
         self.assertEqual(h.status, 101)
         h.json({"admin": ADMIN})
-        self.assertEqual(h.recv(), (2, bytes([rl.READY, rl.READY_PUSH | rl.READY_PUSH_BOX])))
+        self.assertEqual(h.recv(), (2, bytes([rl.READY, rl.READY_PROBE | rl.READY_PUSH | rl.READY_PUSH_BOX])))
         return h
 
 
