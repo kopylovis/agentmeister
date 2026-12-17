@@ -726,7 +726,7 @@ struct ProjectSessionRow: View {
         let elsewhere = live != nil && tab == nil
         let meta = tab != nil ? l.t("открыта во вкладке", "open in a tab")
             : elsewhere ? l.t("открыта в другом окне", "open in another window")
-            : l.agoLong(session.mtime) + " · " + ByteCountFormatter.string(fromByteCount: Int64(session.size), countStyle: .file)
+            : l.agoLong(session.mtime) + " · " + l.bytes(session.size)
         HStack(spacing: 12) {
             Button {
                 if tab != nil {

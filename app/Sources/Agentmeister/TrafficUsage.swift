@@ -12,6 +12,9 @@ struct TrafficRoute: Decodable, Identifiable {
 }
 
 extension L {
+    /// Размер файла: 1,2 МБ или 1.2 MB. ByteCountFormatter пишет на языке системы, а не приложения.
+    func bytes(_ n: Int) -> String { trafficBytes(Int64(n)) }
+
     func trafficBytes(_ bytes: Int64) -> String {
         ByteCountFormatStyle(style: .decimal, allowedUnits: [.bytes, .kb, .mb, .gb, .tb], locale: locale)
             .format(bytes)
