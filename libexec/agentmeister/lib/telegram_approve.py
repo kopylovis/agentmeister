@@ -65,8 +65,13 @@ def short(text, n=SHOW):
     return text[:n] + "…", True
 
 
-def render(tool, inp):
-    """(что показать моноширинно, пояснение, обрезано ли)."""
+# текст файла в аргументах Write, Edit и NotebookEdit
+CONTENT_KEYS = ("content", "old_string", "new_string", "edits", "new_source")
+
+
+def render(tool, inp, private=False):
+    """(что показать моноширинно, пояснение, обрезано ли). private: ответ идет только на телефон по шифрованному
+    каналу. Текст файлов в Telegram не отправляем, там вместо него пометка, что показано не целиком."""
     inp = inp if isinstance(inp, dict) else {}
     if tool == "Bash":
         body, cut = short(inp.get("command", ""))
@@ -76,10 +81,17 @@ def render(tool, inp):
     if tool == "apply_patch" and isinstance(inp.get("command"), str):
         body, cut = short(inp["command"])
         return body, "", cut
-    for key in ("file_path", "notebook_path", "path"):
-        if isinstance(inp.get(key), str):
-            body, cut = short(tilde(inp[key]))
-            return body, "", cut
+    # у файловых инструментов самих агентов первым идет путь, под ним остальное. У чужого инструмента MCP с полем
+    # path важны все поля, он может и удалять, поэтому он идет ниже целиком
+    if not tool.startswith("mcp__"):
+        for key in ("file_path", "notebook_path", "path"):
+            if isinstance(inp.get(key), str):
+                rest = {k: v for k, v in inp.items() if k != key and v not in (None, "", False)}
+                hidden = [] if private else [k for k in CONTENT_KEYS if k in rest]
+                body, cut = short("\n".join([tilde(inp[key])] + [
+                    f"{k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}"
+                    for k, v in rest.items() if k not in hidden]))
+                return body, "", cut or bool(hidden)
     if tool == "WebFetch" and isinstance(inp.get("url"), str):
         body, cut = short(inp["url"])
         return body, "", cut
