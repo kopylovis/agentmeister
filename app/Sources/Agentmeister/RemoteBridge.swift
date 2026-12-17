@@ -218,9 +218,10 @@ final class RemoteBridge: ObservableObject {
     }
 
     /// Вход в ящик: токен администратора своего ретранслятора или, без него, секрет ящика (открытый ретранслятор)
-    /// и ключ доступа, если хозяин ретранслятора его выдал.
+    /// и ключ доступа, если хозяин ретранслятора его выдал. Секрет идет и с токеном администратора: по нему ретранслятор
+    /// помнит, чей это ящик, пока Mac не в сети.
     static func auth(admin: String?, claim: String?, key: String?) -> [String: String]? {
-        if let admin { return ["admin": admin] }
+        if let admin { return claim.map { ["admin": admin, "claim": $0] } ?? ["admin": admin] }
         guard let claim else { return nil }
         return key.map { ["claim": claim, "key": $0] } ?? ["claim": claim]
     }

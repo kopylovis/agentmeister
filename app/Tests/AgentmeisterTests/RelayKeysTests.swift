@@ -4,7 +4,8 @@ import Testing
 
 @MainActor
 @Test func macLogsInWithOneCredential() {
-    #expect(RemoteBridge.auth(admin: "t", claim: "c", key: "k") == ["admin": "t"])
+    #expect(RemoteBridge.auth(admin: "t", claim: "c", key: "k") == ["admin": "t", "claim": "c"])
+    #expect(RemoteBridge.auth(admin: "t", claim: nil, key: nil) == ["admin": "t"])
     #expect(RemoteBridge.auth(admin: nil, claim: "c", key: "amr_k") == ["claim": "c", "key": "amr_k"])
     #expect(RemoteBridge.auth(admin: nil, claim: "c", key: nil) == ["claim": "c"])
     #expect(RemoteBridge.auth(admin: nil, claim: nil, key: "amr_k") == nil)
