@@ -596,6 +596,15 @@ class PhoneApprovals(unittest.TestCase):
         self.assertEqual(self.seen["project"], "app")
         self.assertEqual(os.listdir(self.req), [])  # запрос убран, приложение снимет его с телефона
 
+    def test_long_russian_plan_and_title_fit_the_app(self):
+        """Приложение меряет байты и слишком длинный запрос не показывает совсем."""
+        with mock.patch.object(ta, "session_title", lambda p: "я" * 300), self.app_answers("allow"):
+            self.hook(payload(tool_name="ExitPlanMode", tool_input={"plan": "план " * 4000}))
+        self.assertTrue(self.seen["cut"])
+        self.assertLessEqual(len(self.seen["text"].encode()), 16000)
+        self.assertLessEqual(len(self.seen["title"].encode()), 300)
+        self.assertTrue(self.seen["title"].startswith("яяя"))
+
     def test_phone_deny_says_phone(self):
         with self.app_answers("deny"):
             d = self.hook()
