@@ -1283,8 +1283,8 @@ struct ProxyHostRunPane: View {
                 }
                 if ChromeProfile.installed.count > 1 {
                     SettingsRow(l.t("Браузер для отдельного профиля", "Browser for the separate profile"),
-                                l.t("Тот, что откроет вход и ссылки с чистым профилем через proxy.",
-                                    "The one that opens sign-in and links with a clean profile through the proxy."),
+                                l.t("Тот, что откроет вход и ссылки через proxy, с профилем на каждый маршрут.",
+                                    "The one that opens sign-in and links through the proxy, with a profile per route."),
                                 titleFont: .system(size: 13)) {
                         Picker(l.t("Браузер для отдельного профиля", "Browser for the separate profile"), selection: $chromium) {
                             ForEach(ChromeProfile.installed, id: \.id) { Text($0.name).tag($0.id) }

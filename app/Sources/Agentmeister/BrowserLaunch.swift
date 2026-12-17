@@ -112,7 +112,7 @@ enum BrowserLauncher {
     static func open(_ url: URL?, chrome: Bool, route: BrowserRoute, proxy: AppState.Proxy?) {
         if route == .direct {
             if ChromeProfile.app != nil {
-                ChromeProfile.open(url, profile: "chrome-links-direct", proxyPort: nil)
+                ChromeProfile.open(url, profile: ChromeProfile.profile(.direct), proxyPort: nil)
             } else if let url {
                 NSWorkspace.shared.open(url)
             }
@@ -122,7 +122,7 @@ enum BrowserLauncher {
         // без Chrome остается встроенное окно: браузер системы ушел бы мимо proxy
         if chrome, ChromeProfile.app != nil {
             // у каждой подписки свой профиль: --proxy-server Chrome берет только при первом запуске профиля
-            ChromeProfile.open(url, profile: "chrome-links-proxy" + (route.via.map { "-" + $0 } ?? ""), proxyPort: port,
+            ChromeProfile.open(url, profile: ChromeProfile.profile(route), proxyPort: port,
                                via: route.via, identity: BrowserIdentity.of(route, proxy))
         } else {
             ProxyBrowser.shared.open(url, port: port, via: route.via)

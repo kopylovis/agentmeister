@@ -130,6 +130,8 @@ struct MainView: View {
                 if scene == "remote-mac-rail" { ui.sidebarCollapsed = true }
             case "palette":
                 ui.showPalette = true
+            case "sign-in":
+                ui.signingIn = .claude
             case "new-browser":
                 ui.showBrowser = true
             case "browser-start":
