@@ -363,6 +363,10 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
     @Published var canForward = false
     @Published var error: String?
     private var pending: URL?
+    /// Адрес, который не открылся: остается в строке, и «обновить» пробует его, а не страницу, которая была до него.
+    private(set) var failed: URL?
+    /// Адрес страницы, которая сейчас на экране.
+    private var committed: URL?
     /// Вкладка из прошлого раза, к которой еще не возвращались.
     private var asleep: URL?
     /// Ее место на странице и история. Уходит, как только вкладка открыла что-то другое.
@@ -395,7 +399,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
         webView.publisher(for: \.title).dropFirst().removeDuplicates()
             .sink { [weak self] in self?.title = $0 ?? "" }.store(in: &watching)
         webView.publisher(for: \.url).dropFirst().removeDuplicates()
-            .sink { [weak self] in if let url = $0 { self?.address = url.absoluteString } }.store(in: &watching)
+            .sink { [weak self] in if let url = $0 { self?.show(url) } }.store(in: &watching)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -477,6 +481,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
     /// restoring: вернуть странице место и историю из прошлого раза, если они есть.
     func load(_ url: URL, restoring: Bool = false) {
         asleep = nil
+        failed = nil
         if !restoring { restored = nil }
         address = url.absoluteString
         error = nil
@@ -511,19 +516,36 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
             return
         }
         guard exit.check() else { return }
+        if let failed { return load(failed) }
         if webView.url == nil, let url = URL(string: address) { webView.load(URLRequest(url: url)) } else { webView.reload() }
     }
 
+    /// WebKit сообщает адрес, как только страница начала переход, а на экране еще прежняя. Переход на чужой сайт, который
+    /// не отвечает, показал бы в строке его адрес над этой страницей, поэтому чужой адрес ждет, пока страница сменится.
+    /// То же у окна, которое открыла страница: его содержимое до перехода пишет она.
+    private func show(_ url: URL) {
+        guard failed == nil else { return }
+        if webView.isLoading, url.host != committed?.host, committed != nil || opener != nil { return }
+        address = url.absoluteString
+    }
+
     private func sync() {
-        if let url = webView.url { address = url.absoluteString }
+        if let url = webView.url { show(url) }
         title = webView.title ?? ""
         loading = webView.isLoading
         canBack = webView.canGoBack
         canForward = webView.canGoForward
     }
 
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { error = nil; sync() }
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { sync() }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        error = nil
+        failed = nil
+        sync()
+    }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        committed = webView.url
+        sync()
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { sync() }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fail(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { fail(error) }
@@ -531,8 +553,12 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
     private func fail(_ err: Error) {
         sync()
         let ns = err as NSError
-        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        if Self.harmless(ns) { return }
         _ = exit.check()
+        if let url = ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL {
+            failed = url
+            address = url.absoluteString
+        }
         error = err.localizedDescription
         // страница упала, потому что тот Mac больше не пускает или связи нет: сказать это, а не код WebKit
         if let remote {
@@ -548,6 +574,72 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
         }
     }
 
+    /// Переход отменили или он стал скачиванием (WebKitErrorFrameLoadInterruptedByPolicyChange): страница на месте.
+    nonisolated static func harmless(_ error: NSError) -> Bool {
+        error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled || error.domain == "WebKitErrorDomain" && error.code == 102
+    }
+
+    /// Файл, который показать нечем или который сайт отдает как вложение, скачивается.
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        let header = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        return Self.downloads(header, canShow: response.canShowMIMEType) ? .download : .allow
+    }
+
+    nonisolated static func downloads(_ disposition: String?, canShow: Bool) -> Bool {
+        !canShow || disposition?.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment") == true
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { take(download) }
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { take(download) }
+
+    private func take(_ download: WKDownload) {
+        let saver = BrowserDownload(window: webView.window) { [weak self] saver in self?.saving.removeAll { $0 === saver } }
+        saving.append(saver)
+        download.delegate = saver
+    }
+
+    /// Выбор файла на странице (input type=file).
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
+        guard let window = webView.window else { return nil }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.canChooseFiles = true
+        return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
+        _ = await ask(message, frame, cancel: false)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
+        await ask(message, frame)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo) async -> String? {
+        let field = NSTextField(string: defaultText ?? "")
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        return await ask(prompt, frame, field: field) ? field.stringValue : nil
+    }
+
+    /// Окно alert, confirm и prompt страницы. Чье оно, видно в заголовке. У вкладки, которой нет на экране, ответ сразу
+    /// «отмена»: иначе страница ждала бы его вечно.
+    private func ask(_ message: String, _ frame: WKFrameInfo, cancel: Bool = true, field: NSTextField? = nil) async -> Bool {
+        guard let window = webView.window else { return false }
+        let l = L(ProxyBrowser.shared.lang), host = frame.securityOrigin.host
+        let alert = NSAlert()
+        alert.messageText = host.isEmpty ? l.t("Сообщение страницы", "Message from the page") : l.t("Сообщение \(host)", "\(host) says")
+        alert.informativeText = String(message.prefix(2000))
+        alert.addButton(withTitle: "OK")
+        if cancel { alert.addButton(withTitle: l.t("Отмена", "Cancel")) }
+        if let field {
+            alert.accessoryView = field
+            alert.window.initialFirstResponder = field
+        }
+        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+    }
+
     /// http и https остаются здесь. Остальные схемы (приложения, mailto) отдаются системе, как в обычном браузере.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url, let scheme = url.scheme?.lowercased() else { return .allow }
@@ -560,15 +652,16 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
             tabs.add(from: self, select: false).load(url)
             return .cancel
         }
-        if ["http", "https", "about", "blob", "data"].contains(scheme) { return .allow }
+        if ["http", "https", "about", "blob", "data"].contains(scheme) { return action.shouldPerformDownload ? .download : .allow }
         // другие схемы запускают приложения на Mac: только по клику пользователя в основном окне страницы,
         // только после вопроса, и никогда file:
         guard scheme != "file", action.navigationType == .linkActivated, action.targetFrame?.isMainFrame ?? true else { return .cancel }
+        let l = L(ProxyBrowser.shared.lang)
         let alert = NSAlert()
-        alert.messageText = "Open \(scheme): link?"
+        alert.messageText = l.t("Открыть ссылку \(scheme): в другом приложении?", "Open the \(scheme): link in another app?")
         alert.informativeText = url.absoluteString
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Open")
+        alert.addButton(withTitle: l.t("Отмена", "Cancel"))
+        alert.addButton(withTitle: l.t("Открыть", "Open"))
         if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(url) }
         return .cancel
     }
@@ -584,6 +677,78 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
 
     /// Страница закрыла себя сама (window.close), обычно после входа.
     func webViewDidClose(_ webView: WKWebView) { tabs?.close(self) }
+
+    private var saving: [BrowserDownload] = []
+}
+
+/// Скачивание из страницы. Куда сохранить, каждый раз спрашивает лист: сайт не кладет файлы на диск сам.
+@MainActor
+final class BrowserDownload: NSObject, WKDownloadDelegate {
+    private weak var window: NSWindow?
+    private let done: @MainActor (BrowserDownload) -> Void
+    private var file: URL?
+    /// Пока файл качается, он лежит рядом во временной папке: оборванное скачивание не тронет прежний файл.
+    private var part: URL?
+
+    init(window: NSWindow?, done: @escaping @MainActor (BrowserDownload) -> Void) {
+        self.window = window
+        self.done = done
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+        guard let window else { return nil }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = suggestedFilename
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return nil }
+        guard let dir = try? FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+        else { return nil }
+        file = url
+        part = dir.appendingPathComponent(url.lastPathComponent)
+        return part
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        defer { finish() }
+        guard let file, let part else { return }
+        do {
+            try Self.place(part, at: file)
+            DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: file.path)
+        } catch { tell(error) }
+    }
+
+    /// Скачанное на место. Заменить существующий файл человек согласился в листе.
+    static func place(_ part: URL, at file: URL) throws {
+        var part = part
+        // из сети, как у любого браузера: Gatekeeper проверит программу перед первым запуском
+        var values = URLResourceValues()
+        values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
+        try part.setResourceValues(values)
+        if FileManager.default.fileExists(atPath: file.path) {
+            _ = try FileManager.default.replaceItemAt(file, withItemAt: part, options: .usingNewMetadataOnly)
+        } else {
+            try FileManager.default.moveItem(at: part, to: file)
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        // без file от сохранения отказались в листе
+        if file != nil, !BrowserModel.harmless(error as NSError) { tell(error) }
+        finish()
+    }
+
+    private func finish() {
+        if let part { try? FileManager.default.removeItem(at: part.deletingLastPathComponent()) }
+        done(self)
+    }
+
+    private func tell(_ error: Error) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = L(ProxyBrowser.shared.lang).t("Файл не скачался", "The file didn't download")
+        alert.informativeText = error.localizedDescription
+        alert.beginSheetModal(for: window)
+    }
 }
 
 struct WebViewHost: NSViewRepresentable {
@@ -702,6 +867,8 @@ struct BrowserView: View {
                         Button { model.loading ? model.webView.stopLoading() : model.reload() } label: {
                             Image(systemName: model.loading ? "xmark" : "arrow.clockwise").frame(width: 28, height: 24)
                         }
+                        .help(model.loading ? l.t("Остановить", "Stop") : l.t("Обновить  ⌘R", "Reload  ⌘R"))
+                        .accessibilityLabel(model.loading ? l.t("Остановить", "Stop") : l.t("Обновить", "Reload"))
                     }
                     .buttonStyle(.hover(8))
                     .padding(.horizontal, 8)
