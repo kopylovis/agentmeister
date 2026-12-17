@@ -124,6 +124,30 @@ class Backlog(unittest.TestCase):
         self.assertFalse(mnrh_todo.done("/x/app", "тесты")[1])
         self.assertEqual([it["text"] for it in mnrh_todo.open_items("/x/app")], ["тесты для proxy"])
 
+    def test_same_folder_name_means_another_backlog(self):
+        base = tempfile.mkdtemp(prefix="cm-todo-projects-")
+        self.addCleanup(shutil.rmtree, base, True)
+        work, home, moved = (os.path.join(base, d, "app") for d in ("work", "home", "moved"))
+        for d in (work, home):
+            os.makedirs(d)
+        mnrh_todo.add(work, "рабочая")
+        mnrh_todo.add(home, "домашняя")
+        self.assertEqual([it["text"] for it in mnrh_todo.open_items(work)], ["рабочая"])
+        self.assertEqual([it["text"] for it in mnrh_todo.open_items(home)], ["домашняя"])
+        self.assertIn(f"app ({home})", mnrh_todo.everything()[0])
+        # worktree с тем же именем папки смотрит в бэклог своего репозитория
+        tree = os.path.join(base, "trees", "app")
+        os.makedirs(tree)
+        with open(os.path.join(tree, ".git"), "w", encoding="utf-8") as f:
+            f.write(f"gitdir: {work}/.git/worktrees/app\n")
+        self.assertEqual([it["text"] for it in mnrh_todo.open_items(tree)], ["рабочая"])
+        # папку перенесли: задачи остаются, а заголовок узнает новое место
+        os.makedirs(os.path.dirname(moved))
+        os.rename(work, moved)
+        mnrh_todo.add(moved, "вторая")
+        self.assertEqual([it["text"] for it in mnrh_todo.open_items(moved)], ["рабочая", "вторая"])
+        self.assertEqual(mnrh_todo.owner_of(mnrh_todo.path_of(moved)), ("app", moved))
+
     def test_parallel_adds_lose_nothing(self):
         codes = at_once(f"import mnrh_todo; mnrh_todo.TODO_DIR = {self.dir!r}\n"
                         "for n in range(10): mnrh_todo.add('/x/app', f'task {sys.argv[1]}-{n}')", 6)

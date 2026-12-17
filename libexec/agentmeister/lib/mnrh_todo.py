@@ -1,4 +1,5 @@
 import glob
+import hashlib
 import os
 import re
 import time
@@ -6,6 +7,7 @@ import time
 from mnrhlib import CONFIG, HOME, find_project, locked, tilde, tr, write_text
 
 TODO_DIR = os.path.join(os.path.dirname(CONFIG), "todo")
+HEAD = re.compile(r"^# (.+?) \((.+)\)$")
 ITEM = re.compile(r"^- \[( |x)\] (\d{4}-\d{2}-\d{2})(?: → (\d{4}-\d{2}-\d{2}))? (.*)$")
 
 
@@ -13,8 +15,37 @@ def key_of(root):
     return "home" if root.rstrip("/") == HOME else os.path.basename(root.rstrip("/")) or "root"
 
 
+def owner_of(path):
+    """(имя, папка) проекта из заголовка файла, "# имя (папка)". None, если заголовок переписали от руки."""
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            m = HEAD.match(f.readline().rstrip("\n"))
+    except OSError:
+        return None
+    return (m.group(1), m.group(2)) if m else None
+
+
+def repo_of(root):
+    """Репозиторий папки: у git worktree это основная папка, бэклог у них общий."""
+    try:
+        with open(os.path.join(root, ".git"), encoding="utf-8", errors="surrogateescape") as f:
+            m = re.match(r"gitdir: (.+)/\.git/worktrees/[^/]+$", f.read().strip())
+    except OSError:
+        m = None
+    return os.path.realpath(m.group(1) if m else root)
+
+
 def path_of(root):
-    return os.path.join(TODO_DIR, key_of(root) + ".md")
+    """Файл называется по папке проекта. Если имя занял другой проект с такой же папкой, у этого свой файл с хвостом
+    из пути. Проект, который переехал, свой файл не теряет: его прежней папки уже нет."""
+    path = os.path.join(TODO_DIR, key_of(root) + ".md")
+    owner = owner_of(path)
+    if owner:
+        folder = os.path.expanduser(owner[1])
+        if os.path.isdir(folder) and repo_of(folder) != repo_of(root):
+            tail = hashlib.sha256(os.fsencode(repo_of(root))).hexdigest()[:6]
+            return os.path.join(TODO_DIR, f"{key_of(root)}-{tail}.md")
+    return path
 
 
 def read(root):
@@ -40,6 +71,11 @@ def load(root):
 
 def save(root, rows):
     lines = []
+    # проект переехал: в заголовке новая папка, иначе по старой его файл взял бы другой проект с тем же именем
+    if rows and isinstance(rows[0], str):
+        m = HEAD.match(rows[0])
+        if m and m.group(1) == key_of(root) and not os.path.isdir(os.path.expanduser(m.group(2))):
+            rows = [f"# {key_of(root)} ({tilde(root)})"] + rows[1:]
     for it in rows:
         if isinstance(it, dict):
             closed = f" → {it['closed']}" if it.get("closed") else ""
@@ -116,6 +152,9 @@ def everything():
     lines = []
     for f in sorted(glob.glob(os.path.join(glob.escape(TODO_DIR), "*.md"))):
         name = os.path.basename(f)[:-3]
+        owner = owner_of(f)
+        if owner and owner[0] != name:
+            name = f"{owner[0]} ({owner[1]})"  # второй проект с таким именем: хвост файла ничего не говорит
         with open(f, encoding="utf-8") as fh:
             opened = [ITEM.match(l.rstrip("\n")) for l in fh]
         opened = [m.group(4) for m in opened if m and m.group(1) == " "]
