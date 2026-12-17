@@ -1795,16 +1795,19 @@ final class Workspace: ObservableObject {
     /// держит открытым потомок shell вкладки, а если файл сейчас закрыт, что id треда есть в argv потомка codex.
     /// Иначе тред мог начать Codex в iTerm2 в той же папке: не берем и смотрим снова через 5 секунд.
     /// Codex заводит rollout с первым запросом, до него продолжать нечего.
-    /// Зовется раз в секунду, а файлы смотрит не чаще раза в 5 секунд и только пока такие вкладки есть.
+    /// Вкладка, где id уже есть, могла начать другой тред командой /new или /resume: его rollout тоже открыт у нее.
+    /// Зовется раз в секунду, а файлы смотрит не чаще раза в 5 секунд и только пока вкладки Codex есть.
     func trackCodexThreads() {
-        let waiting = tabs.filter { $0.running && $0.spec.agent == .codex && $0.spec.utility == nil && $0.sessionId == nil }
-        guard !waiting.isEmpty, !codexScanning, Date().timeIntervalSince(codexScanAt) > 5 else { return }
+        let codex = tabs.filter { $0.running && $0.spec.agent == .codex && $0.spec.utility == nil }
+        guard !codex.isEmpty, !codexScanning, Date().timeIntervalSince(codexScanAt) > 5 else { return }
+        let waiting = codex.filter { $0.sessionId == nil }, known = codex.filter { $0.sessionId != nil }
         codexScanAt = Date()
         codexScanning = true
         let since = waiting.map(\.startedAt).min() ?? Date()
-        let roots = waiting.map(\.shellPid)
+        let roots = waiting.map(\.shellPid), knownRoots = known.map(\.shellPid)
         Task.detached(priority: .utility) {
-            let threads = CodexThreads.recent(since: since)
+            let threads = roots.isEmpty ? [] : CodexThreads.recent(since: since)
+            let open = knownRoots.map { CodexThreads.at(ProcessTree.Snapshot(root: $0).openFiles) }
             // процессы вкладок смотрим, только если есть что сопоставлять
             let trees = threads.isEmpty ? [] : roots.map { ProcessTree.Snapshot(root: $0) }
             await MainActor.run {
@@ -1823,6 +1826,12 @@ final class Workspace: ObservableObject {
                     }) else { continue }
                     claimed.insert(thread.id)
                     tab.sessionId = thread.id
+                }
+                for (index, tab) in known.enumerated() {
+                    guard tab.running, tab.shellPid == knownRoots[index], let current = tab.sessionId,
+                          let next = CodexThreads.moved(from: current, open: open[index], claimed: claimed) else { continue }
+                    claimed.insert(next)
+                    tab.sessionId = next
                 }
                 self.save()
             }
@@ -2045,6 +2054,23 @@ enum CodexThreads {
         return out.sorted { $0.created < $1.created }
     }
 
+    /// Треды открытых rollout-файлов.
+    nonisolated static func at(_ paths: Set<String>) -> [Thread] {
+        guard !paths.isEmpty else { return [] }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return paths.compactMap { firstLine($0, iso: iso) }
+    }
+
+    /// На какой тред перешла вкладка с тредом current. Codex может держать открытым и прежний rollout: тогда новый
+    /// тот, что начат позже. Прежний закрыт, а открыт один другой: его продолжили через /resume. nil: остались в том же.
+    nonisolated static func moved(from current: String, open: [Thread], claimed: Set<String>) -> String? {
+        let others = open.filter { $0.id != current && !claimed.contains($0.id) }
+        guard let next = others.max(by: { $0.created < $1.created }) else { return nil }
+        if let mine = open.first(where: { $0.id == current }) { return next.created > mine.created ? next.id : nil }
+        return others.count == 1 ? next.id : nil
+    }
+
     private nonisolated static func firstLine(_ path: String, iso: ISO8601DateFormatter) -> Thread? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
@@ -2058,6 +2084,8 @@ enum CodexThreads {
               let stamp = meta["timestamp"] as? String, let created = iso.date(from: stamp) else { return nil }
         // треды субагентов Codex заводит сам, это не разговор вкладки
         if meta["source"] is [String: Any] || meta["thread_source"] as? String == "subagent" { return nil }
+        // codex exec и codex mcp-server внутри вкладки тоже не ее разговор
+        if let source = meta["source"] as? String, ["exec", "mcp"].contains(source) { return nil }
         return Thread(id: id.lowercased(), cwd: cwd, created: created)
     }
 }
