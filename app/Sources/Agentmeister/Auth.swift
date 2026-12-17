@@ -15,7 +15,6 @@ extension LaunchSpec.Agent: Identifiable {
 final class AuthFlow: ObservableObject {
     enum Phase { case choose, web, wait, done }
     enum Method { case account, key }
-    enum Route { case proxy, direct }
     enum Place { case embedded, chrome, system }
     enum Problem: Equatable {
         case exited(Int32)
@@ -31,7 +30,10 @@ final class AuthFlow: ObservableObject {
 
     @Published var phase: Phase = .choose
     @Published var method: Method = .account
-    @Published var route: Route = .proxy
+    /// Маршрут входа и страницы. Профиль браузера берется этого же маршрута: вход в Google или claude.ai там уже есть.
+    @Published var route: BrowserRoute = .cascade
+    /// Окно без сохраненных входов: иначе claude.ai сразу предложит прежний аккаунт.
+    @Published var clean = false
     @Published var place: Place = .embedded
     /// Ключ API для Codex. Никуда не пишется и не выводится, кроме stdin codex login --with-api-key.
     @Published var key = ""
@@ -53,7 +55,11 @@ final class AuthFlow: ObservableObject {
         self.agent = agent
     }
 
+    var proxied: Bool { route != .direct }
+
     func load() async {
+        // маршрут новых сессий этого агента. "Напрямую" и "спрашивать" вход мимо proxy сам не выбирает
+        route = BrowserRoute(via: backend?.state.defaultSubscription(agent == .claude ? .claude : .codex))
         let data = await backend?.settings()
         before = agent == .claude ? data?.claude : data?.codex
         info = before
@@ -66,6 +72,12 @@ final class AuthFlow: ObservableObject {
         return ["codex", "login"]
     }
 
+    /// Команда входа по выбранному маршруту: через каскад, через одну подписку или напрямую.
+    nonisolated static func command(_ command: [String], route: BrowserRoute) -> [String] {
+        if route == .direct { return command }
+        return ["proxy", "run", "--claude"] + (route.via.map { ["--via", $0] } ?? []) + ["--"] + command
+    }
+
     func begin() {
         stop()
         problem = nil
@@ -73,15 +85,15 @@ final class AuthFlow: ObservableObject {
         finished = false
         showOutput = false
         startedAt = Date()
-        let proxied = route == .proxy
+        let proxy = ProxyBrowser.shared.proxy
         if place == .embedded {
-            browser = BrowserModel(store: .nonPersistent(), port: ProxyBrowser.shared.port, proxied: proxied,
-                                   identity: BrowserIdentity.of(.cascade, ProxyBrowser.shared.proxy))
+            browser = BrowserModel(store: ProxyBrowser.store(route, clean: clean), port: route.port(proxy) ?? ProxyBrowser.shared.port,
+                                   proxied: proxied, via: route.via, identity: BrowserIdentity.of(route, proxy))
         }
         // перехват ставится до запуска: страница может прийти сразу
         ProxyBrowser.shared.setIntercept(owner: hookId) { [weak self] url in self?.take(url) ?? false }
         var spec = LaunchSpec(projectName: "agentmeister", projectPath: NSHomeDirectory())
-        spec.utility = proxied ? ["proxy", "run", "--claude", "--"] + command : command
+        spec.utility = Self.command(command, route: route)
         spec.bare = !proxied
         spec.signInDialog = true
         let tab = TerminalTab(spec: spec)
@@ -118,8 +130,8 @@ final class AuthFlow: ObservableObject {
         url = link
         // пояс и язык страны выхода берем из свежего состояния: при первом входе прошлый опрос был до mihomo
         Task { @MainActor in
-            if route == .proxy {
-                identity = BrowserIdentity.of(.cascade, await backend?.freshProxy() ?? ProxyBrowser.shared.proxy)
+            if proxied {
+                identity = BrowserIdentity.of(route, await backend?.freshProxy() ?? ProxyBrowser.shared.proxy)
             }
             guard self.url == link else { return }
             open(link)
@@ -145,13 +157,11 @@ final class AuthFlow: ObservableObject {
         return ["claude.ai", "claude.com", "anthropic.com", "openai.com", "chatgpt.com"].contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
-    /// Chrome с отдельным чистым профилем. Профили у маршрутов разные: Chrome берет флаги только при первом
-    /// запуске профиля.
+    /// Chrome с профилем маршрута, тем же, что у ссылок и окна браузера.
     private func openChrome(_ link: URL) {
-        let proxied = route == .proxy
-        ChromeProfile.open(link, profile: "chrome-signin-" + (proxied ? "proxy" : "direct"),
-                           proxyPort: proxied ? ProxyBrowser.shared.port : nil,
-                           identity: proxied ? identity : BrowserIdentity())
+        ChromeProfile.open(link, profile: ChromeProfile.profile(route),
+                           proxyPort: proxied ? route.port(ProxyBrowser.shared.proxy) ?? ProxyBrowser.shared.port : nil,
+                           via: route.via, identity: proxied ? identity : BrowserIdentity(), clean: clean)
     }
 
     /// Из встроенного окна в Chrome через proxy: вход продолжается, страница открывается заново.
@@ -191,9 +201,9 @@ final class AuthFlow: ObservableObject {
         guard !secret.isEmpty else { return }
         busy = true
         problem = nil
-        let proxied = route == .proxy
+        let route = route
         Task {
-            let (code, tail) = await Self.codexKey(secret, proxied: proxied)
+            let (code, tail) = await Self.codexKey(secret, route: route)
             key = ""
             busy = false
             if code == 0 {
@@ -205,16 +215,11 @@ final class AuthFlow: ObservableObject {
         }
     }
 
-    nonisolated private static func codexKey(_ secret: String, proxied: Bool) async -> (Int32, String) {
+    nonisolated private static func codexKey(_ secret: String, route: BrowserRoute) async -> (Int32, String) {
         await Task.detached(priority: .userInitiated) {
             let task = Process()
-            if proxied {
-                task.executableURL = URL(fileURLWithPath: LoginEnvironment.agentmeister)
-                task.arguments = ["proxy", "run", "--claude", "--", "codex", "login", "--with-api-key"]
-            } else {
-                task.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-                task.arguments = ["codex", "login", "--with-api-key"]
-            }
+            task.executableURL = URL(fileURLWithPath: route == .direct ? "/usr/bin/env" : LoginEnvironment.agentmeister)
+            task.arguments = command(["codex", "login", "--with-api-key"], route: route)
             var env = LoginEnvironment.shared
             for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"] { env.removeValue(forKey: name) }
             task.environment = env
@@ -277,10 +282,15 @@ struct AuthDialog: View {
     var l: L { L(backend.state.lang) }
     private var claude: Bool { flow.agent == .claude }
     private var name: String { claude ? "Claude Code" : "Codex" }
-    private var proxied: Bool { flow.route == .proxy }
+    private var proxied: Bool { flow.proxied }
     private var proxyReady: Bool { backend.state.proxy?.configured == true }
-    /// " KZ": страна выхода после слова proxy, как в макете.
-    private var exitSuffix: String { backend.state.proxy?.exit.map { " " + $0 } ?? "" }
+    private var routes: [BrowserRoute] { BrowserRoute.choices(backend.state.proxy, chrome: true) }
+    /// " kz KZ": подписка и страна выхода после слова proxy.
+    private var exitSuffix: String {
+        [flow.route.via, flow.route.exit(backend.state.proxy)].compactMap { $0 }.map { " " + $0 }.joined()
+    }
+    /// Есть ли у выбранного места сохраненные входы. Окно напрямую их не хранит: его куки лежали бы рядом с куками proxy.
+    private var keepsLogins: Bool { flow.place == .chrome || flow.place == .embedded && proxied }
     private var pastesKey: Bool { !claude && flow.method == .key }
 
     var body: some View {
@@ -326,15 +336,29 @@ struct AuthDialog: View {
 
             if flow.method == .key { keyField }
 
-            HStack(spacing: 12) {
-                Text(l.route).foregroundStyle(Ink.label)
-                RouteSwitch(proxy: Binding(get: { proxied }, set: { flow.route = $0 ? .proxy : .direct }),
-                            proxyTitle: l.t("Через proxy", "Via proxy") + exitSuffix, directTitle: l.directly)
+            if routes.count > 2 {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(l.route).foregroundStyle(Ink.label)
+                    SegmentedCapsule(selection: $flow.route, options: routes.map { r in
+                        (r, r.label(l, backend.state.proxy), r == .direct ? Ink.direct : Ink.teal)
+                    })
                     .accessibilityLabel(l.route)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    Text(l.route).foregroundStyle(Ink.label)
+                    RouteSwitch(proxy: Binding(get: { proxied }, set: { flow.route = $0 ? .cascade : .direct }),
+                                proxyTitle: l.t("Через proxy", "Via proxy") + (BrowserRoute.cascade.exit(backend.state.proxy).map { " " + $0 } ?? ""),
+                                directTitle: l.directly)
+                        .accessibilityLabel(l.route)
+                }
             }
             if proxied && !proxyReady {
                 Text(l.t("Proxy не настроен. Настрой его в настройках, раздел Proxy, или выбери вход напрямую.",
                          "The proxy isn't set up. Set it up in Settings > Proxy, or pick Direct."))
+                    .font(.system(size: 12)).foregroundStyle(Ink.warn)
+            } else if flow.route.blocked(backend.state.proxy) {
+                Text(l.t("Маршрут закрыт сторожем: нет живого сервера в нужной стране.", "The watcher closed this route: no live server in the right country."))
                     .font(.system(size: 12)).foregroundStyle(Ink.warn)
             }
 
@@ -362,7 +386,9 @@ struct AuthDialog: View {
     }
 
     private var canStart: Bool {
-        if flow.busy || (proxied && !proxyReady) { return false }
+        if flow.busy || proxied && (!proxyReady || flow.route.blocked(backend.state.proxy)) { return false }
+        // порта подписки еще нет: через чужой порт ее куки вышли бы в другой стране
+        if proxied && flow.route.port(backend.state.proxy) == nil { return false }
         if pastesKey { return flow.key.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("sk-") }
         return true
     }
@@ -404,18 +430,24 @@ struct AuthDialog: View {
             Text(l.t("Где открыть вход", "Where to sign in")).foregroundStyle(Ink.label)
             VStack(spacing: 6) {
                 place(.embedded, l.t("Окно Agentmeister", "Agentmeister window"),
-                      proxied ? l.t("страница идет через тот же proxy, что и агенты", "the page goes through the same proxy as the agents")
-                              : l.t("страница идет напрямую", "the page goes direct"))
+                      proxied ? l.t("куки браузера Agentmeister на этом маршруте", "the Agentmeister browser's cookies for this route")
+                              : l.t("страница идет напрямую, входы не хранит", "the page goes direct and keeps no sign-ins"))
                 if ChromeProfile.app != nil {
                     place(.chrome, l.t("Отдельный профиль \(ChromeProfile.name)", "Separate \(ChromeProfile.name) profile"),
-                          proxied ? l.t("\(ChromeProfile.name) с proxy и чистым профилем", "\(ChromeProfile.name) with the proxy and a clean profile")
-                              : l.t("\(ChromeProfile.name) с чистым профилем", "\(ChromeProfile.name) with a clean profile"))
+                          l.t("свой на маршрут, входы хранит", "one per route, sign-ins are kept"))
                 }
                 place(.system, l.t("Браузер по умолчанию", "Default browser"),
                       l.t("по сети системы, мимо proxy", "over the system network, bypassing the proxy"))
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(l.t("Где открыть вход", "Where to sign in"))
+            if keepsLogins {
+                Toggle(l.t("Без сохраненных входов, для другого аккаунта", "Without saved sign-ins, for another account"), isOn: $flow.clean)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 4)
+                    .padding(.top, 2)
+            }
         }
     }
 
@@ -592,7 +624,8 @@ struct AuthDialog: View {
                 }
                 GridRow {
                     Text(l.route).foregroundStyle(Ink.faint).frame(width: 110, alignment: .leading)
-                    Text(proxied ? (["proxy" + exitSuffix, proxy?.protocol].compactMap { $0 }.joined(separator: ", ")) : l.direct)
+                    Text(proxied ? (["proxy" + (flow.route.via.map { " " + $0 } ?? ""), proxy?.exitHop(for: flow.route.via)?.title]
+                        .compactMap { $0 }.joined(separator: ", ")) : l.direct)
                 }
                 GridRow {
                     Text(l.t("Лимиты", "Limits")).foregroundStyle(Ink.faint).frame(width: 110, alignment: .leading)
@@ -605,7 +638,10 @@ struct AuthDialog: View {
             .background(RoundedRectangle(cornerRadius: 14).fill(Ink.card))
 
             HStack(spacing: 8) {
-                LinkButton(title: l.t("Другой аккаунт", "Use another account")) { flow.back() }
+                LinkButton(title: l.t("Другой аккаунт", "Use another account")) {
+                    flow.clean = true
+                    flow.back()
+                }
                 Spacer()
                 PillButton(title: l.t("Готово", "Done"), prominent: true) { dismiss() }
                     .keyboardShortcut(.defaultAction)

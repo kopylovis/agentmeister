@@ -58,14 +58,20 @@ final class ProxyBrowser {
         return NSUUID(uuidBytes: bytes) as UUID
     }
 
+    /// Хранилище кук маршрута, общее у окна браузера и входа в агента. clean и напрямую без сохраненных входов:
+    /// постоянные куки получены через proxy, мимо него им нельзя.
+    static func store(_ route: BrowserRoute, clean: Bool = false) -> WKWebsiteDataStore {
+        if clean || route == .direct { return .nonPersistent() }
+        return WKWebsiteDataStore(forIdentifier: route.via.map(storeId(for:)) ?? storeId)
+    }
+
     /// port и via: порт и подписка вкладки, от которой пришла ссылка. Без них порт каскада.
     /// Без url окно открывается на стартовой странице выхода, а открытое просто выходит вперед.
     func open(_ url: URL?, port: Int? = nil, via: String? = nil) {
         if let url, offer(url) { return }
         let port = port ?? self.port
         if raise(.port(port), url) { return }
-        let store = WKWebsiteDataStore(forIdentifier: via.map(Self.storeId(for:)) ?? Self.storeId)
-        let exit = BrowserExit(store: store, port: port, via: via, identity: BrowserIdentity.of(BrowserRoute(via: via), proxy))
+        let exit = BrowserExit(store: Self.store(BrowserRoute(via: via)), port: port, via: via, identity: BrowserIdentity.of(BrowserRoute(via: via), proxy))
         show(.port(port), exit, url, frame: via.map { "ProxyBrowser-" + $0 } ?? "ProxyBrowser",
              title: L(lang).t("Браузер через proxy", "Proxy browser") + (via.map { " " + $0 } ?? ""))
     }

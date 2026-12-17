@@ -55,6 +55,12 @@ enum ChromeProfile {
         (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/Agentmeister/Browser")
     }
 
+    /// Профиль маршрута, один для ссылок, окна браузера и входа в агента. У маршрутов профили разные: proxy Chrome
+    /// берет только при запуске профиля.
+    nonisolated static func profile(_ route: BrowserRoute) -> String {
+        route == .direct ? "chrome-links-direct" : "chrome-links-proxy" + (route.via.map { "-" + $0 } ?? "")
+    }
+
     /// Папка профиля: у Chrome прежние имена, у других браузеров свои, их профили между собой несовместимы.
     static func dir(_ profile: String) -> String {
         let suffix = (chosen?.id ?? "com.google.Chrome") == "com.google.Chrome" ? "" : "-" + name.lowercased()
@@ -120,8 +126,9 @@ enum ChromeProfile {
     /// поэтому подмена полная, и в Web Workers тоже. Язык интерфейса Chrome остается системным. Как и --proxy-server, это действует только на
     /// новый процесс профиля: если профиль уже запущен с другими настройками, приложение спрашивает, перезапустить ли
     /// его, иначе ссылка ушла бы в Chrome со старым proxy, поясом и языком.
+    /// clean: окно инкогнито того же профиля, без сохраненных входов.
     static func open(_ link: URL?, profile: String, proxyPort: Int?, via: String? = nil,
-                     identity: BrowserIdentity = BrowserIdentity()) {
+                     identity: BrowserIdentity = BrowserIdentity(), clean: Bool = false) {
         guard let app else {
             if let link { NSWorkspace.shared.open(link) }
             return
@@ -142,7 +149,7 @@ enum ChromeProfile {
                 watch(path)
                 // без сессий страна выхода стала известна только сейчас: пояс и язык берем свежие
                 let fresh = BrowserIdentity.of(BrowserRoute(via: via), ProxyBrowser.shared.proxy)
-                launchChecked(app, link: link, path: path, proxyPort: proxyPort, identity: fresh.isEmpty ? identity : fresh)
+                launchChecked(app, link: link, path: path, proxyPort: proxyPort, identity: fresh.isEmpty ? identity : fresh, clean: clean)
             }, lost: { _ in
                 // держатель умер (mihomo не прошел проверку страны): следующая ссылка возьмет маршрут заново
                 drop(path)
@@ -150,7 +157,7 @@ enum ChromeProfile {
             if let ticket, holding.contains(path) { tickets[path] = ticket }
             return
         }
-        launchChecked(app, link: link, path: path, proxyPort: proxyPort, identity: identity)
+        launchChecked(app, link: link, path: path, proxyPort: proxyPort, identity: identity, clean: clean)
     }
 
     /// Профили, которые сейчас держат mihomo, и их билеты.
@@ -190,15 +197,16 @@ enum ChromeProfile {
     }
 
     /// Открыть профиль: если он уже запущен с другими proxy, поясом или языком, сначала спросить про перезапуск.
-    private static func launchChecked(_ app: URL, link: URL?, path: String, proxyPort: Int?, identity: BrowserIdentity) {
+    private static func launchChecked(_ app: URL, link: URL?, path: String, proxyPort: Int?, identity: BrowserIdentity,
+                                      clean: Bool) {
         let want = Launch(proxyPort: proxyPort, zone: identity.zone, language: identity.language)
         guard let pid = runningPid(path) else {
-            launch(app, link: link, dir: path, want: want, identity: identity)
+            launch(app, link: link, dir: path, want: want, identity: identity, clean: clean)
             return
         }
         let had = (try? Data(contentsOf: URL(fileURLWithPath: stampPath(path)))).flatMap { try? JSONDecoder().decode(Launch.self, from: $0) }
         guard stale(had: had, want: want) else {
-            launch(app, link: link, dir: path, want: want, identity: identity)
+            launch(app, link: link, dir: path, want: want, identity: identity, clean: clean)
             return
         }
         let l = L(ProxyBrowser.shared.lang)
@@ -215,10 +223,10 @@ enum ChromeProfile {
             touched[path] = Date()
             NSRunningApplication(processIdentifier: pid)?.terminate()
             waitForExit(pid, dir: path, deadline: Date().addingTimeInterval(10)) {
-                launch(app, link: link, dir: path, want: want, identity: identity)
+                launch(app, link: link, dir: path, want: want, identity: identity, clean: clean)
             }
         case .alertSecondButtonReturn:
-            launch(app, link: link, dir: path, want: want, identity: identity)
+            launch(app, link: link, dir: path, want: want, identity: identity, clean: clean)
         default:
             return
         }
@@ -242,7 +250,8 @@ enum ChromeProfile {
         }
     }
 
-    private static func launch(_ app: URL, link: URL?, dir path: String, want: Launch, identity: BrowserIdentity) {
+    private static func launch(_ app: URL, link: URL?, dir path: String, want: Launch, identity: BrowserIdentity,
+                               clean: Bool) {
         let fresh = runningPid(path) == nil
         touched[path] = Date()
         var args = ["--user-data-dir=" + path,
@@ -257,6 +266,7 @@ enum ChromeProfile {
         if let languages = identity.languageList {
             args.append("--accept-lang=" + languages)
         }
+        if clean { args.append(chosen?.id == "com.microsoft.edgemac" ? "--inprivate" : "--incognito") }
         if let link { args.append(link.absoluteString) }
         let config = NSWorkspace.OpenConfiguration()
         config.arguments = args
@@ -281,11 +291,10 @@ enum LinkOpener {
         // ронял AppKit на пересчете constraints
         case .ask: DispatchQueue.main.async { ask(url, window: window, port: port, via: via) }
         case .builtin: ProxyBrowser.shared.open(url, port: port, via: via)
-        // свой профиль, не профиль входа: куки сайтов из ссылок живут отдельно от чистого входа в агента
         // Chrome запомнили, а потом удалили: спросить заново, Chrome в вопросе уже не будет
         case .chrome where ChromeProfile.app == nil: DispatchQueue.main.async { ask(url, window: window, port: port, via: via) }
         // у каждой подписки свой профиль Chrome: --proxy-server Chrome берет только при первом запуске профиля
-        case .chrome: ChromeProfile.open(url, profile: "chrome-links-proxy" + (via.map { "-" + $0 } ?? ""),
+        case .chrome: ChromeProfile.open(url, profile: ChromeProfile.profile(BrowserRoute(via: via)),
                                          proxyPort: port ?? ProxyBrowser.shared.port, via: via,
                                          identity: BrowserIdentity.of(BrowserRoute(via: via), ProxyBrowser.shared.proxy))
         case .system: NSWorkspace.shared.open(url)

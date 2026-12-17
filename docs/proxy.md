@@ -346,6 +346,10 @@ browser window and Chrome profile. The profiles keep their sign-ins in
 separate profile can be Brave, Edge, Vivaldi, Chromium or Yandex Browser. With more than one installed, Settings ›
 Proxy and host-run › Proxy browser lets you pick.
 
+Signing in to Claude Code or Codex from Settings opens in the same profile. You pick the route in the dialog, and if
+you're already signed in to Google or claude.ai there, you don't have to do it again. To use another account, tick
+"Without saved sign-ins". The Agentmeister window without the proxy keeps no sign-ins.
+
 ### Opening a browser
 
 The browser also opens without a link with ⇧⌘B, from the "+" menu in the tab bar or from the menu bar icon. The ⇧⌘B
