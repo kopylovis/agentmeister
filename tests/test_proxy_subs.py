@@ -871,11 +871,36 @@ class Sandbox(Folder):
     def test_host_run_open_keeps_the_session_subscription(self):
         import host_run
         with patch.dict(os.environ, {"MNRH_PROXY": "17895", "MNRH_PROXY_SUB": "home"}):
+            os.environ.pop("MNRH_PROXY_STRICT", None)  # проверки могут идти и из строгой сессии
             self.assertEqual(host_run.with_session_proxy(["proj", "--", "hi"]), ["proj", "--proxy=home", "--", "hi"])
             self.assertEqual(host_run.with_session_proxy(["proj", "--proxy=se"]), ["proj", "--proxy=se"])
         with patch.dict(os.environ, {"MNRH_PROXY": "17890"}, clear=False):
             os.environ.pop("MNRH_PROXY_SUB", None)
+            os.environ.pop("MNRH_PROXY_STRICT", None)
             self.assertEqual(host_run.with_session_proxy(["proj"]), ["proj"])
+
+    def test_strict_session_opens_strict_ones(self):
+        import claude_open
+        import host_run
+        with patch.dict(os.environ, {"MNRH_PROXY": "17895", "MNRH_PROXY_SUB": "home", "MNRH_PROXY_STRICT": "1"}):
+            argv = host_run.with_session_proxy(["proj", "--", "hi"])
+            self.assertEqual(argv, ["proj", "--strict", "--proxy=home", "--", "hi"])
+            self.assertEqual(host_run.with_session_proxy(["proj", "--strict"]), ["proj", "--strict", "--proxy=home"])
+        self.assertEqual(claude_open.host_open_command(argv)[1:],
+                         ["open", "proj", "-k", "--proxy=home", "--strict", "--new", "--", "hi"])
+
+    def test_strict_cannot_be_promised_from_a_loose_session(self):
+        self.main()
+        with patch.object(proxy, "in_session", return_value=True), patch.object(proxy, "start") as start, \
+                patch.object(proxy.os, "execvpe") as run, patch.object(proxy, "sub_port", return_value=17890), \
+                patch.dict(os.environ, {"MNRH_PROXY": "17890"}), patch("sys.stderr"):
+            os.environ.pop("MNRH_PROXY_STRICT", None)
+            self.assertEqual(proxy.run(["true"], strict=True), 2)
+            start.assert_not_called()
+            os.environ["MNRH_PROXY_STRICT"] = "1"
+            proxy.run(["true"], strict=True)
+            proxy.run(["true"], strict=False)  # строгость внешней сессии изнутри не снять
+            self.assertEqual([c.args[2]["MNRH_PROXY_STRICT"] for c in run.call_args_list], ["1", "1"])
 
     def test_nested_run_cannot_pick_another_subscription(self):
         self.main()

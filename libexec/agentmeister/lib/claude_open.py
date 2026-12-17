@@ -236,7 +236,7 @@ def shell_line(argv):
 # Флаги agentmeister open, которые сессия может передать через host-run open. -d нет: сессия из песочницы
 # не должна открывать сессию без нее. -x и --new добавляются всегда, без --new agentmeister спросил бы в меню.
 HOST_FLAGS = {"-k": "-k", "--caffeinate": "-k", "-n": "-n", "--normal": "-n", "-i": "-i", "--incognito": "-i",
-              "-x": None, "--proxy": None, "--new": None}
+              "-x": None, "--proxy": None, "--new": None, "--strict": "--strict"}
 
 
 def host_open_command(argv):
@@ -246,7 +246,7 @@ def host_open_command(argv):
         head, tail = argv[:cut], argv[cut + 1:]
     else:
         head, tail = argv, []
-    project, mode, incognito, route = None, None, False, "-x"
+    project, mode, incognito, strict, route = None, None, False, False, "-x"
     for arg in head:
         if re.fullmatch(r"--proxy=[a-z][a-z0-9-]{0,19}", arg):
             route = arg  # только через эту подписку; без proxy сессию отсюда все равно не открыть
@@ -256,10 +256,12 @@ def host_open_command(argv):
                                 "host-run open only opens proxied sessions, -d is not allowed"))
         if arg.startswith("-"):
             if arg not in HOST_FLAGS:
-                raise ValueError(tr(f"флаг {arg} не подходит, можно -k, -n, -i, -x, --new",
-                                    f"flag {arg} is not allowed, use -k, -n, -i, -x, --new"))
+                raise ValueError(tr(f"флаг {arg} не подходит, можно -k, -n, -i, -x, --strict, --new",
+                                    f"flag {arg} is not allowed, use -k, -n, -i, -x, --strict, --new"))
             if HOST_FLAGS[arg] == "-i":
                 incognito = True
+            elif HOST_FLAGS[arg] == "--strict":
+                strict = True
             elif HOST_FLAGS[arg]:
                 mode = HOST_FLAGS[arg]
         elif project is None:
@@ -270,7 +272,8 @@ def host_open_command(argv):
     if not project:
         raise ValueError(tr("нужен проект: host-run open <проект> [флаги agentmeister open] -- [аргументы claude]",
                             "a project is required: host-run open <project> [agentmeister open flags] -- [claude arguments]"))
-    cmd = [LOCAL_CLI, "open", project, mode or "-k", route, "--new"] + (["-i"] if incognito else [])
+    cmd = [LOCAL_CLI, "open", project, mode or "-k", route, *(["--strict"] if strict else []), "--new"] + \
+        (["-i"] if incognito else [])
     return cmd + (["--", *tail] if tail else [])
 
 

@@ -1227,9 +1227,13 @@ You can also edit the file by hand in a regular terminal:
 
 def with_session_proxy(argv):
     """Сессия только через одну подписку открывает новую через нее же: --proxy=<имя> перед --, если маршрут
-    не задан. Каскадная сессия ничего не добавляет, и новая тоже идет по очереди."""
+    не задан. Каскадная сессия ничего не добавляет, и новая тоже идет по очереди. Строгая открывает строгую."""
     cut = argv.index("--") if "--" in argv else len(argv)
-    sub = os.environ.get("MNRH_PROXY_SUB", "") if os.environ.get("MNRH_PROXY") else ""
+    inside = bool(os.environ.get("MNRH_PROXY"))
+    if inside and os.environ.get("MNRH_PROXY_STRICT") == "1" and "--strict" not in argv[:cut]:
+        argv = argv[:cut] + ["--strict"] + argv[cut:]
+        cut += 1
+    sub = os.environ.get("MNRH_PROXY_SUB", "") if inside else ""
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,19}", sub) or any(a.startswith("--proxy=") for a in argv[:cut]):
         return argv
     return argv[:cut] + [f"--proxy={sub}"] + argv[cut:]

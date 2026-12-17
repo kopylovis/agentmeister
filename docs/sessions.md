@@ -246,7 +246,7 @@ from your phone or a browser.
 In a proxied session iTerm2 rejects Apple Events from the sandbox (`-10004`), so `open_claude` asks the
 [host-run](proxy.md#commands-outside-the-sandbox) runner to open the tab, and gives you the command for ⌘T only if the
 runner isn't running. The same path is available as `agentmeister host-run open <project> [-k|-n] -- [claude args]`. It
-always adds `-x` and `--new` and refuses `-d`.
+always adds `-x` and `--new` and refuses `-d`. A strict session opens a strict one.
 
 ### Folders Claude Code doesn't trust
 
