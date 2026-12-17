@@ -218,7 +218,7 @@ struct ThemeEditorSheet: View {
     /// Предупреждение, если цвет плохо виден на фоне. min по WCAG: 4.5 для текста, 3 для цветов ANSI.
     private func warning(_ hex: String, min: Double) -> String? {
         guard let c = TerminalThemes.contrast(hex, theme.background), c < min else { return nil }
-        let ratio = String(format: "%.1f", c)
+        let ratio = String(format: "%.1f", locale: l.locale, c)
         return l.t("Контраст с фоном \(ratio):1, на нем плохо видно текст", "Contrast with the background is \(ratio):1, text is hard to read")
     }
 
@@ -230,7 +230,7 @@ struct ThemeEditorSheet: View {
 
     private var selectionWarning: String? {
         guard let sel = theme.selection, let c = TerminalThemes.contrast(theme.foreground, sel), c < 3 else { return nil }
-        let ratio = String(format: "%.1f", c)
+        let ratio = String(format: "%.1f", locale: l.locale, c)
         return l.t("Текст на выделении с контрастом \(ratio):1 читается плохо", "Text on the selection has \(ratio):1 contrast, hard to read")
     }
 

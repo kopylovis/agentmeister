@@ -2564,7 +2564,7 @@ struct InputTranslationOverlay: View {
                     Text(detail).font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 if t.issue == nil, !t.done {
-                    let secs = String(format: "%.1f", context.date.timeIntervalSince(t.started))
+                    let secs = String(format: "%.1f", locale: l.locale, context.date.timeIntervalSince(t.started))
                     Text((l.en ? secs : secs.replacingOccurrences(of: ".", with: ",")) + l.t(" с · Esc отменит", " s · Esc cancels"))
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(Ink.faint)

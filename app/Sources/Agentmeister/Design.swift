@@ -220,7 +220,7 @@ struct ExperimentalMark: View {
 
     var body: some View {
         if agent.experimental {
-            Text("experimental")
+            Text(l.t("эксперимент", "experimental"))
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(Ink.amber)
                 .padding(.horizontal, 6)
@@ -412,13 +412,23 @@ struct SessionDot: View {
         }
     }
 
+    /// nil: сессия закрыта и лежит в списке сохраненных.
+    static func label(_ status: String?, _ l: L) -> String {
+        switch status {
+        case nil: return l.t("сохранена", "saved")
+        case "waiting": return l.t("ждет тебя", "waiting for you")
+        case "busy": return l.t("работает", "working")
+        default: return l.t("открыта", "open")
+        }
+    }
+
     var body: some View {
         let busy = open && status == "busy"
         // в скрытой панели точка не мигает
         DotLayer(color: NSColor(color), glow: open, pulse: busy && !hidden, scheme: scheme)
             .frame(width: size, height: size)
             .accessibilityElement()
-            .accessibilityLabel(!open ? "saved" : status == "waiting" ? "waiting for you" : status == "busy" ? "working" : "open")
+            .accessibilityLabel(Self.label(open ? status ?? "" : nil, L(Backend.main?.state.lang ?? "en")))
     }
 }
 

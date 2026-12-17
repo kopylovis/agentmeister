@@ -107,7 +107,7 @@ struct CleanSessionsSheet: View {
     @ViewBuilder private func groups(_ r: CleanReport) -> some View {
         if !r.empty.isEmpty {
             group("empty", l.t("Сессии без единого ответа", "Sessions without a single reply"),
-                  "\(r.empty.count), " + Self.size(r.empty.map(\.size).reduce(0, +)), note: nil,
+                  "\(r.empty.count), " + l.bytes(r.empty.map(\.size).reduce(0, +)), note: nil,
                   lines: r.empty.map { String($0.id.prefix(8)) + "  " + $0.title })
         }
         if !r.broken.isEmpty {
@@ -116,7 +116,7 @@ struct CleanSessionsSheet: View {
         }
         if !r.orphans.isEmpty {
             group("orphans", l.t("Папки удаленных проектов", "Folders of deleted projects"),
-                  "\(r.orphans.count), " + Self.size(r.orphans.map(\.size).reduce(0, +)),
+                  "\(r.orphans.count), " + l.bytes(r.orphans.map(\.size).reduce(0, +)),
                   note: l.t("Удаляются их сессии. Папки memory остаются на месте.", "Their sessions are deleted. memory folders stay in place."),
                   lines: r.orphans.map(folderLine))
         }
@@ -130,7 +130,7 @@ struct CleanSessionsSheet: View {
     }
 
     private func folderLine(_ f: CleanReport.Folder) -> String {
-        var parts = [f.home, l.t("сессий \(f.sessions)", "\(f.sessions) sessions"), Self.size(f.size)]
+        var parts = [f.home, l.t("сессий \(f.sessions)", "\(f.sessions) sessions"), l.bytes(f.size)]
         if f.memory { parts.append("memory") }
         if f.merge == true { parts.append(l.t("сольется с уже существующей", "merges into the existing one")) }
         if f.open { parts.append(l.t("есть открытые, пропущу", "has open ones, skipped")) }
@@ -181,10 +181,6 @@ struct CleanSessionsSheet: View {
         if !r.away.isEmpty { parts.append(l.t("проекты на отключенных дисках (\(r.away.count))", "projects on disconnected disks (\(r.away.count))")) }
         if r.unknown > 0 { parts.append(l.t("папки без записи о пути (\(r.unknown))", "folders with no record of their path (\(r.unknown))")) }
         return l.t("Не трогаются: ", "Left alone: ") + parts.joined(separator: l.t(" и ", " and ")) + "."
-    }
-
-    static func size(_ bytes: Int) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
     private func clean() {

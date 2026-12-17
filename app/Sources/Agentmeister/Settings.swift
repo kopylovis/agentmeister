@@ -1183,7 +1183,8 @@ struct ProxyHostRunPane: View {
                         Text(l.t("\(agents.count - directOnes.count) из \(agents.count)", "\(agents.count - directOnes.count) of \(agents.count)"))
                             .font(.system(size: 22, weight: .semibold))
                         if !directOnes.isEmpty {
-                            Text(Set(directOnes.map(\.spec.projectName)).sorted().joined(separator: ", ") + l.t(" идет напрямую", " goes direct"))
+                            let names = Set(directOnes.map(\.spec.projectName)).sorted()
+                            Text(names.joined(separator: ", ") + (names.count == 1 ? l.t(" идет напрямую", " goes direct") : l.t(" идут напрямую", " go direct")))
                                 .font(.system(size: 12)).foregroundStyle(Ink.direct).lineLimit(2)
                         }
                     }

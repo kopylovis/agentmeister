@@ -213,7 +213,7 @@ struct RemoteMacHeader: View {
         guard session.connection == .online else { return RemoteMacText.status(session.connection, l) }
         let waiting = session.tabs.filter { $0.status == "waiting" }.count
         let count = l.tabs(session.tabs.count)
-        return waiting > 0 ? count + ", " + l.t("\(waiting) ждет ответа", "\(waiting) waiting for you") : count
+        return waiting > 0 ? count + ", " + l.count(waiting, "ждет ответа", "ждут ответа", "ждут ответа", "waiting for you", "waiting for you") : count
     }
 
     var body: some View {

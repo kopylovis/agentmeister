@@ -237,9 +237,9 @@ struct LibraryView: View {
         let claude = backend.state.sessions.filter { $0.kind == .claude }
         let n = claude.count
         let bytes = claude.reduce(0) { $0 + $1.size }
-        let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        let size = l.bytes(bytes)
         let days = backend.state.retentionDays ?? 30
-        return l.t("\(l.count(n, "сессия", "сессии", "сессий", "session", "sessions")), \(size) в \(tilde(LoginEnvironment.claudeHome))/projects. Переписки хранятся \(days) дней.",
+        return l.t("\(l.count(n, "сессия", "сессии", "сессий", "session", "sessions")), \(size) в \(tilde(LoginEnvironment.claudeHome))/projects. Переписки хранятся \(l.count(days, "день", "дня", "дней", "day", "days")).",
                    "\(l.count(n, "сессия", "сессии", "сессий", "session", "sessions")), \(size) in \(tilde(LoginEnvironment.claudeHome))/projects. Transcripts are kept for \(days) days.")
     }
 
@@ -421,7 +421,7 @@ struct LibraryRowView: View {
                 }
                 Spacer(minLength: 8)
                 Text([row.project, row.time.map { l.agoLong($0) },
-                      row.size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }]
+                      row.size.map { l.bytes($0) }]
                         .compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 11))
                     .foregroundStyle(Ink.faint)
@@ -523,7 +523,7 @@ struct PreviewView: View {
                 .font(.system(size: 17, weight: .semibold))
                 .textSelection(.enabled)
             Text([String(sessionId.prefix(8)), tilde(preview.home ?? ""),
-                  size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }]
+                  size.map { l.bytes($0) }]
                     .compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(Ink.muted)

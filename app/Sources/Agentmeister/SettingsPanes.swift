@@ -138,8 +138,8 @@ struct ModesPane: View {
 
     private func duration(_ ms: Int) -> String {
         guard ms >= 1000 else { return l.t("\(ms) мс", "\(ms) ms") }
-        let s = String(format: "%.1f", Double(ms) / 1000)
-        return l.t(s.replacingOccurrences(of: ".", with: ",") + " с", s + " s")
+        let s = String(format: "%.1f", locale: l.locale, Double(ms) / 1000)
+        return s + l.t(" с", " s")
     }
 
     // MARK: Панель режима

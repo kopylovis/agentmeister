@@ -64,11 +64,11 @@ extension Backend {
 }
 
 extension L {
-    /// 1.4 млрд, 552 тыс., 1.4B, 552K.
+    /// 1,4 млрд, 552 тыс., 1.4B, 552K.
     func tokens(_ n: Int) -> String {
         let v = Double(n)
-        if v >= 1e9 { return String(format: "%.1f", v / 1e9) + t(" млрд", "B") }
-        if v >= 1e6 { return String(format: v >= 1e8 ? "%.0f" : "%.1f", v / 1e6) + t(" млн", "M") }
+        if v >= 1e9 { return String(format: "%.1f", locale: locale, v / 1e9) + t(" млрд", "B") }
+        if v >= 1e6 { return String(format: v >= 1e8 ? "%.0f" : "%.1f", locale: locale, v / 1e6) + t(" млн", "M") }
         if v >= 1e3 { return String(format: "%.0f", v / 1e3) + t(" тыс.", "K") }
         return "\(n)"
     }
@@ -278,7 +278,7 @@ private struct UsageActivity: View {
         let work = data.token(0) + output + data.token(3)
         let items: [(String, String, String)] = [
             (l.t("Активное время", "Active time"), l.duration(data.active), l.t("паузы дольше 5 мин не в счет", "gaps over 5 min don't count")),
-            (l.t("Сессий", "Sessions"), "\(data.sessions)", l.t("в \(data.projects.count) проектах", "in \(data.projects.count) projects")),
+            (l.t("Сессий", "Sessions"), "\(data.sessions)", l.t("в ", "in ") + l.count(data.projects.count, "проекте", "проектах", "проектах", "project", "projects")),
             (l.t("Запросов", "Requests"), data.requests.formatted(.number.locale(l.locale)),
              Set(data.models.map { $0.agent == "codex" ? "Codex" : "Claude Code" }).sorted().joined(separator: ", ")),
             (l.t("Токенов", "Tokens"), l.tokens(work), l.t("выход ", "output ") + l.tokens(output)
