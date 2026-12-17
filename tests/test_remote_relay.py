@@ -515,6 +515,26 @@ class KeysTest(RelayTest):
         self.assertEqual(again.claim(MBX, "B" * 43, None), rl.BAD_AUTH)
         self.assertIsNone(again.claim(MBX, "A" * 43, None))
 
+    def test_admin_mac_owns_its_mailbox(self):
+        """Mac с ключом администратора присылает и секрет: без него ящик ждал, пока его займет любой другой ключ."""
+        admin = self.admin(op="add", name="Мой", role="admin")[1]["key"]
+        user = self.admin(op="add", name="A")[1]["key"]
+        stranger = self.ws(f"/v1/mailbox/{MBX}/host")
+        stranger.json({"claim": "B" * 43, "key": user})
+        self.assertEqual(stranger.recv()[0], 2)
+        mine = self.ws(f"/v1/mailbox/{MBX}/host")
+        mine.json({"admin": admin, "claim": "A" * 43})
+        self.assertEqual(mine.recv()[0], 2)
+        self.assertEqual(stranger.recv(), (8, rl.BAD_AUTH))
+        mine.close()
+        time.sleep(0.2)
+        again = self.ws(f"/v1/mailbox/{MBX}/host")
+        again.json({"claim": "B" * 43, "key": user})
+        self.assertEqual(again.recv(), (8, rl.BAD_AUTH))
+        self.assertEqual(rl.Keys(self.path).owners[MBX][0], rl.digest("A" * 43).hex())
+        # тот же Mac перешел на ключ пользователя
+        self.assertEqual(self.claim(MBX, user).recv()[0], 2)
+
     def test_revoke_drops_the_mac_at_once(self):
         got = self.admin(op="add", name="A")[1]
         h = self.claim(MBX, got["key"])

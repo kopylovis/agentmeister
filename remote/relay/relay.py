@@ -730,6 +730,16 @@ class Relay:
             if not admin:
                 # отозванный ключ администратора: сказать то же, что и про ключ пользователя
                 return await self.reject(ws, NO_KEY if auth["admin"].startswith(PREFIX["admin"]) else BAD_AUTH)
+            secret = auth.get("claim")
+            if self.open_hosts and isinstance(secret, str) and TOKEN_RE.match(secret):
+                # хозяин ящика и здесь: иначе, пока Mac администратора не в сети, его ящик занял бы первый, кто знает id
+                before = (self.owners.get(mid) or [None])[0]
+                self.owners[mid] = [digest(secret), time.time()]
+                if self.keys:
+                    self.keys.own(mid, secret, [m for m in self.keys.owners if m not in self.owners])
+                squatter = self.mailboxes.get(mid)
+                if squatter is not None and not squatter.admin and before != self.owners[mid][0]:
+                    await asyncio.gather(squatter.host.close(BAD_AUTH), self.evict(squatter))
         elif self.open_hosts and "claim" in auth:
             if mid in self.mailboxes and mid not in self.owners:
                 return await ws.close(BUSY)  # ящик занят Mac с токеном администратора
