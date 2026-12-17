@@ -774,6 +774,30 @@ enum RemoteInput {
         return RemoteChoice(kind: "dialog", title: title, question: question, options: options)
     }
 
+    /// На месте поля ввода диалог: разрешение, вопрос или план. Запрос туда печатать нельзя: цифра из текста выбрала
+    /// бы вариант, а Enter нажал бы выбранный заранее, у Claude Code это "Yes". [waiting]: статус вкладки.
+    static func dialogOpen(_ lines: [String], agent: String, waiting: Bool) -> Bool {
+        if transcript(lines) { return false }
+        switch agent {
+        case "claude":
+            // поле на экране: диалога нет, а статус опаздывает на опрос
+            return composerStart(lines, agent: agent) == lines.count && (waiting || dialogChoice(lines) != nil)
+        case "codex":
+            return waiting || codexDialog(lines)
+        default:
+            return waiting
+        }
+    }
+
+    /// Диалог Codex: выбранный пункт "› 1. Yes, proceed", рядом другие пункты и подсказка про Esc внизу. "›" стоит и
+    /// в поле ввода, поэтому одного знака мало.
+    private static func codexDialog(_ lines: [String]) -> Bool {
+        let tail = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.suffix(20)
+        func option(_ s: Substring) -> Bool { s.first?.isNumber == true && s.dropFirst().hasPrefix(". ") }
+        let chosen = tail.contains { $0.hasPrefix("›") && option($0.dropFirst().drop(while: \.isWhitespace)) }
+        return chosen && tail.contains { option($0[...]) } && tail.suffix(3).contains { $0.range(of: #"\besc\b"#, options: [.regularExpression, .caseInsensitive]) != nil }
+    }
+
     /// Оценка сессии Claude Code: строка вопроса ("● How is Claude doing this session? (optional)") и под ней
     /// варианты "1: Bad    2: Fine    3: Good    0: Dismiss". Ищем в последних 12 строках.
     static func surveyChoice(_ lines: [String]) -> RemoteChoice? {
@@ -1189,6 +1213,7 @@ extension Workspace: RemoteTabSource {
                 afterTranscript(id, t) { [weak self] in _ = self?.remoteSend(id, text: text, now: now) }
                 return nil
             }
+            if dialogOpen(t) { return .waiting }
             // в поле ввода на Mac уже есть текст (заметка после Chat in main session): запрос идет после него абзацем
             let typed = remoteScreen(id, from: nil, to: nil)?.draft == nil ? clean : "\n\n" + clean
             t.view.send(txt: RemoteInput.typed(typed))
@@ -1196,11 +1221,33 @@ extension Workspace: RemoteTabSource {
             if TypedLine.asksToExit(typed, terminal: t.spec.terminal) { t.exitAskedAt = Date() }
             let sendNow = now && RouteTarget(t.spec.agent).rawValue == "claude"
             DispatchQueue.main.asyncAfter(deadline: .now() + RemoteInput.enterDelay(typed)) { [weak self, weak t] in
-                guard let t, t.running else { return }
-                if sendNow { self?.pressSendNow(t) } else { t.view.send(txt: "\r") }
+                guard let self, let t else { return }
+                self.pressEnter(t, now: sendNow)
             }
             return nil
         }
+    }
+
+    /// Enter после напечатанного запроса. Если за паузу открылся диалог, Enter ответил бы на него, а текст остался в
+    /// поле под диалогом: ждем, пока на диалог ответят, до 10 минут. Потом Enter нажимаем, только если текст еще там.
+    private func pressEnter(_ t: TerminalTab, now: Bool, tries: Int = 1200, waited: Bool = false) {
+        guard t.running else { return }
+        if dialogOpen(t) {
+            guard tries > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak t] in
+                guard let self, let t else { return }
+                self.pressEnter(t, now: now, tries: tries - 1, waited: true)
+            }
+            return
+        }
+        if waited, remoteScreen(t.id.uuidString, from: nil, to: nil)?.draft == nil { return }
+        if now { pressSendNow(t) } else { t.view.send(txt: "\r") }
+    }
+
+    /// Диалог на экране вкладки. Экран берем целиком: remoteScreen вырезает диалог, который телефон показывает листом.
+    func dialogOpen(_ t: TerminalTab) -> Bool {
+        guard let rows = t.view.terminalContentSnapshot(region: .viewport)?.rows else { return t.status == "waiting" }
+        return RemoteInput.dialogOpen(RemoteInput.screenLines(rows), agent: RouteTarget(t.spec.agent).rawValue, waiting: t.status == "waiting")
     }
 
     /// chat:sendNow у Claude Code: Ctrl+Enter или аккорд Ctrl+X Ctrl+S. Аккорд из простых управляющих байтов доходит из
