@@ -217,6 +217,33 @@ extension LaunchSpec {
             && OriModels.flagModel(AgentPrefs.flags(.ori) + extraFlags) == nil
     }
 
+    /// Та же вкладка, но с новым разговором: без прежней сессии, запроса, картинок и флагов, которые продолжают или
+    /// копируют сессию (их приносит open_claude). Ori без своего id получит новый, когда вкладка откроется.
+    mutating func startOver() {
+        resumeId = nil
+        oriSession = nil
+        firstPrompt = ""
+        images = []
+        extraFlags = Self.withoutResume(extraFlags)
+    }
+
+    static func withoutResume(_ flags: [String]) -> [String] {
+        var out: [String] = []
+        var i = 0
+        while i < flags.count {
+            let flag = flags[i]
+            i += 1
+            switch flag {
+            case "--continue", "-c", "--fork-session": continue
+            case "--resume", "-r", "--session-id":
+                if i < flags.count, !flags[i].hasPrefix("-") { i += 1 }
+            default:
+                if !flag.hasPrefix("--resume=") && !flag.hasPrefix("--session-id=") { out.append(flag) }
+            }
+        }
+        return out
+    }
+
     /// id новой сессии Ori Code: ses_am и 20 шестнадцатеричных знаков, как у agentmeister --harness ori.
     static func newOriSession() -> String {
         "ses_am" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(20)
@@ -465,8 +492,9 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     static let shellScript = """
     export MNRH_TTY=${TTY:-$(tty)}
     "$0" "$@"
+    r=$?
     j=${MNRH_RESTART_JOB:-}
-    [[ -n $j && -f $j ]] || exit
+    [[ -n $j && -f $j ]] || exit $r
     t=${TTY:-$(tty)}
     c=${XDG_CONFIG_HOME:-$HOME/.config} d=$HOME/.cache/agentmeister
     [[ -d $c/mnrh && ! -d $c/agentmeister ]] && d=$HOME/.cache/mnrh
@@ -477,7 +505,9 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
       (( $#job == 3 )) || break
       cd -- $job[1] || break
       /usr/bin/python3 -I -B $j run $job[3]
+      r=$?
     done
+    exit $r
     """
 
     func start() {
@@ -715,10 +745,11 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// Перезапуск с claude update перед ним, как /restart. У вкладки через proxy обновление тоже идет через proxy.
     func restartWithUpdate(note: String) {
         guard spec.agent == .claude, spec.utility == nil else { restart(); return }
+        // вкладка уже перезапускается без обновления: плашку было бы некому снять
+        guard afterStop({ self.updateThenRestart(note: note) }) else { return }
         // пока агент выходит и обновляется, терминалом не пользуются: плашка поверх него, клавиатура не у него
         updatingAgent = true
         view.window?.makeFirstResponder(nil)
-        afterStop { self.updateThenRestart(note: note) }
     }
 
     /// Идет обновление агента перед перезапуском: вкладка показывает плашку и не принимает ввод.
@@ -1053,12 +1084,14 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// не завершился до конца, поэтому перезапуск ждет его выхода, а не стартует сразу после terminate().
     private var pendingAfterExit: (@MainActor () -> Void)?
 
-    private func afterStop(_ action: @escaping @MainActor () -> Void) {
-        guard !closed else { return }
+    /// False: вкладка закрыта или уже перезапускается, и action не выполнится.
+    @discardableResult
+    private func afterStop(_ action: @escaping @MainActor () -> Void) -> Bool {
+        guard !closed else { return false }
         if restarting {
             // агент еще не вышел: повторяем сигнал, а действие остается первым
             if running, pendingAfterExit != nil { view.terminate() }
-            return
+            return false
         }
         restarting = true
         if running {
@@ -1067,6 +1100,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         } else {
             action()
         }
+        return true
     }
 
     /// Сжать сессию (старые скриншоты и длинные выводы) и продолжить ее, как /slim.
@@ -1099,10 +1133,9 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     }
 
     private func startFresh() {
-        spec.resumeId = nil
-        spec.firstPrompt = ""
-        spec.images = []
-        sessionId = nil
+        spec.startOver()
+        if spec.oriCode { spec.oriSession = LaunchSpec.newOriSession() }
+        sessionId = spec.oriSession
         start()
     }
 
@@ -1569,6 +1602,8 @@ final class Workspace: ObservableObject {
         let parent = tabs[index].spec.parent.flatMap { p in tabs.first { $0.id == p } }
         tabs[index].terminate()
         tabs.remove(at: index)
+        // закрыли фоновую вкладку (крестиком, с телефона, /exit в ней): та, в которой работают, остается выбранной
+        guard selected == id else { return }
         // после закрытой подзадачи выбран ее агент
         selected = parent?.id ?? (tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id)
     }
