@@ -24,6 +24,21 @@ def git(root, *args, check=False):
     return r.stdout.strip()
 
 
+def uncommitted(path, *args):
+    """Сколько незакоммиченных файлов. None, если git не ответил: это не ноль, там может лежать чужая работа.
+    Папки уже нет: терять в ней нечего."""
+    if not os.path.isdir(path):
+        return 0
+    try:
+        return len(git(path, "status", "--porcelain", *args, check=True).splitlines())
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def counted(n):
+    return tr("не посчитать", "unknown") if n is None or n == "?" else n
+
+
 def slug(text):
     low = "".join(TRANSLIT.get(ch, ch) for ch in text.lower())
     out = ""
@@ -176,12 +191,12 @@ def start(task, project=None, branch=None, mode=None, cwd=None, cm=None, permiss
 
 def running_in(path):
     """Claude открыт в этом worktree или глубже. Соседний worktree fix-login для fix не в счет."""
-    claude = CLAUDE_HOME
+    claude, path = CLAUDE_HOME, os.path.realpath(path)
     for f in glob.glob(os.path.join(claude, "sessions", "*.json")):
         try:
             with open(f) as fh:
                 info = json.load(fh)
-            cwd, pid = str(info.get("cwd") or ""), int(info.get("pid") or 0)
+            cwd, pid = os.path.realpath(str(info.get("cwd") or "/")), int(info.get("pid") or 0)
             # pid 0 в kill означает всю группу процессов, такой kill всегда удается
             if pid > 0 and (cwd == path or cwd.startswith(path.rstrip("/") + "/")):
                 os.kill(pid, 0)
@@ -193,9 +208,11 @@ def running_in(path):
 
 def entries(root):
     out, cur = [], {}
+    # git пишет настоящий путь, а папка проектов может быть ссылкой
+    home = os.path.realpath(worktree_root(root)) + "/"
     for line in git(root, "worktree", "list", "--porcelain").splitlines() + [""]:
         if not line:
-            if cur.get("path", "").startswith(worktree_root(root) + "/") and cur.get("branch"):
+            if os.path.realpath(cur.get("path", "/")).startswith(home) and cur.get("branch"):
                 out.append(cur)
             cur = {}
         elif line.startswith("worktree "):
@@ -207,7 +224,7 @@ def entries(root):
         e["base"] = git(root, "config", f"branch.{b}.mnrhBase") or git(root, "branch", "--show-current")
         e["task"] = git(root, "config", f"branch.{b}.mnrhTask")
         e["ahead"] = git(root, "rev-list", "--count", f"{e['base']}..{b}") or "?"
-        e["dirty"] = len(git(e["path"], "status", "--porcelain").splitlines())
+        e["dirty"] = uncommitted(e["path"])
         e["running"] = running_in(e["path"])
     return out
 
@@ -223,8 +240,9 @@ def listing(project=None, cwd=None):
     lines = [tr(f"Параллельные задачи {os.path.basename(root)}:", f"Parallel tasks in {os.path.basename(root)}:")]
     for e in es:
         state = tr("Claude работает", "Claude is running") if e["running"] else tr("Claude закрыт", "Claude is closed")
-        lines.append(tr(f"  {e['branch']}: коммитов {e['ahead']} поверх {e['base']}, незакоммичено {e['dirty']}, {state}",
-                        f"  {e['branch']}: {e['ahead']} commits on top of {e['base']}, {e['dirty']} uncommitted, {state}"))
+        dirty = "?" if e["dirty"] is None else e["dirty"]
+        lines.append(tr(f"  {e['branch']}: коммитов {e['ahead']} поверх {e['base']}, незакоммичено {dirty}, {state}",
+                        f"  {e['branch']}: {e['ahead']} commits on top of {e['base']}, {dirty} uncommitted, {state}"))
         if e["task"]:
             lines.append(tr(f"    задача: {e['task'][:160]}", f"    task: {e['task'][:160]}"))
     return "\n".join(lines), False
@@ -251,25 +269,28 @@ def forget_task(root, e, delete="-D"):
 
 
 def finish(branch, action, project=None, cwd=None, force=False):
+    if action not in ("merge", "drop"):
+        return tr(f"Действие бывает merge, drop или pr, а не «{action}».",
+                  f"The action is merge, drop or pr, not \"{action}\"."), True
     root, e, err = pick(branch, project, cwd)
     if err:
         return err, True
     if e["running"]:
         return tr(f"В {tilde(e['path'])} ещё работает Claude — сначала закрой его.",
                   f"Claude is still running in {tilde(e['path'])}. Close it first."), True
-    if action == "drop" and not force and (e["dirty"] or e["ahead"] != "0"):
-        ahead = tr("не посчитать", "unknown") if e["ahead"] == "?" else e["ahead"]
-        return tr(f"В {e['branch']} есть работа: незакоммичено файлов {e['dirty']}, коммитов не влито в {e['base']}: "
+    if action == "drop" and not force and (e["dirty"] != 0 or e["ahead"] != "0"):
+        ahead, dirty = counted(e["ahead"]), counted(e["dirty"])
+        return tr(f"В {e['branch']} есть работа: незакоммичено файлов {dirty}, коммитов не влито в {e['base']}: "
                   f"{ahead}. Выбрасывать не стал. Если не нужна, повтори с --force "
                   f"(agentmeister parallel drop {e['branch']} --force; в parallel_finish force: true).",
-                  f"{e['branch']} has work in it: {e['dirty']} uncommitted files, commits not merged into {e['base']}: "
+                  f"{e['branch']} has work in it: {dirty} uncommitted files, commits not merged into {e['base']}: "
                   f"{ahead}. I didn't drop it. If you don't need it, repeat with --force "
                   f"(agentmeister parallel drop {e['branch']} --force; in parallel_finish force: true)."), True
     if action == "merge":
-        if e["dirty"]:
-            return tr(f"В worktree незакоммичено файлов: {e['dirty']}. Сначала закоммить их там.",
-                      f"Uncommitted files in the worktree: {e['dirty']}. Commit them there first."), True
-        if git(root, "status", "--porcelain", "--untracked-files=no"):
+        if e["dirty"] != 0:
+            return tr(f"В worktree незакоммичено файлов: {counted(e['dirty'])}. Сначала закоммить их там.",
+                      f"Uncommitted files in the worktree: {counted(e['dirty'])}. Commit them there first."), True
+        if uncommitted(root, "--untracked-files=no") != 0:
             return tr("В основной папке есть незакоммиченные изменения — сначала закоммить или отложи их.",
                       "The main folder has uncommitted changes. Commit or stash them first."), True
         current = git(root, "branch", "--show-current")
@@ -390,9 +411,9 @@ def pr(branch, project=None, cwd=None, merge=True, log=None):
     if e["running"]:
         return tr(f"В {tilde(path)} ещё работает Claude — сначала закрой его.",
                   f"Claude is still running in {tilde(path)}. Close it first."), True
-    if e["dirty"]:
-        return tr(f"В worktree незакоммичено файлов: {e['dirty']}. Сначала закоммить их там.",
-                  f"Uncommitted files in the worktree: {e['dirty']}. Commit them there first."), True
+    if e["dirty"] != 0:
+        return tr(f"В worktree незакоммичено файлов: {counted(e['dirty'])}. Сначала закоммить их там.",
+                  f"Uncommitted files in the worktree: {counted(e['dirty'])}. Commit them there first."), True
     if e["ahead"] == "0":
         return tr(f"В {name} нет коммитов поверх {base}, отправлять нечего.",
                   f"{name} has no commits on top of {base}, nothing to send."), True
@@ -457,9 +478,9 @@ def pr(branch, project=None, cwd=None, merge=True, log=None):
     keep = []
     if running_in(path):
         keep.append(tr("там снова работает Claude", "Claude is running there again"))
-    dirty = len(git(path, "status", "--porcelain").splitlines())
-    if dirty:
-        keep.append(tr(f"незакоммичено файлов: {dirty}", f"uncommitted files: {dirty}"))
+    dirty = uncommitted(path)
+    if dirty != 0:
+        keep.append(tr(f"незакоммичено файлов: {counted(dirty)}", f"uncommitted files: {counted(dirty)}"))
     if git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}") != pushed:
         keep.append(tr(f"в ветке {name} есть коммиты, которых нет в PR", f"the branch {name} has commits that aren't in the PR"))
     if keep:
@@ -477,7 +498,7 @@ def pr(branch, project=None, cwd=None, merge=True, log=None):
     subprocess.run(["git", "-C", root, "fetch", "--no-tags", "-q", remote, base], capture_output=True, timeout=300)
     if git(root, "branch", "--show-current") != base:
         lines.append(tr(f"Основная папка не на {base}, её не трогал.", f"The main folder is not on {base}, left it alone."))
-    elif git(root, "status", "--porcelain", "--untracked-files=no"):
+    elif uncommitted(root, "--untracked-files=no") != 0:
         lines.append(tr(f"В основной папке есть незакоммиченные изменения, {base} не подтягивал: git pull --ff-only сам.",
                         f"The main folder has uncommitted changes, didn't update {base}: run git pull --ff-only yourself."))
     else:
