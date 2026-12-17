@@ -594,10 +594,16 @@ def pinned_interface():
     return m.group(1) if m else None
 
 
+def yaml_str(value):
+    """Строка для конфига mihomo. Символы как есть: эмодзи json.dumps пишет парой \\ud83c\\uddf0, а YAML ее не знает,
+    и mihomo не поднялся бы."""
+    return json.dumps(value, ensure_ascii=False)
+
+
 def set_line(text, key, line):
     """Заменить строку key: в конфиге на line (пустая line убирает ее) или добавить после log-level."""
     if re.search(rf"^{key}:", text, re.M):
-        return re.sub(rf"^{key}:.*$\n?", line + "\n" if line else "", text, flags=re.M)
+        return re.sub(rf"^{key}:.*$\n?", lambda _: line + "\n" if line else "", text, flags=re.M)
     return text.replace("log-level: warning\n", f"log-level: warning\n{line}\n") if line else text
 
 
@@ -608,7 +614,7 @@ def pin_config():
         text = f.read()
     new = set_line(text, "interface-name", f"interface-name: {iface}" if iface else "")
     # путь к unix-сокету в macOS не длиннее 104 байт; длиннее mihomo его не откроет, и протокола просто не будет
-    sock = f"external-controller-unix: {json.dumps(SOCK)}" if len(SOCK.encode()) < 104 else ""
+    sock = f"external-controller-unix: {yaml_str(SOCK)}" if len(SOCK.encode()) < 104 else ""
     new = set_line(new, "external-controller-unix", sock)
     if new != text:
         fd = os.open(CONFIG + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -704,7 +710,7 @@ def pin_hosts():
     new = re.sub(r"(?m)^hosts:\n(?:[ \t]+.*\n?)*", "", new)
     if mapping:
         new = new.rstrip("\n") + "\n# mnrh-hosts: адреса серверов подписки, agentmeister узнает их через DNS системы при запуске mihomo\n" \
-            + "hosts:\n" + "".join(f"  {json.dumps(k)}: {v}\n" for k, v in sorted(mapping.items()))
+            + "hosts:\n" + "".join(f"  {yaml_str(k)}: {v}\n" for k, v in sorted(mapping.items()))
     if new != text:
         fd = os.open(CONFIG + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
@@ -937,21 +943,21 @@ def upstream_yaml(url):
     scheme = u.scheme.lower()
     port = u.port or (22 if scheme == "ssh" else None)
     lines = ["proxies:", "  - name: upstream", f"    type: {UPSTREAM_TYPES[scheme]}",
-             f"    server: {json.dumps(u.hostname)}", f"    port: {port}"]
+             f"    server: {yaml_str(u.hostname)}", f"    port: {port}"]
     if scheme == "ssh":
         key = ssh_key(url)
         if key:
             # путь, а не копия ключа: mihomo читает его из ~/.ssh, папку ключа ему открывает ssh_safe_paths
-            lines.append(f"    private-key: {json.dumps(os.path.realpath(key))}")
+            lines.append(f"    private-key: {yaml_str(os.path.realpath(key))}")
         keys = ssh_host_keys(u.hostname, port)
         if keys:
-            lines.append("    host-key: [" + ", ".join(json.dumps(k) for k in keys) + "]")
+            lines.append("    host-key: [" + ", ".join(yaml_str(k) for k in keys) + "]")
     if scheme == "https":
         lines.append("    tls: true")
     if u.username:
-        lines.append(f"    username: {json.dumps(urllib.parse.unquote(u.username))}")
+        lines.append(f"    username: {yaml_str(urllib.parse.unquote(u.username))}")
     if u.password:
-        lines.append(f"    password: {json.dumps(urllib.parse.unquote(u.password))}")
+        lines.append(f"    password: {yaml_str(urllib.parse.unquote(u.password))}")
     iface = route_interface(u.hostname)
     if iface:
         lines.append(f"    interface-name: {iface}")
@@ -1277,6 +1283,17 @@ def start(strict=True, sub=None, adopted=False):
                                 stderr=subprocess.STDOUT, start_new_session=True, env=mihomo_env())
     with open(PIDFILE, "w") as f:
         f.write(str(proc.pid))
+    try:
+        return came_up(proc, p, ports, sub, strict)
+    except KeyboardInterrupt:
+        # mihomo без проверенного выхода не оставляем: следующий запуск принял бы его за готовый
+        if not holders():
+            stop()
+        raise
+
+
+def came_up(proc, p, ports, sub, strict):
+    """Дождаться только что запущенного mihomo и проверить выход каждого порта."""
     for _ in range(100):
         if listening(p) or proc.poll() is not None:
             break
@@ -2431,11 +2448,11 @@ def chain_line(via, extras):
     VPS-<via>, а не ворота: страна промежуточного сервера выходу не важна, выход у последнего звена."""
     if not isinstance(via, str) or not (via == MAIN or (via in extras and not (extras[via] or {}).get("via"))):
         return ""
-    return f"\n    override:\n      dialer-proxy: {json.dumps('VPS-' + via)}"
+    return f"\n    override:\n      dialer-proxy: {yaml_str('VPS-' + via)}"
 
 
 def only_line(only):
-    return f"\n    filter: {json.dumps(only)}" if only else ""
+    return f"\n    filter: {yaml_str(only)}" if only else ""
 
 
 def render_config(p, country, only, data):

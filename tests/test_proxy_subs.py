@@ -56,6 +56,13 @@ class Folder(unittest.TestCase):
 
 
 class Config(Folder):
+    def test_emoji_filter_stays_readable_for_yaml(self):
+        """\\ud83c\\uddf0 из json.dumps YAML не понимает, и mihomo с таким конфигом не поднимается."""
+        self.main("KZ", "🇰🇿")
+        self.assertIn('filter: "🇰🇿"', self.config())
+        self.assertNotIn("\\ud83", self.config())
+        self.assertEqual(proxy.set_line("a: 1\nb: 2\n", "a", 'a: "/Users/иван\\u0438"'), 'a: "/Users/иван\\u0438"\nb: 2\n')
+
     def test_one_subscription_keeps_the_old_config(self):
         self.main("KZ", "KZ")
         text = self.config()
