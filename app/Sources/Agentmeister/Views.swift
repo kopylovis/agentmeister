@@ -380,12 +380,12 @@ struct MainView: View {
             }
             // при первом запуске агенты ставит мастер, проверять их рано
             if !ui.showOnboarding {
-                AgentUpdates.shared.start(proxied: backend.state.proxy?.configured == true)
+                AgentUpdates.shared.start()
             }
         }
         // мастер закрылся: теперь часы проверки обновлений нужны, иначе первая сессия жила бы без них до перезапуска
         .onChange(of: ui.showOnboarding) { _, showing in
-            if !showing { AgentUpdates.shared.start(proxied: backend.state.proxy?.configured == true) }
+            if !showing { AgentUpdates.shared.start() }
         }
         .frame(minWidth: 900, minHeight: 560)
         .modifier(ReopenWindows())

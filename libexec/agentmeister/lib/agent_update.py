@@ -7,6 +7,8 @@
 agentmeister agent-update claude|codex|agy|ori   обновить и сказать, с какой версии на какую
 agentmeister agent-update --print claude  только показать команду
 agentmeister agent-update --check claude  JSON с текущей и последней версией, ничего не ставит
+
+Маршрут обновлений из настроек (agentmeister proxy remember vps:kz --agent updates) действует и здесь.
 """
 import hashlib
 import json
@@ -19,7 +21,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CACHE_HOME, app_dir, tr  # noqa: E402
+from mnrhlib import CACHE_HOME, LOCAL_CLI, app_dir, tr  # noqa: E402
 
 # Ход обновления для приложения: agent-update/<агент>.json. Приложение раз в секунду читает его и размер файла,
 # который скачивает Homebrew, и показывает прогресс. Вывод команды оно получает только в конце.
@@ -295,6 +297,16 @@ def check(agent):
     return 0
 
 
+def reroute(argv):
+    """Запустить себя через маршрут обновлений из настроек. Под proxy run маршрут уже выбран."""
+    if os.environ.get("MNRH_PROXY"):
+        return
+    import proxy
+    prefix = proxy.update_prefix(False)
+    if prefix:
+        os.execv(prefix[0], [*prefix, LOCAL_CLI, "agent-update", *argv])
+
+
 def main(argv):
     show = "--print" in argv
     if "--check" in argv:
@@ -302,6 +314,7 @@ def main(argv):
         if len(rest) != 1 or rest[0] not in AGENTS:
             print("agentmeister agent-update --check claude|codex|agy|ori", file=sys.stderr)
             return 2
+        reroute(argv)
         return check(rest[0])
     args = [a for a in argv if a != "--print"]
     if len(args) != 1 or args[0] not in AGENTS:
@@ -313,6 +326,7 @@ def main(argv):
             return 127
         print(" ".join(command))
         return 0
+    reroute(argv)
     return update(args[0])
 
 

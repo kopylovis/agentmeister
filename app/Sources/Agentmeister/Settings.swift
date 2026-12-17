@@ -912,7 +912,7 @@ struct GeneralPane: View {
         GlassSection {
             let skipped = LaunchSpec.Agent.allCases.compactMap { agent in AgentUpdates.skipped(agent).map { "\(agent.name) \($0)" } }
             SettingsRow(l.t("Спрашивать об обновлениях агентов", "Ask about agent updates"),
-                        l.t("Claude Code, Codex и Antigravity, через proxy, если он настроен.", "Claude Code, Codex and Antigravity, through the proxy when it's set up.")
+                        l.t("Claude Code, Codex, Antigravity и Ori Code.", "Claude Code, Codex, Antigravity and Ori Code.")
                         + (skipped.isEmpty || skippedForgotten ? "" : l.t(" Пропущены ", " Skipped: ") + skipped.joined(separator: ", ") + ".")) {
                 HeaderSwitch(label: l.t("Спрашивать об обновлениях агентов", "Ask about agent updates"), on: agentUpdatesAtLaunch) { agentUpdatesAtLaunch = $0 }
             }
@@ -927,6 +927,13 @@ struct GeneralPane: View {
                     }
                     .labelsHidden()
                     .fixedSize()
+                }
+            }
+            if settings.state.proxy?.configured == true {
+                SettingsRow(l.t("Маршрут обновлений", "Update route"),
+                            l.t("Как проверять и скачивать агентов. Авто значит через proxy по очереди, а при ⌘R маршрутом вкладки. /restart внутри Claude через proxy всегда идет маршрутом сессии.",
+                                "How agents are checked and downloaded. Auto means through the proxy in order, and on ⌘R the tab's route. /restart inside proxied Claude always uses the session's route.")) {
+                    UpdateRouteMenu(proxy: settings.state.proxy, l: l)
                 }
             }
             if !skipped.isEmpty && !skippedForgotten {

@@ -11,12 +11,12 @@ final class AgentChecks: ObservableObject {
     @Published private(set) var results: [LaunchSpec.Agent: UpdateCheck] = [:]
     @Published private(set) var checking: Set<LaunchSpec.Agent> = []
     private var failedAt: [LaunchSpec.Agent: Date] = [:]
-    private var queue: [(agent: LaunchSpec.Agent, proxied: Bool)] = []
+    private var queue: [(agent: LaunchSpec.Agent, route: BrowserRoute)] = []
     private var busy = false
 
     func result(_ agent: LaunchSpec.Agent) -> UpdateCheck? { results[agent] ?? UpdateCheck.cache[agent.rawValue]?.result }
 
-    func request(_ agents: [LaunchSpec.Agent], proxied: Bool, force: Bool = false) {
+    func request(_ agents: [LaunchSpec.Agent], route: BrowserRoute, force: Bool = false) {
         for agent in agents {
             if !force {
                 if let cached = UpdateCheck.cache[agent.rawValue], Date().timeIntervalSince(cached.at) < 600 {
@@ -26,17 +26,17 @@ final class AgentChecks: ObservableObject {
                 if let failed = failedAt[agent], Date().timeIntervalSince(failed) < 60 { continue }
             }
             guard !checking.contains(agent), !queue.contains(where: { $0.agent == agent }) else { continue }
-            queue.append((agent, proxied))
+            queue.append((agent, route))
         }
         pump()
     }
 
     private func pump() {
         guard !busy, !queue.isEmpty else { return }
-        let (agent, proxied) = queue.removeFirst()
+        let (agent, route) = queue.removeFirst()
         busy = true
         checking.insert(agent)
-        let command = TerminalTab.checkCommand(direct: !proxied, agent: agent)
+        let command = TerminalTab.checkCommand(route: route, agent: agent)
         let demo = Demo.active
         Task.detached {
             // демо в сеть не ходит: агенты в нем последней версии, а не "не удалось проверить"
@@ -88,7 +88,6 @@ struct AgentsPane: View {
     @ObservedObject private var runner = AgentUpdateRunner.shared
 
     var l: L { L(settings.state.lang) }
-    private var proxied: Bool { settings.state.proxy?.configured == true }
 
     /// В демо панель берется из сцены, а не из настроек пользователя.
     private var current: LaunchSpec.Agent {
@@ -146,7 +145,7 @@ struct AgentsPane: View {
     /// Выбранный агент первым, остальные установленные за ним, по одному.
     private func requestChecks(first: LaunchSpec.Agent) {
         let order = [first] + LaunchSpec.Agent.allCases.filter { $0 != first }
-        checks.request(order.filter { info($0)?.installed == true }, proxied: proxied)
+        checks.request(order.filter { info($0)?.installed == true }, route: BrowserRoute.updates(settings.state.proxy))
     }
 
     // MARK: Список
@@ -288,7 +287,7 @@ struct AgentDetail: View {
         // обновление закончилось: версия и проверка заново
         .onChange(of: runner.state(agent)) { _, now in
             if let now, !now.active {
-                checks.request([agent], proxied: proxied, force: true)
+                checks.request([agent], route: BrowserRoute.updates(settings.state.proxy), force: true)
                 Task { await reload() }
             }
         }
@@ -364,12 +363,12 @@ struct AgentDetail: View {
                 EmptyView()
             default:
                 if check?.update == true {
-                    PillButton(title: l.t("Обновить", "Update"), prominent: true, small: true) { runner.enqueue(agent, proxied: proxied) }
+                    PillButton(title: l.t("Обновить", "Update"), prominent: true, small: true) { runner.enqueue(agent, route: BrowserRoute.updates(settings.state.proxy)) }
                         .help(info?.installedVia == "homebrew"
-                              ? l.t("brew upgrade через proxy, агент стоит из Homebrew", "brew upgrade through the proxy, the agent is from Homebrew")
-                              : l.t("\(agent.rawValue) update через proxy", "\(agent.rawValue) update through the proxy"))
+                              ? l.t("brew upgrade, агент стоит из Homebrew", "brew upgrade, the agent is from Homebrew")
+                              : "\(agent.rawValue) update")
                 } else if !checks.checking.contains(agent) {
-                    PillButton(title: l.t("Проверить", "Check"), small: true) { checks.request([agent], proxied: proxied, force: true) }
+                    PillButton(title: l.t("Проверить", "Check"), small: true) { checks.request([agent], route: BrowserRoute.updates(settings.state.proxy), force: true) }
                         .help(l.t("Проверить новую версию сейчас", "Check for a new version now"))
                 }
             }
@@ -415,6 +414,15 @@ struct AgentDetail: View {
                     .font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.text2)
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 Spacer(minLength: 0)
+            }
+            if settings.state.proxy?.configured == true {
+                Divider()
+                row(l.t("Обновления", "Updates")) {
+                    UpdateRouteMenu(proxy: settings.state.proxy, l: l)
+                    Text(l.t("маршрут общий для всех агентов", "one route for all agents"))
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    Spacer(minLength: 0)
+                }
             }
             Divider()
             row(l.t("Тариф", "Plan")) {

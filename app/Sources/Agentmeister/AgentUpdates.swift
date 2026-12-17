@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Новые версии агентов при запуске и потом раз в несколько часов (по умолчанию 6): приложение часто не
 /// перезапускают неделями. Когда состояние загружено, приложение спрашивает agentmeister agent-update --check
-/// у каждого агента, через proxy, если он настроен, и показывает лист в главном окне, если у кого-то вышла версия,
+/// у каждого агента, маршрутом обновлений из настроек, и показывает лист в главном окне, если у кого-то вышла версия,
 /// которую не пропускали. Ответы ложатся в UpdateCheck.cache, и карточки в Настройки › Агенты
 /// второй раз не спрашивают. Ошибка проверки или нет сети: молчим, карточка сама покажет "Не удалось проверить".
 @MainActor
@@ -48,10 +48,10 @@ final class AgentUpdates: ObservableObject {
 
     /// Проверка при запуске и часы для проверок по расписанию. Часы тикают раз в 10 минут и сами смотрят, пора ли:
     /// так проверка переживает сон Mac и сразу следует за сменой интервала в настройках.
-    func start(proxied: Bool) {
+    func start() {
         guard !started, !Demo.active else { return }
         started = true
-        if Self.atLaunch { check(proxied: proxied, delay: 4) }
+        if Self.atLaunch { check(delay: 4) }
         let t = Timer(timeInterval: 600, repeats: true) { _ in
             MainActor.assumeIsolated { AgentUpdates.shared.tick() }
         }
@@ -78,18 +78,19 @@ final class AgentUpdates: ObservableObject {
         guard due else { return }
         // лист уже открыт или агенты обновляются: спрашивать снова незачем
         guard !showing, !AgentUpdateRunner.shared.busy else { return }
-        check(proxied: Backend.main?.state.proxy?.configured == true, delay: 0)
+        check(delay: 0)
     }
 
-    private func check(proxied: Bool, delay: Double) {
-        guard !checking else { return }
+    private func check(delay: Double) {
+        guard !checking, let state = Backend.main?.state else { return }
         checking = true
+        let route = BrowserRoute.updates(state.proxy)
         Task.detached(priority: .utility) {
             // окно и вкладки сначала, проверка потом: она запускает до трех процессов через proxy
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             var found: [Item] = [], fine: [Item] = []
             for agent in LaunchSpec.Agent.allCases {
-                let out = TerminalTab.shell(TerminalTab.checkCommand(direct: !proxied, agent: agent)).1
+                let out = TerminalTab.shell(TerminalTab.checkCommand(route: route, agent: agent)).1
                 guard let line = out.split(separator: "\n").last(where: { $0.hasPrefix("{") }),
                       let check = try? JSONDecoder().decode(UpdateCheck.self, from: Data(line.utf8)),
                       check.error == nil, check.installed != false, let version = check.current else { continue }
@@ -131,11 +132,11 @@ final class AgentUpdates: ObservableObject {
     }
 
     /// Обновить отмеченных: очередь у AgentUpdateRunner общая с карточками, агенты идут по одному.
-    func update(proxied: Bool) {
+    func update(route: BrowserRoute) {
         let items = offer.filter { chosen.contains($0.id) }
         guard !items.isEmpty else { return }
         begun = true
-        for item in items { AgentUpdateRunner.shared.enqueue(item.agent, proxied: proxied) }
+        for item in items { AgentUpdateRunner.shared.enqueue(item.agent, route: route) }
     }
 
     /// Отложить показанные версии до перезапуска приложения: проверка по расписанию о них не напомнит.
@@ -165,7 +166,7 @@ struct AgentUpdatesSheet: View {
     @AppStorage(AgentUpdates.atLaunchKey) private var atLaunch = true
 
     private var l: L { L(backend.state.lang) }
-    private var proxied: Bool { backend.state.proxy?.configured == true }
+    private var route: BrowserRoute { BrowserRoute.updates(backend.state.proxy) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -175,8 +176,8 @@ struct AgentUpdatesSheet: View {
                 Text(model.begun
                      ? l.t("Лист можно закрыть, обновление не прервется: ход виден в верхней панели, итог и в Настройки › Агенты.",
                            "You can close this sheet, the update keeps going: progress shows in the top bar, the result in Settings › Agents too.")
-                     : l.t("Ставятся так же, как в Настройки › Агенты" + (proxied ? ", через proxy" : "") + ". Открытые вкладки остаются на старой версии до /restart.",
-                           "They install the same way as in Settings › Agents" + (proxied ? ", through the proxy" : "") + ". Open tabs keep their version until /restart."))
+                     : l.t("Ставятся так же, как в Настройки › Агенты. Открытые вкладки остаются на старой версии до /restart.",
+                           "They install the same way as in Settings › Agents. Open tabs keep their version until /restart."))
                     .font(.system(size: 13))
                     .foregroundStyle(Ink.text2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -196,6 +197,13 @@ struct AgentUpdatesSheet: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Ink.faint)
                     .padding(.horizontal, 4)
+            }
+            if !model.begun, backend.state.proxy?.configured == true {
+                HStack(spacing: 10) {
+                    Text(l.t("Маршрут обновлений", "Update route")).font(.system(size: 12.5)).foregroundStyle(Ink.text2)
+                    UpdateRouteMenu(proxy: backend.state.proxy, l: l)
+                }
+                .padding(.horizontal, 4)
             }
             footer
         }
@@ -288,7 +296,7 @@ struct AgentUpdatesSheet: View {
                     .help(l.t("Перезапустить ту же сессию во вкладках, где агент сейчас свободен", "Restart the same session in tabs where the agent is idle"))
                 }
             } else if state.map(AgentUpdateRunner.canRetry) == true {
-                PillButton(title: l.t("Повторить", "Try again"), small: true) { runner.enqueue(item.agent, proxied: proxied) }
+                PillButton(title: l.t("Повторить", "Try again"), small: true) { runner.enqueue(item.agent, route: route) }
             } else if runner.canStop(item.agent) {
                 PillButton(title: l.t("Остановить", "Stop"), small: true) { runner.cancel(item.agent) }
             } else if state == .queued {
@@ -314,7 +322,7 @@ struct AgentUpdatesSheet: View {
                     .help(l.t("Не спрашивать про эти версии, следующая покажет лист снова", "Don't ask about these versions, the next one shows the sheet again"))
                 PillButton(title: l.t("Позже", "Later")) { model.later() }
                 PillButton(title: l.t("Обновить", "Update") + (model.chosen.count > 1 ? " \(model.chosen.count)" : ""), prominent: true) {
-                    model.update(proxied: proxied)
+                    model.update(route: route)
                 }
                 .disabled(model.chosen.isEmpty)
                 .keyboardShortcut(.defaultAction)
