@@ -68,7 +68,7 @@ struct OnboardingView: View {
                         }
                         .padding(.horizontal, 10)
                         .frame(height: 34)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(item == current ? Ink.thumb : .clear))
+                        .background(RoundedRectangle(cornerRadius: 10).fill(item == current ? Ink.selection : .clear))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.hover(10))

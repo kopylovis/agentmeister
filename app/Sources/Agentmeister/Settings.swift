@@ -392,7 +392,7 @@ struct SettingsView: View {
                 .foregroundStyle(selected ? Ink.strong : Ink.text2)
                 .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(selected ? Ink.thumb : .clear))
+                .background(RoundedRectangle(cornerRadius: 10).fill(selected ? Ink.selection : .clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.hover(10))

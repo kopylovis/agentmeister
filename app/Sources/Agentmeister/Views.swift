@@ -1050,7 +1050,7 @@ struct ProjectRow: View {
         // выбранный проект на подложке, под курсором легкая подсветка; развернутый проект без своей подложки
         .background {
             if ui.projectScreen == project.path {
-                RoundedRectangle(cornerRadius: 10).fill(Ink.thumb)
+                RoundedRectangle(cornerRadius: 10).fill(Ink.selection)
             } else if hover {
                 RoundedRectangle(cornerRadius: 10).fill(Ink.hover)
             }
@@ -1132,7 +1132,7 @@ struct SessionRow: View {
         .onHover { hover = $0 }
         .background {
             if current {
-                RoundedRectangle(cornerRadius: 10).fill(Ink.thumb)
+                RoundedRectangle(cornerRadius: 10).fill(Ink.selection)
             } else if hover {
                 RoundedRectangle(cornerRadius: 10).fill(Ink.hover)
             }
@@ -1353,6 +1353,11 @@ struct TabStrip: View {
         var overflows: Bool { content > width + 1 }
         var left: Bool { offset > 1 }
         var right: Bool { offset + width < content - 1 }
+        /// Вкладка видна целиком. Без рамки она только что открыта, ее место еще неизвестно.
+        func shows(_ frame: CGRect?) -> Bool {
+            guard let frame else { return false }
+            return frame.minX >= offset - 1 && frame.maxX <= offset + width + 1
+        }
     }
 
     /// Вкладки за краем ленты: больше половины вкладки не видно.
@@ -1393,6 +1398,11 @@ struct TabStrip: View {
                 .onPreferenceChange(TabFramesKey.self) { frames = $0 }
             }
             .scrollPosition($position)
+            // вкладку выбрали с клавиатуры, из палитры или по уведомлению, а она за краем: показать ее
+            .onChange(of: workspace.selected) {
+                guard dragged == nil, let root = workspace.current.map({ workspace.root(of: $0).id }), !scroll.shows(frames[root]) else { return }
+                withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(id: root, anchor: .center) }
+            }
             .onScrollGeometryChange(for: StripScroll.self) { geo in
                 StripScroll(offset: geo.contentOffset.x, content: geo.contentSize.width, width: geo.containerSize.width)
             } action: { _, now in

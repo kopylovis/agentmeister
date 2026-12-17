@@ -82,7 +82,7 @@ struct RemoteSlashList: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? Ink.thumb : .clear))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? Ink.selection : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

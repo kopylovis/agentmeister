@@ -161,12 +161,15 @@ struct PaletteView: View {
 
     private var items: [PaletteItem] {
         var out: [PaletteItem] = []
-        for (i, tab) in workspace.tabs.enumerated() {
+        // ⌘1–⌘9 считают вкладки ленты, подзадачи в ней не стоят
+        let strip = workspace.roots.map(\.id)
+        for tab in workspace.tabs {
+            let place = strip.firstIndex(of: tab.id) ?? 9
             let saved = backend.state.session(id: tab.sessionId)
             out.append(PaletteItem(id: "tab-\(tab.id)", group: .sessions,
                                    title: saved?.title.isEmpty == false ? saved!.title : tab.title,
                                    detail: tab.spec.projectName + " · " + l.t("открыта", "open"),
-                                   shortcut: i < 9 ? "⌘\(i + 1)" : "") {
+                                   shortcut: place < 9 ? "⌘\(place + 1)" : "") {
                 // onChange(of: selected) не сработает, если вкладка уже выбрана, а экран проекта должен закрыться
                 ui.projectScreen = nil
                 workspace.selected = tab.id
