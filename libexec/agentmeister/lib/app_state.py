@@ -80,7 +80,9 @@ def sessions():
         m = session_meta(s, cache, fresh)
         if not m["answered"] or len(out) >= SESSION_LIMIT:
             continue
-        cwd = s["cwd"] or m["cwd"] or ""
+        folder = os.path.basename(os.path.dirname(s["path"]))
+        # без переписки load подставляет имя папки, если проекта на диске нет
+        cwd = session_store.project_home(folder, m["cwd"], s["cwd"] if s["cwd"] != folder else None) or folder
         out.append({
             "id": s["id"], "cwd": cwd, "title": m["title"], "branch": m["branch"],
             "mtime": s["mtime"], "size": s["size"], "running": bool(s.get("running")),
@@ -281,9 +283,9 @@ def ori_sessions(cache_path=None):
                 rows = item.get("rows")
             else:
                 try:
-                    out = ori_harness.ori_code(ori, "sessions", "--store", route.store, check=False)
-                except (OSError, subprocess.SubprocessError):
-                    out = ""
+                    out = ori_harness.ori_code(ori, "sessions", "--store", route.store)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    continue  # не ответил: пустой список в кэш не кладем, спросим в следующий раз
                 # ori code sessions пишет (empty) у сессии без запроса: в ней не было хода
                 rows = [r for r in (ori_listing(line) for line in out.splitlines() if line.startswith("ses_"))
                         if r["preview"].strip() not in ("", "(empty)")]

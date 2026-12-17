@@ -233,10 +233,10 @@ def home_of(data):
     if data.get("agent") == "codex":
         return data.get("cwd") or ""
     pdir = os.path.basename(os.path.dirname(data["path"]))
+    from session_store import decode, project_home
     if pdir not in _HOMES:
-        from session_store import decode
         _HOMES[pdir] = decode(pdir)
-    return _HOMES[pdir] or data.get("cwd") or ""
+    return project_home(pdir, data.get("cwd"), _HOMES[pdir]) or ""
 
 
 def when(ts, year=False):

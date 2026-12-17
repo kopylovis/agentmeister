@@ -83,7 +83,9 @@ def write_json(path, data, mode=None, newline=False, **dump):
     tmp = f"{path}.{os.getpid()}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666 if mode is None else mode)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        # половина эмодзи (обрезанный где-то заголовок) в UTF-8 не пишется, и из-за одной такой сессии не сохранилось бы
+        # ничего: она уходит знаком вопроса
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
             json.dump(data, f, **dump)
             if newline:
                 f.write("\n")

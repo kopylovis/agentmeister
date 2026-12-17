@@ -181,6 +181,25 @@ class ProjectDirs(unittest.TestCase):
         # значения посчитаны функцией из бинарника Claude Code 2.1.325
         self.assertEqual(r.stdout.split(), ["-Users-x-my-proj", "-Users-x-a--b", "b-hvza71", "-eemjkv", "200"])
 
+    def test_folder_with_a_dash_is_not_taken_for_a_subfolder(self):
+        """work/app и work-app дают одно имя в ~/.claude/projects: верна папка, записанная в сессии."""
+        r, _ = in_sandbox("""
+            import os, session_store as s
+            home = os.path.realpath(os.path.expanduser("~"))
+            dash, nested = os.path.join(home, "work-app"), os.path.join(home, "work", "app")
+            os.makedirs(dash); os.makedirs(nested)
+            name = s.encode(dash)
+            assert name == s.encode(nested)
+            assert s.project_home(name, dash, nested) == dash
+            assert s.project_home(name, nested, dash) == nested
+            os.rmdir(dash)
+            assert s.project_home(name, dash, nested) == nested  # папку переименовали
+            assert s.project_home(name, dash, None) == dash
+            assert s.project_home(name, "/elsewhere", nested) == nested
+            print("ok")
+        """)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_long_paths_decode_move_and_survive_clean(self):
         r, _ = with_sessions("""
             import claude_sessions as c, session_store as s
