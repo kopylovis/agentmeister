@@ -72,6 +72,28 @@ class ReleaseNotesProject(unittest.TestCase):
             text, _ = release_notes.context("app")
         self.assertIn("Коммиты (новые сверху):", text)
 
+    def test_since_is_a_commit_and_never_a_git_option(self):
+        with open(os.path.join(self.root, "a.txt"), "w") as f:
+            f.write("y")
+        git(self.root, "tag", "v1")
+        git(self.root, "commit", "-q", "-am", "экран: вторая правка")
+        victim = os.path.join(self.root, "victim.txt")
+        with open(victim, "w") as f:
+            f.write("keep")
+        with patch("mnrhlib.lang", return_value="en"):
+            text, bad = release_notes.context("app", since="v1")
+            self.assertFalse(bad)
+            self.assertIn("given v1. Commits: 1.", text)
+            self.assertFalse(release_notes.context("app", since="@1")[1])
+            for since in (f"--output={victim}", "-1", "no-such-tag", "@{oops}"):
+                with self.subTest(since=since):
+                    text, bad = release_notes.context("app", since=since)
+                    self.assertTrue(bad)
+                    self.assertIn("No tag or commit", text)
+        with open(victim) as f:
+            self.assertEqual(f.read(), "keep")
+        self.assertEqual(os.listdir(self.root).count("victim.txt..HEAD"), 0)
+
     def test_write_errors_in_english(self):
         cases = [({}, "notes is required"),
                  ({"notes": {"../x": "t"}}, "these don't fit: ../x"),

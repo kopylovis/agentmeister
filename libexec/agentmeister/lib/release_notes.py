@@ -35,7 +35,12 @@ def app_version(root):
 
 def since_point(root, since=None):
     if since:
-        return since, tr(f"задано: {since}", f"given {since}")
+        if re.match(r"^@\d{1,12}$", since):
+            return since, tr(f"задано: {since}", f"given {since}")
+        # since приходит и от модели (release_notes_context). Строку с дефисом git принял бы за свою опцию, а
+        # --output=файл перезаписывает файл, поэтому дальше идет только хеш найденного коммита
+        commit = run(["git", "-C", root, "rev-parse", "--verify", "--quiet", "--end-of-options", since + "^{commit}"]).strip()
+        return commit or None, tr(f"задано: {since}", f"given {since}")
     tag = run(["git", "-C", root, "describe", "--tags", "--abbrev=0"]).strip()
     tag_ts = int(run(["git", "-C", root, "log", "-1", "--format=%ct", tag]).strip() or 0) if tag else 0
     report = os.path.join(root, "fastlane", "report.xml")
@@ -114,6 +119,8 @@ def context(project=None, since=None, cwd=None):
         return err, True
     version, vsrc = app_version(root)
     point, why = since_point(root, since)
+    if since and not point:
+        return tr(f"В {tilde(root)} нет тега или коммита «{since}»", f"No tag or commit \"{since}\" in {tilde(root)}"), True
     log = commits(root, point)
     ts = int(point[1:]) if point and point.startswith("@") else \
         int(run(["git", "-C", root, "log", "-1", "--format=%ct", point]).strip() or 0) if point else 0
