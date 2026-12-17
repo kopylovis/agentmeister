@@ -519,7 +519,7 @@ def holders():
         return []
     live = []
     for name in names:
-        if name.isdigit() and alive(int(name)):
+        if name.isdigit() and any(alive(pid) for pid in (int(name), holder_child(int(name))) if pid):
             live.append(int(name))
         else:
             try:
@@ -537,6 +537,15 @@ def holder_mark(pid):
     except OSError:
         lines = [""]
     return lines[0].strip(), len(lines) > 1 and lines[1].strip() == BROWSER_MARK
+
+
+def holder_child(pid):
+    """Процесс сессии, третья строка записи. Лаунчер могли убить, а сессия идет дальше, и mihomo ей нужен."""
+    try:
+        with open(os.path.join(HOLDERS, str(pid))) as f:
+            return int(f.read().split("\n")[2])
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 BROWSER_MARK = "browser"
@@ -1414,7 +1423,17 @@ def restart_mihomo():
     return start(strict=False)
 
 
+IDLE_STOP = 300  # столько mihomo работает без единой сессии, потом сторож его останавливает
 REVIVE_GAP = 30  # mihomo упал при живых сессиях: поднимать снова не чаще раза в 30 секунд
+
+
+def abandoned(state, now):
+    """Сессий нет уже IDLE_STOP, а mihomo работает: последнюю сессию убили, и остановить его было некому. Запас
+    нужен командам, которые поднимают mihomo на время проверки и записи о себе не оставляют."""
+    if holders():
+        state.pop("idle_since", None)
+        return False
+    return now - state.setdefault("idle_since", now) >= IDLE_STOP
 
 
 def revive(state, now):
@@ -1738,6 +1757,13 @@ def watch():
                 with locked():
                     if not revive(state, time.time()):
                         break  # mihomo остановлен после последней сессии
+                continue
+            if abandoned(state, time.time()):
+                with locked():
+                    if not holders():
+                        watch_log("сессий через proxy нет, останавливаю mihomo")
+                        stop()
+                        break
                 continue
             route = default_route()
             used = held_subs() or {None}
@@ -2302,6 +2328,8 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False, u
         metered = env.pop("AGENTMEISTER_METER_AGENT", None) == "1"
         child = subprocess.Popen(session_command(p, cmd, claude=claude, strict=strict, unix_dirs=unix_dirs)
                                  if sandbox else cmd, env=env)
+        with open(mark, "w") as f:
+            f.write(f"{sub or ''}\n{BROWSER_MARK if hold else ''}\n{child.pid}")
         if metered:
             poller = start_traffic_poller("proxy:" + sub if sub else "proxy")
     except (OSError, ValueError, ProxyError) as e:
