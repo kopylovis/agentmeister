@@ -267,9 +267,7 @@ struct NewTabSheet: View {
         if pending == nil, baseRepeatable, !base.terminal, base.agent == agent, base.proxied == !direct,
            asking ? base.subscription == subscription : true {
             var spec = base
-            spec.resumeId = nil
-            spec.firstPrompt = ""
-            spec.images = []
+            spec.startOver()
             spec.remoteControl = agent == .claude && claudeRemote
             workspace.open(spec)
             return
