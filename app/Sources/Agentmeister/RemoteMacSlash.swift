@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Список команд над полем запроса, пока в нем набирают "/…", как в приложении на телефоне.
 struct RemoteSlash: Equatable {
-    static let limit = 60
+    /// Столько команд тот Mac и присылает: список листается, прятать его хвост незачем.
+    static let limit = 300
 
     var commands: [RemoteCommand] = []
     var cursor = 0

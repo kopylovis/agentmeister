@@ -317,20 +317,22 @@ final class RemoteMacSession: ObservableObject {
 
     /// Запрос агенту. now: отправить сразу, а не в очередь. Связь оборвалась посередине, запрос уходит еще раз с тем же
     /// номером: тот Mac узнает повтор и второй раз агенту его не отправит.
-    func send(_ tab: String, text: String, now: Bool = false) async throws {
+    func send(_ tab: String, text: String, now: Bool = false, answerMark: String? = nil) async throws {
         var fields: [String: Any] = ["tab": tab, "text": text, "req": UUID().uuidString]
         if now { fields["now"] = true }
+        if let answerMark { fields["answerMark"] = answerMark }
         _ = try await repeating("send", fields, tries: 2)
     }
 
     /// Файл для агента частями по порядку. Возвращает путь на том Mac, он встает в запрос.
-    func upload(_ tab: String, name: String, data: Data, progress: (Double) -> Void = { _ in }) async throws -> String {
+    func upload(_ place: RemoteAttachments.Place, name: String, data: Data, progress: (Double) -> Void = { _ in }) async throws -> String {
+        let target = switch place { case .tab(let id): ["tab": id]; case .project(let id): ["project": id] }
         let size = RemoteUploads.partSize, parts = (data.count + size - 1) / size, req = UUID().uuidString
         for part in 0..<parts {
             let from = data.startIndex + part * size
             let chunk = data[from..<min(from + size, data.endIndex)]
-            let reply = try await repeating("file", ["tab": tab, "req": req, "name": name, "size": data.count, "part": part,
-                                                     "parts": parts, "data": chunk.base64EncodedString()], tries: 4)
+            let fields: [String: Any] = ["req": req, "name": name, "size": data.count, "part": part, "parts": parts, "data": chunk.base64EncodedString()]
+            let reply = try await repeating("file", fields.merging(target) { $1 }, tries: 4)
             progress(Double(part + 1) / Double(parts))
             if part == parts - 1, let path = reply["path"] as? String, !path.isEmpty { return path }
         }
@@ -355,6 +357,24 @@ final class RemoteMacSession: ObservableObject {
 
     /// Открытый ключ, с которым этот Mac будет слушать уведомления. nil: больше не будет, тот Mac ключ забывает.
     func registerAlerts(_ pub: Data?) async throws { _ = try await ask("alerts", ["pub": pub?.b64u ?? ""]) }
+
+    /// Картинка или начало текста по ссылке из ответа Codex.
+    func preview(_ tab: String, link: String) async throws -> CodexPreview {
+        var data = Data()
+        var size: Int?
+        while true {
+            try Task.checkCancellation()
+            let part = try await ask("preview", ["tab": tab, "link": link, "offset": data.count])
+            guard part["t"] as? String == "preview", let name = part["name"] as? String,
+                  let count = part["size"] as? Int, (1...CodexPreview.maxBytes).contains(count), size == nil || size == count,
+                  part["offset"] as? Int == data.count, let encoded = part["data"] as? String,
+                  let block = Data(base64Encoded: encoded), block.count == min(CodexPreview.partSize, count - data.count)
+            else { throw RemoteMacError.refused("bad-request") }
+            data.append(block)
+            if data.count == count { return CodexPreview(name: name, data: data) }
+            size = count
+        }
+    }
 
     /// Клавиша из списка RemoteInput.keys.
     func key(_ tab: String, _ key: String) async throws { _ = try await ask("key", ["tab": tab, "key": key]) }
@@ -394,21 +414,36 @@ final class RemoteMacSession: ObservableObject {
         RemoteMacWire.sessions(try await ask("sessions", ["project": project]))
     }
 
-    /// Новая вкладка агента, возвращает ее id. via: nil маршрут по умолчанию, "" каскад, иначе подписка. Напрямую тот
-    /// Mac сессию не откроет, отказ route.
-    func open(project: String, agent: String, text: String? = nil, via: String? = nil, model: String? = nil) async throws -> String {
-        var fields: [String: Any] = ["project": project, "agent": agent]
+    /// Новая вкладка агента, возвращает ее id.
+    func open(project: String, agent: String, text: String? = nil, route: RemoteRoute = .standard, model: String? = nil) async throws -> String {
+        var fields = try wire(route)
+        fields["project"] = project
+        fields["agent"] = agent
         if let text, !text.isEmpty { fields["text"] = text }
-        if let via { fields["via"] = via }
         if let model { fields["model"] = model }
         return try await opened(fields)
     }
 
     /// Продолжить сохраненную сессию. Уже открытая отвечает своей вкладкой.
-    func resume(project: String, session: RemoteSession, via: String? = nil) async throws -> String {
-        var fields: [String: Any] = ["project": project, "agent": session.agent, "resume": session.id]
-        if let via { fields["via"] = via }
+    func resume(project: String, session: RemoteSession, route: RemoteRoute = .standard) async throws -> String {
+        var fields = try wire(route)
+        fields["project"] = project
+        fields["agent"] = session.agent
+        fields["resume"] = session.id
         return try await opened(fields)
+    }
+
+    /// Старая версия поля direct не знает и молча открыла бы сессию маршрутом по умолчанию.
+    private func wire(_ route: RemoteRoute) throws -> [String: Any] {
+        if route == .direct, !hello.canDirect { throw RemoteMacError.refused("unsupported") }
+        return route.wire
+    }
+
+    /// Контекст вкладки Codex в новый Claude Code на том Mac, возвращает id его вкладки. direct: маршрут, который
+    /// человек видел в вопросе.
+    func moveToClaude(_ tab: String, direct: Bool) async throws -> String {
+        guard let opened = try await ask("move-to-claude", ["tab": tab, "direct": direct])["tab"] as? String else { throw RemoteMacError.broken("no tab") }
+        return opened
     }
 
     private func opened(_ fields: [String: Any]) async throws -> String {
@@ -455,10 +490,12 @@ final class RemoteMacSession: ObservableObject {
     }
 
     /// Агент в ветке параллельной задачи.
-    func openParallel(project: String, branch: String, agent: String, text: String? = nil, via: String? = nil, model: String? = nil) async throws -> RemoteOpened {
-        var fields: [String: Any] = ["project": project, "branch": branch, "agent": agent]
+    func openParallel(project: String, branch: String, agent: String, text: String? = nil, route: RemoteRoute = .standard, model: String? = nil) async throws -> RemoteOpened {
+        var fields = try wire(route)
+        fields["project"] = project
+        fields["branch"] = branch
+        fields["agent"] = agent
         if let text, !text.isEmpty { fields["text"] = text }
-        if let via { fields["via"] = via }
         if let model { fields["model"] = model }
         return try Self.openedOrWhy(await ask("parallel-open", fields, extra: 15))
     }

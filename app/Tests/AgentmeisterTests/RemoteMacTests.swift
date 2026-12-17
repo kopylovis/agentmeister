@@ -400,7 +400,7 @@ private func approval(_ rid: String) -> RemoteApproval {
     #expect(saved.map(\.id) == ["s1", "s2"] && saved[0].branch == "main" && saved[0].tab == "a" && saved[1].elsewhere)
     #expect(try await s.resume(project: projects[0].id, session: saved[0]) == "a")
     await #expect(throws: RemoteMacError.refused("live")) { try await s.resume(project: projects[0].id, session: saved[1]) }
-    #expect(try await s.open(project: projects[0].id, agent: "claude", text: "начни", via: "work") == "new")
+    #expect(try await s.open(project: projects[0].id, agent: "claude", text: "начни", route: .proxy("work")) == "new")
     #expect(net.tabs.openedVia == .some("work"))
     #expect(try await s.prompts("a") == ["второй", "первый"])
     #expect(try await s.commands("a") == [RemoteCommand(name: "compact", description: "Summarize", source: "builtin")])
@@ -1503,7 +1503,7 @@ private func uploadsDir(_ net: Net) -> String {
     // срез с ненулевым началом: индексы частей не должны считаться от нуля
     let data = Data((0..<(RemoteUploads.partSize * 3 + 7)).map { UInt8($0 % 251) }).dropFirst(3)
     var seen: [Double] = []
-    let path = try await s.upload("a", name: "снимок экрана.png", data: data) { part in
+    let path = try await s.upload(.tab("a"), name: "снимок экрана.png", data: data) { part in
         seen.append(part)
         // ответ на вторую часть пришел, и связь пропала
         if seen.count == 2 { net.drop() }
@@ -1511,7 +1511,7 @@ private func uploadsDir(_ net: Net) -> String {
     #expect(path.hasPrefix(dir) && path.hasSuffix("снимок_экрана.png"))
     #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == data)
     #expect(seen.count == 4 && seen.last == 1 && net.dials == 3)
-    await #expect(throws: RemoteMacError.refused("read-only")) { try await s.upload("t", name: "a.txt", data: Data([1])) }
+    await #expect(throws: RemoteMacError.refused("read-only")) { try await s.upload(.tab("t"), name: "a.txt", data: Data([1])) }
 }
 
 @MainActor
@@ -2211,4 +2211,57 @@ private final class PageWeb: RemoteWebSource {
             && BrowserModel.loopback(URL(string: "http://127.1.2.3/")!) && !BrowserModel.loopback(URL(string: "http://192.168.1.2/")!))
     model.close()
     #expect(!tunnel.running)
+}
+
+@MainActor @Test func remoteNewSessionRouteFollowsThatMac() throws {
+    let routes = RemoteRoutes(subs: [.init(name: "main")], cascadeExit: nil,
+                              defaults: ["claude": .init(mode: "direct"), "codex": .init(mode: "proxy", via: "main"), "agy": .init(mode: "ask")])
+    func start(_ agent: String, _ direct: Bool = true) -> RemoteRoute? { RemoteNewSessionSheet.startRoute(routes, agent: agent, canDirect: direct) }
+    #expect(start("claude") == .direct && start("claude", false) == .proxy(""))
+    #expect(start("codex") == .proxy("main") && start("agy") == nil)
+    // без proxy напрямую выбирает человек
+    #expect(RemoteNewSessionSheet.startRoute(nil, agent: "claude", canDirect: true) == nil)
+}
+
+@MainActor @Test func remoteMacOpensDirectWithFilesAndMovesCodex() async throws {
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)
+    s.start()
+    defer { s.stop() }
+    try await until("online") { s.connection == .online }
+    let project = try await s.projects().projects[0].id
+    let path = try await s.upload(.project(project), name: "log.txt", data: Data("x".utf8))
+    #expect(path.hasSuffix("/log.txt"))
+    #expect(try await s.open(project: project, agent: "claude", text: path, route: .direct) == "new")
+    #expect(net.tabs.openedRoute == .direct)
+    #expect(try await s.moveToClaude("a", direct: false) == "moved")
+    await #expect(throws: RemoteMacError.refused("gone")) { try await s.moveToClaude("a", direct: true) }
+}
+
+@MainActor @Test func remoteCodexChoiceChecksTheLiveDialogBeforeSendingKeysOrText() async throws {
+    _ = NSApplication.shared
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)
+    let workspace = Workspace()
+    let tab = TerminalTab(spec: LaunchSpec(projectName: "test", projectPath: "/tmp", agent: .codex, direct: true, demoScreen: "/dev/null"))
+    let id = tab.id.uuidString
+    workspace.tabs = [tab]
+    net.host.source = workspace
+    s.start()
+    defer { s.stop(); tab.terminate() }
+    try await until("online") { s.connection == .online }
+    func render(_ lines: [String]) {
+        tab.view.feed(text: "\u{1b}[2J\u{1b}[H" + lines.joined(separator: "\r\n"))
+    }
+    render(["• Queued follow-up inputs", "? 2 questions", "⇧← to answer", "› Ask Codex to do anything"])
+    let queued = try await s.screen(id)
+    let first = try #require(queued.choice)
+    try await s.choose(id, first, key: "shift-left")
+    render(["• Queued follow-up inputs", "Choose a color?", "1. Red", "2. Blue", "› 3. Other", "enter submit   ⌃] skip   ⇧→ main prompt"])
+    let expanded = try await s.screen(id)
+    let mark = try #require(expanded.choice?.answerMark)
+    await #expect(throws: RemoteMacError.refused("gone")) { try await s.choose(id, first, key: "shift-left") }
+    try await s.send(id, text: "Green", answerMark: mark)
+    render(["Folder access", "/tmp/project", "Trust this folder?", "› 1. Trust and continue", "  2. Open restricted", "enter continue · esc back"])
+    await #expect(throws: RemoteMacError.refused("gone")) { try await s.send(id, text: "1", answerMark: mark) }
+    let folder = try await s.screen(id)
+    try await s.choose(id, #require(folder.choice), key: "2")
 }

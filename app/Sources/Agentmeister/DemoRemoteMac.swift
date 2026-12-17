@@ -39,8 +39,11 @@ extension RemoteMacMode {
                                         project: "storefront", title: tabs[2].title, agent: "claude", at: 0, tab: "c")]
         }
         var hello = RemoteMacHello()
-        hello.agents = ["claude", "codex"]
+        hello.agents = scene == "remote-mac-new-direct" ? LaunchSpec.Agent.allCases.map(\.rawValue) : ["claude", "codex"]
         hello.canTranslate = true
+        hello.canDirect = true
+        hello.canNewFiles = true
+        hello.canMoveToClaude = true
         hello.canQueueEdit = true
         hello.keys = Set(RemoteInput.extraKeys)
         hello.canStopSubtasks = true
@@ -123,6 +126,9 @@ extension RemoteMacMode {
                 + [.init(name: "release-notes", description: l.t("Что нового для магазинов приложений", "What's new for the app stores"), source: "user"),
                    .init(name: "replay-webhook", description: l.t("Повторить доставку вебхука по его id", "Deliver a webhook again by its id"), source: "project")]
             insert("/re", into: "a")
+        case "remote-mac-move":
+            select("b")
+            moving = self.tab
         case "remote-mac-translate": insert("Проверь повтор вебхуков", into: "a")
         case "remote-mac-browser": askBrowser()
         case "remote-mac-project": review = .project("1")
@@ -146,7 +152,7 @@ extension RemoteMacMode {
         case "remote-mac-pair":
             leave()
             showPairing = true
-        case "remote-mac-new": askNewSession()
+        case "remote-mac-new", "remote-mac-new-direct", "remote-mac-new-resume": askNewSession()
         case "remote-mac-notes": showNotes = true
         case "remote-mac-palette": showPalette = true
         case "remote-mac-find":

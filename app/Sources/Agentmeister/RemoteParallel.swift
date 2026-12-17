@@ -72,7 +72,7 @@ extension Workspace {
               let p = state.projects.first(where: { RemoteProject.id($0.path) == task.project }) else { return .failure(.noProject) }
         guard let text = RemoteInput.clean(task.text) else { return .failure(.badText) }
         let subscription: String?
-        switch remoteSubscription(state, target: RouteTarget(.claude), via: task.via) {
+        switch remoteSubscription(state, target: RouteTarget(.claude), route: task.via.map(RemoteRoute.proxy) ?? .standard) {
         case .failure(let r): return .failure(r)
         case .success(let s): subscription = s
         }
@@ -97,7 +97,7 @@ extension Workspace {
     }
 
     /// Вкладка в worktree задачи. Уже открытая отвечает собой: второй агент на той же ветке не нужен.
-    func remoteParallelOpen(project: String, branch: String, agent: String, prompt: String?, via: String?, model: String?) async -> Result<RemoteOpened, RemoteRefusal> {
+    func remoteParallelOpen(project: String, branch: String, agent: String, prompt: String?, route: RemoteRoute, model: String?) async -> Result<RemoteOpened, RemoteRefusal> {
         guard let p = Backend.main?.state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
         guard let data: ProjectData = await Backend.json(["app-state", "project", p.path]) else { return .failure(.failed) }
         guard let task = data.parallel?.first(where: { $0.branch == branch }) else { return .failure(.gone) }
@@ -105,7 +105,7 @@ extension Workspace {
             return visibleTab(tab.id.uuidString) == nil ? .failure(.live) : .success(.tab(tab.id.uuidString))
         }
         if task.running { return .failure(.live) }
-        return remoteStart(name: p.name + " · " + branch, path: task.path, agent: agent, prompt: prompt, via: via, model: model).map { .tab($0) }
+        return remoteStart(name: p.name + " · " + branch, path: task.path, agent: agent, prompt: prompt, route: route, model: model).map { .tab($0) }
     }
 
     func remoteParallelFinish(project: String, branch: String, action: String, force: Bool) -> RemoteRefusal? {

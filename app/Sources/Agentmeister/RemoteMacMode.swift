@@ -31,6 +31,8 @@ final class RemoteMacMode: ObservableObject {
     private(set) var searchQuery = ""
     /// Вкладка, которую просят закрыть: агент на том Mac завершится, поэтому сначала вопрос.
     @Published var closing: RemoteTab?
+    /// Вкладка Codex, контекст которой просят перенести в Claude Code.
+    @Published var moving: RemoteTab?
     /// Экран проекта или изменений вкладки вместо самой вкладки.
     @Published var review: RemotePlace?
     /// Спросить, перезапускать ли Agentmeister на том Mac.
@@ -59,6 +61,8 @@ final class RemoteMacMode: ObservableObject {
     @Published private(set) var draftPushes = 0
     /// ⌘⇧T в меню: перевести то, что в поле запроса.
     @Published private(set) var translateRequests = 0
+    /// То же для первого запроса в листе новой сессии.
+    @Published private(set) var translateNewRequests = 0
     private var files: [String: RemoteAttachments] = [:]
 
     private let store: RemoteMacStore
@@ -465,7 +469,7 @@ final class RemoteMacMode: ObservableObject {
     /// Файлы к запросу этой вкладки.
     func attachments(_ tab: String, _ session: RemoteMacSession) -> RemoteAttachments {
         if let a = files[tab] { return a }
-        let a = RemoteAttachments(session: session, tab: tab)
+        let a = RemoteAttachments(session: session, place: .tab(tab))
         // чужой сеанс: вид еще рисуется, а окно уже ушло от этого Mac
         if session === self.session { files[tab] = a }
         return a
@@ -554,6 +558,7 @@ final class RemoteMacMode: ObservableObject {
             return switch action {
             // поверх вкладки экран проекта: ⌘W закрывает его, а не агента под ним
             case .closeTab: review == nil && tab?.readOnly != false
+            case .translateInput where showNewSession: session?.hello.canTranslate != true
             case .translateInput: review != nil || tab?.readOnly != false || session?.hello.canTranslate != true
             case .parallel: session?.hello.canParallel != true
             case .previousPrompt, .nextPrompt: review != nil || feed?.prompts.marks.isEmpty != false
@@ -573,7 +578,7 @@ final class RemoteMacMode: ObservableObject {
         case .nextTab: selectNeighbor(1)
         case .previousTab: selectNeighbor(-1)
         case .waitingTab: selectWaiting()
-        case .translateInput: translateRequests += 1
+        case .translateInput: if showNewSession { translateNewRequests += 1 } else { translateRequests += 1 }
         case .palette: showPalette = true
         case .parallel: askParallel()
         case .browser: askBrowser()

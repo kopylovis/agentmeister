@@ -9,8 +9,8 @@ Answering agents from the Agentmeister phone app, and controlling another Mac fr
 The Agentmeister app for Android and iPhone sees the Mac's tabs and answers agents without the phone ever talking to
 Anthropic, OpenAI or Google. Only the Mac does, on its own route, so the phone doesn't reveal your region. It works for
 Claude Code, Codex and Antigravity. The iPhone app installs [from TestFlight](https://testflight.apple.com/join/vsGDyrRV).
-The Android app comes by invitation through Firebase App Distribution, ask for one
-[on the site](https://remote.monoroh.com/access/).
+For Android, download [the APK](https://github.com/kopylovis/agentmeister-mobile-releases/releases/latest/download/agentmeister.apk),
+and all its versions are in [agentmeister-mobile-releases](https://github.com/kopylovis/agentmeister-mobile-releases).
 
 <p>
   <img src="screenshots/iphone-tabs-dark.png#gh-dark-mode-only" width="260" alt="Tabs on an iPhone"><img src="screenshots/iphone-tabs-light.png#gh-light-mode-only" width="260" alt="Tabs on an iPhone">
@@ -58,9 +58,12 @@ suggestion. Long press on send gives Send now (Ctrl+Enter in Claude Code) for a 
 Code input on the Mac, such as a note after Chat in main session, shows above the prompt bar, and your prompt follows
 it. The keys are Esc, Ctrl-C, arrows, y/n and digits.
 
-You can start a session on the agent's default proxied route (never direct) and close agent tabs. A new Ori Code session
-can use any OpenRouter model, the Mac's default is filled in. Terminal tabs are
-view-only.
+You can start, resume and close agent sessions. A new one takes the agent's default route from the Mac, and you can pick
+another: the cascade, a subscription or Direct, which shows a warning because the agent then runs without the proxy and
+the sandbox. Files and translation to English work in the first prompt too. A new Ori Code session can use any
+OpenRouter model, the Mac's default is filled in. Share with Claude Code in a Codex tab's menu opens a new Claude Code
+tab with its context on the same route. These need a current Agentmeister on the Mac, with an older one the phone offers
+proxied routes only. Terminal tabs are view-only.
 
 ### Answers
 
@@ -137,7 +140,7 @@ the break is on the part that didn't answer.
 ### Working with its tabs
 
 You see the tabs and their screens, send prompts, answer questions, plans and permission requests, and open, resume
-and close sessions. Sessions open only through that Mac's proxy. Terminal tabs are view-only. The screen refreshes as
+and close sessions. New sessions go through that Mac's proxy or directly, files and translation work in the first prompt too. Terminal tabs are view-only. The screen refreshes as
 soon as the agent prints something.
 
 Files up to 100 MB go with the prompt. Paste them with ⌘V, drop them on the tab or use the paperclip. The file is

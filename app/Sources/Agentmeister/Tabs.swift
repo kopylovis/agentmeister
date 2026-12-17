@@ -1677,12 +1677,12 @@ final class Workspace: ObservableObject {
         DockAttention.update(waiting: tabs.filter { $0.running && $0.status == "waiting" }.count)
     }
 
-    /// Новая вкладка Claude Code в том же проекте и маршруте с контекстом треда Codex: /import-codex <id>.
-    func moveToClaude(_ tab: TerminalTab) {
-        guard tab.spec.agent == .codex, tab.spec.utility == nil, let sid = tab.sessionId else { return }
-        var spec = LaunchSpec(projectName: tab.spec.projectName, projectPath: tab.spec.projectPath, direct: tab.spec.direct,
-                              subscription: tab.spec.subscription)
-        spec.firstPrompt = "/import-codex " + sid
+    func moveToClaude(_ tab: TerminalTab, state: AppState,
+                      present: @MainActor (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) {
+        let source = tab.spec
+        guard source.codexSession, let sid = tab.sessionId, tabs.contains(where: { $0 === tab }) else { return }
+        guard let spec = CodexTransfer.tab.confirmed(CodexTransfer.destination(source), sessionID: sid, state: state, present: present),
+              tab.sessionId == sid, tab.spec == source, tabs.contains(where: { $0 === tab }) else { return }
         open(spec)
     }
 
@@ -2372,6 +2372,14 @@ final class AppTerminalView: LocalProcessTerminalView {
             view.noteExitAsked(event, modifiers: modifiers)
             if view.handlePromptDelete(event, modifiers: modifiers) { return nil }
             if modifiers == .command, event.shortcutLetter == "x", view.cutPromptText() { return nil }
+            if modifiers == .shift, [123, 124].contains(event.keyCode), view.tab?.spec.codexSession == true,
+               let rows = view.terminalContentSnapshot(region: .viewport)?.rows,
+               let interaction = CodexInteraction.read(rows.map(\.text)),
+               let sequence = interaction.choice.shiftArrow(event.keyCode).flatMap({ CodexInteraction.keys[$0] }) {
+                view.endPromptKeys()
+                view.press(sequence)
+                return nil
+            }
             // ⇧← ⇧→ по символу, ⌥⇧ и ⌃⇧ по слову, ⌘⇧ до края строки, ⌘⇧↑ ⌘⇧↓ до края ввода
             let arrows: [UInt16: Bool] = [123: false, 124: true, 126: false, 125: true]
             let vertical = event.keyCode == 126 || event.keyCode == 125
@@ -2598,7 +2606,7 @@ final class AppTerminalView: LocalProcessTerminalView {
         return path.map { special.contains($0) ? "\\" + String($0) : String($0) }.joined()
     }
 
-    private var downloadPress: (point: NSPoint, label: String?)?
+    private var downloadPress: (point: NSPoint, label: String?, save: Bool)?
 
     /// `inRow` says the press was on an input row, a drag may also start above or below the input.
     private var promptPress: (line: PromptMouseLine, offset: Int, clicks: Int, inRow: Bool)?
@@ -2924,13 +2932,14 @@ final class AppTerminalView: LocalProcessTerminalView {
             return
         }
         if tab?.spec.codexSession == true, event.clickCount == 1,
-           event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+           event.modifierFlags.contains(.command), event.modifierFlags.intersection([.control, .shift]).isEmpty,
            let snapshot = terminalContentSnapshot(region: .viewport) {
             let index = characterIndex(for: event.locationInWindow)
             let cols = snapshot.dimensions.cols
             if cols > 0, index >= 0, snapshot.rows.indices.contains(index / cols) {
-                let label = CodexImageDownload.label(in: snapshot.rows[index / cols], at: index % cols)
-                downloadPress = (event.locationInWindow, label)
+                let row = snapshot.rows[index / cols]
+                let label = CodexFiles.clicked(row, at: index % cols) ?? CodexImageDownload.label(in: row, at: index % cols)
+                downloadPress = (event.locationInWindow, label, event.modifierFlags.contains(.option))
             }
         }
         if let hit = promptHit(event, drag: true) {
@@ -2963,13 +2972,32 @@ final class AppTerminalView: LocalProcessTerminalView {
         }
         super.mouseUp(with: event)
         finishPromptGesture(event)
-        if let label = downloadPress?.label, let tab, let session = tab.sessionId {
+        if let click = downloadPress, let label = click.label, let tab {
             let project = URL(fileURLWithPath: tab.spec.projectPath, isDirectory: true)
-            saveClickedImage {
-                CodexImageDownload.source(label: label, session: session, project: project)
+            if let file = CodexFiles(project: project).resolve(label), openCodexFile(file, save: click.save, project: project) {
+                downloadPress = nil
+                return
+            }
+            if let session = tab.sessionId {
+                Task {
+                    let url = await Task.detached(priority: .userInitiated) {
+                        CodexImageDownload.source(label: label, session: session, project: project)
+                    }.value
+                    if let url { _ = openCodexFile(url, save: click.save, project: project) }
+                }
             }
         }
         downloadPress = nil
+    }
+
+    private func openCodexFile(_ file: URL, save: Bool, project: URL) -> Bool {
+        guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return false }
+        if save {
+            saveClickedImage { CodexImageDownload.localImage(file, project: project) }
+        } else {
+            showPreview(file)
+        }
+        return true
     }
 
     private func saveClickedImage(_ source: @escaping @Sendable () -> URL?) {
@@ -2990,13 +3018,11 @@ final class AppTerminalView: LocalProcessTerminalView {
 
     override func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
         promptPress = nil
-        if downloadPress != nil, let tab {
+        if let click = downloadPress, let tab {
             downloadPress = nil
             let project = URL(fileURLWithPath: tab.spec.projectPath, isDirectory: true)
-            if let link = URL(string: request.link), let url = CodexImageDownload.localImage(link, project: project) {
-                saveClickedImage { url }
-                return
-            }
+            if let link = URL(string: request.link), link.isFileURL || link.scheme == nil, link.host?.isEmpty != false,
+               let url = CodexFiles(project: project).resolve(link.path), openCodexFile(url, save: click.save, project: project) { return }
         }
         // ссылку из терминала диалога входа диалог открывает сам, там же, где страницу от BROWSER
         if tab?.spec.signInDialog == true, let url = URL(string: request.link), ProxyBrowser.shared.offer(url) {

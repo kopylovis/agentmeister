@@ -323,19 +323,22 @@ final class FakeTabs: RemoteTabSource {
                      defaults: ["claude": .init(mode: "proxy", via: "work"), "codex": .init(mode: "proxy"), "agy": .init(mode: "ask"), "browser": .init(mode: "proxy")])
     }
     var openedVia: String??
+    var openedRoute: RemoteRoute?
     func remoteChoiceAnswer(_ id: String, key: String) -> RemoteRefusal? { remoteKey(id, key: key) }
     var oriModel: String? = nil
     func remoteAgents() -> [String] { ["claude", "codex", "agy", "ori"] }
     func remoteOriModel() -> String? { oriModel }
     var openedModel: String?
-    func remoteOpen(project: String, agent: String, prompt: String?, via: String?, model: String?) -> Result<String, RemoteRefusal> {
+    func remoteOpen(project: String, agent: String, prompt: String?, route: RemoteRoute, model: String?) -> Result<String, RemoteRefusal> {
         guard project == RemoteProject.id("/Users/x/ledger") else { return .failure(.noProject) }
         guard ["claude", "codex", "agy", "ori"].contains(agent) else { return .failure(.badAgent) }
         if agent == "ori" && model == nil && oriModel == nil { return .failure(.noModel) }
         openedModel = model
-        if directDefault && via == nil { return .failure(.route) }
+        if directDefault && route == .standard { return .failure(.route) }
+        let via: String? = if case .proxy(let name) = route { name } else { nil }
         openedVia = .some(via)
-        tabs.append(RemoteTab(id: "new", title: prompt ?? "", project: "ledger", agent: agent, status: "busy", direct: false,
+        openedRoute = route
+        tabs.append(RemoteTab(id: "new", title: prompt ?? "", project: "ledger", agent: agent, status: "busy", direct: route == .direct,
                               subscription: via, exit: "KZ", strict: false, readOnly: false))
         return .success("new")
     }
@@ -376,14 +379,17 @@ final class FakeTabs: RemoteTabSource {
         if text.hasPrefix("/") { done(nil, "слэш-команда") } else { done("check the tests", nil) }
         return nil
     }
-    var resumed: [(String, String?)] = []
-    func remoteResume(project: String, agent: String, session: String, via: String?) -> Result<String, RemoteRefusal> {
+    func remoteMoveToClaude(_ id: String, direct: Bool) -> Result<String, RemoteRefusal> {
+        tabs.first { $0.id == id }?.direct == direct ? .success("moved") : .failure(.gone)
+    }
+    var resumed: [(String, RemoteRoute)] = []
+    func remoteResume(project: String, agent: String, session: String, route: RemoteRoute) -> Result<String, RemoteRefusal> {
         guard project == RemoteProject.id("/Users/x/ledger") else { return .failure(.noProject) }
         switch session {
         case "s1": return .success("a")
         case "s2": return .failure(.live)
         case "s3":
-            resumed.append((session, via))
+            resumed.append((session, route))
             return .success("r3")
         default: return .failure(.gone)
         }
@@ -430,7 +436,7 @@ final class FakeTabs: RemoteTabSource {
                               subscription: task.via, exit: "KZ", strict: false, readOnly: false, parent: task.from))
         return .success(.tab("par"))
     }
-    func remoteParallelOpen(project: String, branch: String, agent: String, prompt: String?, via: String?, model: String?) async -> Result<RemoteOpened, RemoteRefusal> {
+    func remoteParallelOpen(project: String, branch: String, agent: String, prompt: String?, route: RemoteRoute, model: String?) async -> Result<RemoteOpened, RemoteRefusal> {
         branch == "par/x" ? .success(.tab("a")) : .failure(.gone)
     }
     func remoteParallelFinish(project: String, branch: String, action: String, force: Bool) -> RemoteRefusal? {
@@ -485,7 +491,7 @@ final class FakeTabs: RemoteTabSource {
     func remoteIcon(_ id: String) -> Data? { icons[id] }
     func remoteCommands(_ id: String) -> Result<[RemoteCommand], RemoteRefusal> {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .failure(.noTab) }
-        return tab.readOnly ? .failure(.readOnly) : .success([RemoteCommand(name: "compact", description: String(repeating: "Summarize", count: bigCommands ? 10_000 : 1), source: "builtin")])
+        return tab.readOnly ? .failure(.readOnly) : .success([RemoteCommand(name: bigCommands ? String(repeating: "compact", count: 10_000) : "compact", description: "Summarize", source: "builtin")])
     }
     func remoteNotes() -> [RemoteNote] {
         [RemoteNote(id: "n1", tag: "Heads up", headline: "Фикс по догадке", project: "ledger", tab: "a", at: 1_797_145_727, detail: nil, read: notesRead.contains("n1"), times: 1)]
@@ -751,7 +757,7 @@ final class FakeApprovals: RemoteApprovalSource {
 
 
 @MainActor
-@Test func remotePhoneStartsAndClosesSessionsButNeverDirect() async throws {
+@Test func remotePhoneStartsAndClosesSessionsAndGoesDirectOnlyWhenAsked() async throws {
     var phone = Phone()
     let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
     let tabs = FakeTabs()
@@ -792,6 +798,25 @@ final class FakeApprovals: RemoteApprovalSource {
     tabs.tabs.removeAll { $0.id == "new" }
     #expect(try ask(["t": "new", "id": 21, "project": pid, "agent": "claude", "via": "main"])["tab"] as? String == "new")
     #expect(tabs.openedVia == .some("main"))
+    // напрямую только по явному полю; спорные поля не угадываются
+    tabs.tabs.removeAll { $0.id == "new" }
+    #expect(hello["direct"] as? Bool == true)
+    for wrong: [String: Any] in [["direct": true, "via": "main"], ["direct": false], ["direct": "yes"], ["via": 1]] {
+        let msg = ["t": "new", "id": 22, "project": pid, "agent": "claude"].merging(wrong) { $1 }
+        #expect(try ask(msg)["error"] as? String == "bad-request", "\(wrong)")
+    }
+    #expect(tabs.openedRoute == .proxy("main"))
+    #expect(try ask(["t": "new", "id": 23, "project": pid, "agent": "claude", "direct": true])["tab"] as? String == "new")
+    #expect(tabs.openedRoute == .direct && tabs.tabs.last?.direct == true)
+    // файл к первому запросу: вкладки еще нет, проект должен быть из списка
+    let file: [String: Any] = ["t": "file", "id": 24, "req": "r1", "name": "a.txt", "size": 1, "part": 0, "parts": 1, "data": "AQ=="]
+    #expect(try ask(file.merging(["project": "nope"]) { $1 })["error"] as? String == "no-project")
+    #expect(try ask(file.merging(["project": pid, "tab": "a"]) { $1 })["error"] as? String == "bad-request")
+    #expect((try ask(file.merging(["project": pid]) { $1 })["path"] as? String)?.hasSuffix("/a.txt") == true)
+    // контекст Codex в Claude: каким маршрутом, человек видел в вопросе
+    #expect(try ask(["t": "move-to-claude", "id": 25, "tab": "a"])["error"] as? String == "bad-request")
+    #expect(try ask(["t": "move-to-claude", "id": 26, "tab": "a", "direct": true])["error"] as? String == "gone")
+    #expect(try ask(["t": "move-to-claude", "id": 27, "tab": "a", "direct": false])["tab"] as? String == "moved")
     #expect(try ask(["t": "close", "id": 6, "tab": "t"])["error"] as? String == "read-only")
     #expect(try ask(["t": "close", "id": 7, "tab": "new"])["t"] as? String == "ok")
     #expect(!tabs.tabs.contains { $0.id == "new" })
@@ -857,7 +882,7 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "new", "id": 4, "project": pid, "agent": "claude", "resume": "s1"])["tab"] as? String == "a")
     #expect(try ask(["t": "new", "id": 5, "project": pid, "agent": "codex", "resume": "s2"])["error"] as? String == "live")
     #expect(try ask(["t": "new", "id": 6, "project": pid, "agent": "claude", "resume": "s3", "via": ""])["tab"] as? String == "r3")
-    #expect(tabs.resumed.first?.0 == "s3" && tabs.resumed.first?.1 == "")
+    #expect(tabs.resumed.first?.0 == "s3" && tabs.resumed.first?.1 == .proxy(""))
     #expect(try ask(["t": "new", "id": 7, "project": pid, "agent": "claude", "resume": "zz"])["error"] as? String == "gone")
     // запрос вместе с продолжением не принимается, а без resume new открывает новую сессию как раньше
     #expect(try ask(["t": "new", "id": 8, "project": pid, "agent": "claude", "resume": "s3", "text": "привет"])["error"] as? String == "bad-request")
@@ -1376,6 +1401,38 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(custom.map(\.name) == ["where", "front:test", "release"])
     #expect(custom.first?.description == "Project version" && custom.first?.source == "project")
     #expect(list.first?.name == "compact")
+    #expect(list.contains { $0.name == "rate-limit-options" && $0.source == "builtin" })
+    #expect(Set(list.map(\.name)).count == list.count)
+}
+
+@Test func remoteCommandsReadPluginsAndAccountSkills() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("plug-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    func write(_ path: String, _ text: String) throws {
+        let dir = (root + path as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try text.write(toFile: root + path, atomically: true, encoding: .utf8)
+    }
+    let skill = "---\ndescription: Does it\n---\n"
+    for plugin in ["on", "off", "other"] { try write("/cache/\(plugin)/skills/go/SKILL.md", skill) }
+    try write("/cache/on/commands/run.md", skill)
+    try write("/home/skills/synced/account/docx/SKILL.md", skill)
+    try write("/home/settings.json", #"{"enabledPlugins":{"on@m":true,"off@m":true,"other@m":true}}"#)
+    try write("/proj/.claude/settings.json", #"{"enabledPlugins":{"off@m":false}}"#)
+    try write("/home/plugins/installed_plugins.json", """
+    {"version":2,"plugins":{"on@m":[{"scope":"user","installPath":"\(root)/cache/on"}],"off@m":[{"scope":"user","installPath":"\(root)/cache/off"}],
+    "other@m":[{"scope":"project","projectPath":"/elsewhere","installPath":"\(root)/cache/other"}]}}
+    """)
+    let list = RemoteCommands.claude(project: root + "/proj", claudeHome: root + "/home").filter { $0.source != "builtin" }
+    #expect(list.map(\.name) == ["docx", "on:run", "on:go"])
+}
+
+@Test func remoteCommandsFitOneMessageWithoutLosingCommands() throws {
+    let many = (0..<300).map { RemoteCommand(name: "skill-\($0)", description: String(repeating: "\"я", count: 70), source: "user") }
+    let fit = RemoteCommands.fit(many)
+    #expect(fit.map(\.name) == many.map(\.name))
+    #expect(try JSONSerialization.data(withJSONObject: fit.map(\.json)).count < 60_000)
+    #expect(RemoteCommands.fit(Array(many.prefix(5))) == Array(many.prefix(5)))
 }
 
 @Test func remoteScreenDropsAClaudeComposerWithTheSessionNameInItsRule() {

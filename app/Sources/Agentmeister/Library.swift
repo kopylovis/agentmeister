@@ -345,11 +345,14 @@ struct SessionDetail: View {
         guard case let (preview, shownId)? = shown, shownId == id else { return }
         let home = preview.home ?? ""
         let project = backend.state.project(containing: home)
-        var spec = LaunchSpec(projectName: project?.name ?? (home as NSString).lastPathComponent, projectPath: project?.path ?? home,
-                              direct: backend.state.routeDirect(.claude),
-                              subscription: backend.state.defaultSubscription(.claude))
-        spec.firstPrompt = "/import-codex " + id
-        workspace.launch(spec, state: backend.state, ui: ui)
+        let state = backend.state
+        let destination = LaunchSpec(projectName: project?.name ?? (home as NSString).lastPathComponent,
+                                     projectPath: project?.path ?? home, direct: state.routeDirect(.claude),
+                                     subscription: state.defaultSubscription(.claude))
+        let transfer: CodexTransfer = state.askRoute(.claude) ? .chooseRoute : .library
+        guard let spec = transfer.confirmed(destination, sessionID: id, state: state),
+              shown?.id == id else { return }
+        workspace.launch(spec, state: state, ui: ui)
         onOpened()
     }
 

@@ -21,8 +21,7 @@ enum RemoteMacText {
         case "busy": l.t("Тот Mac еще занят прошлыми запросами", "The other Mac is still busy with earlier requests")
         case "no-project": l.t("Этого проекта на том Mac нет", "That project isn't on the other Mac")
         case "bad-agent": l.t("Такого агента на том Mac нет", "That agent isn't on the other Mac")
-        case "route": l.t("Отсюда сессии открываются только через proxy. Выбери маршрут через proxy",
-                          "Sessions open only via proxy from here. Pick a proxy route")
+        case "route": l.t("Этот маршрут на том Mac недоступен, выбери другой", "That route isn't available on the other Mac, pick another one")
         case "no-model": l.t("На том Mac не выбрана модель для Ori", "No Ori model is chosen on the other Mac")
         case "no-key": l.t("На том Mac нет ключа для перевода", "The other Mac has no translation key")
         case "web-off": l.t("На том Mac выключен браузер для телефона и другого Mac. Включи его там: Настройки → Удаленный доступ",
@@ -777,6 +776,9 @@ struct RemoteTabChip: View {
                 }
                 .disabled(!online)
             }
+            if tab.agent == "codex", !tab.readOnly, RemoteMacMode.shared.session?.hello.canMoveToClaude == true {
+                Button(l.moveToClaude) { RemoteMacMode.shared.moving = tab }.disabled(!online)
+            }
             if !tab.readOnly {
                 RemoteTabToggles(tab: tab, l: l).disabled(!online || tab.status == "exited")
                 Divider()
@@ -821,6 +823,9 @@ struct RemoteTabBody: View {
     @AppStorage(TerminalPrefs.fontKey) private var fontName = "SF Mono"
     @AppStorage(TerminalPrefs.sizeKey) private var fontSize = 13.0
     @State private var dropping = false
+    @State private var preview: CodexPreview?
+    @State private var previewLink: String?
+    @State private var previewError = false
     var l: L { L(backend.state.lang) }
 
     private var online: Bool { session.connection == .online }
@@ -843,7 +848,7 @@ struct RemoteTabBody: View {
                     RemoteScreenView(lines: feed.lines, dark: dark,
                                      style: [theme.key, fontName, String(fontSize), TerminalPrefs.themeSelection].joined(separator: "|"),
                                      canLoadEarlier: feed.canLoadEarlier, find: feed.find, prompts: feed.prompts,
-                                     onLink: { ProxyBrowser.shared.open($0, tab: tab, mac: session.mac) }) { feed.loadEarlier() }
+                                     onLink: openLink) { feed.loadEarlier() }
                         .opacity(online ? 1 : 0.55)
                 }
             }
@@ -863,6 +868,37 @@ struct RemoteTabBody: View {
             } else {
                 RemoteComposer(session: session, tab: tab, feed: feed, files: RemoteMacMode.shared.attachments(tab.id, session), l: l)
             }
+        }
+        .sheet(isPresented: Binding(get: { previewLink != nil }, set: { if !$0 { previewLink = nil } })) {
+            VStack(alignment: .leading, spacing: 14) {
+                if let preview {
+                    Text(preview.name).font(.system(size: 17, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    if let image = NSImage(data: preview.data) {
+                        Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ScrollView {
+                            Text(String(decoding: preview.data, as: UTF8.self)).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                        }
+                        .background(RoundedRectangle(cornerRadius: 16).fill(Ink.card))
+                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Ink.buttonBorder))
+                    }
+                } else if previewError {
+                    Text(l.t("Файл не открылся. Отсюда видны только файлы проекта, на которые Codex сослался в ответе.",
+                             "The file didn't open. Only project files that Codex linked in a reply can be viewed from here."))
+                        .foregroundStyle(Ink.text2).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+                PillButton(title: l.t("Закрыть", "Close")) { previewLink = nil }.keyboardShortcut(.cancelAction)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }.padding(24).frame(width: 720, height: 560)
+            .task(id: previewLink) {
+                guard let link = previewLink else { return }
+                do {
+                    let result = try await session.preview(tab.id, link: link)
+                    if !Task.isCancelled { preview = result }
+                } catch { if !Task.isCancelled { previewError = true } }
+            }
+            .onDisappear { preview = nil }
         }
         .dropDestination(for: URL.self) { urls, _ in
             let urls = urls.filter(\.isFileURL)
@@ -894,6 +930,16 @@ struct RemoteTabBody: View {
                     Text(l.t("изменения", "changes"))
                 }
                 .help(l.t("Дифф рабочей копии, в которой работает эта вкладка", "Diff of the working copy this tab works in"))
+            }
+            if tab.agent == "codex", !tab.readOnly, session.hello.canMoveToClaude {
+                Chip(action: { RemoteMacMode.shared.moving = tab }) {
+                    Image(systemName: "arrow.right.circle")
+                    Text(l.t("в Claude Code", "to Claude Code"))
+                }
+                .fixedSize()
+                .disabled(!online)
+                .help(l.moveToClaude + " " + l.moveToClaudeHint)
+                .accessibilityLabel(l.moveToClaude)
             }
             // место сначала чипам слева, капсула подстраивается под остаток
             Group {
@@ -931,6 +977,16 @@ struct RemoteTabBody: View {
         }
         .buttonStyle(.hover(12, .overlay))
         .background(RoundedRectangle(cornerRadius: 12).fill(Ink.card))
+    }
+
+    private func openLink(_ url: URL) {
+        guard let link = CodexFiles.previewLink(url.absoluteString) else {
+            ProxyBrowser.shared.open(url, tab: tab, mac: session.mac)
+            return
+        }
+        previewError = false
+        preview = nil
+        previewLink = link
     }
 
     private func choiceCard(_ c: RemoteChoice) -> some View {

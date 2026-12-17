@@ -52,7 +52,12 @@ extension RemoteChoice {
     init?(wire o: [String: Any]) {
         guard let question = filled(o["question"]) else { return nil }
         self.init(kind: o["kind"] as? String ?? "dialog", title: filled(o["title"]), question: question,
-                  options: objects(o["options"]).compactMap(RemoteCard.Option.init(wire:)), sentMark: filled(o["mark"]))
+                  options: objects(o["options"]).compactMap { item in
+                      if o["kind"] as? String == "codex", let key = item["key"] as? String, CodexInteraction.keys[key] != nil {
+                          return RemoteCard.Option(key: key, label: item["label"] as? String ?? "")
+                      }
+                      return RemoteCard.Option(wire: item)
+                  }, sentMark: filled(o["mark"]), acceptsText: o["acceptsText"] as? Bool == true)
         if options.isEmpty { return nil }
     }
 }
@@ -106,7 +111,7 @@ extension RemoteScreen {
                 guard let a = r as? [Any], a.count >= 4, let start = int(a[0]), let count = int(a[1]),
                       start >= 0, count > 0, start <= length, count <= length - start else { return nil }
                 return Run(start: start, length: count, color: filled(a[2]), flags: int(a[3]) ?? 0,
-                           link: a.count > 4 ? RemoteLinks.web(a[4] as? String) : nil)
+                           link: a.count > 4 ? (RemoteLinks.web(a[4] as? String) ?? CodexFiles.previewLink(a[4] as? String)) : nil)
             }
         }
         self.init(lines: lines, runs: runs, suggestion: filled(o["suggestion"]),

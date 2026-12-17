@@ -26,14 +26,18 @@ final class RemoteAttachments: ObservableObject {
         var isImage: Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true }
     }
 
+    /// Куда идут файлы: во вкладку или к первому запросу новой сессии, у которой вкладки еще нет.
+    enum Place: Equatable { case tab(String), project(String) }
+
     @Published private(set) var items: [Item] = []
-    private let tab: String
+    /// Проект в листе новой сессии меняют: уже отправленные файлы при этом остаются, путь у них от проекта не зависит.
+    var place: Place
     private weak var session: RemoteMacSession?
     private var current: (id: UUID, job: Task<Void, Never>)?
 
-    init(session: RemoteMacSession, tab: String) {
+    init(session: RemoteMacSession, place: Place) {
         self.session = session
-        self.tab = tab
+        self.place = place
     }
 
     var allReady: Bool { paths.count == items.count }
@@ -84,7 +88,7 @@ final class RemoteAttachments: ObservableObject {
             let url = item.url
             let file = try await Task.detached(priority: .userInitiated) { try Self.read(url) }.value
             guard let session else { return .failed("cut-off") }
-            let path = try await session.upload(tab, name: file.name, data: file.data) { [weak self] in self?.set(item.id, .sending($0)) }
+            let path = try await session.upload(place, name: file.name, data: file.data) { [weak self] in self?.set(item.id, .sending($0)) }
             return .ready(path)
         } catch RemoteMacError.refused(let code) {
             return .failed(code)

@@ -79,8 +79,8 @@ The devices meet on a relay that can't read their messages. The shared relay nee
 [ask for on the site](https://remote.monoroh.com/access/), and your own relay is one Python file.
 [How to connect a phone or a Mac](docs/remote.md).
 
-Install the iPhone app [from TestFlight](https://testflight.apple.com/join/vsGDyrRV). The Android app is by invitation, ask for one
-[on the site](https://remote.monoroh.com/access/).
+Install the iPhone app [from TestFlight](https://testflight.apple.com/join/vsGDyrRV). For Android, download
+[the APK](https://github.com/kopylovis/agentmeister-mobile-releases/releases/latest/download/agentmeister.apk), and all its versions are in [agentmeister-mobile-releases](https://github.com/kopylovis/agentmeister-mobile-releases).
 
 <table>
   <tr>
