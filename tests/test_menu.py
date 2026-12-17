@@ -665,6 +665,14 @@ class Marks(unittest.TestCase):
         self.assertIn("◉ beta", text)
         self.assertIn("picked 2", text)
 
+    def test_selected_row_with_wide_characters_fits_the_window(self):
+        out = []
+        p = menu.Menu(0, [("a", "界" * 80), ("b", "b")], "t", "", 1, 0)
+        with patch.object(p, "size", lambda: (20, 60)), patch.object(p, "write", out.append):
+            p.draw()
+        row = next(line for line in ANSI.sub("", "".join(out)).splitlines() if "界" in line)
+        self.assertLessEqual(sum(2 if c == "界" else 1 for c in row.replace("\x1b[K", "")), 60)
+
     def test_all_or_none(self):
         p, _ = self.frame(["a"])
         self.assertEqual(p.marks, {0, 1, 2})
