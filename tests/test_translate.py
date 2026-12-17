@@ -177,6 +177,11 @@ class Editor(unittest.TestCase):
         self.assertEqual(self.execs, [])
         self.assertFalse(os.path.exists(os.path.join(self.dir, f"edit-{self.TAB}.json")))
 
+    def test_context_of_the_editor_is_not_translated(self):
+        out, status = self.edit(EditWindow.CONTEXT + "Исправь баг\n", "Fix the bug")
+        self.assertEqual(out, "Fix the bug\n\n(Reply in Russian.)\n")
+        self.assertTrue(status["ok"])
+
     def test_without_request_opens_own_editor(self):
         with mock.patch.dict(os.environ, {"AGENTMEISTER_EDITOR": "nano -w"}):
             out, status = self.edit("Привет\n", "Hi", request=False)
