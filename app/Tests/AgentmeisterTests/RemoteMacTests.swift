@@ -1625,6 +1625,13 @@ private func uploadsDir(_ net: Net) -> String {
     #expect(m.drafts["t"] == "/review ")
     m.insert("конец", into: "a")
     #expect(m.drafts["a"] == "fix the flaky test\nи еще\nконец")
+    // запрос ушел, а поле вкладки уже закрыто: черновика быть не должно. Дописанное за это время остается
+    m.drafts["a"] = "почини и проверь"
+    let pushes = m.draftPushes
+    m.replaceDraft("почини", with: nil, in: "a")
+    #expect(m.drafts["a"] != nil && m.draftPushes == pushes)
+    m.replaceDraft("почини и проверь", with: nil, in: "a")
+    #expect(m.drafts["a"] == nil && m.draftPushes == pushes + 1)
 }
 
 @Test func remoteQueueReadsMessagesAboveTheirMarks() {

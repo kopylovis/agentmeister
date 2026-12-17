@@ -191,8 +191,7 @@ struct RemoteComposer: View {
             do {
                 let r = try await session.translate(source)
                 // пока шел перевод, текст поправили: перевод старого текста не ставим
-                guard text == source else { return }
-                if let english = r.text, !english.isEmpty { text = english } else {
+                if let english = r.text, !english.isEmpty { mode.replaceDraft(source, with: english, in: tab.id) } else {
                     translateError = r.reason.flatMap { $0.isEmpty ? nil : $0 } ?? l.t("Перевод не удался", "Translation failed")
                 }
             } catch RemoteMacError.refused(let code) {
@@ -233,8 +232,7 @@ struct RemoteComposer: View {
             guard await feed.act({ try await $0.send(tab.id, text: prompt, now: now) }) else { return }
             files.remove(attached)
             history.reset()
-            // пока запрос шел, могли дописать еще
-            if text == sent { text = "" }
+            mode.replaceDraft(sent, with: nil, in: tab.id)
         }
     }
 
