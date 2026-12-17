@@ -23,6 +23,22 @@ import Testing
     #expect(LaunchSpec(projectName: "app", projectPath: "/tmp/app", remoteControl: false).arguments.last != "--")
 }
 
+/// app-state не ответил или сломался список одного агента: вкладка продолжает свою сессию, если переписка на диске.
+@MainActor
+@Test func restoredTabsKeepTheirSessionsWithoutTheSessionList() {
+    func ok(_ sid: String, _ agent: LaunchSpec.Agent, _ unlisted: Set<LaunchSpec.Agent>) -> Bool {
+        Workspace.resumable(sid, agent, listed: ["a"], unlisted: unlisted) { $1 == "disk" }
+    }
+    #expect(ok("a", .claude, []) && !ok("disk", .claude, []))
+    #expect(ok("disk", .claude, [.claude]) && ok("disk", .codex, [.claude, .codex]))
+    #expect(!ok("disk", .codex, [.claude]) && !ok("gone", .claude, [.claude]))
+    #expect(ok("any", .ori, []))
+    var state = AppState()
+    #expect(state.unlistedAgents.isEmpty)
+    state.errors = ["sessions": "OSError: x", "proxy": "y"]
+    #expect(state.unlistedAgents == [.claude])
+}
+
 @Test func newTabsFollowStrictForEverySession() {
     defer { LaunchSpec.strictForNewTabs = false }
     LaunchSpec.strictForNewTabs = false

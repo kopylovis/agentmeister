@@ -363,7 +363,9 @@ struct MainView: View {
         }
         .onChange(of: backend.ready) {
             guard backend.ready else { return }
-            workspace.restore(live: backend.state.live, projects: backend.state.projects, sessions: backend.state.sessions)
+            // app-state не ответил совсем: состояние пустое, и списка сессий нет ни у кого
+            workspace.restore(live: backend.state.live, projects: backend.state.projects, sessions: backend.state.sessions,
+                              unlisted: backend.lastError == nil ? backend.state.unlistedAgents : [.claude, .codex])
             if Demo.active {
                 showDemoScene()
                 return
