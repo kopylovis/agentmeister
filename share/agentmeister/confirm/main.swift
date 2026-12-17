@@ -391,7 +391,6 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             scroll.drawsBackground = false
             scroll.borderType = .noBorder
             scroll.hasVerticalScroller = true
-            scroll.autohidesScrollers = true
             scroll.documentView = document
             document.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
@@ -400,7 +399,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
             ])
             pin(scroll, in: block, inset: NSEdgeInsets())
-            scroll.heightAnchor.constraint(equalToConstant: min(ceil(field.fittingSize.height) + 28, 260)).isActive = true
+            let height = ceil(field.fittingSize.height) + 28
+            scroll.heightAnchor.constraint(equalToConstant: min(height, 260)).isActive = true
+            // у длинной команды полоса прокрутки видна всегда: иначе ее хвост легко принять за конец
+            scroll.autohidesScrollers = height <= 260
+            if height > 260 { scroll.scrollerStyle = .legacy }
             block.layer?.masksToBounds = true
             block.translatesAutoresizingMaskIntoConstraints = false
             block.widthAnchor.constraint(equalToConstant: inner).isActive = true
