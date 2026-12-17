@@ -342,14 +342,15 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
   Code is showing now, `{tag, headline, detail?, options}`. `detail` is the explanation, if the card was expanded (Learn
   more), and `options` are the buttons from its bottom line as they are, `[{key, label}]` (`1: Learn more`, and on an expanded one
   `1: Understood`, `2: Chat in main session` and so on). It is cut out of `lines`.
-- `choice` is a Claude Code question with options, `{kind, title?, question, options}`. With `kind` `dialog` it is a dialog in the
+- `choice` is a Claude Code question with options, `{kind, title?, question, options, mark}`. With `kind` `dialog` it is a dialog in the
   place of the input field (a permission that didn't arrive as a sheet through the hook, or a choice), `title` is its heading ("Bash command"),
   and `options` are the items `1. …` as they are. `survey` is the session rating "How is Claude doing this session? (optional)" with
   the options `1: Bad … 0: Dismiss`, or a question about a closed note, with `question` `Dismissed.` and the options `1: That was
   helpful … 0: Dismiss`. No such question, no field. The Mac sends the dialog only if no permission request from the hook
   arrived within 1.5 seconds, otherwise its buttons would flash before the sheet.
-- `choice-key {tab, key, question}`, answered with `ok`, answers with an option. The Mac presses the key only if the same question with
-  this option is still on the screen, otherwise `gone`.
+- `choice-key {tab, key, question, mark?}`, answered with `ok`, answers with an option. The Mac presses the key only if the same question with
+  this option is still on the screen, otherwise `gone`. `mark` comes back as it was in `choice`. It covers the whole text of the dialog, because
+  "Do you want to proceed?" is the same for every command. Without it the Mac compares with the last question it sent on this channel.
 - `card-key {tab, key, headline}`, answered with `ok`, presses a card button. The Mac presses it only if the card with this
   headline and this button is still on the screen, otherwise `gone`, because a bare digit would land in the input field or in a permission dialog.
 - `meter` is the session's context and the subscription limits, for Claude Code and Codex. `context {used, size?}` gives the tokens in the
