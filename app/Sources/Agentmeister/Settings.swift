@@ -1426,7 +1426,7 @@ struct AddHostRunSheet: View {
         var argv = ["host-run", "add", name, "--cwd", cwd, "--run"] + shellWords(command)
         if args { argv.append("--args") }
         Task {
-            let ok = await backend.perform(argv)
+            let ok = await backend.perform(argv, quiet: true)
             busy = false
             if ok { done(); dismiss() } else { failed = true }
         }
@@ -1707,7 +1707,7 @@ struct ProxyProtection: View {
         let value = localeText.trimmingCharacters(in: .whitespaces)
         guard !value.isEmpty else { return }
         Task {
-            let ok = await backend.perform(["proxy", "locale", value])
+            let ok = await backend.perform(["proxy", "locale", value], quiet: true)
             localeError = !ok
             if ok { customLocale = false }
             await reload()
@@ -1731,7 +1731,7 @@ struct ProxyProtection: View {
         let value = zone.trimmingCharacters(in: .whitespaces)
         guard !value.isEmpty else { return }
         Task {
-            let ok = await backend.perform(["proxy", "timezone", value])
+            let ok = await backend.perform(["proxy", "timezone", value], quiet: true)
             zoneError = !ok
             if ok { custom = false }
             await reload()

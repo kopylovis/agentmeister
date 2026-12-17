@@ -862,13 +862,21 @@ final class Backend: ObservableObject {
     }
 
     /// Команда agentmeister без JSON, например sessions rm <id> -y. После нее состояние перечитывается.
-    func perform(_ args: [String]) async -> Bool {
-        let ok = await Task.detached(priority: .userInitiated) {
-            if case .success = Self.run(args) { return true }
-            return false
-        }.value
+    /// Отказ показывается окном с текстом команды. quiet: вызывающий сообщает о нем сам.
+    func perform(_ args: [String], quiet: Bool = false) async -> Bool {
+        let result = await Task.detached(priority: .userInitiated) { Self.runForText(args) }.value
         refresh()
-        return ok
+        if !result.ok && !quiet { refused(result.text) }
+        return result.ok
+    }
+
+    private func refused(_ text: String) {
+        let l = L(state.lang), alert = NSAlert()
+        alert.messageText = l.t("Не получилось", "That didn't work")
+        // в ошибке важен конец вывода
+        alert.informativeText = text.isEmpty ? l.t("Команда не объяснила почему.", "The command didn't say why.") : DoctorPane.tail(text, lines: 12)
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+        alert.beginSheetModal(for: window)
     }
 
     /// Отмена задачи снимает и процесс agentmeister: поиск по мере набора отменяет прошлый запрос, а без этого

@@ -1392,7 +1392,7 @@ extension Workspace: RemoteTabSource {
     func remoteMode(_ name: String, on: Bool) async -> RemoteRefusal? {
         guard let backend = Backend.main, SidebarFooter.order.contains(name), backend.state.modes[name] != nil else { return .badRequest }
         guard backend.state.modes[name] != on else { return nil }
-        guard await backend.perform([name, on ? "on" : "off"]) else { return .failed }
+        guard await backend.perform([name, on ? "on" : "off"], quiet: true) else { return .failed }
         // состояние перечитывается отдельной командой
         for _ in 0..<50 where Backend.main?.state.modes[name] != on { try? await Task.sleep(for: .milliseconds(100)) }
         return Backend.main?.state.modes[name] == on ? nil : .failed
