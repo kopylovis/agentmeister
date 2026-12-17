@@ -1044,6 +1044,38 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(RemoteInput.surveyChoice(["⏺ Готово", "просто текст"]) == nil)
 }
 
+@Test func remoteSeesADialogInPlaceOfTheInput() {
+    let rule = String(repeating: "─", count: 40)
+    let dialog = ["⏺ Bash(npm run build)", rule, " Bash command", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"]
+    #expect(RemoteInput.dialogOpen(dialog, agent: "claude", waiting: false))
+    let input = ["⏺ Готово", "  1. Да", "  2. Нет", rule, "❯ ", rule, "  Opus 5.5"]
+    // поле на месте: статус отстает от экрана, запрос пройдет
+    #expect(!RemoteInput.dialogOpen(input, agent: "claude", waiting: false) && !RemoteInput.dialogOpen(input, agent: "claude", waiting: true))
+    // вкладка запускается, поля еще нет
+    #expect(!RemoteInput.dialogOpen(["claude"], agent: "claude", waiting: false))
+    let codex = ["  Would you like to run the following command?", "  $ rm -rf build", "› 1. Yes, proceed (y)", "  2. No, and tell Codex what to do differently (esc)",
+                 "  Press enter to confirm or esc to cancel"]
+    #expect(RemoteInput.dialogOpen(codex, agent: "codex", waiting: false))
+    #expect(!RemoteInput.dialogOpen(["• Done", "› 1. сначала тесты", "  2. потом сборка", "  gpt-5 · 80% left"], agent: "codex", waiting: false))
+    #expect(RemoteInput.dialogOpen([], agent: "ori", waiting: true) && !RemoteInput.dialogOpen([], agent: "ori", waiting: false))
+}
+
+@MainActor
+@Test func remotePromptIsRefusedWhileADialogIsOpen() {
+    _ = NSApplication.shared
+    let workspace = Workspace()
+    let tab = TerminalTab(spec: LaunchSpec(projectName: "test", projectPath: "/tmp", demoScreen: "/dev/null"))
+    defer { tab.terminate() }
+    workspace.tabs = [tab]
+    let rule = String(repeating: "─", count: 40)
+    tab.view.feed(text: [rule, " Bash command", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"].joined(separator: "\r\n"))
+    #expect(workspace.dialogOpen(tab))
+    #expect(workspace.remoteSend(tab.id.uuidString, text: "1 почини тесты", now: false) == .waiting)
+    tab.view.feed(text: "\u{1b}[2J\u{1b}[H" + ["⏺ Готово", rule, "❯ ", rule, "  Opus 5.5"].joined(separator: "\r\n"))
+    #expect(!workspace.dialogOpen(tab))
+    #expect(workspace.remoteSend(tab.id.uuidString, text: "1 почини тесты", now: false) == nil)
+}
+
 @Test func remoteScreenWithoutTheInputDoesNotCrash() {
     // поля ввода на экране нет: вкладка только запустилась или на его месте диалог разрешения
     let rule = String(repeating: "─", count: 40)
