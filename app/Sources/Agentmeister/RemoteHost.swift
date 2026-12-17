@@ -9,6 +9,8 @@ enum RelayFrame {
     static let tokenAdd: UInt8 = 0x10, tokenDel: UInt8 = 0x11, tokensClear: UInt8 = 0x12
     /// Push без содержимого через ретранслятор: вид (1 approval, 2 waiting, 3 done) и токен FCM телефона.
     static let push: UInt8 = 0x13, pushBox: UInt8 = 0x14
+    /// Спросить ретранслятор, отвечает ли телефон этого потока. Нет: ретранслятор закроет поток.
+    static let probe: UInt8 = 0x15
 
     static func sid(_ kind: UInt8, _ sid: UInt32, _ payload: Data = Data()) -> Data {
         Data([kind]) + withUnsafeBytes(of: sid.bigEndian) { Data($0) } + payload
@@ -79,6 +81,13 @@ final class RemoteHost {
         init(sid: UInt32) { self.sid = sid }
     }
 
+    /// Событие, которое ушло телефону только по каналу, и от телефона с тех пор ничего не пришло.
+    private struct Unheard {
+        let event: RemotePushEvent
+        let phone: String
+        let at: Date
+    }
+
     private struct Offer {
         let psk: Data
         let token: String
@@ -102,6 +111,13 @@ final class RemoteHost {
     private(set) var relayCanPush = false
     /// Ретранслятор понимает PUSH_BOX (push с зашифрованным текстом). Старый закрыл бы ящик на незнакомом кадре.
     private(set) var relayCanPushBox = false
+    /// Ретранслятор понимает PROBE.
+    private var relayCanProbe = false
+    private var unheard: [Unheard] = []
+    /// Дольше уснувший телефон на ретрансляторе не держится: 50 секунд тишины и закрытие.
+    static let unheardLifetime: TimeInterval = 90
+    /// Телефон ушел, не получив события: отправить их через push.
+    var onUnheard: (String, [RemotePushEvent]) -> Void = { _, _ in }
     /// Вкладки для телефона. Без источника Mac отвечает на запросы о вкладках отказом.
     weak var source: RemoteTabSource?
     /// Запросы разрешения Claude Code (этап 1e).
@@ -171,6 +187,7 @@ final class RemoteHost {
         connected = true
         relayCanPush = flags & 0x01 != 0
         relayCanPushBox = flags & 0x03 == 0x03
+        relayCanProbe = flags & 0x04 != 0
         sendFrame(Data([RelayFrame.tokensClear]))
         for p in phones {
             if let h = Data(hexString: p.token_sha256), h.count == 32 { sendFrame(RelayFrame.tokenAdd(h, once: false, expires: 0)) }
@@ -178,11 +195,34 @@ final class RemoteHost {
         if let offer, offer.sid == nil {
             sendFrame(RelayFrame.tokenAdd(Self.hash(offer.token), once: true, expires: UInt64(offer.expires.timeIntervalSince1970)))
         }
+        Set(unheard.map(\.phone)).forEach(pushUnheard)
     }
 
-    /// Ящик закрыт: каналы пропали вместе с ним.
+    /// Событие только что ушло этим телефонам по каналу. Канал мог умереть молча (сон, смена сети), поэтому помним
+    /// событие, пока телефон не отзовется, и просим ретранслятор проверить связь сразу.
+    func expect(_ events: [RemotePushEvent], from phones: Set<String>) {
+        let t = now()
+        unheard.removeAll { t.timeIntervalSince($0.at) > Self.unheardLifetime }
+        for p in phones { unheard += events.map { Unheard(event: $0, phone: p, at: t) } }
+        guard connected, relayCanProbe else { return }
+        for ch in channels.values where ch.phase == .live && !ch.alertsOnly && ch.phoneId.map(phones.contains) == true {
+            sendFrame(RelayFrame.sid(RelayFrame.probe, ch.sid))
+        }
+    }
+
+    private func pushUnheard(_ phone: String) {
+        guard !watchingPhones.contains(phone) else { return }
+        let t = now()
+        let lost = unheard.filter { $0.phone == phone && t.timeIntervalSince($0.at) <= Self.unheardLifetime }.map(\.event)
+        unheard.removeAll { $0.phone == phone }
+        let still = inForce(lost)
+        if !still.isEmpty { onUnheard(phone, still) }
+    }
+
+    /// Ящик закрыт: каналы пропали вместе с ним. Неуслышанные события ждут следующего READY.
     func disconnected() {
         connected = false
+        relayCanProbe = false
         relayCanPush = false
         relayCanPushBox = false
         channels.values.forEach { ch in
@@ -221,6 +261,7 @@ final class RemoteHost {
         ch.web.values.forEach { $0.close() }
         ch.web.removeAll()
         if tellRelay { sendFrame(RelayFrame.sid(RelayFrame.close, sid)) }
+        if let phone = ch.phoneId, unheard.contains(where: { $0.phone == phone }) { pushUnheard(phone) }
         if ch.pairing, offer?.sid == sid {
             failPairing(.phoneLeft)
         } else if connected, ch.phoneId == nil, !ch.pairing, let offer, offer.sid == nil {
@@ -316,6 +357,7 @@ final class RemoteHost {
               let msg = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else {
             return drop(ch.sid, tellRelay: true)
         }
+        if !ch.alertsOnly, let phone = ch.phoneId { unheard.removeAll { $0.phone == phone } }
         if ch.phase == .waitingFirst {
             // только первое сообщение телефона подтверждает его эфемерный ключ: до этого Mac ему ничего не шлет
             ch.phase = .live
@@ -854,7 +896,11 @@ final class RemoteHost {
     /// У вкладки берем только последнее событие.
     private func missedAlerts(_ since: Double) -> [RemotePushEvent] {
         let t = now().timeIntervalSince1970
-        let fresh = recentAlerts.filter { $0.at > since && t - $0.at <= Self.alertLifetime }
+        return inForce(recentAlerts.filter { $0.at > since && t - $0.at <= Self.alertLifetime })
+    }
+
+    /// События, которые еще в силе, по одному последнему на вкладку.
+    private func inForce(_ fresh: [RemotePushEvent]) -> [RemotePushEvent] {
         guard !fresh.isEmpty else { return [] }
         let rids = Set((approvals?.remoteApprovals() ?? []).map(\.rid))
         let status = Dictionary((source?.remoteTabs() ?? []).map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a })

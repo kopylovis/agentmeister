@@ -1593,6 +1593,65 @@ private final class FakeWeb: RemoteWebSource {
     #expect(try ask(marked)["t"] as? String == "ok")
 }
 
+/// Телефон уснул, а канал еще числится открытым: событие приходит через push, когда канал закрылся.
+@MainActor
+@Test func eventOfASilentPhoneGoesToPush() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"), fcm: "t")])
+    let source = FakeTabs()
+    source.tabs[0].status = "waiting"
+    let tab = source.tabs[0].id
+    rig.host.source = source
+    var pushed: [(String, [RemotePushEvent])] = []
+    rig.host.onUnheard = { pushed.append(($0, $1)) }
+    rig.host.ready(flags: 0x07)
+    func connect(_ sid: UInt32) throws {
+        rig.open(sid)
+        rig.data(sid, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+        try phone.finish(try #require(rig.lastData(sid)))
+        rig.data(sid, try phone.seal(["t": "tabs", "id": 1]))
+        rig.t += 1
+    }
+    let event = RemotePushEvent(kind: "waiting", tab: tab)
+    func close(_ sid: UInt32) { rig.host.receive(RelayFrame.sid(RelayFrame.close, sid)) }
+
+    try connect(1)
+    rig.host.expect([event], from: ["p1"])
+    #expect(rig.frames.last == RelayFrame.sid(RelayFrame.probe, 1))
+    #expect(pushed.isEmpty)
+    close(1)
+    #expect(pushed.count == 1 && pushed[0].0 == "p1" && pushed[0].1 == [event])
+
+    // телефон отозвался: закрытие после этого обычное
+    try connect(2)
+    rig.host.expect([event], from: ["p1"])
+    rig.data(2, try phone.seal(["t": "tabs", "id": 2]))
+    close(2)
+    #expect(pushed.count == 1)
+
+    // агент уже не ждет: поздно сообщать
+    try connect(3)
+    rig.host.expect([event], from: ["p1"])
+    source.tabs[0].status = "busy"
+    close(3)
+    #expect(pushed.count == 1)
+
+    // пропала связь самого Mac: отправляем, когда ретранслятор снова готов
+    source.tabs[0].status = "waiting"
+    try connect(4)
+    rig.host.expect([event], from: ["p1"])
+    rig.host.disconnected()
+    #expect(pushed.count == 1)
+    rig.host.ready(flags: 0x03)
+    #expect(pushed.count == 2)
+
+    // старый ретранслятор закрыл бы ящик на незнакомом кадре
+    try connect(5)
+    let before = rig.frames.count
+    rig.host.expect([event], from: ["p1"])
+    #expect(rig.frames.count == before)
+}
+
 /// Ответ больше одного сообщения Noise: отказ на этот запрос, а канал живет дальше.
 @MainActor
 @Test func remoteAnswerOverTheLimitIsARefusal() throws {

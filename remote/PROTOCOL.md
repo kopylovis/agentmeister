@@ -483,7 +483,9 @@ lock asks for the fingerprint at launch and when entering from a push.
 `push {token, key?}`, answered with `ok`, is how the phone reports its FCM token, and an empty string turns push off. `key` is this phone's push
 key, 32 random bytes in base64url without `=`. The Mac keeps the token and the key in `phones.json` with this phone.
 
-If the phone isn't looking at tabs and requests right now, the Mac wakes it through Firebase Cloud Messaging. Usually the
+If the phone isn't looking at tabs and requests right now, the Mac wakes it through Firebase Cloud Messaging. If the
+phone is connected, the Mac asks the relay to check its channel (PROBE) and sends the push if the channel closes within
+90 seconds and the phone has sent nothing since the event. Usually the
 relay does this. Only it has the Firebase service account key (`relay.py --fcm-key-file`), the Mac
 sends it a PUSH or PUSH_BOX frame, and the relay keeps the pause and the limit (60 pushes per mailbox per hour, 240 for all mailboxes of one access key). If your own
 relay has no push, the Mac can send it itself, with the key from `remote/fcm.json` (`agentmeister remote push <file>`).
