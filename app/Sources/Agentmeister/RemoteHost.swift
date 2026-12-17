@@ -328,15 +328,25 @@ final class RemoteHost {
         handle(ch, msg)
     }
 
+    /// Номер запроса, который уходит обратно в ответе: число или строка. JSON с числом -1e400 разбирается в
+    /// бесконечность, и ответ с ней не записать, поэтому такой запрос остается без номера.
+    static func requestId(_ raw: Any?) -> Any? {
+        if let text = raw as? String { return text }
+        if let number = raw as? NSNumber, number.doubleValue.isFinite { return number }
+        return nil
+    }
+
     private func reply(_ ch: Channel, _ obj: [String: Any]) {
-        guard let send = ch.send, let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+        // бесконечность и прочее, чего нет в JSON, data(withJSONObject:) встречает исключением Objective-C, а его try? не ловит
+        guard let send = ch.send, JSONSerialization.isValidJSONObject(obj),
+              let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
               let sealed = try? NoiseCrypto.seal(send, data) else { return drop(ch.sid, tellRelay: true) }
         sendFrame(RelayFrame.sid(RelayFrame.data, ch.sid, sealed))
     }
 
     /// Прикладные сообщения (раздел 8): вкладки, экран, запрос и клавиши. Разрешения приходят с этапом 1e.
     private func handle(_ ch: Channel, _ msg: [String: Any]) {
-        let id = msg["id"]
+        let id = Self.requestId(msg["id"])
         func answer(_ obj: [String: Any]) {
             var out = obj
             if let id { out["id"] = id }
