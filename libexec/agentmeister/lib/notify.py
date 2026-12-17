@@ -953,10 +953,11 @@ def hook(codex=False, agy=False, ori=False, payload=None):
             ch.send(msg)
             sent = True
             channels.record(ch.name)
-        except channels.SendError as e:
+        except Exception as e:  # сбой одного канала не отменяет остальные и отметку об отправке
             log_error(f"{ch.name}: {e}")
             channels.record(ch.name, e)
-    current = load_state(sid) if codex else st
+    # пока уведомление уходило, мог начаться новый запрос: его состояние прежним не затираем
+    current = load_state(sid)
     if sent and current.get("prompt_at") == st.get("prompt_at"):
         current["notified"] = True
         save_state(sid, current)

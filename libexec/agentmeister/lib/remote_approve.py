@@ -30,7 +30,9 @@ RID_RE = re.compile(r"^[0-9a-f]{16}$")
 DECISIONS = ("allow", "deny")
 # Вопрос и план идут только на телефон: в Telegram их кнопками не ответить
 QUESTION, PLAN = "AskUserQuestion", "ExitPlanMode"
-PLAN_SHOW = 12000
+# в байтах, как и пределы приложения (RemoteApproval.parse): русский текст вдвое длиннее числа своих букв
+PLAN_SHOW = 15000
+NOTE_MAX, WARNING_MAX, PROJECT_MAX, TITLE_MAX, AGENT_MAX = 2000, 1000, 200, 300, 100
 ANSWER_MAX = 2000
 
 
@@ -80,6 +82,12 @@ def questions_of(inp):
     return out
 
 
+def fit(text, limit):
+    """Не больше limit байт UTF-8: столько примет приложение, а запрос длиннее оно не покажет совсем."""
+    data = str(text or "").encode("utf-8", "replace")
+    return data[:limit].decode("utf-8", "ignore")
+
+
 def shown(tool, inp, render):
     """(text, note, cut): что увидит телефон. У вопроса text это JSON вопросов, у плана сам план."""
     inp = inp if isinstance(inp, dict) else {}
@@ -87,7 +95,8 @@ def shown(tool, inp, render):
         return json.dumps(questions_of(inp), ensure_ascii=False, sort_keys=True, separators=(",", ":")), "", False
     if tool == PLAN:
         plan = str(inp.get("plan") or "")
-        return plan[:PLAN_SHOW], "", len(plan) > PLAN_SHOW
+        text = fit(plan, PLAN_SHOW)
+        return text, "", len(text) < len(plan)
     return render(tool, inp, private=True)
 
 
@@ -95,9 +104,10 @@ def request(rid, payload, title, render, warning, project):
     """Положить запрос для приложения. Возвращает хеш, который ждет хук."""
     tool = str(payload.get("tool_name") or "?")
     text, note, cut = shown(tool, payload.get("tool_input"), render)
+    note, warning, project, title = fit(note, NOTE_MAX), fit(warning, WARNING_MAX), fit(project, PROJECT_MAX), fit(title, TITLE_MAX)
     sid = str(payload.get("session_id"))
     req = {"rid": rid, "sid": sid, "tool": tool, "text": text, "note": note, "cut": bool(cut), "warning": warning,
-           "project": project, "title": title, "agent": str(payload.get("agent_type") or ""), "at": time.time()}
+           "project": project, "title": title, "agent": fit(payload.get("agent_type"), AGENT_MAX), "at": time.time()}
     os.makedirs(REQ_DIR, exist_ok=True)
     write_json(os.path.join(REQ_DIR, f"{rid}.json"), req)
     return digest(rid, sid, tool, text, note, warning, project)
