@@ -36,7 +36,8 @@ final class RemoteReview: ObservableObject {
 
     let place: RemotePlace
     private let session: RemoteMacSession
-    private var loading: Set<String> = []
+    /// Диффы, которые не пришли.
+    @Published private(set) var failed: Set<String> = []
 
     init(_ place: RemotePlace, session: RemoteMacSession) {
         self.place = place
@@ -83,18 +84,22 @@ final class RemoteReview: ObservableObject {
 
     /// Дифф файла, если его еще нет или файл с тех пор менялся. Старый остается на экране, пока едет новый.
     func load(_ file: RemoteChanges.File) async {
-        guard diffs[file.id]?.key != file.key, loading.insert(file.id).inserted else { return }
-        defer { loading.remove(file.id) }
+        guard diffs[file.id]?.key != file.key else { return }
+        failed.remove(file.id)
         // файл правят прямо сейчас: куски от разных версий не склеиваем, начинаем сначала
         for _ in 0..<3 {
             let whole: (key: String, text: String, cut: Bool)?
-            do { whole = try await fetch(file.id) } catch { return }
+            do { whole = try await fetch(file.id) } catch {
+                if !Task.isCancelled { failed.insert(file.id) }
+                return
+            }
             guard let (key, text, cut) = whole else { continue }
             let lines = await Task.detached(priority: .userInitiated) { DiffParser.parse(text) }.value
             guard !Task.isCancelled else { return }
             diffs[file.id] = Diff(key: key, lines: lines, cut: cut)
             return
         }
+        if !Task.isCancelled, diffs[file.id] == nil { failed.insert(file.id) }
     }
 
     /// nil: файл изменился между кусками.
@@ -365,6 +370,12 @@ struct RemoteReviewView: View {
                          : l.t("Изменений в тексте нет", "No text changes"))
                         .font(.system(size: 12)).foregroundStyle(Ink.muted).padding(12)
                 }
+            } else if model.failed.contains(file.id) {
+                HStack(spacing: 10) {
+                    Text(l.t("Дифф не пришел", "The diff didn't arrive")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    Button(l.t("Повторить", "Try again")) { Task { await model.load(file) } }.buttonStyle(PillStyle(small: true)).disabled(!online)
+                }
+                .padding(12)
             } else {
                 ProgressView().controlSize(.small).padding(12)
             }

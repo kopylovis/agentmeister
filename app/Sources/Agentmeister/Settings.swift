@@ -303,6 +303,7 @@ struct SettingsView: View {
     @EnvironmentObject var settings: SettingsState
     private var backend: Backend { Backend.main! }
     @State private var data: SettingsData?
+    @State private var failed = false
     @AppStorage("settingsSection") private var section = SettingsSection.general.rawValue
 
     var l: L { L(settings.state.lang) }
@@ -335,6 +336,7 @@ struct SettingsView: View {
             ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if failed, data == nil, [.proxy, .modes, .notify, .remote, .agents].contains(current) { unread } else {
                     switch current {
                     case .general: GeneralPane()
                     case .proxy: ProxyHostRunPane(data: data, reload: reload)
@@ -346,6 +348,7 @@ struct SettingsView: View {
                     case .shortcuts: ShortcutsPane()
                     case .usage: UsagePane()
                     case .doctor: DoctorPane()
+                    }
                     }
                 }
                 .padding(.horizontal, 28)
@@ -396,8 +399,22 @@ struct SettingsView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    /// Не прочиталось: остаются прошлые значения. Если их еще нет, раздел говорит об этом и предлагает повторить.
     func reload() async {
-        data = await backend.settings()
+        let fresh = await backend.settings()
+        guard !Task.isCancelled else { return }
+        if let fresh { data = fresh }
+        failed = fresh == nil
+    }
+
+    private var unread: some View {
+        GlassSection(spacing: 10) {
+            Text(l.t("Настройки не прочитались", "Couldn't read the settings")).font(.system(size: 13, weight: .semibold))
+            Text(l.t("Команда agentmeister app-state settings завершилась с ошибкой. Ее текст видно, если запустить ее в терминале.",
+                     "agentmeister app-state settings failed. Run it in a terminal to see the error."))
+                .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            Button(l.t("Повторить", "Try again")) { Task { await reload() } }.buttonStyle(PillStyle(small: true))
+        }
     }
 }
 
