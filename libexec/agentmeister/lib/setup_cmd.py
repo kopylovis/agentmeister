@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CLAUDE_HOME, CM, HOME, PROMPTSILL_HINT, ROOT, STATUS_CMD, is_hook, promptsill_path, tilde, tr  # noqa: E402
+from mnrhlib import CLAUDE_HOME, CM, HOME, PROMPTSILL_HINT, ROOT, STATUS_CMD, is_hook, promptsill_path, tilde, tr, write_text  # noqa: E402
 from claude_proc import CLAUDE_BIN  # noqa: E402
 import claude_settings  # noqa: E402
 from mcp_server import MCP_NAME, READ_ONLY, tools  # noqa: E402
@@ -56,16 +56,16 @@ def hook_file():
 
 
 def zshrc_lines():
+    """Строки ~/.zshrc. Пусто, только если файла нет: нечитаемый файл, принятый за пустой, setup перезаписал бы."""
     try:
-        with open(ZSHRC) as f:
+        with open(ZSHRC, encoding="utf-8", errors="surrogateescape", newline="") as f:
             return f.read().splitlines(keepends=True)
-    except OSError:
+    except FileNotFoundError:
         return []
 
 
 def write_zshrc(lines):
-    with open(ZSHRC, "w") as f:
-        f.writelines(lines)
+    write_text(ZSHRC, "".join(lines))
 
 
 def install_restart_hook():

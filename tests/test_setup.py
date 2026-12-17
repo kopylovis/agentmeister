@@ -230,6 +230,22 @@ class Setup(unittest.TestCase):
                 run.assert_not_called()
         """)
 
+    def test_unreadable_zshrc_is_not_rewritten(self):
+        sandbox({}, """
+            import os, setup_cmd as s
+            with open(s.ZSHRC, "wb") as f:
+                f.write(b"export A=1\\xff\\n")
+            s.write_zshrc(s.zshrc_lines() + ["b\\n"])
+            assert open(s.ZSHRC, "rb").read() == b"export A=1\\xff\\nb\\n"
+            os.chmod(s.ZSHRC, 0)
+            try:
+                s.zshrc_lines()
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError("an unreadable file was taken for an empty one")
+        """)
+
     def test_failed_setup_steps_are_retried(self):
         sandbox({}, """
             import notify, setup_steps, setup_cmd as s
