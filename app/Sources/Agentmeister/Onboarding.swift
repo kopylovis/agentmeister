@@ -255,10 +255,14 @@ struct OnboardingView: View {
             agentCard(.codex, data?.codex)
             agentCard(.agy, data?.agy)
             agentCard(.ori, data?.ori)
-            Note(text: l.t("Агенты ставятся в обычные места, как без Agentmeister. Их можно запускать и из терминала.",
-                           "Agents install to their usual places, as they would without Agentmeister. You can still run them from a terminal."))
-            Button { Task { await reload() } } label: { Label(l.t("Проверить снова", "Check again"), systemImage: "arrow.clockwise") }
-                .buttonStyle(PillStyle(small: true))
+            // в одну строку: ниже кнопка уходила бы под край листа
+            HStack(spacing: 12) {
+                Note(text: l.t("Агенты ставятся в обычные места, как без Agentmeister. Их можно запускать и из терминала.",
+                               "Agents install to their usual places, as they would without Agentmeister. You can still run them from a terminal."))
+                Spacer(minLength: 0)
+                Button { Task { await reload() } } label: { Label(l.t("Проверить снова", "Check again"), systemImage: "arrow.clockwise") }
+                    .buttonStyle(PillStyle(small: true)).fixedSize()
+            }
         }
     }
 

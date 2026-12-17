@@ -793,14 +793,14 @@ struct SidebarFooter: View {
     /// translateKey: есть ли ключ перевода на том Mac, чьи это режимы.
     static func hint(_ key: String, _ l: L, translateKey: Bool? = nil) -> String {
         switch key {
-        case "humanize": return l.t("текст без примет нейросети", "writing without AI tells")
+        case "humanize": return l.t("текст без примет ИИ", "writing without AI tells")
         case "translate":
             let key = ShortcutStore.shared.label(.translateInput)
             return translateKey ?? TranslateKey.saved ? l.t("\(key) переводит ввод", "\(key) translates the input") : l.t("\(key), нет ключа", "\(key), no key")
-        case "guard": return l.t("спросит перед опасной командой", "asks before risky commands")
+        case "guard": return l.t("спросит об опасном", "asks if it looks risky")
         case "notify": return l.t("скажет, что агент ждет", "pings when an agent waits")
         case "buildlog": return l.t("выжимка длинных сборок", "digest of long builds")
-        case "lid": return l.t("не спать с закрытой крышкой", "awake with the lid closed")
+        case "lid": return l.t("не уснет под крышкой", "awake with the lid closed")
         default: return ""
         }
     }
