@@ -1175,7 +1175,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
 
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
-        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        // программа может прислать заголовок любой длины, а он уходит в список вкладок телефона
+        let trimmed = String(title.trimmingCharacters(in: .whitespaces).prefix(300))
         // агент может обновлять заголовок с каждым кадром спиннера: одинаковый не публикуем, иначе вкладка
         // перерисовывается впустую
         let next = trimmed.isEmpty ? spec.projectName : trimmed

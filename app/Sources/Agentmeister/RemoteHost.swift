@@ -183,6 +183,10 @@ final class RemoteHost {
         connected = false
         relayCanPush = false
         relayCanPushBox = false
+        channels.values.forEach { ch in
+            ch.phase = .closed
+            ch.web.values.forEach { $0.close() }
+        }
         channels.removeAll()
         onLiveChanged(0)
         if offer?.sid != nil { failPairing(.relayDropped) }
@@ -343,8 +347,12 @@ final class RemoteHost {
     private func reply(_ ch: Channel, _ obj: [String: Any]) {
         // бесконечность и прочее, чего нет в JSON, data(withJSONObject:) встречает исключением Objective-C, а его try? не ловит
         guard let send = ch.send, JSONSerialization.isValidJSONObject(obj),
-              let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
-              let sealed = try? NoiseCrypto.seal(send, data) else { return drop(ch.sid, tellRelay: true) }
+              let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return drop(ch.sid, tellRelay: true) }
+        // ответ больше одного сообщения Noise: отказ на этот запрос, а не обрыв всего канала
+        if data.count > NoiseCrypto.maxPlaintext, let id = obj["id"], obj["t"] as? String != "error" {
+            return reply(ch, ["t": "error", "error": "too-big", "id": id])
+        }
+        guard let sealed = try? NoiseCrypto.seal(send, data) else { return drop(ch.sid, tellRelay: true) }
         sendFrame(RelayFrame.sid(RelayFrame.data, ch.sid, sealed))
     }
 

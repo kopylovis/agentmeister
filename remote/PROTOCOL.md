@@ -257,7 +257,8 @@ old connection to expire.
 `{"t": type, "id": request number, ...}`. The phone sends requests, the Mac answers with the same `id`. The Mac sends events
 without `id`. A refusal is `{"t": "error", "id": ..., "error": code}`. The codes are `no-tab`, `read-only`, `exited`, `bad-text`,
 `bad-key`, `no-project`, `bad-agent`, `route`, `bad-request`, `bad-file`, `no-icon`, `gone`, `live`, `no-key`, `draft`,
-`no-model`, `no-git`, `failed`, `busy`, `running`, `waiting`, `web-off`, `no-proxy`, `proxy-starting`, `proxy-down`, `not-allowed`, `unsupported`.
+`no-model`, `no-git`, `failed`, `busy`, `running`, `waiting`, `web-off`, `no-proxy`, `proxy-starting`, `proxy-down`, `not-allowed`, `unsupported`, `too-big`.
+`too-big` means the answer doesn't fit in one message (65,280 bytes).
 
 | Request | Answer | What it does |
 |---|---|---|
