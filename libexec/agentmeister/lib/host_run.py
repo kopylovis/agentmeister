@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -661,6 +662,16 @@ def ask_human(conn, change):
 
 
 
+def drain(stream):
+    """Дочитать вывод до конца и закрыть."""
+    with stream:
+        try:
+            while os.read(stream.fileno(), 65536):
+                pass
+        except OSError:
+            pass
+
+
 class Server:
     def __init__(self, sock_path=SOCK, commands=None):
         self.sock_path = sock_path
@@ -808,8 +819,17 @@ class Server:
 
         threading.Thread(target=watch_client, daemon=True).start()
         alive = True
+        ended = None
         try:
             while True:
+                # команда вышла, а ее фоновый процесс держит вывод открытым: ответ не ждет, пока он закончится
+                ready = select.select([child.stdout], [], [], 0.5)[0]
+                if child.poll() is not None:
+                    ended = ended or time.monotonic()
+                    if not ready or time.monotonic() - ended > 5:
+                        break
+                if not ready:
+                    continue
                 chunk = os.read(child.stdout.fileno(), 65536)
                 if not chunk:
                     break
@@ -827,7 +847,8 @@ class Server:
         except OSError:
             stop_child()
         finally:
-            child.stdout.close()
+            # закрыть трубу сразу нельзя: оставшийся процесс упал бы на следующей строке вывода
+            threading.Thread(target=drain, args=(child.stdout,), daemon=True).start()
             with self.lock:
                 self.jobs -= 1
 

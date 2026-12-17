@@ -143,6 +143,20 @@ class Roundtrip(unittest.TestCase):
             code = host_run.call(name, args, self.sock, out, err)
         return code, out.getvalue().decode(), err.getvalue()
 
+    def test_background_child_does_not_hold_the_answer(self):
+        """Команда вышла, а ее фоновый процесс держит вывод: код возврата приходит сразу, и процесс живет дальше."""
+        mark = Path(self.tmp.name, "late")
+        write_commands(self.commands, {"bg": {"cwd": self.tmp.name, "run": [
+            "/bin/sh", "-c", f"(sleep 3; echo late; echo done > '{mark}') & echo now; exit 4"]}})
+        began = time.monotonic()
+        code, out, _ = self.call("bg", [])
+        self.assertEqual((code, out), (4, "now\n"))
+        self.assertLess(time.monotonic() - began, 2.5)
+        deadline = time.time() + 10
+        while not mark.exists() and time.time() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(mark.exists())
+
     def test_runs_with_output_and_code(self):
         code, out, _ = self.call("echo", ["a b", "c"])
         self.assertEqual(code, 3)
