@@ -1480,7 +1480,12 @@ private final class FakeWebStream: RemoteWebStream {
     var closed = false
     var onData: (Data) -> Void = { _ in }
     var onClose: () -> Void = {}
-    func send(_ data: Data) { sent.append(data) }
+    var paused = false
+    func send(_ data: Data, sent done: @escaping @MainActor () -> Void) {
+        sent.append(data)
+        done()
+    }
+    func pause(_ on: Bool) { paused = on }
     func close() { closed = true }
 }
 
@@ -1553,6 +1558,45 @@ private final class FakeWeb: RemoteWebSource {
     // ретранслятор отключился: потоки закрыты вместе с каналами
     rig.host.disconnected()
     #expect(web.streams[2].closed)
+}
+
+/// Большая загрузка не копится в памяти: Mac читает у mihomo, только пока телефон подтверждает принятое.
+@MainActor
+@Test func browserStreamWaitsForTheSlowSide() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let web = FakeWeb()
+    rig.host.web = web
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    rig.data(1, try phone.seal(["t": "web-open", "id": 1, "window": 100_000]))
+    let opened = try phone.open(try #require(rig.lastData(1)))
+    #expect(opened["window"] as? Int == RemoteHost.webWindow)
+    // кусок mihomo не больше 24 КБ: в base64 он помещается в одно сообщение Noise
+    let chunk = Data(count: 24_000)
+    for _ in 0..<4 { web.streams[0].onData(chunk) }
+    #expect(!web.streams[0].paused)
+    web.streams[0].onData(chunk)
+    #expect(web.streams[0].paused)
+    rig.data(1, try phone.seal(["t": "web-ack", "sid": 1, "bytes": 24_000]))
+    #expect(!web.streams[0].paused)
+    // сокет Mac забит: ждут все потоки, и старого телефона без окна тоже
+    rig.data(1, try phone.seal(["t": "web-open", "id": 2]))
+    rig.host.holdWeb(true)
+    #expect(web.streams.map(\.paused) == [true, true])
+    rig.host.holdWeb(false)
+    #expect(web.streams.map(\.paused) == [false, false])
+    for _ in 0..<40 { web.streams[1].onData(chunk) }
+    #expect(!web.streams[1].paused)
+    // байты телефона ушли в mihomo: подтверждаем только тому, кто прислал окно
+    let before = rig.frames.count
+    rig.data(1, try phone.seal(["t": "web-data", "sid": 2, "data": chunk.base64EncodedString().prefix(4000).description]))
+    let afterOld = rig.frames.count
+    #expect(afterOld == before)
+    rig.data(1, try phone.seal(["t": "web-data", "sid": 1, "data": Data("abc".utf8).base64EncodedString()]))
+    let afterNew = rig.frames.count
+    #expect(afterNew == before + 1)
 }
 
 /// Тот же вопрос "Do you want to proceed?", но уже о другой команде: нажатие с телефона туда не попадает.

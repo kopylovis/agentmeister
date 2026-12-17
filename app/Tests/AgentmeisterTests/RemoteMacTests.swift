@@ -2039,7 +2039,9 @@ private final class EchoWeb: RemoteWebSource {
         var onClose: () -> Void = {}
         var got = Data()
         var closed = false
-        func send(_ data: Data) {
+        func pause(_ on: Bool) {}
+        func send(_ data: Data, sent: @escaping @MainActor () -> Void) {
+            sent()
             got.append(data)
             onData(Data(String(decoding: data, as: UTF8.self).uppercased().utf8))
         }
@@ -2148,7 +2150,9 @@ private final class PageWeb: RemoteWebSource {
     final class Stream: RemoteWebStream {
         var onData: (Data) -> Void = { _ in }
         var got = ""
-        func send(_ data: Data) {
+        func pause(_ on: Bool) {}
+        func send(_ data: Data, sent: @escaping @MainActor () -> Void) {
+            sent()
             got += String(decoding: data, as: UTF8.self)
             guard got.hasSuffix("\r\n\r\n") else { return }
             if got.hasPrefix("CONNECT"), !got.contains("GET ") { return onData(Data("HTTP/1.1 200 OK\r\n\r\n".utf8)) }

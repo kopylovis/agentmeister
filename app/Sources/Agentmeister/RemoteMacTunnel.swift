@@ -7,6 +7,8 @@ struct RemoteWebOpened: Equatable {
     var zone: String?
     var language: String?
     var exit: String?
+    /// Сколько байт тот Mac держит в пути без подтверждения. nil: старый Mac, подтверждений он не знает.
+    var window: Int?
 }
 
 enum RemoteWebEvent: Equatable { case data(Data), closed }
@@ -118,7 +120,11 @@ final class RemoteMacTunnel {
             guard streams[id] != nil else { return s.webClose(opened.sid) }
             s.webListen(opened.sid) { event in
                 switch event {
-                case .data(let data): c.send(content: data, completion: .contentProcessed { _ in })
+                case .data(let data):
+                    c.send(content: data, completion: .contentProcessed { error in
+                        guard error == nil, opened.window != nil else { return }
+                        Task { @MainActor in s.webAck(opened.sid, data.count) }
+                    })
                 // закрываем после того, как уйдет все отправленное раньше
                 case .closed: c.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in c.cancel() })
                 }
@@ -145,13 +151,15 @@ final class RemoteMacTunnel {
     private func receive(_ c: NWConnection, _ s: RemoteMacSession, _ sid: Int) {
         c.receive(minimumIncompleteLength: 1, maximumLength: Self.chunk) { [weak self] data, _, done, error in
             MainActor.assumeIsolated {
-                if let data, !data.isEmpty { s.webSend(sid, data) }
-                guard !done, error == nil, let self else {
+                let ended = done || error != nil
+                // следующий кусок читаем, когда тот Mac успел принять прежние
+                if let data, !data.isEmpty { s.webSend(sid, data) { [weak self] in if !ended { self?.receive(c, s, sid) } } }
+                guard !ended, self != nil else {
                     s.webClose(sid)
                     c.cancel()
                     return
                 }
-                self.receive(c, s, sid)
+                if data?.isEmpty != false { self?.receive(c, s, sid) }
             }
         }
     }
