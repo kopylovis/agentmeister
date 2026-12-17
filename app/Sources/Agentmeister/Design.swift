@@ -48,6 +48,8 @@ enum Ink {
     static let card = Color(light: .black(0.035), dark: .white(0.05))
     static let chip = Color(light: .black(0.05), dark: .white(0.06))
     static let thumb = Color(light: .white(0.96), dark: .white(0.16))
+    /// Выбранная строка на стекле и листе. thumb лежит на темной дорожке переключателя, а на светлом стекле белое не видно.
+    static let selection = Color(light: .black(0.08), dark: .white(0.16))
     static let hover = Color(light: NSColor(hex: 0x2F6FE4, alpha: 0.12), dark: NSColor(hex: 0x8DB8FF, alpha: 0.18))
     static let hairline = Color(light: .black(0.08), dark: .white(0.10))
     static let buttonBg = Color(light: .white(0.75), dark: .white(0.08))
@@ -755,7 +757,7 @@ struct HoverFill: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(selected ? Ink.thumb : hover ? Ink.hover : .clear))
+                .fill(selected ? Ink.selection : hover ? Ink.hover : .clear))
             .onHover { hover = $0 }
     }
 }

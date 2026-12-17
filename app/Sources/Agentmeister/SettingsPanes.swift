@@ -859,15 +859,32 @@ struct NumberField: View {
     let value: Int
     let commit: (Int) -> Void
     @State private var text = ""
+    /// Что уже отправлено: ↩ и потеря фокуса сразу после него не сохраняют дважды.
+    @State private var sent: Int?
+    @FocusState private var focused: Bool
 
     var body: some View {
         TextField("", text: $text)
             .textFieldStyle(.roundedBorder)
             .multilineTextAlignment(.trailing)
             .frame(width: 64)
+            .focused($focused)
             .onAppear { text = String(value) }
-            .onChange(of: value) { text = String(value) }
-            .onSubmit { if let n = Int(text), n >= 0, n != value { commit(n) } }
+            .onChange(of: value) { text = String(value); sent = nil }
+            .onSubmit { save(again: true) }
+            .onChange(of: focused) { if focused { sent = nil } else { save(); if Self.number(text) == nil { text = String(value) } } }
+            .onDisappear { if focused { save() } }
+    }
+
+    static func number(_ text: String) -> Int? {
+        guard let n = Int(text.trimmingCharacters(in: .whitespaces)), n >= 0 else { return nil }
+        return n
+    }
+
+    private func save(again: Bool = false) {
+        guard let n = Self.number(text), n != value, again || n != sent else { return }
+        sent = n
+        commit(n)
     }
 }
 
