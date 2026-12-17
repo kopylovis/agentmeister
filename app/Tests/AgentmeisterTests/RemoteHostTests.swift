@@ -215,6 +215,27 @@ private func sha(_ token: String) -> String { Data(SHA256.hash(data: Data(token.
     #expect(rig.frames == [Data([RelayFrame.tokensClear])])
 }
 
+@MainActor
+@Test func remoteRequestWithAnInfiniteIdIsAnsweredWithoutIt() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ json: String) throws -> [String: Any] {
+        rig.data(1, try NoiseCrypto.seal(try #require(phone.send), Data(json.utf8)))
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+    // ответ с бесконечностью уронил бы приложение вместе со вкладками
+    for id in ["-1e400", "[-1e400]", "{\"a\":-1e400}"] {
+        let answer = try ask("{\"t\":\"hello\",\"id\":\(id)}")
+        #expect(answer["t"] != nil && answer["id"] == nil)
+    }
+    #expect(try ask(#"{"t":"hello","id":7}"#)["id"] as? Int == 7)
+    #expect(try ask(#"{"t":"hello","id":"a7"}"#)["id"] as? String == "a7")
+    #expect(!rig.closed(1))
+}
+
 @Test func remoteDeviceNameIsTrimmedAndCleaned() {
     let long = String(repeating: "x", count: 60)
     #expect(RemoteHost.device(Data(#"{"device":"\#(long)"}"#.utf8)).count == 40)
