@@ -12,7 +12,9 @@
                  телефонов и хеши их токенов, сами токены только на телефонах
     mac-key      постоянный ключ Mac, его создает приложение (Secure Enclave или программный)
 """
+import base64
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -85,10 +87,18 @@ def set_relay(url, page=None):
     if r["page"] == r["url"]:
         raise RemoteError(tr("Страница телефона должна быть на другом адресе, не на ретрансляторе (PROTOCOL.md, раздел 1)",
                              "The phone page must be on another address than the relay (PROTOCOL.md, section 1)"))
-    r["mailbox"] = r["mailbox"] or secrets.token_urlsafe(24)
-    save_relay(r)
     ensure_claim()
+    if not r["mailbox"]:
+        with open(CLAIM) as f:
+            r["mailbox"] = mailbox_id(f.read().strip())
+    save_relay(r)
     return r
+
+
+def mailbox_id(secret):
+    """id ящика из его секрета: ретранслятор (relay.own_id) сам видит, что ящик наш, и чужой его не займет."""
+    raw = hashlib.sha256(b"agentmeister-mailbox/1\0" + secret.encode()).digest()[:24]
+    return base64.urlsafe_b64encode(raw).decode()
 
 
 def ensure_claim():

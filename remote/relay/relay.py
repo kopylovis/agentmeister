@@ -63,9 +63,11 @@ READY, DATA, OPEN, CLOSE = 0x00, 0x01, 0x02, 0x03
 TOKEN_ADD, TOKEN_DEL, TOKENS_CLEAR = 0x10, 0x11, 0x12
 # push без содержимого (--fcm-key-file): вид события (1 байт) и токен FCM телефона. READY несет флаги, бит 0: push есть
 PUSH = 0x13
+PROBE = 0x15            # ответит ли телефон потока: если нет, ретранслятор закрывает поток (CLOSE)
 PUSH_BOX = 0x14         # push с зашифрованным текстом (box), понимает только этот ретранслятор и новее
 READY_PUSH = 0x01
 READY_PUSH_BOX = 0x02
+READY_PROBE = 0x04
 PUSH_KINDS = {1: "approval", 2: "waiting", 3: "done"}
 PUSH_TOKEN_RE = re.compile(r"^[A-Za-z0-9:_-]{20,4096}$")
 PUSH_QUIET = 60.0       # один вид на токен не чаще раза в минуту
@@ -175,6 +177,12 @@ def digest(token):
     return hashlib.sha256(token.encode()).digest()
 
 
+def own_id(secret):
+    """id ящика, выведенный из его секрета (remote.mailbox_id на Mac). Занять такой ящик может только тот, кто знает
+    секрет, и доказывать это ретранслятору не нужно помнить."""
+    return base64.urlsafe_b64encode(hashlib.sha256(b"agentmeister-mailbox/1\0" + secret.encode()).digest()[:24]).decode()
+
+
 class Keys:
     """Ключи доступа: {"keys": [{"id", "name", "role", "macs", "phones", "rate", "sha256", "added", "seen"}], "requests": [{"id", "email", "about",
     "at"}]} в файле с правами 600. Сам ключ виден один раз, в ответе на выдачу. Заявка удаляется, когда хозяин
@@ -182,11 +190,13 @@ class Keys:
 
     def __init__(self, path, macs=3, phones=4, rate=0):
         self.path, self.items, self.requests = path, [], []
+        self.owners = {}    # хозяева ящиков, вошедшие с ключом: {id: [sha256 секрета, когда подключался]}
         self.defaults = {"macs": macs, "phones": phones, "rate": rate}
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             self.items, self.requests = data["keys"], data.get("requests", [])
+            self.owners = data.get("owners", {})
             for k in self.items:
                 if k.setdefault("role", "user") == "user":
                     for f, v in self.defaults.items():
@@ -198,7 +208,7 @@ class Keys:
         tmp = f"{self.path}.tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"keys": self.items, "requests": self.requests}, f, ensure_ascii=False, indent=1)
+            json.dump({"keys": self.items, "requests": self.requests, "owners": self.owners}, f, ensure_ascii=False, indent=1)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, self.path)
@@ -263,6 +273,20 @@ class Keys:
         h = digest(key).hex()
         return next((k for k in self.items if hmac.compare_digest(k["sha256"], h)), None)
 
+    def own(self, mid, secret, forget=()):
+        """Запомнить хозяина ящика на диске: после перезапуска ретранслятора ящик иначе взял бы первый, кто знает id."""
+        now, h = int(time.time()), digest(secret).hex()
+        old = self.owners.get(mid)
+        if old and old[0] == h and now - old[1] < 3600 and not any(m in self.owners for m in forget):
+            return
+        for m in forget:
+            self.owners.pop(m, None)
+        self.owners[mid] = [h, now]
+        try:
+            self.save()
+        except OSError as e:    # связь важнее: хозяин остается в памяти
+            print(f"keys not saved: {type(e).__name__}", file=sys.stderr, flush=True)
+
     def touch(self, item):
         now = int(time.time())
         if now - item["seen"] < 3600:
@@ -318,6 +342,7 @@ class Client:
         self.ws, self.sid = ws, sid
         self.queue = asyncio.Queue(maxsize=64)
         self.queued = 0     # байт в очереди
+        self.probing = False
 
 
 class Relay:
@@ -339,6 +364,8 @@ class Relay:
         self.mailboxes = {}
         self.conns = {}  # адрес -> число открытых соединений
         self.keys, self.require_key = keys, require_key
+        if self.keys:   # срок считаем заново: пока ретранслятор не работал, хозяин и не мог прийти
+            self.owners = {m: [bytes.fromhex(h), time.time()] for m, (h, _) in self.keys.owners.items()}
         self.max_rate, self.max_queued, self.queued = max_rate, max_queued, 0
         self.meters = {}  # id ключа -> Meter, один на все Mac этого ключа
         self.closing = set()
@@ -676,6 +703,9 @@ class Relay:
         for m in [m for m, (_, seen) in self.owners.items() if now - seen > OWNER_TTL and m not in self.mailboxes]:
             del self.owners[m]
         known = self.owners.get(mid)
+        if known is not None and mid == own_id(secret):
+            known[:] = [digest(secret), now]    # ящик его по построению, даже если раньше успел кто-то другой
+            return None
         if known is not None:
             if not hmac.compare_digest(known[0], digest(secret)):
                 return BAD_AUTH
@@ -710,11 +740,17 @@ class Relay:
             if key and not admin and key["macs"] and \
                     sum(1 for b in self.mailboxes.values() if b.key == key["id"] and b.id != mid) >= key["macs"]:
                 return await ws.close(LIMIT)
+            before = list(self.owners.get(mid) or [None])[0]
             code = self.claim(mid, auth.get("claim"), None if key else ip)
             if code == BAD_AUTH:
                 return await self.reject(ws, BAD_AUTH)
             if code:
                 return await ws.close(code)
+            if key:
+                self.keys.own(mid, auth["claim"], [m for m in self.keys.owners if m not in self.owners])
+            squatter = self.mailboxes.get(mid)
+            if squatter is not None and before != self.owners[mid][0]:
+                await asyncio.gather(squatter.host.close(BAD_AUTH), self.evict(squatter))
         else:
             return await self.reject(ws, BAD_AUTH)
         old = self.mailboxes.get(mid)
@@ -738,7 +774,7 @@ class Relay:
         if not admin:
             box.meter = self.key_meter(key) if key else Meter(self.max_rate) if self.max_rate else None
         try:
-            await ws.send(2, bytes([READY, (READY_PUSH | READY_PUSH_BOX) if self.fcm else 0]))
+            await ws.send(2, bytes([READY, READY_PROBE | ((READY_PUSH | READY_PUSH_BOX) if self.fcm else 0)]))
             while True:
                 op, data = await ws.recv()
                 if op != 2 or not data:
@@ -813,8 +849,29 @@ class Relay:
             self.push(box, body)
         elif kind == PUSH_BOX:
             self.push_box(box, body)
+        elif kind == PROBE:
+            if len(body) != 4:
+                raise Closed(1002)
+            client = box.clients.get(struct.unpack("!I", body)[0])
+            if client is not None and not client.probing:
+                client.probing = True
+                task = asyncio.ensure_future(self.probe(box, client))
+                self.closing.add(task)
+                task.add_done_callback(self.closing.discard)
         else:
             raise Closed(1002)
+
+    async def probe(self, box, client):
+        """Телефон, который ушел молча, держал бы поток до idle_timeout, и Mac думал бы, что его слушают."""
+        if await client.ws.alive(self.probe_wait):
+            client.probing = False
+        elif box.clients.get(client.sid) is client:
+            self.shed(box, client)
+            if not box.host.closed:
+                try:
+                    await box.host.send(2, struct.pack("!BI", CLOSE, client.sid))
+                except (Closed, ConnectionError):
+                    pass
 
     def push(self, box, body):
         """Push без содержимого телефону этого ящика. Ошибки и лишние push молча отбрасываются: Mac не ждет ответа,

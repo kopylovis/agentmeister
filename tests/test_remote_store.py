@@ -90,6 +90,8 @@ class Store(unittest.TestCase):
         self.assertEqual((r["url"], r["page"]), ("https://relay.example", "https://phone.example"))
         self.assertRegex(r["mailbox"], r"^[A-Za-z0-9_-]{32}$")
         mailbox = r["mailbox"]
+        with open(remote.CLAIM) as f:
+            self.assertEqual(mailbox, remote.mailbox_id(f.read().strip()))
         self.assertEqual(remote.set_relay("https://other.example")["mailbox"], mailbox)  # телефоны помнят id ящика
         self.assertEqual(stat.S_IMODE(os.stat(self.dir).st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(os.stat(remote.RELAY).st_mode), 0o600)
