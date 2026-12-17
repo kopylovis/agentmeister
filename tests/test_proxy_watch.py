@@ -117,6 +117,35 @@ class Revive(unittest.TestCase):
         start.assert_called_with(strict=False)
 
 
+class Abandoned(unittest.TestCase):
+    """Последнюю сессию убили: снять запись и остановить mihomo некому, кроме сторожа."""
+
+    def test_mihomo_without_sessions_is_stopped_after_a_pause(self):
+        state = {}
+        with patch.object(p, "holders", return_value=[]):
+            self.assertFalse(p.abandoned(state, 100))
+            self.assertFalse(p.abandoned(state, 99 + p.IDLE_STOP))
+            self.assertTrue(p.abandoned(state, 100 + p.IDLE_STOP))
+        with patch.object(p, "holders", return_value=[1]):
+            self.assertFalse(p.abandoned(state, 101 + p.IDLE_STOP))
+        with patch.object(p, "holders", return_value=[]):
+            self.assertFalse(p.abandoned(state, 102 + p.IDLE_STOP))  # отсчет начался заново
+
+    def test_session_outlives_its_killed_launcher(self):
+        gone = subprocess.Popen(["/usr/bin/true"])
+        gone.wait()
+        with tempfile.TemporaryDirectory() as d, patch.object(p, "HOLDERS", d):
+            mark = os.path.join(d, str(gone.pid))
+            with open(mark, "w") as f:
+                f.write(f"work\n\n{os.getpid()}")
+            self.assertEqual(p.holders(), [gone.pid])
+            self.assertEqual(p.held_subs(), {"work"})
+            with open(mark, "w") as f:
+                f.write("work")
+            self.assertEqual(p.holders(), [])
+            self.assertFalse(os.path.exists(mark))
+
+
 class WatcherPid(unittest.TestCase):
     def alive(self, pid_text):
         with tempfile.TemporaryDirectory() as tmp:
