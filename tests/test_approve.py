@@ -371,6 +371,16 @@ class Render(unittest.TestCase):
 
     def test_paths_and_html(self):
         self.assertEqual(ta.render("Edit", {"file_path": os.path.expanduser("~/a.txt")})[0], "~/a.txt")
+        # видно не только файл, но и что с ним сделают, а у чужого инструмента все поля
+        edit = {"file_path": "/x/a.txt", "old_string": "было", "new_string": "стало\nи еще", "replace_all": True}
+        self.assertEqual(ta.render("Edit", edit, private=True),
+                         ("/x/a.txt\nold_string: было\nnew_string: стало\nи еще\nreplace_all: true", "", False))
+        # текст файла в Telegram не уходит, но видно, что это не все
+        self.assertEqual(ta.render("Edit", edit), ("/x/a.txt\nreplace_all: true", "", True))
+        self.assertTrue(ta.render("Write", {"file_path": "/x/a.txt", "content": "y" * 2000}, private=True)[2])
+        self.assertEqual(ta.render("Read", {"file_path": "/x/a.txt", "offset": 5}), ("/x/a.txt\noffset: 5", "", False))
+        body = ta.render("mcp__disk__remove", {"path": "/x", "recursive": True})[0]
+        self.assertIn("recursive", body)
         text = ta.message(payload(tool_input={"command": "echo '<b>' && ls\x1b[2J"}))
         self.assertIn("&lt;b&gt;", text)
         self.assertNotIn("\x1b", text)

@@ -88,7 +88,7 @@ def shown(tool, inp, render):
     if tool == PLAN:
         plan = str(inp.get("plan") or "")
         return plan[:PLAN_SHOW], "", len(plan) > PLAN_SHOW
-    return render(tool, inp)
+    return render(tool, inp, private=True)
 
 
 def request(rid, payload, title, render, warning, project):
