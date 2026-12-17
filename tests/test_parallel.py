@@ -321,6 +321,35 @@ class ParallelPr(ParallelFixture):
         self.assertFalse(os.path.exists(path))
         self.assertEqual(sh(self.root, "branch", "--list", "parallel/fix"), "")
 
+    def test_failed_git_status_is_not_a_clean_worktree(self):
+        path = self.task()
+        sh(self.root, "config", "branch.parallel/fix.mnrhBase", "parallel/fix")  # коммитов поверх базы нет
+        with open(os.path.join(path, "wip.txt"), "w") as f:
+            f.write("wip\n")
+        index = sh(path, "rev-parse", "--git-path", "index").strip()
+        with open(os.path.join(path, index), "wb") as f:
+            f.write(b"broken")
+        for action in ("drop", "merge", "pr"):
+            text, bad = p.handle("parallel_finish", {"branch": "fix", "action": action, "project": self.root})
+            self.assertTrue(bad, text)
+            self.assertIn("не посчитать", text)
+            self.assertTrue(os.path.exists(os.path.join(path, "wip.txt")), action)
+        self.assertIn("незакоммичено ?", p.listing(self.root)[0])
+
+    def test_unknown_action_deletes_nothing(self):
+        path = self.task()
+        for action in ("Drop", "", None):
+            text, bad = p.handle("parallel_finish", {"branch": "fix", "action": action, "project": self.root})
+            self.assertTrue(bad, text)
+            self.assertTrue(os.path.exists(os.path.join(path, "fix.txt")), action)
+
+    def test_tasks_are_found_when_the_projects_folder_is_a_symlink(self):
+        self.task()
+        link = os.path.join(self.tmp, "link")
+        os.symlink(self.dev, link)
+        os.environ["MNRH_PROJECTS"] = link
+        self.assertEqual([(e["branch"], e["dirty"]) for e in p.entries(os.path.join(link, "demo"))], [("parallel/fix", 0)])
+
     def test_drop_empty_task_needs_no_force(self):
         path = os.path.join(p.worktree_root(self.root), "parallel-empty")
         os.makedirs(os.path.dirname(path), exist_ok=True)

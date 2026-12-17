@@ -1117,7 +1117,7 @@ def project(path):
 
     def parallel():
         import claude_parallel
-        return [{"branch": e["branch"], "task": e.get("task") or "", "ahead": e.get("ahead"), "dirty": e.get("dirty", 0),
+        return [{"branch": e["branch"], "task": e.get("task") or "", "ahead": e.get("ahead"), "dirty": e.get("dirty") or 0,
                  "running": bool(e.get("running")), "path": e["path"]} for e in claude_parallel.entries(root)] if is_git else []
 
     def tools():
