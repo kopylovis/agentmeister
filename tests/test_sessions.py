@@ -456,6 +456,26 @@ class Lookup(unittest.TestCase):
         self.assertEqual(r.stdout.splitlines(), ["False", "True", "True False",
                                                  "['33333333-2222-3333-4444-555555555555.jsonl']"])
 
+    def test_forget_leaves_no_copy_of_the_conversation(self):
+        r, _ = with_sessions("""
+            import glob, shutil, claude_restart as cr, session_store as s
+            path = os.path.join(pdir, ids["real"] + ".jsonl")
+            other = os.path.join(os.path.dirname(pdir), "other")
+            linked = os.path.join(os.path.dirname(pdir), "linked")
+            os.makedirs(other), os.makedirs(linked)
+            shutil.copyfile(path, os.path.join(other, os.path.basename(path)))
+            os.symlink(path, os.path.join(linked, os.path.basename(path)))
+            backup = os.path.join(s.CACHE, "slim-backup")
+            os.makedirs(backup, exist_ok=True)
+            for tail in (".1700000000.jsonl.gz", ".1700000000.side.tar.gz", ".1700000000.json"):
+                open(os.path.join(backup, ids["real"] + tail), "w").close()
+            open(os.path.join(backup, ids["junk"] + ".1700000000.json"), "w").close()
+            print(cr.forget_session(ids["real"]), s.by_id(ids["real"]), os.path.lexists(os.path.join(linked, os.path.basename(path))))
+            print([os.path.basename(p) == ids["junk"] + ".1700000000.json" for p in glob.glob(backup + "/*")])
+        """)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["True [] False", "[True]"])
+
     def test_cleanup_preserves_another_copy_with_the_same_id(self):
         r, _ = with_sessions("""
             import shutil, claude_restart as cr

@@ -490,9 +490,11 @@ def forget_session(sid):
     if not found:
         log(f"forget: сессии {sid} не нашёл")
         return False
-    s = found[0]
+    # переписка с тем же id может лежать и в другом проекте (перенос, копия worktree). Ссылки идут первыми: наши копии
+    # разговора стираются вместе с последним настоящим файлом
     try:
-        session_store.delete(s)
+        for s in sorted(found, key=lambda s: not s["link"]):
+            session_store.delete(s)
     except session_store.SessionInUse:
         return False
     # /forget забывает без следа, в том числе в статистике
