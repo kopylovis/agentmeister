@@ -302,8 +302,12 @@ struct OnboardingView: View {
             if let p {
                 if p.configured {
                     HStack(spacing: 10) {
-                        GlowDot(color: Ink.tealDot)
-                        Text(l.t("Выход \(p.exit ?? "") работает", "Exit \(p.exit ?? "") works")).fontWeight(.medium).foregroundStyle(Ink.teal)
+                        // выход известен, только когда mihomo запущен и проверил его
+                        let known = p.running == true && p.exit?.isEmpty == false
+                        GlowDot(color: known ? Ink.tealDot : Ink.amberDot)
+                        Text(known ? l.t("Выход \(p.exit ?? "") работает", "Exit \(p.exit ?? "") works")
+                                   : l.t("Proxy настроен, выход еще не проверен", "The proxy is set up, its exit isn't checked yet"))
+                            .fontWeight(.medium).foregroundStyle(known ? Ink.teal : Ink.amber)
                         Text([p.protocol, p.ip].compactMap { $0 }.joined(separator: " · "))
                             .font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.muted)
                     }

@@ -18,3 +18,7 @@ import Testing
     #expect(ChangesWindow.toRead(files, late: []).count == 60)
     #expect(ChangesWindow.toRead(files, late: ["65.txt", "3.txt"]).map(\.path).last == "65.txt")
 }
+
+@Test func severalSecretMasksAtOnce() {
+    #expect(ModesPane.masks(" *.tfvars, ~/.kube/config,, ") == ["*.tfvars", "~/.kube/config"])
+}

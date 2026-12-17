@@ -397,6 +397,8 @@ struct ProjectView: View {
                               subscription: direct ? nil : subscription)
         spec.remoteControl = agent == .claude && backend.state.remoteControlDefault
         spec.images = images.map(\.path)
+        // запрос остается в черновике, пока выбирают модель
+        if spec.needsOriModel { return workspace.askOriModel(project: spec.projectPath, ui: ui) }
         let task = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         startError = nil
         guard asParallel else {

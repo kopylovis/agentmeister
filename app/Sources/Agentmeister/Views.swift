@@ -1307,6 +1307,7 @@ private struct ProjectLaunchActions: View {
                                   direct: direct, subscription: subscription)
             // Remote Control как в настройке на карточке Claude Code, так же, как в листе новой сессии и на экране проекта
             spec.remoteControl = agent == .claude && state.remoteControlDefault
+            if spec.needsOriModel { return workspace.askOriModel(project: spec.projectPath, ui: ui) }
             workspace.open(spec)
         } else {
             workspace.openTerminal(name: project.name, path: project.path, direct: direct,

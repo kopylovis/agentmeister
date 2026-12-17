@@ -654,7 +654,7 @@ final class Backend: ObservableObject {
     @Published private(set) var ready = false
     private var liveTimer: Timer?
     private var fullTimer: Timer?
-    private var projectsRefreshQueued = false
+    private var refreshQueued = false
     private var loading = false
     private var pendingRefresh: Task<Void, Never>?
     private var activation: NSObjectProtocol?
@@ -775,15 +775,15 @@ final class Backend: ObservableObject {
 
     func refreshProjects() {
         ProjectIcons.shared.invalidate()
-        if loading {
-            projectsRefreshQueued = true
-        } else {
-            refresh()
-        }
+        refresh()
     }
 
     func refresh() {
-        guard !loading else { return }
+        // ответ, который уже готовится, мог начаться до изменения: после него спросим еще раз
+        guard !loading else {
+            refreshQueued = true
+            return
+        }
         loading = true
         Task.detached(priority: .utility) {
             let result = Self.run(["app-state"]).flatMap { data in Result { try Self.decodeState(data) } }
@@ -818,8 +818,8 @@ final class Backend: ObservableObject {
                     if self.lastError != text { self.lastError = text }
                 }
                 if !self.ready { self.ready = true }
-                if self.projectsRefreshQueued {
-                    self.projectsRefreshQueued = false
+                if self.refreshQueued {
+                    self.refreshQueued = false
                     self.refresh()
                 }
             }

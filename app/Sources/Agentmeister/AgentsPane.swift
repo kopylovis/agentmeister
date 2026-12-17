@@ -292,6 +292,8 @@ struct AgentDetail: View {
                 Task { await reload() }
             }
         }
+        // итог обновления прочитали: в следующий раз карточка снова показывает версию
+        .onDisappear { runner.forget(agent) }
         .sheet(item: $signingIn, onDismiss: { Task { await reload() } }) { agent in
             AuthDialog(agent: agent)
         }
