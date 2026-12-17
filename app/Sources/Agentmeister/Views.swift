@@ -138,9 +138,9 @@ struct MainView: View {
             case "browser-tabs":
                 ProxyBrowser.shared.open(nil)
                 ProxyBrowser.shared.demoTabs()
-            case "onboarding-proxy", "onboarding-agents", "onboarding-signin":
+            case "onboarding-proxy", "onboarding-agents", "onboarding-signin", "onboarding-permissions":
                 // мастер первого запуска на шаге агентов, proxy или входа (с нуля 2, 3 и 4)
-                ui.onboardingStep = ["onboarding-agents": 2, "onboarding-signin": 4][Demo.scene] ?? 3
+                ui.onboardingStep = ["onboarding-agents": 2, "onboarding-signin": 4, "onboarding-permissions": 6][Demo.scene] ?? 3
                 ui.showOnboarding = true
             case "agent-updates", "agent-updates-progress":
                 AgentUpdates.shared.demo(updating: Demo.scene == "agent-updates-progress")
