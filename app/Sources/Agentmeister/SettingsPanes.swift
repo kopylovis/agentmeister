@@ -773,7 +773,7 @@ struct NotifyPane: View {
                             Text(l.t("Без звука", "No sound")).tag("off")
                         }
                         .labelsHidden()
-                        .frame(width: 150)
+                        .fixedSize()
                     }
                 } else {
                     row(l.t("Звук Prompt", "Prompt sound"), l.t("Без него уведомления приходят беззвучно", "Without it notifications arrive silently")) {
@@ -1158,7 +1158,7 @@ struct TerminalPane: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 11)).foregroundStyle(Ink.faint)
-                    Text(name(themeId)).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text(name(themeId)).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1).minimumScaleFactor(0.85)
                 }
                 Spacer(minLength: 6)
                 Text("ab").font(.system(size: 12, design: .monospaced))
@@ -1270,7 +1270,7 @@ struct TerminalPane: View {
                 Picker("", selection: $font) {
                     ForEach(TerminalPrefs.installedFonts.contains(font) ? TerminalPrefs.installedFonts : TerminalPrefs.installedFonts + [font],
                             id: \.self) { Text($0).tag($0) }
-                }.labelsHidden().frame(maxWidth: 180)
+                }.labelsHidden().fixedSize()
             }
             Divider()
             row(l.t("Размер", "Size")) {
@@ -2309,9 +2309,8 @@ struct ThemeCard: View {
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(nsColor: colors.background))
-                HStack(spacing: 4) {
-                    Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
-                    Spacer(minLength: 2)
+                // метка на образце, а не рядом с названием: вдвоем в карточку они не помещаются
+                .overlay(alignment: .topTrailing) {
                     if let badge {
                         Text(badge)
                             .font(.system(size: 9, weight: .semibold))
@@ -2319,8 +2318,11 @@ struct ThemeCard: View {
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
                             .background(RoundedRectangle(cornerRadius: 4).fill(Color.accentColor))
+                            .padding(7)
                     }
                 }
+                Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 7)
             }
