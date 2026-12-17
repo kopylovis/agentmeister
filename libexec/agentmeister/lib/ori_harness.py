@@ -476,7 +476,7 @@ def launch(argv):
     step = [sys.executable, os.path.abspath(__file__), "session", "--ori", ori, "--dir", route.dir, "--cwd", cwd,
             "--session", session or new_session_id()]
     if prompt:
-        step += ["--prompt", prompt]
+        step += [f"--prompt={prompt}"]  # отдельным словом argparse не взял бы текст с дефиса
     step += ["--", *model_flags, *passthrough]
     exec_session(step, cwd, args.mode, net, unix_dirs=[route.dir])
 

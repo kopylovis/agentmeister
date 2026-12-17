@@ -140,6 +140,10 @@ struct LaunchSpec: Hashable {
     /// Служебная вкладка входа в агента (claude auth login, codex login).
     var signIn: Bool { utility?.contains("login") ?? false }
 
+    /// Запрос последним словом после "--": без него список с дефиса агент не примет, а текст вида
+    /// --dangerously-skip-permissions (запрос может прийти и с телефона) станет флагом.
+    private static func promptArguments(_ prompt: String) -> [String] { prompt.isEmpty ? [] : ["--", prompt] }
+
     /// Аргументы agentmeister, как их собирает open_flow.command: -n обычный режим без caffeinate, -x или -d маршрут.
     var arguments: [String] {
         if let utility { return utility }
@@ -179,7 +183,7 @@ struct LaunchSpec: Hashable {
         } else if let id = resumeId, agent == .claude {
             // запрос после продолжения: перезапуск после /slim так сразу выполняет /compact
             let prompt = firstPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-            args += ["--", "--resume", id] + agentArgs + (prompt.isEmpty ? [] : [prompt])
+            args += ["--", "--resume", id] + agentArgs + Self.promptArguments(prompt)
         } else if let id = resumeId, agent == .agy {
             args += ["--", "--conversation", id] + agentArgs
         } else if let id = resumeId {
@@ -195,12 +199,10 @@ struct LaunchSpec: Hashable {
                 let list = ([instruction] + images).joined(separator: "\n")
                 prompt = prompt.isEmpty ? list : prompt + "\n\n" + list
             }
-            if !prompt.isEmpty {
-                if agent == .agy { agentArgs.append("--prompt-interactive") }
-                agentArgs.append(prompt)
-            }
-            // у codex --image берет все значения до следующего флага, поэтому картинки идут последними
+            // у codex --image берет все значения до следующего флага, а за картинками идет "--"
             if agent == .codex && !images.isEmpty { agentArgs += ["--image"] + images }
+            if agent == .agy { agentArgs += prompt.isEmpty ? [] : ["--prompt-interactive", prompt] }
+            else { agentArgs += Self.promptArguments(prompt) }
             if !agentArgs.isEmpty { args += ["--"] + agentArgs }
         }
         return args

@@ -70,7 +70,8 @@ class OpenTerminal(unittest.TestCase):
         self.assertIn("/dev/ttys009", text)
         argv = sent.call_args.args[0]["argv"]
         self.assertEqual(argv[:4], ["/tmp/project", "-k", "-x", "--new"])
-        self.assertEqual(argv[-3:], ["--remote-control", "project", prompt])
+        self.assertEqual(argv[-3:], ["project", "--", prompt])
+        self.assertEqual(argv.count("--remote-control"), 1)
 
     def test_direct_session_does_not_use_host_run(self):
         denied = subprocess.CompletedProcess([], 1, "", "A privilege violation occurred. (-10004)")

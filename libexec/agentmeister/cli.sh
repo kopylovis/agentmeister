@@ -354,6 +354,7 @@ fi
 
 for a in ${passthrough[@]+"${passthrough[@]}"}; do
   case "$a" in
+    --) break ;;  # дальше текст запроса
     -c|--continue|-r|--resume|--resume=*|--session-id|--session-id=*|-p|--print|--teleport|--teleport=*|--from-pr|--from-pr=*) new=1 ;;
   esac
 done

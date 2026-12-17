@@ -514,9 +514,10 @@ def open_claude(args, cm):
     # настройки этой сессии: модель, effort, режим разрешений. Свои flags вызывающего идут после и сильнее
     own = current_flags() if inherit else []
     flags = (["--continue"] if args.get("continue") else []) + own + list(args.get("flags") or [])
-    # имя у --remote-control необязательное: без него первый запрос принялся бы за имя
+    # имя у --remote-control необязательное: без него первый запрос принялся бы за имя. Запрос идет после "--",
+    # иначе список с дефиса claude не примет, а запрос вида --dangerously-skip-permissions станет флагом
     extra = (["--remote-control", "home" if name == "~" else name] if rc else []) + flags + \
-        ([args["prompt"]] if args.get("prompt") else [])
+        (["--", args["prompt"]] if args.get("prompt") else [])
     if extra:
         cmd += ["--"] + extra
     line = shell_line(cmd)
