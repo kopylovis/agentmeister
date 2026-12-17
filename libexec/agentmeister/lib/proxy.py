@@ -2246,7 +2246,7 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False, u
               file=sys.stderr)
         return 2
     if in_session():
-        return run_inside(cmd, claude=claude, sub=sub)
+        return run_inside(cmd, claude=claude, sub=sub, strict=strict)
     # строгим бывает только Claude Code в песочнице: у Codex и proxy run свой строгий профиль и так
     strict = session_strict(claude, sandbox, strict)
     with locked():
@@ -2318,7 +2318,7 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False, u
     return code if code >= 0 else 128 - code
 
 
-def run_inside(cmd, *, claude=False, sub=None):
+def run_inside(cmd, *, claude=False, sub=None, strict=None):
     """proxy run изнутри сессии через proxy. mihomo держит лаунчер этой сессии, поэтому ни замок, ни своя
     запись о сессии не нужны (папка состояния для сессии закрыта). Вложенную песочницу macOS не дает:
     команда остается в песочнице этой сессии. Без --via она идет через подписку этой сессии."""
@@ -2334,6 +2334,14 @@ def run_inside(cmd, *, claude=False, sub=None):
                  "pick another subscription from inside it"), file=sys.stderr)
         return 2
     sub = mine
+    # песочница внешней сессии остается, вместе с ней и ее строгость
+    outer = os.environ.get("MNRH_PROXY_STRICT") == "1"
+    if strict and not outer:
+        print(tr("agentmeister proxy: эта сессия не строгая, строгий режим изнутри не включить. Открой строгую вкладку "
+                 "или запусти команду в обычном терминале",
+                 "agentmeister proxy: this session isn't strict, and strict mode can't be turned on from inside it. Open a "
+                 "strict tab or run the command in a regular terminal"), file=sys.stderr)
+        return 2
     try:
         start(strict=False, sub=sub)  # в сессии только проверяет, что mihomo работает
         p = sub_port(sub)
@@ -2348,9 +2356,7 @@ def run_inside(cmd, *, claude=False, sub=None):
         from claude_proxy_restart import supervised_command
         cmd = supervised_command(cmd)
     try:
-        # песочница внешней сессии остается, вместе с ней и ее строгость
-        strict = os.environ.get("MNRH_PROXY_STRICT") == "1"
-        os.execvpe(cmd[0], cmd, proxy_env(p, claude=claude, sub=sub, strict=strict))
+        os.execvpe(cmd[0], cmd, proxy_env(p, claude=claude, sub=sub, strict=outer))
     except OSError as e:
         print(tr(f"agentmeister proxy: не запустил {cmd[0]}: {e}", f"agentmeister proxy: couldn't start {cmd[0]}: {e}"),
               file=sys.stderr)
