@@ -3,7 +3,7 @@ import os
 import re
 import time
 
-from mnrhlib import CONFIG, HOME, find_project, tilde, tr
+from mnrhlib import CONFIG, HOME, find_project, locked, tilde, tr, write_text
 
 TODO_DIR = os.path.join(os.path.dirname(CONFIG), "todo")
 ITEM = re.compile(r"^- \[( |x)\] (\d{4}-\d{2}-\d{2})(?: → (\d{4}-\d{2}-\d{2}))? (.*)$")
@@ -17,30 +17,35 @@ def path_of(root):
     return os.path.join(TODO_DIR, key_of(root) + ".md")
 
 
-def load(root):
-    items = []
+def read(root):
+    """Строки файла как есть: задача словарем, все остальное (заголовок, заметки от руки) текстом."""
     try:
-        with open(path_of(root), encoding="utf-8") as f:
-            for line in f:
-                m = ITEM.match(line.rstrip("\n"))
-                if m:
-                    items.append({"done": m.group(1) == "x", "added": m.group(2), "closed": m.group(3),
-                                  "text": m.group(4)})
+        with open(path_of(root), encoding="utf-8", errors="surrogateescape") as f:
+            lines = f.read().rstrip("\n").split("\n")
+    except FileNotFoundError:
+        return [f"# {key_of(root)} ({tilde(root)})", ""]
+    out = []
+    for line in lines:
+        m = ITEM.match(line)
+        out.append({"done": m.group(1) == "x", "added": m.group(2), "closed": m.group(3), "text": m.group(4)} if m else line)
+    return out
+
+
+def load(root):
+    try:
+        return [row for row in read(root) if isinstance(row, dict)]
     except OSError:
-        pass
-    return items
+        return []
 
 
-def save(root, items):
-    os.makedirs(TODO_DIR, exist_ok=True)
-    lines = [f"# {key_of(root)} ({tilde(root)})", ""]
-    for it in items:
-        closed = f" → {it['closed']}" if it.get("closed") else ""
-        lines.append(f"- [{'x' if it['done'] else ' '}] {it['added']}{closed} {it['text']}")
-    tmp = path_of(root) + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    os.replace(tmp, path_of(root))
+def save(root, rows):
+    lines = []
+    for it in rows:
+        if isinstance(it, dict):
+            closed = f" → {it['closed']}" if it.get("closed") else ""
+            it = f"- [{'x' if it['done'] else ' '}] {it['added']}{closed} {it['text']}"
+        lines.append(it)
+    write_text(path_of(root), "\n".join(lines) + "\n")
 
 
 def open_items(root):
@@ -59,12 +64,13 @@ def add(root, text):
     text = " ".join(text.split())
     if not text:
         return tr("Пустая задача, нечего добавлять.", "The task is empty, nothing to add."), True
-    items = load(root)
-    if any(not it["done"] and it["text"].lower() == text.lower() for it in items):
-        return tr(f"Уже есть в бэклоге {key_of(root)}: {text}", f"Already in the {key_of(root)} backlog: {text}"), False
-    items.append({"done": False, "added": time.strftime("%Y-%m-%d"), "closed": None, "text": text})
-    save(root, items)
-    n = len([i for i in items if not i['done']])
+    with locked(path_of(root)):
+        rows = read(root)
+        opened = [row for row in rows if isinstance(row, dict) and not row["done"]]
+        if any(it["text"].lower() == text.lower() for it in opened):
+            return tr(f"Уже есть в бэклоге {key_of(root)}: {text}", f"Already in the {key_of(root)} backlog: {text}"), False
+        save(root, rows + [{"done": False, "added": time.strftime("%Y-%m-%d"), "closed": None, "text": text}])
+    n = len(opened) + 1
     return tr(f"Добавил в бэклог {key_of(root)} (№{n}): {text}", f"Added to the {key_of(root)} backlog (#{n}): {text}"), False
 
 
@@ -83,24 +89,22 @@ def pick(root, ref):
 
 
 def done(root, ref):
-    it, err = pick(root, ref)
-    if err:
-        return err, True
-    items = load(root)
-    for x in items:
-        if not x["done"] and x["text"] == it["text"] and x["added"] == it["added"]:
-            x.update(done=True, closed=time.strftime("%Y-%m-%d"))
-            break
-    save(root, items)
+    with locked(path_of(root)):
+        it, err = pick(root, ref)
+        if err:
+            return err, True
+        rows = read(root)
+        rows[rows.index(it)].update(done=True, closed=time.strftime("%Y-%m-%d"))
+        save(root, rows)
     return tr("Готово: ", "Done: ") + f"{it['text']}\n{fmt(root)}", False
 
 
 def remove(root, ref):
-    it, err = pick(root, ref)
-    if err:
-        return err, True
-    items = [x for x in load(root) if not (not x["done"] and x["text"] == it["text"] and x["added"] == it["added"])]
-    save(root, items)
+    with locked(path_of(root)):
+        it, err = pick(root, ref)
+        if err:
+            return err, True
+        save(root, [row for row in read(root) if row != it])
     return tr("Удалил: ", "Removed: ") + f"{it['text']}\n{fmt(root)}", False
 
 

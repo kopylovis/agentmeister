@@ -1,8 +1,11 @@
+import contextlib
+import fcntl
 import json
 import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -39,6 +42,39 @@ LOCAL_CLI = os.path.join(ROOT, "bin", "agentmeister")
 CM = shutil.which("agentmeister") or LOCAL_CLI
 # Полный mnrh, если стоит: на нем сон с закрытой крышкой (mnrh sleep lid).
 MNRH = shutil.which("mnrh")
+
+
+@contextlib.contextmanager
+def locked(path):
+    """Замок на время чтения, правки и записи файла: второй процесс иначе затер бы чужую правку. Замок лежит рядом
+    скрытым файлом, а не в самом path: тот заменяется целиком, и flock остался бы на старом файле."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.lock"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def write_text(path, text):
+    """Заменить текстовый файл целиком и атомарно: обрыв посередине оставляет прежний файл. Права и ссылка на файл
+    (например, в папку dotfiles) сохраняются."""
+    path = os.path.realpath(path)
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    except FileNotFoundError:
+        mode = None
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(text)
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def write_json(path, data, mode=None, newline=False, **dump):
@@ -282,13 +318,23 @@ def config_int(key, default, low, high):
 
 
 def write_config(**values):
-    conf = read_config()
-    conf.update(values)
-    conf = {k: v for k, v in conf.items() if v is not None}  # None убирает ключ
-    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
-    with open(CONFIG, "w") as f:
-        for key, value in conf.items():
-            f.write(f"{key}={value}\n")
+    """Поменять ключи в config, None убирает ключ. Остальные строки, и комментарии тоже, остаются как были."""
+    with locked(CONFIG):
+        try:
+            with open(CONFIG, encoding="utf-8", errors="surrogateescape") as f:
+                lines = f.read().rstrip("\n").split("\n")
+        except FileNotFoundError:
+            lines = []
+        left, out = dict(values), []
+        for line in lines if lines != [""] else []:
+            key, sep, _ = line.partition("=")
+            key = key.strip()
+            if not sep or key not in values:
+                out.append(line)
+            elif left.get(key) is not None:
+                out.append(f"{key}={left.pop(key)}")
+        out += [f"{key}={value}" for key, value in left.items() if value is not None]
+        write_text(CONFIG, "".join(line + "\n" for line in out))
 
 
 def projects_dirs():

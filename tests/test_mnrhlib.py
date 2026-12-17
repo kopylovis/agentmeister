@@ -2,13 +2,17 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                 "libexec", "agentmeister", "lib"))
+import mnrh_todo  # noqa: E402
+import mnrhlib  # noqa: E402
 from mnrhlib import write_json  # noqa: E402
 
 
@@ -38,6 +42,82 @@ class WriteJson(unittest.TestCase):
         with open(self.path) as f:
             self.assertEqual(json.load(f), {"ok": True})
         self.assertEqual(os.listdir(self.dir), ["a.json"])
+
+
+LIB = os.path.dirname(os.path.abspath(mnrhlib.__file__))
+
+
+def at_once(code, count):
+    """Запустить count процессов с этим кодом сразу (номер процесса в sys.argv[1]) и дождаться всех."""
+    procs = [subprocess.Popen([sys.executable, "-c", f"import sys; sys.path.insert(0, {LIB!r})\n" + code, str(i)])
+             for i in range(count)]
+    return [p.wait() for p in procs]
+
+
+class WriteConfig(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="cm-config-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.path = os.path.join(self.dir, "config")
+        stack = patch.object(mnrhlib, "CONFIG", self.path)
+        stack.start()
+        self.addCleanup(stack.stop)
+
+    def read(self):
+        with open(self.path, encoding="utf-8") as f:
+            return f.read()
+
+    def test_changes_only_its_keys(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write("# мои настройки\nlang=ru\n\nprojects=/a:/b\nlang=en\nbrief=on\n")
+        os.chmod(self.path, 0o600)
+        mnrhlib.write_config(lang="ru", brief=None, guard="on")
+        self.assertEqual(self.read(), "# мои настройки\nlang=ru\n\nprojects=/a:/b\nguard=on\n")
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        self.assertEqual(sorted(os.listdir(self.dir)), [".config.lock", "config"])
+
+    def test_keeps_a_symlink_to_dotfiles(self):
+        real = os.path.join(self.dir, "dotfiles")
+        os.symlink(real, self.path)
+        mnrhlib.write_config(lang="ru")
+        self.assertTrue(os.path.islink(self.path))
+        with open(real) as f:
+            self.assertEqual(f.read(), "lang=ru\n")
+
+    def test_parallel_writes_keep_every_key(self):
+        codes = at_once(f"import mnrhlib; mnrhlib.CONFIG = {self.path!r}\n"
+                        "for n in range(10): mnrhlib.write_config(**{f'k{sys.argv[1]}_{n}': '1'})", 6)
+        self.assertEqual(codes, [0] * 6)
+        self.assertEqual(len(mnrhlib.read_config()), 60)
+
+
+class Backlog(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="cm-todo-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        stack = patch.object(mnrh_todo, "TODO_DIR", self.dir)
+        stack.start()
+        self.addCleanup(stack.stop)
+
+    def test_keeps_lines_written_by_hand(self):
+        mnrh_todo.add("/x/app", "первая")
+        path = os.path.join(self.dir, "app.md")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("\n## Потом\n  подробности\n- без даты\n")
+        mnrh_todo.add("/x/app", "вторая")
+        self.assertFalse(mnrh_todo.done("/x/app", "1")[1])
+        self.assertFalse(mnrh_todo.remove("/x/app", "вторая")[1])
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("\n## Потом\n  подробности\n- без даты\n", text)
+        self.assertNotIn("вторая", text)
+        self.assertEqual([(it["text"], it["done"]) for it in mnrh_todo.load("/x/app")], [("первая", True)])
+
+    def test_parallel_adds_lose_nothing(self):
+        codes = at_once(f"import mnrh_todo; mnrh_todo.TODO_DIR = {self.dir!r}\n"
+                        "for n in range(10): mnrh_todo.add('/x/app', f'task {sys.argv[1]}-{n}')", 6)
+        self.assertEqual(codes, [0] * 6)
+        self.assertEqual(len(mnrh_todo.load("/x/app")), 60)
 
 
 if __name__ == "__main__":
