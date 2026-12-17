@@ -479,7 +479,7 @@ key, 32 random bytes in base64url without `=`. The Mac keeps the token and the k
 
 If the phone isn't looking at tabs and requests right now, the Mac wakes it through Firebase Cloud Messaging. Usually the
 relay does this. Only it has the Firebase service account key (`relay.py --fcm-key-file`), the Mac
-sends it a PUSH or PUSH_BOX frame, and the relay keeps the pause and the limit (60 pushes per mailbox per hour). If your own
+sends it a PUSH or PUSH_BOX frame, and the relay keeps the pause and the limit (60 pushes per mailbox per hour, 240 for all mailboxes of one access key). If your own
 relay has no push, the Mac can send it itself, with the key from `remote/fcm.json` (`agentmeister remote push <file>`).
 
 The FCM message has `data: {kind, box?}`. For iPhone the same message has an `apns` block with an alert with the localization key `push.<kind>`

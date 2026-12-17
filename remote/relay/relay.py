@@ -72,6 +72,7 @@ PUSH_QUIET = 60.0       # один вид на токен не чаще раза
 PUSH_BOX_QUIET = 10.0   # у push с текстом событие видно телефону, паузу держит сам Mac
 PUSH_BOX_RE = re.compile(r"^[A-Za-z0-9_-]{40,2048}$")
 PUSH_PER_HOUR = 60      # на ящик
+PUSH_PER_KEY_HOUR = 240 # на все ящики одного ключа
 
 # коды закрытия WebSocket
 BAD_AUTH, NO_KEY, OFFLINE, BUSY, LIMIT, AUTH_TIMEOUT = 4401, 4403, 4404, 4409, 4429, 4408
@@ -248,8 +249,12 @@ class Keys:
         left = [k for k in self.items if k["id"] != kid]
         if len(left) == len(self.items):
             return False
-        self.items = left
-        self.save()
+        old, self.items = self.items, left
+        try:
+            self.save()
+        except OSError:
+            self.items = old    # не записано: ключ вернулся бы после перезапуска, пусть админ видит его и повторит
+            raise
         return True
 
     def find(self, key):
@@ -839,12 +844,17 @@ class Relay:
         kind = PUSH_KINDS[code]
         if now - self.pushed.get((token, kind), 0) < quiet:
             return
-        hour = self.push_hour.get(box.id)
-        if not hour or now - hour[0] > 3600:
-            hour = self.push_hour[box.id] = [now, 0]
-        if hour[1] >= PUSH_PER_HOUR and not (box.admin and self.open_hosts):
+        # имя ящика Mac выбирает сам, поэтому у ключа есть и общий предел: новый ящик его не обнуляет
+        hours = [(box.id, PUSH_PER_HOUR)] + ([("key " + box.key, PUSH_PER_KEY_HOUR)] if box.key else [])
+        for name, _ in hours:
+            if now - self.push_hour.get(name, (0, 0))[0] > 3600:
+                self.push_hour[name] = [now, 0]
+        if any(self.push_hour[name][1] >= most for name, most in hours) and not (box.admin and self.open_hosts):
             return
-        hour[1] += 1
+        for name, _ in hours:
+            self.push_hour[name][1] += 1
+        if len(self.push_hour) > 10000:
+            self.push_hour = {k: h for k, h in self.push_hour.items() if now - h[0] <= 3600}
         self.pushed[(token, kind)] = now
         if len(self.pushed) > 10000:
             self.pushed = {k: t for k, t in self.pushed.items() if now - t < PUSH_QUIET}

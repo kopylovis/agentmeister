@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -482,6 +483,26 @@ class KeysTest(RelayTest):
         self.assertEqual(h.recv(), (8, rl.NO_KEY))
         self.assertEqual(self.claim(MBX, got["key"]).recv(), (8, rl.NO_KEY))
         self.assertEqual(self.admin(op="revoke", id=got["id"])[0], 404)
+
+    def test_unsaved_revoke_can_be_repeated(self):
+        """Диск полон: ключ остается в списке, иначе он вернулся бы после перезапуска, а повторить было бы нечего."""
+        got = self.admin(op="add", name="A")[1]
+        keys = self.relay.keys
+        with unittest.mock.patch.object(keys, "save", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+            keys.revoke(got["id"])
+        self.assertIsNotNone(keys.find(got["key"]))
+        self.assertTrue(keys.revoke(got["id"]))
+
+    def test_push_limit_of_a_key_covers_its_new_mailboxes(self):
+        import types
+        sent = []
+        self.relay.fcm = types.SimpleNamespace(send=lambda *a: sent.append(a))
+        loop = types.SimpleNamespace(run_in_executor=lambda _, f, *a: f(*a))
+        with unittest.mock.patch.object(rl.asyncio, "get_running_loop", lambda: loop):
+            for n in range(rl.PUSH_PER_KEY_HOUR + 50):
+                box = types.SimpleNamespace(id=f"box{n}", key="k1", admin=False)
+                self.relay.send_push(box, 1, f"token-{n:030d}".encode(), None, rl.PUSH_QUIET)
+        self.assertEqual(len(sent), rl.PUSH_PER_KEY_HOUR)
 
     def test_admin_key_is_as_good_as_the_token(self):
         self.relay.max_mailboxes = self.relay.max_clients = 1
