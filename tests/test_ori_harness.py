@@ -61,7 +61,7 @@ class Launch(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs, {"unix_dirs": [folder]})
         self.assertEqual(step[1], os.path.abspath(ori_harness.__file__))
         self.assertEqual(step[2:], ["session", "--ori", "/opt/ori", "--dir", folder, "--cwd", os.path.realpath(tmp),
-                                    "--session", "ses_amtab", "--prompt", "hello", "--", "--model", "x/y",
+                                    "--session", "ses_amtab", "--prompt=hello", "--", "--model", "x/y",
                                     "--theme", "ayu"])
 
     def test_without_a_session_id_a_new_one_is_made(self):
@@ -95,7 +95,7 @@ class Launch(unittest.TestCase):
                 patch.object(ori_harness.os, "execvpe") as run:
             folder = os.path.join(tmp, "agent", "am", "direct")
             ori_harness.session_step(["--ori", "/opt/ori", "--dir", folder, "--cwd", tmp, "--session", "ses_am1",
-                                      "--prompt", "hi", "--", "--model", "x/y", "--theme", "ayu"])
+                                      "--prompt=hi", "--", "--model", "x/y", "--theme", "ayu"])
             self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
         route = server.call_args.args[1]
         self.assertEqual(route.sock, os.path.join(folder, "ori.sock"))
