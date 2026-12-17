@@ -104,7 +104,8 @@ struct TabAlert: View {
                               primary: (l.t("Подробнее", "Details"), { proxyReport() }),
                               secondary: nil))
         }
-        if tab.spec.proxied, let change = backend.exitChange {
+        // exit в app-state это выход каскада: вкладку со своей подпиской его смена не касается
+        if tab.spec.proxied, tab.spec.subscription == nil, let change = backend.exitChange {
             items.append(Item(id: "exit-\(change.from)-\(change.to)", tone: .teal, icon: "info.circle",
                               title: l.t("Выход сменился с \(change.from) на \(change.to)", "Exit switched from \(change.from) to \(change.to)"),
                               body: l.t("Сервер \(change.from) перестал отвечать, mihomo переключился на следующий из подписки. Сессии работают дальше.",

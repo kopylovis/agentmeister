@@ -477,10 +477,14 @@ private struct UsageSessions: View {
         guard let backend = Backend.main, let workspace = Workspace.main else { return }
         let session = backend.state.session(id: h.id)
         let home = (h.cwd?.isEmpty == false ? h.cwd : nil) ?? session?.cwd ?? ""
-        let project = backend.state.projects.first { $0.name == h.project || (!home.isEmpty && $0.contains(home)) }
-        guard let project else { return }
-        workspace.launch(LaunchSpec.resume(h.id, cwd: home, project: project, agent: h.agent == "codex" ? .codex : .claude,
-                                           state: backend.state), state: backend.state, ui: ui)
+        let agent: LaunchSpec.Agent = h.agent == "codex" ? .codex : .claude
+        // сначала папка: проектов с одним именем бывает несколько. Сессия вне списка проектов открывается в своей папке
+        let project = home.isEmpty ? backend.state.projects.first { $0.name == h.project } : backend.state.project(containing: home)
+        guard project != nil || !home.isEmpty else { return }
+        let spec = project.map { LaunchSpec.resume(h.id, cwd: home, project: $0, agent: agent, state: backend.state) }
+            ?? LaunchSpec(projectName: (home as NSString).lastPathComponent, projectPath: home, agent: agent,
+                          subscription: backend.state.defaultSubscription(RouteTarget(agent)), resumeId: h.id)
+        workspace.launch(spec, state: backend.state, ui: ui)
         openWindow(id: "main")
     }
 }

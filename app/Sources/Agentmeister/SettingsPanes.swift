@@ -340,10 +340,18 @@ struct ModesPane: View {
     }
 
     private func addSecret() {
-        let mask = newSecret.trimmingCharacters(in: .whitespaces)
-        guard !mask.isEmpty, !mask.contains(",") else { return }
+        let masks = Self.masks(newSecret)
+        guard !masks.isEmpty else { return }
         newSecret = ""
-        run(["guard", "secret", "add", mask])
+        Task {
+            for mask in masks { _ = await backend.perform(["guard", "secret", "add", mask]) }
+            await reload()
+        }
+    }
+
+    /// Маски из поля. Пример в нем через запятую, поэтому и вводить можно несколько сразу.
+    static func masks(_ text: String) -> [String] {
+        text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     private func check() {
