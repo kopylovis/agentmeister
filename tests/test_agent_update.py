@@ -103,6 +103,24 @@ class UpdateCommand(unittest.TestCase):
             self.assertIsNone(agent_update.update_argv("codex"))
 
 
+class Reroute(unittest.TestCase):
+    """agent-update из терминала тоже идет маршрутом обновлений, а под proxy run себя второй раз не запускает."""
+
+    def test_terminal_run_takes_the_route(self):
+        import proxy
+        prefix = ["/am", "proxy", "run", "--no-sandbox", "--via", "kz", "--"]
+        clean = {k: v for k, v in os.environ.items() if k != "MNRH_PROXY"}
+        with patch.object(proxy, "update_prefix", return_value=prefix), patch.object(agent_update, "check", return_value=0), \
+                patch.object(agent_update.os, "execv") as run:
+            with patch.dict(os.environ, clean, clear=True):
+                agent_update.main(["--check", "claude"])
+            self.assertEqual(run.call_args.args, ("/am", prefix + [agent_update.LOCAL_CLI, "agent-update", "--check", "claude"]))
+            run.reset_mock()
+            with patch.dict(os.environ, {"MNRH_PROXY": "17890"}):
+                agent_update.main(["--check", "claude"])
+            run.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
 

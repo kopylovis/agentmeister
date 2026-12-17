@@ -128,6 +128,13 @@ own, for example Codex always through `kz` and the browser asking each time
 (`agentmeister proxy remember vps:kz --agent codex`, and `default` brings it back to New sessions). The browser window
 keeps its sheet and starts on that route, or with none picked when it asks.
 
+Update route in Settings › General, in Settings › Agents and on the update sheet picks how the agents themselves are
+checked and downloaded. It can be all subscriptions in order, one subscription or direct
+(`agentmeister proxy remember direct --agent updates`). On Auto they go through the proxy in order, and an update
+before a tab restarts takes that tab's route. `agentmeister agent-update` in a terminal follows the picked route too.
+`/restart` inside a proxied Claude session updates from its sandbox, so it always uses the session's route. ⌘R in the
+app follows the setting.
+
 ### Keeping one server
 
 mihomo's fallback takes the first live server of a subscription, so the exit IP can change between sessions.

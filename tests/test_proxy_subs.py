@@ -980,6 +980,24 @@ class Sessions(Folder):
         self.assertEqual(proxy.last(), "vps:home")
         self.assertEqual(proxy.remember("vps:work"), 2)
 
+    def test_updates_take_their_own_route(self):
+        """Без своего маршрута обновление идет как сессия, с ним одинаково из любой вкладки."""
+        self.main()
+        self.extra("kz", 17895)
+        run = [proxy.LOCAL_CLI, "proxy", "run", "--no-sandbox"]
+        self.assertEqual(proxy.update_prefix(False), [])
+        self.assertEqual(proxy.update_prefix(True, "kz"), run + ["--via", "kz", "--"])
+        self.assertEqual(proxy.remember("ask", "updates"), 2)
+        self.assertEqual(proxy.remember("vps:kz", "updates"), 0)
+        self.assertEqual(proxy.target_routes(), {"updates": "vps:kz"})
+        self.assertEqual(proxy.update_prefix(False), run + ["--via", "kz", "--"])
+        self.assertEqual(proxy.remember("direct", "updates"), 0)
+        self.assertEqual(proxy.update_prefix(True, "kz"), [])
+        self.assertEqual(proxy.remember("vps", "updates"), 0)
+        self.assertEqual(proxy.update_prefix(True, "kz"), run + ["--"])
+        self.assertEqual(proxy.remember("default", "updates"), 0)
+        self.assertEqual(proxy.update_prefix(True), run + ["--"])
+
     def test_remember_keeps_a_route_per_agent(self):
         self.main()
         self.extra("kz", 17895)

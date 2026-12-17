@@ -230,9 +230,8 @@ def restart(codex, argv):
 
     if options.update:
         update = [LOCAL_CLI, "agent-update", "codex"]  # brew upgrade или codex update, по способу установки
-        if proxy:
-            update = [LOCAL_CLI, "proxy", "run", "--no-sandbox", *(["--via", via] if via else []), "--", *update]
-        subprocess.run(update, check=True)
+        import proxy as proxy_lib
+        subprocess.run(proxy_lib.update_prefix(bool(proxy), via) + update, check=True)
     flags = ([f"--via={via}"] if via else ["-x"] if proxy else []) + ["--"]
     resume = ["resume", "-C", cwd, session or "--last"]
     args, passthrough = launch_args(flags + resume)

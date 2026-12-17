@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
@@ -73,6 +74,13 @@ class Validate(unittest.TestCase):
         run = rj.steps(job)[-1][0]
         self.assertEqual(run[-3:], ["--append-system-prompt", "x; touch /tmp/pwned", "--model=opus"])
         self.assertIn("'x; touch /tmp/pwned'", rj.shell_line(job))
+
+    def test_update_step_takes_the_route(self):
+        import proxy
+        with unittest.mock.patch.object(proxy, "update_prefix", return_value=["/am", "--"]) as prefix:
+            argvs = [argv for argv, _ in rj.steps(rj.claude_job(self.dir, "restart", SID, update=True, proxy="kz"))]
+        prefix.assert_called_once_with(True, "kz")
+        self.assertIn(["/am", "--", rj.LOCAL_CLI, "agent-update", "claude"], argvs)
 
     def test_steps(self):
         job = rj.claude_job(self.dir, "slim", SID, proxy=True, caffeinate=["-is"], flags=["--verbose"])

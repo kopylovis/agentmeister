@@ -703,24 +703,25 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
 
     /// Команда оболочки для обновления агента. agentmeister agent-update берет brew upgrade для установки из Homebrew
     /// и claude update или codex update для остальных, последней строкой печатает итог. Через proxy
-    /// (agentmeister proxy run), если не сказано идти напрямую: скачивание не должно уходить мимо mihomo.
+    /// (agentmeister proxy run), если маршрут обновлений не прямой (BrowserRoute.updates).
     /// tail: false отдает весь вывод, а код выхода остается кодом обновления, а не tail.
-    nonisolated static func updateCommand(direct: Bool, agent: LaunchSpec.Agent = .claude, tail: Bool = true,
-                                          subscription: String? = nil) -> String {
+    nonisolated static func updateCommand(route: BrowserRoute, agent: LaunchSpec.Agent = .claude, tail: Bool = true) -> String {
         let am = "'" + LoginEnvironment.agentmeister.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let update = "\(am) agent-update \(agent.rawValue)"
-        // через mihomo, но без песочницы: brew upgrade распаковывает в своей песочнице macOS, а вложенную macOS не дает.
-        // Имя подписки проверено при выборе: строчные латинские буквы, цифры и дефис, кавычки не нужны.
-        let via = subscription.flatMap { $0.range(of: "^[a-z][a-z0-9-]{0,19}$", options: .regularExpression) != nil ? "--via \($0) " : nil } ?? ""
-        let proxy = "\(am) proxy run --no-sandbox \(via)-- "
-        return (direct ? update : proxy + update) + " 2>&1" + (tail ? " | tail -3" : "")
+        return updateProxy(route, am) + "\(am) agent-update \(agent.rawValue) 2>&1" + (tail ? " | tail -3" : "")
+    }
+
+    /// Через mihomo, но без песочницы: brew upgrade распаковывает в своей песочнице macOS, а вложенную macOS не дает.
+    /// Имя подписки проверено при выборе: строчные латинские буквы, цифры и дефис, кавычки не нужны.
+    nonisolated private static func updateProxy(_ route: BrowserRoute, _ am: String) -> String {
+        if route == .direct { return "" }
+        let via = route.via.flatMap { $0.range(of: "^[a-z][a-z0-9-]{0,19}$", options: .regularExpression) != nil ? "--via \($0) " : nil } ?? ""
+        return "\(am) proxy run --no-sandbox \(via)-- "
     }
 
     /// Команда оболочки для проверки новой версии агента (agentmeister agent-update --check), JSON в stdout.
-    nonisolated static func checkCommand(direct: Bool, agent: LaunchSpec.Agent) -> String {
+    nonisolated static func checkCommand(route: BrowserRoute, agent: LaunchSpec.Agent) -> String {
         let am = "'" + LoginEnvironment.agentmeister.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let check = "\(am) agent-update --check \(agent.rawValue)"
-        return (direct ? check : "\(am) proxy run --no-sandbox -- " + check) + " 2>/dev/null"
+        return updateProxy(route, am) + "\(am) agent-update --check \(agent.rawValue) 2>/dev/null"
     }
 
     /// Чем кончился последний claude update перед перезапуском, если он не прошел. Баннер вкладки
@@ -742,7 +743,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         if Self.restartUpdates && spec.agent == .claude && spec.utility == nil { restartWithUpdate(note: note) } else { restart() }
     }
 
-    /// Перезапуск с claude update перед ним, как /restart. У вкладки через proxy обновление тоже идет через proxy.
+    /// Перезапуск с claude update перед ним, как /restart. Обновление идет маршрутом вкладки, если в настройках не
+    /// выбран свой маршрут обновлений.
     func restartWithUpdate(note: String) {
         guard spec.agent == .claude, spec.utility == nil else { restart(); return }
         // вкладка уже перезапускается без обновления: плашку было бы некому снять
@@ -758,7 +760,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     private func updateThenRestart(note: String) {
         view.feed(text: "\r\n\u{1b}[2m" + note + "\u{1b}[0m\r\n")
         updateFailed = nil
-        let command = TerminalTab.updateCommand(direct: spec.direct, agent: .claude, tail: false, subscription: spec.subscription)
+        let own: BrowserRoute = spec.direct ? .direct : BrowserRoute(via: spec.subscription)
+        let command = TerminalTab.updateCommand(route: BrowserRoute.updates(Backend.main?.state.proxy, tab: own), agent: .claude, tail: false)
         Task.detached(priority: .userInitiated) {
             let (code, out) = Self.shell(command)
             // версия, на которой откроется сессия, если обновление не встало

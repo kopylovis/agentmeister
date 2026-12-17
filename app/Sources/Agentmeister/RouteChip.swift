@@ -106,3 +106,33 @@ struct RouteMenu: View {
         .disabled(busy)
     }
 }
+
+/// Маршрут, которым обновляются агенты: agentmeister proxy remember <маршрут> --agent updates. Один на всех агентов,
+/// чип стоит в настройках и в листе обновлений.
+struct UpdateRouteMenu: View {
+    static let target = "updates"
+    let proxy: AppState.Proxy?
+    let l: L
+    @State private var saving = false
+
+    var body: some View {
+        let subs = proxy?.subscriptions ?? []
+        let cascade = subs.filter { $0.inCascade != false }.map(\.name)
+        let own = proxy?.routes?[Self.target]
+        let look = own.map { RouteLook.of($0, l, subscriptions: subs, cascade: cascade) } ?? RouteLook(text: l.t("Авто", "Auto"), kind: .inherit)
+        var options: [(String, String)?] = [("default", l.t("Авто", "Auto")), nil,
+                                            ("vps", RouteLook.of("vps", l, subscriptions: subs, cascade: cascade).text)]
+        if subs.count > 1 {
+            for s in subs { options.append(RouteLook.only(s, l)) }
+        }
+        options.append(("direct", l.directly))
+        return RouteMenu(look: look, options: options, selection: own ?? "default", busy: saving) { value in
+            saving = true
+            Task {
+                _ = await Backend.main?.perform(["proxy", "remember", value, "--agent", Self.target])
+                saving = false
+            }
+        }
+        .accessibilityLabel(l.t("Маршрут обновлений", "Update route"))
+    }
+}

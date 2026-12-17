@@ -39,7 +39,7 @@ from mnrhlib import BAD, HOME, OK, WARN, paint, tilde, tr  # noqa: E402
 import mnrhlib  # noqa: E402
 import host_run  # noqa: E402
 
-from mnrhlib import CACHE_HOME, CONFIG_HOME, STATE_HOME, app_dir  # noqa: E402
+from mnrhlib import CACHE_HOME, CONFIG_HOME, LOCAL_CLI, STATE_HOME, app_dir  # noqa: E402
 CONF_DIR = os.path.join(app_dir(CONFIG_HOME), "proxy")
 # ключ Mac, токен ретранслятора и телефоны удаленного доступа (remote.py): сессии не читают и не пишут
 REMOTE_DIR = mnrhlib.REMOTE_DIR
@@ -54,6 +54,8 @@ LAST = os.path.join(STATE, "last")
 # свой маршрут по умолчанию у агента, терминала или браузера приложения: {"codex": "vps:kz", "browser": "ask"}
 ROUTES = os.path.join(STATE, "routes.json")
 ROUTE_TARGETS = ("claude", "codex", "agy", "ori", "terminal", "browser")
+# маршрут обновления самих агентов (agent-update) там же. Спрашивать его негде, без него обновление идет как сессия
+UPDATES = "updates"
 EXIT = os.path.join(STATE, "exit.json")
 # через сокет mnrh спрашивает mihomo, какой сервер из подписки сейчас выбран и по какому протоколу
 SOCK = os.path.join(STATE, "mihomo.sock")
@@ -3309,8 +3311,8 @@ def remove():
 def remember(choice, target=None):
     """Маршрут новых сессий: direct, vps (по очереди), vps:<имя> или ask (спрашивать при каждом запуске).
     С target (claude, codex, agy, ori, terminal, browser) это свой маршрут только для него, а default его убирает:
-    дальше он идет по общему."""
-    if target is not None and target not in ROUTE_TARGETS:
+    дальше он идет по общему. updates это маршрут, которым обновляются агенты."""
+    if target is not None and target not in (*ROUTE_TARGETS, UPDATES) or target == UPDATES and choice == ASK:
         return 2
     if target is not None and choice == "default":
         pass
@@ -3348,16 +3350,25 @@ def target_routes():
     names = None
     out = {}
     for target, choice in data.items():
-        if target not in ROUTE_TARGETS or not isinstance(choice, str):
+        if target not in (*ROUTE_TARGETS, UPDATES) or not isinstance(choice, str):
             continue
         if choice.startswith("vps:"):
             names = sub_names() if names is None else names
             if choice[4:] not in names:
                 continue
-        elif choice not in ("vps", "direct", ASK):
+        elif choice not in ("vps", "direct", ASK) or target == UPDATES and choice == ASK:
             continue
         out[target] = choice
     return out
+
+
+def update_prefix(proxied, via=None):
+    """Чем запускать agent-update: через mihomo или напрямую (пустой список). Маршрут обновлений из настроек важнее
+    маршрута сессии (proxied, via). Без песочницы: brew upgrade распаковывает в своей, а вложенную macOS не дает."""
+    choice = target_routes().get(UPDATES) if configured() else None
+    if choice:
+        proxied, via = choice != "direct", choice[4:] if choice.startswith("vps:") else None
+    return [LOCAL_CLI, "proxy", "run", "--no-sandbox", *(["--via", via] if via else []), "--"] if proxied else []
 
 
 # Режим "спрашивать каждый раз": приложение и меню проекта спрашивают маршрут перед каждым запуском

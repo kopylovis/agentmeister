@@ -23,6 +23,18 @@ enum BrowserRoute: Hashable {
         return [.cascade] + (proxy?.choices.map { .subscription($0.name) } ?? []) + (chrome ? [.direct] : [])
     }
 
+    /// Маршрут обновления агентов: проверка версий, загрузка и обновление перед перезапуском. Без своего в настройках
+    /// вкладка обновляет агента своим маршрутом (tab), остальное идет каскадом.
+    static func updates(_ proxy: AppState.Proxy?, tab: BrowserRoute? = nil) -> BrowserRoute {
+        guard let proxy, proxy.configured else { return tab ?? .direct }
+        switch proxy.routes?[UpdateRouteMenu.target] {
+        case "direct": return .direct
+        case "vps": return .cascade
+        case let own? where own.hasPrefix("vps:"): return .subscription(String(own.dropFirst(4)))
+        default: return tab ?? .cascade
+        }
+    }
+
     func title(_ l: L) -> String {
         switch self {
         case .cascade: return l.t("Каскад", "Cascade")
