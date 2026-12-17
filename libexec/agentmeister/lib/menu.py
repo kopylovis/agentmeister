@@ -237,7 +237,7 @@ class Menu:
             box = "" if self.marks is None else ("◉ " if on else "○ ")
             body = self.items[i][1]
             if i == self.sel:
-                plain = ANSI.sub("", body)[: max(0, cols - 3 - len(num) - len(box))]
+                plain = cut(ANSI.sub("", body), max(0, cols - 3 - len(num) - len(box)))
                 mark = f"\x1b[1;32m{box}\x1b[0;1;36m" if on else box
                 lines.append(f"\x1b[1;36m❯ {num}{mark}{plain}\x1b[0m")
             elif on:
