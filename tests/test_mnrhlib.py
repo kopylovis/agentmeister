@@ -31,6 +31,11 @@ class WriteJson(unittest.TestCase):
             self.assertEqual(f.read(), '{\n  "a": 1\n}\n')
         self.assertEqual(os.listdir(self.dir), ["a.json"])
 
+    def test_half_of_an_emoji_does_not_lose_the_file(self):
+        write_json(self.path, {"title": "a\ud83d", "b": "в"}, ensure_ascii=False)
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"title": "a?", "b": "в"})
+
     def test_private_mode(self):
         write_json(self.path, {}, mode=0o600)
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)

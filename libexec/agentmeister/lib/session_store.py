@@ -107,6 +107,14 @@ def decode(name, base="/"):
     return None
 
 
+def project_home(name, cwd, decoded):
+    """Папка проекта сессии. Имя ~/.claude/projects теряет разницу между "/", "-", "_" и точкой, и decode находит первую
+    подходящую папку: a/b вместо a-b. Папка, записанная в самой сессии, точнее, если имя от нее и она на месте."""
+    if cwd and encode(cwd) == name and (not decoded or os.path.isdir(cwd)):
+        return cwd
+    return decoded or cwd
+
+
 def _decode_long(prefix, digest):
     """Длинное имя: первые 200 знаков ведут по папкам, дальше путь можно узнать только по хешу."""
     budget = [LONG_SEARCH_DIRS]
@@ -310,7 +318,7 @@ def entry(path, running=None, home=_DECODE, meta=True):
     return {
         "id": sid, "pdir": pdir, "path": path, "extra": extra, "link": link,
         "target": os.path.realpath(path) if link else None,
-        "cwd": home or m["cwd"] or d, "started_in": m["cwd"], "branch": m["branch"],
+        "cwd": project_home(d, m["cwd"], home) or d, "started_in": m["cwd"], "branch": m["branch"],
         "title": custom or m["ai"] or m["prompt"] or "",
         "prompt": m["prompt"], "answered": m["answered"],
         "size": 0 if link else info.st_size + tree_size(extra),
@@ -377,7 +385,7 @@ def fast_session(sid):
         title = claude_search.title(sid, data) if data else ""
         return {"id": sid, "path": path, "link": os.path.islink(path), "running": running_ids().get(sid),
                 "title": "" if title == "без названия" else title,
-                "cwd": decode(os.path.basename(pdir)) or (data or {}).get("cwd") or HOME}
+                "cwd": project_home(os.path.basename(pdir), (data or {}).get("cwd"), decode(os.path.basename(pdir))) or HOME}
     return None
 
 
