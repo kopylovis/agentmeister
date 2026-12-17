@@ -452,7 +452,7 @@ def editor_main(args):
     start = time.monotonic()
     try:
         with open(path, encoding="utf-8") as f:
-            text = f.read()
+            text = strip_context(f.read())
     except OSError as e:
         _edit_status(tab, state="done", ok=False, error=str(e))
         return 0
