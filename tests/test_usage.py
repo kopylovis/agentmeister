@@ -107,6 +107,54 @@ class Usage(unittest.TestCase):
         """).splitlines()
         self.assertEqual(out, ["[40, 301, 4000, 200, 4]", "[10, 2, 1000, 50, 1]", "True True"])
 
+    def test_fork_counts_only_its_own_answers(self):
+        out = run("""
+            C = "cccccccc-0000-0000-0000-000000000000"
+            PC = os.path.join(os.path.dirname(PA), C + ".jsonl")
+            def show():
+                rows = {r["sid"]: r for r in cu.collect(days=0)}
+                print([rows[s]["models"].get("claude-opus-5-5") if s in rows else None for s in (A, C)],
+                      round(rows[C]["active"]) if C in rows else 0)
+            head = open(PA).read()
+            time.sleep(0.02)
+            with open(PC, "w") as f:
+                f.write(head)
+            write(PC, [user(900), *reply(800, "c1", out=1)], "a")
+            show()
+            show()  # ничего не изменилось: и исходная, и ответвленная остаются при своем
+            write(PA, [*reply(700, "m4", out=5)], "a")
+            write(PC, [*reply(750, "c2", out=1)], "a")
+            show()
+            # переписанная заново ответвленная сессия помнит, что в ней чужое, и без исходной переписки
+            os.remove(PA)
+            os.rename(PC, PC + ".old")
+            with open(PC, "w") as f:
+                f.write(open(PC + ".old").read())
+            show()
+        """).splitlines()
+        self.assertEqual(out[0], "[[30, 300, 3000, 150, 3], [10, 1, 1000, 50, 1]] 100")
+        self.assertEqual(out[1], out[0])
+        self.assertEqual(out[2], "[[40, 305, 4000, 200, 4], [20, 2, 2000, 100, 2]] 150")
+        self.assertEqual(out[3], out[2])
+
+    def test_fork_counted_twice_before_is_corrected(self):
+        out = run("""
+            C = "cccccccc-0000-0000-0000-000000000000"
+            PC = os.path.join(os.path.dirname(PA), C + ".jsonl")
+            cu.collect(days=0)
+            time.sleep(0.02)
+            with open(PC, "w") as f:
+                f.write(open(PA).read())
+            write(PC, [*reply(800, "c1", out=1)], "a")
+            # так итоги писали прошлые версии: каждая сессия целиком, без пометки о копии
+            from unittest.mock import patch
+            with patch.object(cu, "find_copies", return_value=set()):
+                cu.collect(days=0)
+            rows = {r["sid"]: r["models"]["claude-opus-5-5"][4] for r in cu.collect(days=0) if r["sid"] in (A, C)}
+            print([rows[A], rows[C]])
+        """).splitlines()
+        self.assertEqual(out[0], "[3, 1]")
+
     def test_totals_outlive_transcripts_until_reset(self):
         out = run("""
             before = {r["sid"]: r["total"] for r in cu.collect(days=0)}
