@@ -193,6 +193,10 @@ final class RemoteBridge: ObservableObject {
         let host = RemoteHost(macKey: key, mailbox: mailbox, relayURL: url, pageURL: page, phones: phones) { [weak self] frame in
             self?.task?.send(.data(frame)) { _ in }
         }
+        host.onUnheard = { [weak self] phone, events in
+            guard let self, let p = self.phones.first(where: { $0.id == phone }) else { return }
+            self.pushAway(events, to: [p])
+        }
         host.onPairing = { [weak self] in self?.pairing = $0 }
         host.onPhonesChanged = { [weak self] list in
             try? RemoteStore.savePhones(list)
@@ -355,9 +359,15 @@ final class RemoteBridge: ObservableObject {
         lastStatus = now
         guard !events.isEmpty, let host else { return }
         events.forEach(host.alert)
-        guard push.configured || host.relayCanPush else { return }
-        let away = phones.filter { !host.watchingPhones.contains($0.id) }
-        guard !away.isEmpty else { return }
+        let watching = host.watchingPhones
+        let (here, away) = (phones.filter { watching.contains($0.id) && $0.fcm != nil }, phones.filter { !watching.contains($0.id) })
+        if !here.isEmpty { host.expect(events, from: Set(here.map(\.id))) }
+        pushAway(events, to: away)
+    }
+
+    private func pushAway(_ events: [RemotePushEvent], to away: [RemoteStore.Phone]) {
+        guard let host, push.configured || host.relayCanPush, !away.isEmpty else { return }
+        let t = Date()
         if !push.configured {
             // ключа Firebase на Mac нет: отправляет ретранслятор. Паузу по вкладке держит Mac, предел в час ретранслятор
             for e in events {
