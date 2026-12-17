@@ -351,7 +351,7 @@ final class RemoteMacSession: ObservableObject {
 
     /// Ответ на вопрос с экрана. Вопроса там уже нет, отказ gone.
     func choose(_ tab: String, _ choice: RemoteChoice, key: String) async throws {
-        _ = try await ask("choice-key", ["tab": tab, "key": key, "question": choice.question])
+        _ = try await ask("choice-key", ["tab": tab, "key": key, "question": choice.question, "mark": choice.mark])
     }
 
     /// Кнопка карточки заметки. Карточки уже нет, отказ gone.

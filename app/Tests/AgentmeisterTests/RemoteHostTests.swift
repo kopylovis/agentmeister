@@ -296,8 +296,10 @@ final class FakeTabs: RemoteTabSource {
         s.prompts = [PromptMark(row: 1200, text: "проверь все")]
         s.suggestion = suggestion
         s.draft = draft
+        s.choice = choice
         return s
     }
+    var choice: RemoteChoice?
     var sentNow: [Bool] = []
     func remoteSend(_ id: String, text: String, now: Bool) -> RemoteRefusal? {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .noTab }
@@ -1551,6 +1553,44 @@ private final class FakeWeb: RemoteWebSource {
     // ретранслятор отключился: потоки закрыты вместе с каналами
     rig.host.disconnected()
     #expect(web.streams[2].closed)
+}
+
+/// Тот же вопрос "Do you want to proceed?", но уже о другой команде: нажатие с телефона туда не попадает.
+@MainActor
+@Test func choiceAnswersOnlyTheQuestionThePhoneSaw() throws {
+    func dialog(_ command: String, width: Int = 80) throws -> RemoteChoice {
+        let rule = String(repeating: "─", count: 40)
+        let text = command.count > width ? [String(command.prefix(width)), String(command.dropFirst(width))] : [command]
+        return try #require(RemoteInput.dialogChoice([rule, " Bash command", ""] + text + [" Do you want to proceed?", " ❯ 1. Yes", "   2. No"]))
+    }
+    let safe = try dialog("git status"), other = try dialog("rm -rf build")
+    #expect(safe.question == other.question && safe.options == other.options && safe != other)
+    let narrow = try dialog("npm run build", width: 5), wide = try dialog("npm run build")
+    #expect(narrow.mark == wide.mark)  // терминал сузили
+
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let source = FakeTabs()
+    rig.host.source = source
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(1, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+    let tab = try #require(source.tabs.first { !$0.readOnly }).id
+    source.choice = safe
+    let shown = try #require(try ask(["t": "screen", "id": 1, "tab": tab, "x": 1])["choice"] as? [String: Any])
+    #expect(shown["mark"] as? String == safe.mark)
+    source.choice = other
+    let press: [String: Any] = ["t": "choice-key", "id": 2, "tab": tab, "key": "1", "question": safe.question]
+    let marked = press.merging(["mark": safe.mark]) { a, _ in a }
+    #expect(try ask(marked)["error"] as? String == "gone")
+    #expect(try ask(press)["error"] as? String == "gone")  // старый телефон метку не шлет: помним, что он видел
+    source.choice = safe
+    #expect(try ask(press)["t"] as? String == "ok")
+    #expect(try ask(marked)["t"] as? String == "ok")
 }
 
 /// Ответ больше одного сообщения Noise: отказ на этот запрос, а канал живет дальше.

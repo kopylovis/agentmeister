@@ -74,6 +74,8 @@ final class RemoteHost {
         var screenTab: String?
         /// Уже сообщили, а свежий экран еще не просили: второй раз незачем, медленную связь это не забивает.
         var screenTold = false
+        /// Метка вопроса с вариантами, который телефон видел последним, по вкладкам: телефон без mark отвечает на него.
+        var choices: [String: String] = [:]
         init(sid: UInt32) { self.sid = sid }
     }
 
@@ -445,6 +447,7 @@ final class RemoteHost {
             if let cols = screen.cols { out["cols"] = cols }
             if let card = screen.card { out["card"] = card.json }
             if let choice = screen.choice { out["choice"] = choice.json }
+            if to == nil { ch.choices[tab] = screen.choice?.mark }
             if let s = screen.suggestion { out["suggestion"] = s }
             if let d = screen.draft { out["draft"] = d }
             if !screen.prompts.isEmpty { out["prompts"] = screen.prompts.map { [$0.row, $0.text] as [Any] } }
@@ -803,7 +806,9 @@ final class RemoteHost {
             guard let source else { return refuse("unsupported") }
             let key = msg["key"] as? String ?? ""
             guard let question = msg["question"] as? String, let choice = source.remoteScreen(tab, from: nil, to: nil)?.choice,
-                  RemoteCard.same(choice.question, question), choice.options.contains(where: { $0.key == key }) else { return refuse("gone") }
+                  RemoteCard.same(choice.question, question), choice.options.contains(where: { $0.key == key }),
+                  // вопрос разрешения у всех команд один и тот же: сверяем и то, о чем он
+                  choice.mark == msg["mark"] as? String ?? ch.choices[tab] ?? choice.mark else { return refuse("gone") }
             if let r = source.remoteChoiceAnswer(tab, key: key) { return refuse(r.rawValue) }
             answer(["t": "ok"])
         case "key":

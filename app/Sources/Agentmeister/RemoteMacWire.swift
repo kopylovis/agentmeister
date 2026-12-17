@@ -52,7 +52,7 @@ extension RemoteChoice {
     init?(wire o: [String: Any]) {
         guard let question = filled(o["question"]) else { return nil }
         self.init(kind: o["kind"] as? String ?? "dialog", title: filled(o["title"]), question: question,
-                  options: objects(o["options"]).compactMap(RemoteCard.Option.init(wire:)))
+                  options: objects(o["options"]).compactMap(RemoteCard.Option.init(wire:)), sentMark: filled(o["mark"]))
         if options.isEmpty { return nil }
     }
 }

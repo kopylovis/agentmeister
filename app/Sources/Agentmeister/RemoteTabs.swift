@@ -329,9 +329,26 @@ struct RemoteChoice: Equatable {
     var title: String?
     var question: String
     var options: [RemoteCard.Option]
+    /// Все, что написано в диалоге над пунктами: вопрос "Do you want to proceed?" у каждой команды один и тот же.
+    var detail = ""
+    /// Метка, которую прислал другой Mac: текста диалога у нас нет.
+    var sentMark: String?
+
+    /// По метке Mac узнает, что отвечают на тот вопрос, который сейчас на экране. Пробелы не в счет: другая ширина
+    /// терминала переносит строки иначе.
+    var mark: String {
+        if let sentMark { return sentMark }
+        let text = ([kind, title ?? "", question, detail] + options.flatMap { [$0.key, $0.label] })
+            .map { $0.filter { !$0.isWhitespace } }.joined(separator: "\u{0}")
+        return SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func == (a: RemoteChoice, b: RemoteChoice) -> Bool {
+        a.kind == b.kind && a.title == b.title && a.question == b.question && a.options == b.options && a.mark == b.mark
+    }
 
     var json: [String: Any] {
-        var out: [String: Any] = ["kind": kind, "question": question, "options": options.map { ["key": $0.key, "label": $0.label] }]
+        var out: [String: Any] = ["kind": kind, "question": question, "mark": mark, "options": options.map { ["key": $0.key, "label": $0.label] }]
         if let title { out["title"] = title }
         return out
     }
@@ -771,7 +788,7 @@ enum RemoteInput {
         let above = lines[(top + 1)..<first].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.allSatisfy { "─━═│╭╮╰╯".contains($0) } }
         guard let question = above.last else { return nil }
         let title = above.count > 1 ? above.first : nil
-        return RemoteChoice(kind: "dialog", title: title, question: question, options: options)
+        return RemoteChoice(kind: "dialog", title: title, question: question, options: options, detail: above.joined(separator: "\n"))
     }
 
     /// На месте поля ввода диалог: разрешение, вопрос или план. Запрос туда печатать нельзя: цифра из текста выбрала
