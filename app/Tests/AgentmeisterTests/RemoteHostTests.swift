@@ -483,11 +483,12 @@ final class FakeTabs: RemoteTabSource {
     func remoteIcon(_ id: String) -> Data? { icons[id] }
     func remoteCommands(_ id: String) -> Result<[RemoteCommand], RemoteRefusal> {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .failure(.noTab) }
-        return tab.readOnly ? .failure(.readOnly) : .success([RemoteCommand(name: "compact", description: "Summarize", source: "builtin")])
+        return tab.readOnly ? .failure(.readOnly) : .success([RemoteCommand(name: "compact", description: String(repeating: "Summarize", count: bigCommands ? 10_000 : 1), source: "builtin")])
     }
     func remoteNotes() -> [RemoteNote] {
         [RemoteNote(id: "n1", tag: "Heads up", headline: "Фикс по догадке", project: "ledger", tab: "a", at: 1_797_145_727, detail: nil, read: notesRead.contains("n1"), times: 1)]
     }
+    var bigCommands = false
     var notesRead: Set<String> = []
     func remoteNotesRead(_ ids: Set<String>) { notesRead.formUnion(ids) }
     func remoteClose(_ id: String) -> RemoteRefusal? {
@@ -1547,6 +1548,27 @@ private final class FakeWeb: RemoteWebSource {
     web.slow = false
     web.on = false
     #expect(try ask(["t": "web-open", "id": 3])["error"] as? String == "web-off")
+    // ретранслятор отключился: потоки закрыты вместе с каналами
+    rig.host.disconnected()
+    #expect(web.streams[2].closed)
+}
+
+/// Ответ больше одного сообщения Noise: отказ на этот запрос, а канал живет дальше.
+@MainActor
+@Test func remoteAnswerOverTheLimitIsARefusal() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let tabs = FakeTabs()
+    tabs.bigCommands = true
+    rig.host.source = tabs
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    rig.data(1, try phone.seal(["t": "commands", "id": 5, "tab": "a"]))
+    let refused = try phone.open(try #require(rig.lastData(1)))
+    #expect(refused["error"] as? String == "too-big" && refused["id"] as? Int == 5)
+    rig.data(1, try phone.seal(["t": "tabs", "id": 6]))
+    #expect(try phone.open(try #require(rig.lastData(1)))["id"] as? Int == 6)
 }
 
 @Test func remoteSubtasksListRunningFirstWithinLimits() {

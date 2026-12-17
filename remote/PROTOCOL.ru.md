@@ -253,7 +253,8 @@ Mac добавляет тот же токен снова с прежним ср�
 `{"t": тип, "id": номер запроса, ...}`. Телефон шлет запросы, Mac отвечает с тем же `id`. События Mac шлет
 без `id`. Отказ: `{"t": "error", "id": ..., "error": код}`. Коды: `no-tab`, `read-only`, `exited`, `bad-text`,
 `bad-key`, `no-project`, `bad-agent`, `route`, `bad-request`, `bad-file`, `no-icon`, `gone`, `live`, `no-key`, `draft`,
-`no-model`, `no-git`, `failed`, `busy`, `running`, `waiting`, `web-off`, `no-proxy`, `proxy-starting`, `proxy-down`, `not-allowed`, `unsupported`.
+`no-model`, `no-git`, `failed`, `busy`, `running`, `waiting`, `web-off`, `no-proxy`, `proxy-starting`, `proxy-down`, `not-allowed`, `unsupported`, `too-big`.
+`too-big` значит, что ответ не помещается в одно сообщение (65 280 байт).
 
 | Запрос | Ответ | Что делает |
 |---|---|---|

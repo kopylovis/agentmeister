@@ -114,6 +114,7 @@ final class RemoteMacSession: ObservableObject {
         job = nil
         link?.close()
         link = nil
+        watching = nil
         dropWeb()
         approvals = []
         connection = state
