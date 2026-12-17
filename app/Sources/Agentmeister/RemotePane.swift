@@ -32,6 +32,8 @@ struct RemotePane: View {
         Task {
             let r = await Task.detached(priority: .userInitiated) { Backend.runForText(args) }.value
             error = r.ok ? nil : (r.text.isEmpty ? l.t("Не получилось", "It didn't work") : r.text)
+            // отозванное устройство теряет связь сразу, а не при следующем опросе
+            bridge.poll()
             await reload()
         }
     }

@@ -122,13 +122,16 @@ final class RemoteBridge: ObservableObject {
         return stamps[name] == nil || stamps[name]! != now
     }
 
+    private func refreshPhones() {
+        guard changed("phones.json") else { return }
+        phones = RemoteStore.phones()
+        host?.update(phones: phones)
+    }
+
     /// Таймер зовет раз в 2 секунды; живой тест зовет сам.
     func poll() {
         if changed("relay.json") || changed("admin-token") || changed("access-key") || changed("mailbox-secret") { reconfigure() }
-        if changed("phones.json") {
-            phones = RemoteStore.phones()
-            host?.update(phones: phones)
-        }
+        refreshPhones()
         host?.tick()
         syncHidden()
         host?.refreshTabs()
@@ -196,6 +199,7 @@ final class RemoteBridge: ObservableObject {
             self?.phones = list
             self?.stamps["phones.json"] = RemoteStore.modified("phones.json")
         }
+        host.refreshPhones = { [weak self] in self?.refreshPhones() }
         host.onLiveChanged = { [weak self, weak host] in
             self?.live = $0
             self?.livePhones = host?.livePhones ?? []

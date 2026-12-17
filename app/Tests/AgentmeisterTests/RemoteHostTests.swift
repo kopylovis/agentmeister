@@ -170,6 +170,25 @@ private func sha(_ token: String) -> String { Data(SHA256.hash(data: Data(token.
 }
 
 @MainActor
+@Test func remoteRevokedPhoneCannotSaveItselfBack() throws {
+    var known = Phone()
+    let record = RemoteStore.Phone(id: "p1", device: "iPhone", pub: known.key.publicKey.b64u, token_sha256: sha("tok"), added: 0)
+    let rig = Rig(phones: [record])
+    rig.open(1)
+    rig.data(1, try known.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try known.finish(try #require(rig.lastData(1)))
+    rig.data(1, try known.seal(["t": "push", "id": 1, "token": "abc"]))
+    #expect(rig.saved.count == 1)
+    // agentmeister remote forget уже переписал файл, а опрос моста еще не прошел
+    rig.host.refreshPhones = { [unowned rig] in rig.host.update(phones: []) }
+    rig.data(1, try known.seal(["t": "push", "id": 2, "token": "def"]))
+    #expect(rig.saved.count == 1 && rig.closed(1))
+    rig.open(2)
+    rig.data(2, try known.hello(.ik, mac: rig.mac.publicKey, ts: rig.t.addingTimeInterval(1)))
+    #expect(rig.closed(2) && rig.saved.count == 1)
+}
+
+@MainActor
 @Test func remotePairingFailsAfterThreeWrongCodesOrTimeout() throws {
     let rig = Rig()
     rig.host.startPairing()

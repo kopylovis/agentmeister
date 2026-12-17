@@ -124,6 +124,9 @@ final class RemoteHost {
     var onPairing: (RemotePairing) -> Void = { _ in }
     /// Список телефонов изменился здесь (сопряжение): сохранить в phones.json.
     var onPhonesChanged: ([RemoteStore.Phone]) -> Void = { _ in }
+    /// Перечитать phones.json, если файл изменился. Мост опрашивает его раз в 2 секунды, а отозванный за это время
+    /// телефон мог бы прислать push или rekey, и список отсюда вернул бы его в файл.
+    var refreshPhones: () -> Void = {}
     var onLiveChanged: (Int) -> Void = { _ in }
 
     /// Имя этого Mac из «Основные → Общий доступ» (до 64 символов): телефон показывает его вместо «My Mac».
@@ -197,6 +200,7 @@ final class RemoteHost {
         case RelayFrame.close:
             drop(sid, tellRelay: false)
         case RelayFrame.data:
+            refreshPhones()
             guard let ch = channels[sid] else { return }
             let payload = Data(f.dropFirst(5))
             ch.phase == .handshake ? handshake(ch, payload) : transport(ch, payload)
@@ -987,6 +991,7 @@ final class RemoteHost {
         offer = nil
         sendFrame(Data([RelayFrame.tokenDel]) + Self.hash(o.token))
         sendFrame(RelayFrame.tokenAdd(Self.hash(token), once: false, expires: 0))
+        refreshPhones()
         phones.append(phone)
         onPhonesChanged(phones)
         ch.phoneId = phone.id
