@@ -444,3 +444,47 @@ private func redrawn(_ above: String, input: String) -> String {
     #expect(InputEditorModel.withoutReplyNote("Fix the padding\n\n(Reply in Russian.)") == "Fix the padding")
     #expect(InputEditorModel.withoutReplyNote("Fix the padding") == "Fix the padding")
 }
+
+@MainActor @Test func codexQueuedQuestionTakesShiftLeftBeforePromptSelection() throws {
+    let codex = try CodexPrompt("• Queued follow-up inputs\r\n  ? 2 questions\r\n    ⇧← to answer\r\n› draft")
+    defer { codex.close() }
+    var sent = ""
+    codex.view.onPress = { sent += $0 }
+    #expect(AppTerminalView.handleTerminalKey(try codex.arrow(123, [.shift])) == nil)
+    #expect(sent == "\u{1b}[1;2D")
+    #expect(!codex.view.selectionActive)
+    let workspace = Workspace()
+    workspace.tabs = [codex.tab]
+    let id = codex.tab.id.uuidString
+    let screen = try #require(workspace.remoteScreen(id, from: nil, to: nil))
+    #expect(screen.choice?.options.map(\.key) == ["shift-left"])
+    #expect(!screen.lines.contains("› draft"))
+    #expect(!RemoteTyping.menu(screen))
+}
+
+@MainActor @Test func codexRemoteFolderAccessKeepsBothOptionsAndThePath() throws {
+    let lines = ["Folder access", "/tmp/project", "Trust this folder? Codex can read, edit, and run files here.",
+                 "› 1. Trust and continue", "  2. Back to Agent Command Center", "enter continue · esc back · ⌃c quit"]
+    let codex = try CodexPrompt(lines.joined(separator: "\r\n"))
+    defer { codex.close() }
+    let workspace = Workspace()
+    workspace.tabs = [codex.tab]
+    let screen = try #require(workspace.remoteScreen(codex.tab.id.uuidString, from: nil, to: nil))
+    let choice = try #require(screen.choice)
+    #expect(choice.question.contains("/tmp/project"))
+    #expect(choice.options.map(\.label) == ["Trust and continue", "Back to Agent Command Center"])
+    #expect(screen.lines.contains("› 1. Trust and continue"))
+    #expect(RemoteTyping.menu(screen))
+    #expect(workspace.remoteSend(codex.tab.id.uuidString, text: "1", now: false) == .waiting)
+    var other = lines
+    other[1] = "/tmp/other"
+    #expect(CodexInteraction.read(other)?.choice.mark != choice.mark)
+}
+
+@MainActor @Test func codexFileClicksUseTheDisplayedProjectPath() throws {
+    let snapshot = try promptScreen("• Снимок (\u{1b}[4mbuild/shots/screen.png\u{1b}[24m) и код (src/test.swift:12)")
+    let row = try #require(snapshot.rows.first)
+    #expect(CodexFiles.clicked(row, at: 1) == nil)
+    #expect(CodexFiles.clicked(row, at: 12) == "build/shots/screen.png")
+    #expect(CodexFiles.clicked(row, at: 42) == "src/test.swift")
+}

@@ -263,16 +263,16 @@ Mac добавляет тот же токен снова с прежним ср�
 
 | Запрос | Ответ | Что делает |
 |---|---|---|
-| `hello` | `hello {v, name?, translate?, restart?, status?, queueEdit?, notesRead?, subtaskStop?, changes?, parallel?, search?, screenEvents?, alerts?, at?, keys?, agents?, oriModel?}` | проверка канала; `name` имя Mac, телефон ставит его вместо имени по умолчанию; `translate: true`, если на Mac есть ключ перевода (ниже); `restart: true`, если Mac понимает `app-restart`; `status: true`, если понимает `status`, `mode-set` и `update`; `queueEdit: true`, если Mac понимает `queue-edit`; `notesRead: true`, если понимает `notes-read`; `subtaskStop: true`, если понимает `subtask-stop`; `changes: true`, если понимает `project`, `changes` и `diff`; `parallel: true`, если понимает `parallel-…`; `search: true`, если понимает `search` и `read`; `screenEvents: true`, если понимает `screen-watch`; `alerts: true`, если понимает `alerts`, тогда `at` время Mac в секундах Unix; `keys` клавиши, которые он понимает сверх первых версий; `agents` агенты, которые стоят на Mac (`claude`, `codex`, `agy`, `ori`): новую сессию телефон предлагает только с ними, без поля Mac старее Ori Code; `oriModel` модель Ori Code по умолчанию на Mac |
+| `hello` | `hello {v, name?, translate?, restart?, status?, queueEdit?, notesRead?, subtaskStop?, changes?, parallel?, search?, screenEvents?, alerts?, at?, keys?, agents?, oriModel?, direct?, newFiles?, moveToClaude?}` | проверка канала; `name` имя Mac, телефон ставит его вместо имени по умолчанию; `translate: true`, если на Mac есть ключ перевода (ниже); `restart: true`, если Mac понимает `app-restart`; `status: true`, если понимает `status`, `mode-set` и `update`; `queueEdit: true`, если Mac понимает `queue-edit`; `notesRead: true`, если понимает `notes-read`; `subtaskStop: true`, если понимает `subtask-stop`; `changes: true`, если понимает `project`, `changes` и `diff`; `parallel: true`, если понимает `parallel-…`; `search: true`, если понимает `search` и `read`; `screenEvents: true`, если понимает `screen-watch`; `alerts: true`, если понимает `alerts`, тогда `at` время Mac в секундах Unix; `keys` клавиши, которые он понимает сверх первых версий; `agents` агенты, которые стоят на Mac (`claude`, `codex`, `agy`, `ori`): новую сессию телефон предлагает только с ними, без поля Mac старее Ori Code; `oriModel` модель Ori Code по умолчанию на Mac; `direct: true`, если он открывает сессии с `direct: true`; `newFiles: true`, если `file` принимает `project`; `moveToClaude: true`, если он понимает `move-to-claude` |
 | `tabs` | `tabs {tabs}` | список вкладок; после него Mac сам присылает `tabs` без `id`, когда список меняется |
 | `screen {tab, from?, to?}` | `screen {tab, lines, runs, suggestion?, draft?, meter?, first?, oldest?, rows?, cols?, card?, fills?, prompts?, choice?, subtasks?}` | видимый экран вкладки строками, верх срезан, если не влезает в 48 000 байт; с `from` и `to` кусок истории над экраном |
-| `send {tab, text, req, now?}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке. `now: true` у Claude Code вместо Enter жмет «отправить сразу» (Ctrl+Enter, аккорд Ctrl+X Ctrl+S): занятый агент получает запрос сейчас, а не в очереди. Пока на месте поля ввода открыто разрешение, вопрос или план, Mac отказывает с `waiting`: текст ответил бы на них |
+| `send {tab, text, req, now?, answerMark?}` | `sent {req, repeat?}` | запрос в агентскую вкладку и Enter отдельной записью через 0,25–1 с, иначе Claude Code примет его за перевод строки во вставке. `now: true` у Claude Code вместо Enter жмет «отправить сразу» (Ctrl+Enter, аккорд Ctrl+X Ctrl+S): занятый агент получает запрос сейчас, а не в очереди. Пока на месте поля ввода открыто разрешение, вопрос или план, Mac отказывает с `waiting`: текст ответил бы на них |
 | `card-key {tab, key, headline}` | `ok` | кнопка карточки заметки, только пока она на экране (`gone`) |
 | `key {tab, key}` | `ok` | клавиша: `esc`, `ctrl-c`, `up`, `down`, `enter`, `tab`, `y`, `n`, `0`–`5`, и те, что Mac назвал в `keys` ответа `hello`: `ctrl-o` открывает и закрывает всю переписку Claude Code, `ctrl-e` показывает ее целиком, `send-now` отправляет то, что уже стоит в поле Claude Code, не дожидаясь конца хода (другим агентам отказ `bad-key`) |
 | `projects` | `projects {projects, routes?}` | проекты для новой сессии: `id` (хеш пути), `name` и `icon?` (id иконки, как у вкладок), без пути; `routes` маршруты на выбор (ниже) |
-| `new {project, agent, text?, via?, model?}` | `opened {tab}` | новая вкладка `claude`, `codex`, `agy` или `ori`: без `via` маршрутом по умолчанию, `via: ""` каскадом, иначе через эту подписку; `model` модель Ori Code (id OpenRouter), без нее модель по умолчанию на Mac |
+| `new {project, agent, text?, via?, direct?, model?}` | `opened {tab}` | новая вкладка `claude`, `codex`, `agy` или `ori`: без `via` маршрутом по умолчанию, `via: ""` каскадом, иначе через эту подписку; `model` модель Ori Code (id OpenRouter), без нее модель по умолчанию на Mac |
 | `sessions {project, agent?}` | `sessions {project, items}` | последние сохраненные сессии проекта для «Продолжить» в листе новой сессии, как в боковой панели Mac (ниже) |
-| `new {project, agent, resume, via?}` | `opened {tab}` | продолжить сохраненную сессию из `sessions`: маршрут как у новой, уже открытая во вкладке сессия отвечает этой вкладкой без второго запуска |
+| `new {project, agent, resume, via?, direct?}` | `opened {tab}` | продолжить сохраненную сессию из `sessions`: маршрут как у новой, уже открытая во вкладке сессия отвечает этой вкладкой без второго запуска |
 | `app-restart` | `ok` | перезапустить Agentmeister, как «Перезапустить…» в меню приложения: вкладки и сессии вернутся, агенты посреди ответа остановятся (телефон спрашивает перед этим). Ответ приходит до перезапуска, потом канал закрывается, и телефон переподключается, когда Mac вернется |
 | `status` | `status {modes, update?}` | режимы agentmeister на Mac (`humanize`, `translate`, `guard`, `notify`, `buildlog`, `lid`) как `{имя: включен}` и обновление приложения: `version` стоит сейчас, `state` (`idle`, `checking`, `current`, `found`, `failed`), `found` новая версия, `ready` скачанная, которая ждет перезапуска, `auto: false`, если ставить ее надо на самом Mac. Без `update` эта сборка сама не обновляется. После первого запроса Mac шлет событие `status`, когда что-то из этого меняется |
 | `mode-set {mode, on}` | `ok` | переключить режим, ответ приходит, когда он переключен. `bad-request`, если такого режима на Mac нет, `failed`, если не переключился |
@@ -282,21 +282,24 @@ Mac добавляет тот же токен снова с прежним ср�
 | `close {tab}` | `ok` | закрыть вкладку агента, процесс завершается |
 | `tab-set {tab, awake?, strict?}` | `ok` | «Не спать» и строгий режим вкладки, как в ее меню на Mac. Строгий режим только у Claude Code через proxy (`canStrict` в списке вкладок), иначе `route`; его смена перезапускает ту же сессию. Следом за ответом Mac присылает `tabs`, если список изменился |
 | `history {tab}` | `history {tab, items}` | прошлые запросы для ↑ и ↓ в строке ввода телефона, новые первыми: у Claude Code запросы проекта, у Codex этой сессии, до 50 по 2000 символов |
-| `commands {tab}` | `commands {tab, items}` | команды через `/` для строки ввода телефона: `{name, description, source}`, `source` это `builtin`, `user` или `project`. У Claude Code встроенные команды, которые работают текстом (без меню со стрелками), команды и скиллы из `~/.claude` и `.claude` проекта (проектные закрывают одноименные), у Codex встроенные и `prompts:<имя>` из `~/.codex/prompts`, у Ori Code встроенные и скиллы из папок `skills` в `.ori`, `.agents` и `.claude` проекта и домашней папки. До 300 |
+| `commands {tab}` | `commands {tab, items}` | команды через `/` для строки ввода телефона: `{name, description, source}`, `source` это `builtin`, `user` или `project`. У Claude Code встроенные команды, в том числе с меню (стрелки идут в него через `key`), команды и скиллы из `~/.claude`, аккаунта claude.ai, включенных плагинов (`плагин:имя`) и `.claude` проекта (проектные закрывают одноименные), у Codex встроенные и `prompts:<имя>` из `~/.codex/prompts`, у Ori Code встроенные и скиллы из папок `skills` в `.ori`, `.agents` и `.claude` проекта и домашней папки. До 300 |
 | `notes` | `notes {items}` | заметки Heads up и You should know от Claude Code, новые первыми; после него Mac сам присылает `notes` без `id`, когда они меняются |
 | `notes-read {ids}` | `ok` | эти заметки прочли здесь: на Mac и у остальных устройств они больше не новые (до 200 id; незнакомые пропускаются) |
 | `project {project}` | `project {project, name, icon?, git, branch?, dirty, commits, todos, parallel}` | экран проекта: последние коммиты `{sha, at, subject}`, бэклог `{text, done}` и параллельные задачи `{branch, task, ahead, dirty, running, tab?}`. `git: false`, если папка не в git. Собирается секунды; не вышло, `failed` |
 | `changes {project}` или `changes {tab}` | `changes {branch?, files, total}` | незакоммиченные изменения проекта или папки вкладки (ниже) |
 | `diff {project или tab, path, from?}` | `diff {key, text, next?, cut?}` | дифф файла из этих изменений (ниже) |
 | `parallel-new {project, text, via?, tab?, fork?}` | `opened {tab}` или `opened {reason}` | параллельная задача: Claude Code в новой ветке и worktree (ниже) |
-| `parallel-open {project, branch, agent, text?, via?, model?}` | `opened {tab}` или `opened {reason}` | агент в worktree задачи, поля как у `new`; уже открытая вкладка отвечает собой. Ветки нет, `gone`; агент идет в другом окне, `live` |
+| `parallel-open {project, branch, agent, text?, via?, direct?, model?}` | `opened {tab}` или `opened {reason}` | агент в worktree задачи, поля как у `new`; уже открытая вкладка отвечает собой. Ветки нет, `gone`; агент идет в другом окне, `live` |
 | `parallel-finish {project, branch, action, force?}` | `ok` | завершить задачу: `pr` (запушить, дождаться CI, слить), `merge` (влить локально) или `drop` (выбросить). Ответ приходит сразу, ход дела в `parallel-runs` |
 | `parallel-runs {project}` | `parallel-runs {items}` | завершения задач проекта: `{branch, action, phase, text}`, `phase` это `running`, `done` или `failed` |
 | `search {text}` | `found {items, exact}` | поиск по всем перепискам Claude Code и Codex (ниже) |
 | `read {session}` | `transcript {title, total, messages}` | последние сообщения сессии `{n, role, at?, text}` по полному id, `total` сколько их всего. Такой нет, `gone` |
 | `screen-watch {tab?}` | `ok` | сообщать об изменениях экрана этой вкладки событием `screen-changed` (ниже). Вкладка у канала одна, без `tab` сообщений больше нет |
 | `icon {icon}` | `icon {icon, png}` | иконка проекта по id из списка вкладок: квадратный PNG 96 px (шумная 64 px) в base64, до 40 КБ; нет такой, `no-icon` |
+| `preview {tab, link, offset}` | `preview {name, offset, size, data}` | Часть предпросмотра файла Codex в base64. Смещение в байтах с нуля, шаг 32768. |
 | `file {tab, req, name, size, part, parts, data}` | `file-part {req, part}`, на последней части `file {req, path}` | файл для агента частями, путь телефон вставляет в запрос |
+| `file {project, req, …}` | как выше | то же для первого запроса новой сессии, у которой вкладки еще нет; `tab` вместе с `project` дает `bad-request` |
+| `move-to-claude {tab, direct}` | `opened {tab}` | новая вкладка Claude Code с контекстом этой вкладки Codex, в той же папке и тем же маршрутом. `direct` это маршрут, который человек видел, когда соглашался. Вкладка уже идет другим, без сохраненной сессии или не Codex, `gone` |
 
 Вкладка в `tabs`: `id`, `title`, `project` (имя, без пути), `agent` (`claude`, `codex`, `agy`, `ori`, `terminal`),
 `status` (`waiting`, `busy`, `idle`, `exited`, `unknown`: у Codex и Antigravity статуса нет, у Ori Code он с его сервера), `direct`, `sub`
@@ -309,6 +312,10 @@ Mac добавляет тот же токен снова с прежним ср�
   которые видны в самом тексте, находят сами. Строки, которые терминал перенес сам, приходят склеенными. Поле ввода агента и
   строку состояния под ним Mac не присылает (у Claude Code и Ori Code черта, `❯`, черта и строка состояния, у Codex
   строка `›` и подсказки): на телефоне своя строка ввода. Диалог разрешения стоит на месте поля ввода. Если по нему есть запрос в `approvals` (телефон показывает свой лист), диалог Claude Code срезается от его верхней черты, иначе приходит целиком.
+- Вкладка Codex может передать пятым элементом `am-preview:` и 32 шестнадцатеричные цифры. Клиент отправляет
+  эту метку в `preview`. Mac сверяет её со ссылками в ответах Codex текущей сессии. Доступны только обычные файлы
+  проекта разрешённых типов без скрытых компонентов пути и символьных ссылок. Ответ содержит JPEG до 2048 пикселей
+  по длинной стороне или начало текста (32 КиБ). Общий предел 2 МиБ.
 - `suggestion`: подсказка Claude Code в пустом поле ввода (тусклый текст, который агент предлагает отправить
   следующим). Телефон показывает ее заготовкой в своей строке ввода и кнопкой вставки. Нет подсказки, нет поля.
 - `draft`: текст, который уже стоит в поле ввода Claude Code на Mac: набрали его там, или Chat in main session
@@ -345,6 +352,10 @@ Mac добавляет тот же токен снова с прежним ср�
   вариантами `1: Bad … 0: Dismiss` или вопрос о закрытой заметке, `question` `Dismissed.`, варианты `1: That was
   helpful … 0: Dismiss`. Нет такого вопроса, нет поля. Диалог Mac присылает, только если за 1,5 секунды не пришел
   запрос разрешения от хука: иначе его кнопки мелькали бы перед листом.
+- `choice` с `kind: "codex"` сохраняет диалог в тексте экрана. Вариантов может быть от одного. Клавиши
+  `1`…`9`, `shift-left`, `shift-right` и `ctrl-]` действуют через `choice-key` только для текущего вопроса.
+  При `acceptsText: true` клиент передаёт `mark` в поле `answerMark` команды `send`. Mac проверяет вопрос
+  перед вставкой текста и нажатием Enter. Устаревший ответ получает `gone`.
 - `choice-key {tab, key, question, mark?}` → `ok`: ответить вариантом. Mac нажимает клавишу, только если тот же вопрос с
   этим вариантом еще на экране, иначе `gone`.
   `mark` возвращается такой, какой пришла в `choice`. Она считается по всему тексту диалога: вопрос "Do you want to proceed?"
@@ -407,7 +418,8 @@ Mac добавляет тот же токен снова с прежним ср�
   подписка одна: тогда есть только каскад), `cascadeExit` страна выхода каскада и `defaults` маршруты по умолчанию
   на Mac у `claude`, `codex`, `agy`, `ori` и `browser`: `{mode, via?}`, где `mode` это `proxy` (`via` подписка, без нее
   каскад), `direct` или `ask`. Телефон ставит в выборе это умолчание и дает его сменить.
-- `new` никогда не ослабляет маршрут: напрямую с телефона сессию не открыть. Без `via` сессия идет маршрутом агента
+- `new` сам маршрут не ослабляет. Напрямую сессия открывается только с `direct: true`, его клиент шлет, когда человек выбрал это
+  сам; `direct` вместе с `via` или не `true` дает `bad-request`. Без `via` сессия идет маршрутом агента
   по умолчанию через proxy, а если по умолчанию у агента «напрямую» или «спрашивать», или proxy не настроен, Mac
   отвечает `route`. С `via` (выбор на телефоне) сессия идет каскадом (`""`) или через эту подписку, что бы ни стояло
   по умолчанию; нет такой подписки или proxy, `route`. Отказы: `no-project`, `bad-agent`, `bad-text` (и у неверного

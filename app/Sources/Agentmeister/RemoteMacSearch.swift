@@ -226,7 +226,7 @@ struct RemoteSearchSheet: View {
         Task {
             defer { busy = false }
             do {
-                let tab = try await session.resume(project: project, session: RemoteSession(id: chosen.id, title: chosen.title, agent: chosen.agent, at: chosen.at), via: via)
+                let tab = try await session.resume(project: project, session: RemoteSession(id: chosen.id, title: chosen.title, agent: chosen.agent, at: chosen.at), route: via.map(RemoteRoute.proxy) ?? .standard)
                 RemoteMacMode.shared.opened(tab)
                 dismiss()
             } catch {

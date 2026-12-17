@@ -11,6 +11,20 @@ When both CLIs are installed, "Open a project" asks which agent to start. The me
 selected folder before starting Codex. From the shell, use `agentmeister --harness codex <project>`. To resume a known
 session, pass `-- resume <id>` after the project.
 
+## Questions and files in the terminal
+
+Press Shift+Left when Codex shows `⇧← to answer`. Otherwise Shift+Left selects text.
+On another Mac or phone, tap **Answer ⇧←**. Choose an option or tap **Other**, type your answer in the
+prompt field and send it. At startup, check the path under **Folder access** before choosing a Codex option.
+
+In a local tab, Command-click the path in parentheses to open the file in Quick Look. Option-Command-click
+an image path to save a copy in Downloads. Relative paths start at the project folder.
+On another Mac or phone, tap the path to preview an image or the beginning of a text file. Previews work
+for supported files inside the project linked from Codex replies. Update the app on both devices.
+
+**to Claude Code** above a Codex tab on another Mac opens Claude Code there with this session's context, in the same
+folder and over the same route. The app asks first.
+
 ## Hooks, skill and MCP
 
 `agentmeister --harness codex setup` installs the humanize, translate, guard, notification and buildlog hooks and the
@@ -67,6 +81,14 @@ summarizes the current context. `/slim`, a Claude Code command, reduces the size
 It prints a snapshot in the terminal. Use `/statusline` in Codex to change its live footer.
 
 ## Codex conversations in Claude Code
+
+The arrow above the terminal and **Move to Claude Code…** in the tab menu ask for confirmation. Check the
+working folder and route. The new Claude tab inherits both from Codex, even when Claude has a different default.
+A direct connection runs without the proxy or sandbox-exec. For a proxy connection, check Claude's separate
+strict mode setting. Press Esc to cancel. The original Codex tab stays open.
+
+From the session library, the transfer uses Claude's default route. If **Ask every time** is on, choose a route
+in the next window after confirmation.
 
 In Claude Code, `/import-codex` lists saved Codex sessions in the current directory. Pick a session or pass its UUID to
 import the conversation, plan, Git branch and recorded file changes. Claude can also read the current project

@@ -78,6 +78,8 @@ final class RemoteHost {
         var screenTold = false
         /// Метка вопроса с вариантами, который телефон видел последним, по вкладкам: телефон без mark отвечает на него.
         var choices: [String: String] = [:]
+        var preview: (tab: String, session: String, link: String, file: CodexPreview)?
+        var preparingPreview = false
         init(sid: UInt32) { self.sid = sid }
     }
 
@@ -489,6 +491,12 @@ final class RemoteHost {
             // агенты на Mac: телефон показывает в новой сессии только их, а Ori только Mac, который его знает
             if let agents = source?.remoteAgents(), !agents.isEmpty { out["agents"] = agents }
             if let model = source?.remoteOriModel() { out["oriModel"] = model }
+            // новая сессия напрямую (direct в new и parallel-open)
+            if source != nil { out["direct"] = true }
+            // файлы к первому запросу, пока вкладки еще нет (project вместо tab в file)
+            if source != nil { out["newFiles"] = true }
+            // контекст вкладки Codex в новый Claude Code (move-to-claude)
+            if source != nil { out["moveToClaude"] = true }
             answer(out)
         case "tabs":
             guard let source else { return refuse("unsupported") }
@@ -520,6 +528,27 @@ final class RemoteHost {
             if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }
             if let s = screen.subtasks { out["subtasks"] = s.json }
             answer(out)
+        case "preview":
+            guard let source, let info = source.previewSession(tab),
+                  let link = CodexFiles.previewLink(msg["link"] as? String), let offset = msg["offset"] as? Int else { return refuse("bad-request") }
+            if offset != 0 {
+                guard let cached = ch.preview, cached.tab == tab, cached.session == info.session,
+                      cached.link == link, let part = cached.file.part(offset) else { return refuse("gone") }
+                answer(part)
+                return
+            }
+            guard !ch.preparingPreview else { return refuse("busy") }
+            guard ch.pending < Self.pendingLimit else { return refuse("busy") }
+            ch.preparingPreview = true
+            later {
+                defer { ch.preparingPreview = false }
+                let file = await Task.detached(priority: .userInitiated) {
+                    CodexFiles(project: info.project).preview(link, session: info.session)
+                }.value
+                guard let file, let part = file.part(0), source.previewSession(tab)?.session == info.session else { return .failure(.gone) }
+                ch.preview = (tab, info.session, link, file)
+                return .success(part)
+            }
         case "screen-watch":
             // сообщать, когда экран этой вкладки меняется; без tab больше не сообщать
             guard let source else { return refuse("unsupported") }
@@ -562,16 +591,24 @@ final class RemoteHost {
                 return refuse(RemoteRefusal.badText.rawValue)
             }
             if seenRequests.contains(req) { return answer(["t": "sent", "req": req, "repeat": true]) }
-            if let r = source.remoteSend(tab, text: text, now: msg["now"] as? Bool == true) { return refuse(r.rawValue) }
+            if let mark = msg["answerMark"] as? String {
+                if let r = source.remoteAnswerText(tab, text: text, mark: mark) { return refuse(r.rawValue) }
+            } else if let r = source.remoteSend(tab, text: text, now: msg["now"] as? Bool == true) { return refuse(r.rawValue) }
             seenRequests.append(req)
             if seenRequests.count > 256 { seenRequests.removeFirst(seenRequests.count - 256) }
             answer(["t": "sent", "req": req])
         case "file":
             // файл с телефона частями по 32 КБ; собранный ложится в uploads, телефон вставит путь в запрос
             guard let source else { return refuse("unsupported") }
-            guard let t = source.remoteTabs().first(where: { $0.id == tab }) else { return refuse(RemoteRefusal.noTab.rawValue) }
-            if t.readOnly { return refuse(RemoteRefusal.readOnly.rawValue) }
-            if t.status == "exited" { return refuse(RemoteRefusal.exited.rawValue) }
+            if let project = msg["project"] as? String {
+                // файл к первому запросу новой сессии: вкладки еще нет
+                guard msg["tab"] == nil else { return refuse("bad-request") }
+                guard source.remoteProjects().contains(where: { $0.id == project }) else { return refuse(RemoteRefusal.noProject.rawValue) }
+            } else {
+                guard let t = source.remoteTabs().first(where: { $0.id == tab }) else { return refuse(RemoteRefusal.noTab.rawValue) }
+                if t.readOnly { return refuse(RemoteRefusal.readOnly.rawValue) }
+                if t.status == "exited" { return refuse(RemoteRefusal.exited.rawValue) }
+            }
             guard let req = msg["req"] as? String, let name = msg["name"] as? String, name.utf8.count <= 1000,
                   let size = (msg["size"] as? NSNumber)?.intValue, let part = (msg["part"] as? NSNumber)?.intValue,
                   let parts = (msg["parts"] as? NSNumber)?.intValue, let b64 = msg["data"] as? String,
@@ -644,18 +681,20 @@ final class RemoteHost {
         case "new" where msg["resume"] != nil:
             guard let source else { return refuse("unsupported") }
             // продолжение без запроса: у codex resume его не передать, а открытая вкладка его бы потеряла
-            guard let session = msg["resume"] as? String, !session.isEmpty, session.count <= 64, msg["text"] == nil else {
+            guard let session = msg["resume"] as? String, !session.isEmpty, session.count <= 64, msg["text"] == nil,
+                  let route = RemoteRoute(wire: msg) else {
                 return refuse("bad-request")
             }
             switch source.remoteResume(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
-                                       session: session, via: msg["via"] as? String) {
+                                       session: session, route: route) {
             case .success(let id): answer(["t": "opened", "tab": id])
             case .failure(let r): refuse(r.rawValue)
             }
         case "new":
             guard let source else { return refuse("unsupported") }
+            guard let route = RemoteRoute(wire: msg) else { return refuse("bad-request") }
             switch source.remoteOpen(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
-                                     prompt: msg["text"] as? String, via: msg["via"] as? String,
+                                     prompt: msg["text"] as? String, route: route,
                                      model: msg["model"] as? String) {
             case .success(let id): answer(["t": "opened", "tab": id])
             case .failure(let r): refuse(r.rawValue)
@@ -671,7 +710,16 @@ final class RemoteHost {
             guard let source else { return refuse("unsupported") }
             switch source.remoteCommands(tab) {
             case .failure(let r): refuse(r.rawValue)
-            case .success(let items): answer(["t": "commands", "tab": tab, "items": items.map(\.json)])
+            case .success(let items): answer(["t": "commands", "tab": tab, "items": RemoteCommands.fit(items).map(\.json)])
+            }
+        case "move-to-claude":
+            guard let source else { return refuse("unsupported") }
+            guard let direct = msg["direct"] as? Bool else { return refuse("bad-request") }
+            switch source.remoteMoveToClaude(tab, direct: direct) {
+            case .failure(let r): refuse(r.rawValue)
+            case .success(let id):
+                answer(["t": "opened", "tab": id])
+                refreshTabs()
             }
         case "notes":
             // заметки Heads up и You should know; потом Mac сам присылает notes без id, когда они меняются
@@ -741,11 +789,11 @@ final class RemoteHost {
             }
         case "parallel-open":
             guard let source else { return refuse("unsupported") }
-            guard let branch = msg["branch"] as? String, !branch.isEmpty else { return refuse("bad-request") }
+            guard let branch = msg["branch"] as? String, !branch.isEmpty, let route = RemoteRoute(wire: msg) else { return refuse("bad-request") }
             let project = msg["project"] as? String ?? "", agent = msg["agent"] as? String ?? "", text = msg["text"] as? String
-            let via = msg["via"] as? String, model = msg["model"] as? String
+            let model = msg["model"] as? String
             later { [weak self] in
-                let opened = await source.remoteParallelOpen(project: project, branch: branch, agent: agent, prompt: text, via: via, model: model)
+                let opened = await source.remoteParallelOpen(project: project, branch: branch, agent: agent, prompt: text, route: route, model: model)
                 self?.refreshTabs()
                 return opened.map(\.json)
             }

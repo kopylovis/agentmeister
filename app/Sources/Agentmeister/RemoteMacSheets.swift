@@ -98,7 +98,7 @@ struct RemoteComposer: View {
                 .frame(height: min(max(height, 22), 160))
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
-                        Text(feed.screen?.suggestion.map { $0 + "   ⇥" }
+                        Text(feed.screen?.choice?.answerMark != nil ? l.t("Ваш ответ…", "Type your answer…") : feed.screen?.suggestion.map { $0 + "   ⇥" }
                              ?? l.t("Запрос агенту на \(session.mac.name)", "Prompt for the agent on \(session.mac.name)"))
                             .font(.system(size: 14)).foregroundStyle(Ink.faint).lineLimit(1).allowsHitTesting(false)
                     }
@@ -204,6 +204,14 @@ struct RemoteComposer: View {
 
     /// Клавиша из поля. true: она ушла агенту, поле ее не обрабатывает.
     private func press(_ key: String) -> Bool {
+        if CodexInteraction.keys[key] != nil {
+            // в набранном ответе ⇧← выделяет текст, а не уводит к другому вопросу
+            guard text.isEmpty || feed.screen?.choice?.acceptsText != true else { return false }
+            guard tab.agent == "codex", let choice = feed.screen?.choice, choice.kind == "codex",
+                  choice.options.contains(where: { $0.key == key }) else { return false }
+            if session.connection == .online { Task { await feed.act { try await $0.choose(tab.id, choice, key: key) } } }
+            return true
+        }
         switch slash.press(key, text: text) {
         case .handled: return true
         case .pick(let name): pickCommand(name); return true
@@ -228,8 +236,9 @@ struct RemoteComposer: View {
             return
         }
         let sent = text, attached = Set(files.items.map(\.id)), prompt = RemoteAttachments.compose(text, paths: files.paths)
+        let mark = feed.screen?.choice?.answerMark
         Task {
-            guard await feed.act({ try await $0.send(tab.id, text: prompt, now: now) }) else { return }
+            guard await feed.act({ try await $0.send(tab.id, text: prompt, now: now, answerMark: mark) }) else { return }
             files.remove(attached)
             history.reset()
             mode.replaceDraft(sent, with: nil, in: tab.id)
@@ -273,6 +282,7 @@ enum RemoteTyping {
 
     /// На экране меню или диалог, по которому ходят стрелками.
     static func menu(_ screen: RemoteScreen) -> Bool {
+        if let choice = screen.choice, choice.kind == "codex" { return choice.options.contains { $0.key != "shift-left" } }
         if screen.choice?.kind == "dialog" { return true }
         return screen.lines.reversed().lazy.filter { !$0.allSatisfy(\.isWhitespace) }.prefix(6).contains {
             hint.firstMatch(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length)) != nil
@@ -338,6 +348,8 @@ struct RemotePromptField: NSViewRepresentable {
         private static let control: [UInt16: String] = [8: "ctrl-c", 31: "ctrl-o", 14: "ctrl-e"]
 
         override func keyDown(with event: NSEvent) {
+            if [123, 124].contains(event.keyCode), event.modifierFlags.intersection([.command, .control, .option, .shift]) == .shift,
+               onKey(event.keyCode == 123 ? "shift-left" : "shift-right") { return }
             if let key = Self.control[event.keyCode], event.modifierFlags.intersection([.command, .control, .option, .shift]) == .control, onKey(key) { return }
             super.keyDown(with: event)
         }
@@ -511,6 +523,20 @@ struct RemoteMacSheets: ViewModifier {
             } message: { tab in
                 Text(l.t("Агент \"\(tab.title)\" на том Mac завершится. Сессия сохранится, ее можно продолжить.",
                          "The agent \"\(tab.title)\" on that Mac will exit. The session is saved and can be resumed."))
+            }
+            .confirmationDialog(l.t("Передать контекст Codex в Claude Code?", "Share Codex context with Claude Code?"),
+                                isPresented: Binding(get: { mode.moving != nil }, set: { if !$0 { mode.moving = nil } }),
+                                presenting: mode.moving) { tab in
+                Button(l.t("Передать в Claude Code", "Share with Claude Code")) {
+                    mode.perform { mode.opened(try await $0.moveToClaude(tab.id, direct: tab.direct)) }
+                }
+                Button(l.cancel, role: .cancel) {}
+            } message: { tab in
+                Text(l.t("Claude Code откроется на \(mode.mac?.name ?? "том Mac") в новой вкладке и прочитает переписку, план и сведения об изменениях файлов. Сессия Codex сохранится.",
+                         "Claude Code will open in a new tab on \(mode.mac?.name ?? "that Mac") and read the conversation, plan and file change details. Your Codex session will be kept.")
+                     + "\n\n" + l.t("Проект: \(tab.project). Маршрут как у этой вкладки: \(RemoteMacText.route(tab, l)).",
+                                   "Project: \(tab.project). Same route as this tab: \(RemoteMacText.route(tab, l)).")
+                     + (tab.direct ? " " + l.directWarning : ""))
             }
             .confirmationDialog(l.t("Перезапустить Agentmeister на \(mode.mac?.name ?? "")?", "Restart Agentmeister on \(mode.mac?.name ?? "")?"),
                                 isPresented: $mode.confirmingRestart) {
@@ -712,7 +738,7 @@ struct RemoteBrowserSheet: View {
     }
 }
 
-/// Новая сессия на другом Mac. Напрямую отсюда не открыть: только через proxy того Mac.
+/// Новая сессия на другом Mac: запрос с файлами и переводом, маршрут через proxy того Mac или напрямую.
 struct RemoteNewSessionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var session: RemoteMacSession
@@ -727,14 +753,34 @@ struct RemoteNewSessionSheet: View {
     @State private var resuming = false
     @State private var sessions: [RemoteSession]?
     @State private var picked: String?
-    /// "" каскад, иначе подписка. nil: там настроено спрашивать, и маршрут еще не выбран.
-    @State private var via: String?
+    /// nil: там настроено спрашивать, и маршрут еще не выбран.
+    @State private var route: RemoteRoute?
     @State private var model = ""
     @State private var prompt = ""
+    @StateObject private var files: RemoteAttachments
+    @ObservedObject private var mode = RemoteMacMode.shared
+    @State private var dropping = false
+    @FocusState private var promptFocused: Bool
     @State private var busy = false
     @State private var error: String?
 
-    /// Маршрут, с которым лист открывается. Там по умолчанию напрямую: берем каскад, напрямую отсюда нельзя.
+    init(session: RemoteMacSession, initialProject: String?, branch: String? = nil, l: L) {
+        self.session = session
+        self.initialProject = initialProject
+        self.branch = branch
+        self.l = l
+        _files = StateObject(wrappedValue: RemoteAttachments(session: session, place: .project(initialProject ?? "")))
+    }
+
+    /// Маршрут, с которым лист открывается: умолчание агента на том Mac. Без proxy там остается только напрямую, и его
+    /// человек выбирает сам.
+    static func startRoute(_ routes: RemoteRoutes?, agent: String, canDirect: Bool) -> RemoteRoute? {
+        guard let routes else { return nil }
+        if canDirect, routes.defaults[agent]?.mode == "direct" { return .direct }
+        return initialRoute(routes, agent: agent).map(RemoteRoute.proxy)
+    }
+
+    /// Подписка, с которой открываются листы, где маршрут бывает только через proxy.
     static func initialRoute(_ routes: RemoteRoutes, agent: String) -> String? {
         guard let d = routes.defaults[agent] else { return "" }
         switch d.mode {
@@ -750,72 +796,75 @@ struct RemoteNewSessionSheet: View {
             + routes.subs.map { ($0.name, $0.name + ($0.exit.map { " " + $0 } ?? ""), Ink.teal) }
     }
 
+    private var routeOptions: [(RemoteRoute?, String, Color?)] {
+        (routes.map { Self.options($0, l).map { ($0.0.map(RemoteRoute.proxy), $0.1, $0.2) } } ?? [])
+            + (session.hello.canDirect ? [(.direct, l.directly, Ink.direct)] : [])
+    }
+
     private var chosen: RemoteSession? { sessions?.first { $0.id == picked } }
 
     private var ready: Bool {
         guard !busy, session.connection == .online, !project.isEmpty else { return false }
-        if resuming, let chosen { return chosen.tab != nil || routes != nil && via != nil }
-        return !resuming && routes != nil && via != nil && (agent != "ori" || !model.isEmpty)
+        if resuming { return chosen.map { $0.tab != nil || route != nil } ?? false }
+        return route != nil && files.allReady && (agent != "ori" || !model.isEmpty)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(l.t("Новая сессия на \(session.mac.name)", "New session on \(session.mac.name)")).font(.system(size: 17, weight: .semibold))
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Text(l.newSession).font(.system(size: 17, weight: .semibold))
+                Spacer(minLength: 8)
+                Chip(background: Ink.tealChip, foreground: Ink.teal) {
+                    Image(systemName: "desktopcomputer")
+                    Text(session.mac.name).lineLimit(1).truncationMode(.middle)
+                }
+                .accessibilityLabel(l.t("Откроется на \(session.mac.name)", "Opens on \(session.mac.name)"))
+            }
             if let projects {
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 14) {
-                    GridRow {
-                        Text(l.project).foregroundStyle(Ink.muted).frame(width: 104, alignment: .leading)
-                        if let branch {
-                            Text((projects.first { $0.id == project }?.name ?? "") + " · " + branch).lineLimit(1).truncationMode(.middle)
-                        } else {
-                            Picker(l.project, selection: $project) {
-                                ForEach(projects, id: \.id) { Text($0.name).tag($0.id) }
-                            }
-                            .labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    if branch == nil { GridRow {
-                        Text(l.start).foregroundStyle(Ink.muted)
-                        SegmentedCapsule(selection: $resuming, options: [(false, l.startNew, nil), (true, l.resume, nil)])
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } }
-                    if !resuming {
-                        GridRow {
-                            Text(l.agent).foregroundStyle(Ink.muted)
-                            SegmentedCapsule(selection: $agent, options: session.hello.agents.map {
-                                ($0, LaunchSpec.Agent(rawValue: $0)?.shortName ?? $0, nil)
-                            }, compact: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        if let picked = LaunchSpec.Agent(rawValue: agent), picked.experimental {
-                            GridRow {
-                                Text("")
-                                Note(text: ExperimentalMark.note(picked, l)).frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    }
-                    if let routes {
-                        GridRow {
-                            Text(l.route).foregroundStyle(Ink.muted)
-                            SegmentedCapsule(selection: $via, options: RemoteNewSessionSheet.options(routes, l))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    if !resuming && agent == "ori" {
-                        GridRow {
-                            Text(l.t("Модель", "Model")).foregroundStyle(Ink.muted)
-                            TextField("provider/model", text: $model).textFieldStyle(.roundedBorder)
-                        }
-                    }
-                }
-                if routes == nil {
-                    Text(l.t("На том Mac не настроен proxy. Сессии отсюда открываются только через него.",
-                             "The proxy isn't set up on that Mac. From here, sessions open only through it."))
-                        .font(.system(size: 12)).foregroundStyle(Ink.amber)
-                }
                 if resuming { sessionList } else { promptField }
+                SessionWhereRow {
+                    let picked = projects.first { $0.id == project }
+                    if let branch {
+                        SessionProjectLabel(name: (picked?.name ?? "") + " · " + branch) { RemoteProjectIcon(session: session, icon: picked?.icon) }
+                    } else {
+                        SessionProjectMenu(selection: $project, projects: projects.map { ($0.id, $0.name) }, l: l) {
+                            RemoteProjectIcon(session: session, icon: picked?.icon)
+                        }
+                    }
+                } agents: { wide in
+                    // агента продолженной сессии меняет сама сессия
+                    AgentCapsule(selection: $agent, agents: session.hello.agents, wide: wide, l: l).disabled(resuming).opacity(resuming ? 0.45 : 1)
+                }
+                if !resuming, let picked = LaunchSpec.Agent(rawValue: agent), picked.experimental {
+                    Note(text: ExperimentalMark.note(picked, l)).padding(.horizontal, 14)
+                }
+                if !resuming && agent == "ori" {
+                    HStack(spacing: 10) {
+                        Text(l.t("Модель", "Model")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        TextField("provider/model", text: $model).textFieldStyle(.roundedBorder)
+                    }
+                    .padding(.horizontal, 14)
+                }
+                if branch == nil {
+                    SegmentedCapsule(selection: $resuming, options: [(false, l.startNew, nil), (true, l.resume, nil)])
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    if !routeOptions.isEmpty { SegmentedCapsule(selection: $route, options: routeOptions).accessibilityLabel(l.route) }
+                    if routes == nil {
+                        Text(session.hello.canDirect
+                             ? l.t("На том Mac не настроен proxy, сессию можно открыть только напрямую.", "The proxy isn't set up on that Mac, so a session can only open directly.")
+                             : l.t("На том Mac не настроен proxy, а напрямую открывать сессии отсюда его версия Agentmeister не умеет. Обнови ее.",
+                                   "The proxy isn't set up on that Mac, and its Agentmeister version can't open direct sessions from here. Update it."))
+                            .font(.system(size: 12)).foregroundStyle(Ink.amber).padding(.horizontal, 14)
+                    }
+                    if routes != nil || route == .direct {
+                        SessionRouteNote(direct: route == .direct, missing: route == nil, agent: LaunchSpec.Agent(rawValue: routeAgent) ?? .claude,
+                                         warning: l.t("На \(session.mac.name) агент пойдет в сеть без proxy и без sandbox-exec.",
+                                                      "On \(session.mac.name) the agent goes online without the proxy and without sandbox-exec."), l: l)
+                    }
+                }
             } else if error == nil {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 160)
+                ProgressView().frame(maxWidth: .infinity, minHeight: 300)
             }
             if let error { Text(error).font(.system(size: 12)).foregroundStyle(Ink.red) }
             HStack(spacing: 8) {
@@ -836,11 +885,18 @@ struct RemoteNewSessionSheet: View {
                 if !session.hello.agents.contains(agent) { agent = session.hello.agents.first ?? "claude" }
                 model = session.hello.oriModel ?? ""
                 resetRoute()
+                if Demo.active, Demo.scene == "remote-mac-new-resume" { resuming = true }
+                if Demo.active, Demo.scene == "remote-mac-new-direct" {
+                    prompt = l.t("Сверь экран оплаты с макетом", "Compare the checkout screen with the mockup")
+                    route = .direct
+                }
             } catch {
                 fail(error)
             }
         }
         .onChange(of: agent) { resetRoute() }
+        .onChange(of: project) { files.place = .project(project) }
+        .onDisappear { files.stop() }
         .task(id: [project, resuming ? "resume" : ""]) {
             guard resuming, !project.isEmpty else { return }
             sessions = nil
@@ -850,17 +906,34 @@ struct RemoteNewSessionSheet: View {
     }
 
     private var promptField: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(l.firstPrompt).foregroundStyle(Ink.muted)
-            TextEditor(text: $prompt)
-                .font(.system(size: 12, design: .monospaced))
-                .scrollContentBackground(.hidden)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(height: 84)
-                .background(RoundedRectangle(cornerRadius: 16).fill(Ink.card))
-                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Ink.buttonBorder))
+        SessionPromptBox(highlighted: dropping) {
+            SessionPromptEditor(text: $prompt, placeholder: l.t("Что сделать в этой сессии", "What this session should do"))
+                .focused($promptFocused)
+                .acceptsPastedFiles(attach)
+        } strip: {
+            RemoteAttachmentStrip(files: files, l: l)
+        } tools: {
+            if session.hello.canNewFiles {
+                PromptToolButton(title: l.t("Файлы", "Files"), icon: "paperclip") { files.pick(l) }
+                    .help(l.t("Приложить файлы к запросу. Можно вставить по ⌘V или перетащить на поле", "Attach files to the prompt. You can also paste them with ⌘V or drop them on the field"))
+            }
+            Spacer(minLength: 8)
+            if session.hello.canTranslate { TranslateFieldButton(text: $prompt, remote: session, requests: mode.translateNewRequests) }
         }
+        .dropDestination(for: URL.self) { urls, _ in
+            let urls = urls.filter(\.isFileURL)
+            guard session.hello.canNewFiles, !urls.isEmpty else { return false }
+            attach(urls)
+            return true
+        } isTargeted: { dropping = $0 && session.hello.canNewFiles }
+        .onAppear { promptFocused = true }
+    }
+
+    /// Чей маршрут описывает строка под ним: у продолжения это агент выбранной сессии.
+    private var routeAgent: String { resuming ? chosen?.agent ?? agent : agent }
+
+    private func attach(_ urls: [URL]) {
+        if session.hello.canNewFiles { files.add(urls) } else { error = RemoteMacText.refusal("unsupported", l) }
     }
 
     private var sessionList: some View {
@@ -892,12 +965,13 @@ struct RemoteNewSessionSheet: View {
             }
             .padding(6)
         }
-        .frame(height: 180)
+        // столько же, сколько поле запроса с кнопками: выбор "Продолжить" не двигает то, что ниже
+        .frame(height: SessionPromptEditor.height + 58)
         .background(RoundedRectangle(cornerRadius: 16).fill(Ink.card))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Ink.buttonBorder))
     }
 
-    private func resetRoute() { via = routes.flatMap { Self.initialRoute($0, agent: agent) } }
+    private func resetRoute() { route = Self.startRoute(routes, agent: agent, canDirect: session.hello.canDirect) }
 
     private func fail(_ e: Error) {
         if case RemoteMacError.refused(let code) = e { error = RemoteMacText.refusal(code, l) } else { error = RemoteMacText.refusal("link", l) }
@@ -905,6 +979,8 @@ struct RemoteNewSessionSheet: View {
 
     private func open() {
         guard ready else { return }
+        let text = RemoteAttachments.compose(prompt, paths: files.paths).trimmingCharacters(in: .whitespacesAndNewlines)
+        let route = route ?? .standard
         busy = true
         error = nil
         Task {
@@ -913,18 +989,16 @@ struct RemoteNewSessionSheet: View {
                 let tab: String
                 if resuming, let chosen {
                     // уже открытая вкладка отвечает собой, новый процесс не нужен
-                    if let open = chosen.tab { tab = open } else { tab = try await session.resume(project: project, session: chosen, via: via) }
+                    if let open = chosen.tab { tab = open } else { tab = try await session.resume(project: project, session: chosen, route: route) }
                 } else if let branch {
-                    switch try await session.openParallel(project: project, branch: branch, agent: agent, text: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                          via: via, model: agent == "ori" ? model : nil) {
+                    switch try await session.openParallel(project: project, branch: branch, agent: agent, text: text, route: route, model: agent == "ori" ? model : nil) {
                     case .tab(let id): tab = id
                     case .reason(let why):
                         error = why
                         return
                     }
                 } else {
-                    tab = try await session.open(project: project, agent: agent, text: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                 via: via, model: agent == "ori" ? model : nil)
+                    tab = try await session.open(project: project, agent: agent, text: text, route: route, model: agent == "ori" ? model : nil)
                 }
                 RemoteMacMode.shared.opened(tab)
                 dismiss()

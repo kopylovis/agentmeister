@@ -113,7 +113,7 @@ struct MainView: View {
             }
             try? await Task.sleep(for: .seconds(1))
             switch Demo.scene {
-            case "new-session", "new-session-ori":
+            case "new-session", "new-session-ori", "new-session-files", "new-session-resume", "new-session-parallel", "new-session-terminal":
                 if Demo.scene == "new-session-ori" { ui.newSessionAgent = .ori }
                 ui.newSessionProject = workspace.current?.spec.projectPath
                 ui.showNewSession = true
@@ -1874,11 +1874,11 @@ struct TabMenu: View {
         }
         if tab.spec.agent == .codex && tab.spec.utility == nil {
             Button {
-                workspace.moveToClaude(tab)
+                workspace.moveToClaude(tab, state: backend.state)
             } label: {
                 Text(l.moveToClaude)
                 Text(tab.sessionId == nil ? l.t("тред Codex еще не сохранен", "the Codex thread isn't saved yet")
-                                          : l.t("контекст этой сессии Codex в новый Claude", "this Codex session's context into a new Claude"))
+                                          : l.moveToClaudeHint)
             }
             .disabled(tab.sessionId == nil)
         }
@@ -2245,13 +2245,13 @@ extension InfoBar {
     var controls: some View {
         HStack(spacing: 8) {
             if tab.spec.agent == .codex && tab.spec.utility == nil {
-                Button { workspace.moveToClaude(tab) } label: { Label(l.moveToClaude, systemImage: "arrow.right.circle") }
+                Button { workspace.moveToClaude(tab, state: backend.state) } label: { Label(l.moveToClaude, systemImage: "arrow.right.circle") }
                     .buttonStyle(ChipStyle(iconOnly: true))
                     .accessibilityLabel(l.moveToClaude)
                     .disabled(tab.sessionId == nil)
-                    .help(l.moveToClaude + ". " + (tab.sessionId == nil
+                    .help(l.moveToClaude + " " + (tab.sessionId == nil
                           ? l.t("Тред Codex появится после первого запроса", "The Codex thread appears after the first request")
-                          : l.t("Новая вкладка Claude Code с контекстом этой сессии Codex", "A new Claude Code tab with this Codex session's context")))
+                          : l.moveToClaudeHint))
             }
             if tab.spec.utility == nil {
                 Button { phoneOpen.toggle() } label: {
@@ -2660,6 +2660,10 @@ struct TranslateFieldButton: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var ui: UIState
     @Binding var text: String
+    /// Другой Mac: переводит он и своим ключом.
+    var remote: RemoteMacSession?
+    /// Счетчик нажатий ⌘⇧T, пока окно управляет другим Mac.
+    var requests: Int?
     @State private var busy = false
     @State private var failure: String?
 
@@ -2692,7 +2696,7 @@ struct TranslateFieldButton: View {
         .fixedSize()
         .disabled(busy || !Self.needsTranslation(text))
         .help(failure ?? l.t("Перевести текст на английский, проверить и отправить", "Translate the text to English, check it and send"))
-        .onChange(of: ui.translateComposer) { translate(l) }
+        .onChange(of: requests ?? ui.translateComposer) { translate(l) }
     }
 
     private func translate(_ l: L) {
@@ -2701,16 +2705,33 @@ struct TranslateFieldButton: View {
         busy = true
         failure = nil
         Task {
-            let r = await Task.detached(priority: .userInitiated) { Backend.runWithInput(["translate", "text"], input: source) }.value
+            let (english, reason) = await result(source, l)
             busy = false
             // пока шел перевод, текст поправили руками: перевод старого текста не ставим
             guard text == source else { return }
-            if r.ok, !r.text.isEmpty {
-                text = r.text
+            if let english, !english.isEmpty {
+                text = english
             } else {
-                failure = r.text.isEmpty ? l.t("Перевод не удался", "Translation failed") : r.text
+                failure = reason.flatMap { $0.isEmpty ? nil : $0 } ?? l.t("Перевод не удался", "Translation failed")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) { failure = nil }
             }
+        }
+    }
+}
+
+private extension TranslateFieldButton {
+    func result(_ source: String, _ l: L) async -> (english: String?, reason: String?) {
+        guard let remote else {
+            let r = await Task.detached(priority: .userInitiated) { Backend.runWithInput(["translate", "text"], input: source) }.value
+            return r.ok ? (r.text, nil) : (nil, r.text)
+        }
+        do {
+            let r = try await remote.translate(source)
+            return (r.text, r.reason)
+        } catch RemoteMacError.refused(let code) {
+            return (nil, RemoteMacText.refusal(code, l))
+        } catch {
+            return (nil, l.t("Перевод не пришел: нет связи с тем Mac", "No translation: can't reach the other Mac"))
         }
     }
 }
@@ -3372,6 +3393,23 @@ struct ActionTile: View {
 
 // MARK: - Новая сессия
 
+/// Чем грозит маршрут напрямую: под формой новой сессии, пока он выбран.
+struct DirectWarning: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(Ink.amber)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Ink.amberDot.opacity(0.14)))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.amberDot.opacity(0.35)))
+    }
+}
+
 struct NewSessionSheet: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
@@ -3421,138 +3459,82 @@ struct NewSessionSheet: View {
         let project = self.project
         let last = lastSession
         let exit = backend.state.proxy?.exit
-        VStack(alignment: .leading, spacing: 18) {
+        // продолжение открывается без запроса, а терминалу он не нужен: набранное при этом не теряется
+        let asks = !terminal && mode != .resume
+        VStack(alignment: .leading, spacing: 14) {
             Text(l.newSession).font(.system(size: 17, weight: .semibold))
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 14) {
-                GridRow {
-                    Text(l.project).foregroundStyle(Ink.muted).frame(width: 104, alignment: .leading)
-                    Picker(l.project, selection: $projectPath) {
-                        ForEach(backend.state.projects) { p in Text(p.name).tag(p.path) }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            SessionPromptBox {
+                SessionPromptEditor(text: asks ? $prompt : .constant(""), placeholder: placeholder(last))
+                    .focused($promptFocused)
+                    .acceptsPastedImages($images, enabled: asks)
+                    .disabled(!asks)
+            } strip: {
+                if asks { PromptImageStrip(images: $images, l: l) }
+            } tools: {
+                PromptAttachButton(images: $images, l: l).disabled(!asks).opacity(asks ? 1 : 0.45)
+                Spacer(minLength: 8)
+                TranslateFieldButton(text: asks ? $prompt : .constant("")).opacity(asks ? 1 : 0.45)
+            }
+            SessionWhereRow {
+                SessionProjectMenu(selection: $projectPath, projects: backend.state.projects.map { ($0.path, $0.name) }, l: l) {
+                    ProjectIconView(path: projectPath)
                 }
-                GridRow {
-                    Text(l.agent).foregroundStyle(Ink.muted)
-                    SegmentedCapsule(selection: Binding(get: { terminal ? "terminal" : agent.rawValue }, set: { value in
-                        terminal = value == "terminal"
-                        if let picked = LaunchSpec.Agent(rawValue: value) { agent = picked }
-                    }), options: backend.state.availableAgents.map { ($0.rawValue, $0.shortName, nil) } + [("terminal", l.t("Терминал", "Terminal"), nil)],
-                    compact: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if !terminal, agent.experimental {
-                    GridRow {
-                        Text("")
-                        Note(text: ExperimentalMark.note(agent, l)).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
+            } agents: { wide in
+                AgentCapsule(selection: Binding(get: { terminal ? "terminal" : agent.rawValue }, set: { value in
+                    terminal = value == "terminal"
+                    if let picked = LaunchSpec.Agent(rawValue: value) { agent = picked }
+                }), agents: backend.state.availableAgents.map(\.rawValue), terminal: true, wide: wide, l: l)
+            }
+            if !terminal, agent.experimental { Note(text: ExperimentalMark.note(agent, l)).padding(.horizontal, 14) }
+            if asks && agent == .ori && oriFlagModel == nil {
+                OriModelField(model: $oriModel, l: l, proxied: backend.state.proxy?.configured == true)
+            }
+            SegmentedCapsule(selection: $mode, options: [
+                (.new, l.startNew, nil),
+                (.resume, l.t("Продолжить последнюю", "Continue last"), nil),
+                (.parallel, l.t("Параллельно", "In parallel"), nil),
+            ], disabled: startsOff(last))
+            .help(l.t("Параллельно: Claude Code в своей ветке и worktree", "In parallel: Claude Code in its own branch and worktree"))
+            if !terminal && mode == .parallel {
+                Toggle(l.t("С копией открытого разговора: второй Claude знает все, что уже обсудили",
+                           "With a copy of the open conversation, so the second Claude knows everything said so far"),
+                       isOn: $fork)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Ink.text2)
+                    .padding(.horizontal, 14)
+                    .disabled(forkSource == nil)
+                    .help(forkSource == nil ? l.t("Нужна открытая вкладка Claude в этом проекте", "Needs an open Claude tab in this project") : "")
+            }
+            VStack(alignment: .leading, spacing: 10) {
                 if backend.state.askRoute(routeTarget) {
                     // "спрашивать каждый раз": маршрут не выбран, пока не нажмешь
-                    GridRow {
-                        Text(l.route).foregroundStyle(Ink.muted)
-                        AskRouteCapsule(route: $asked)
-                    }
+                    AskRouteCapsule(route: $asked)
                 } else {
-                    GridRow {
-                        Text(l.route).foregroundStyle(Ink.muted)
-                        SegmentedCapsule(selection: $direct, options: [
-                            (false, l.t("Через proxy", "Via proxy") + (exit.map { " " + $0 } ?? ""), Ink.teal),
-                            (true, l.directly, Ink.direct),
-                        ])
-                    }
-                    if !direct, let subs = backend.state.proxy?.choices, !subs.isEmpty {
-                        GridRow {
-                            Text(l.t("Подписка", "Subscription")).foregroundStyle(Ink.muted)
-                            SubscriptionPicker(selection: $subscription, subscriptions: subs)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
+                    SegmentedCapsule(selection: $direct, options: [
+                        (false, l.t("Через proxy", "Via proxy") + (exit.map { " " + $0 } ?? ""), Ink.teal),
+                        (true, l.directly, Ink.direct),
+                    ])
                 }
-                if !terminal && agent == .ori && mode != .resume && oriFlagModel == nil {
-                    GridRow {
-                        Text(l.t("Модель", "Model")).foregroundStyle(Ink.muted)
-                        OriModelField(model: $oriModel, l: l, proxied: backend.state.proxy?.configured == true)
+                // строка одной высоты, что бы в ней ни стояло: лист не прыгает, когда меняют маршрут
+                if !direct, !backend.state.askRoute(routeTarget), let subs = backend.state.proxy?.choices, !subs.isEmpty {
+                    HStack(spacing: 10) {
+                        Text(l.t("Подписка", "Subscription")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        SubscriptionPicker(selection: $subscription, subscriptions: subs)
                     }
-                }
-                if !terminal {
-                    GridRow(alignment: .top) {
-                        Text(l.start).foregroundStyle(Ink.muted).padding(.top, 1)
-                        VStack(alignment: .leading, spacing: 8) {
-                            Picker(l.start, selection: $mode) {
-                                Text(l.startNew).tag(StartMode.new)
-                                Text(l.t("Продолжить последнюю", "Continue the last one")
-                                     + (last.map { ", \"" + ($0.title.isEmpty ? l.untitled : $0.title) + "\"" } ?? ""))
-                                    .tag(StartMode.resume)
-                                    .disabled(last == nil)
-                                Text(l.t("Параллельно, своя ветка и worktree", "In parallel, own branch and worktree"))
-                                    .tag(StartMode.parallel)
-                                    .disabled(agent != .claude)
-                            }
-                            .pickerStyle(.radioGroup)
-                            .labelsHidden()
-                            Toggle(l.t("С копией этого разговора, второй Claude знает все, что уже обсудили",
-                                       "With a copy of this conversation, so the second Claude knows everything said so far"),
-                                   isOn: $fork)
-                                .font(.system(size: 12))
-                                .foregroundStyle(Ink.muted)
-                                .padding(.leading, 26)
-                                .disabled(mode != .parallel || forkSource == nil)
-                                .help(forkSource == nil ? l.t("Нужна открытая вкладка Claude в этом проекте", "Needs an open Claude tab in this project") : "")
-                        }
-                    }
-                }
-            }
-            if !terminal {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Text(mode == .parallel ? l.t("Задача", "Task") : l.firstPrompt).foregroundStyle(Ink.muted)
-                        Spacer(minLength: 8)
-                        if mode != .resume { PromptAttachButton(images: $images, l: l) }
-                        TranslateFieldButton(text: $prompt)
-                    }
-                    TextEditor(text: $prompt)
-                        .font(.system(size: 12, design: .monospaced))
-                        .scrollContentBackground(.hidden)
-                        .focused($promptFocused)
-                        .acceptsPastedImages($images, enabled: mode != .resume)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .frame(height: 84)
-                        .background(RoundedRectangle(cornerRadius: 16).fill(Ink.card))
-                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Ink.buttonBorder))
-                        .overlay(alignment: .topLeading) {
-                            if prompt.isEmpty {
-                                Text(l.t("Что сделать в этой сессии", "What this session should do"))
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(Ink.faint)
-                                    .padding(.horizontal, 15)
-                                    .padding(.vertical, 8)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .disabled(mode == .resume)
-                    if mode != .resume { PromptImageStrip(images: $images, l: l) }
-                }
-                if agent == .claude {
-                    Toggle(l.t("Remote Control, чтобы продолжить с телефона", "Remote Control, to continue from your phone"), isOn: $remoteControl)
-                        .foregroundStyle(Ink.text2)
-                }
-            }
-            if direct {
-                Text(l.directWarning)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Ink.amber)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Ink.amberDot.opacity(0.14)))
-                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.amberDot.opacity(0.35)))
+                    .frame(height: 35)
+                } else { SessionRouteNote(direct: direct, missing: backend.state.askRoute(routeTarget) && asked == nil,
+                                 agent: terminal ? nil : agent, warning: l.directWarning, l: l) }
             }
             if let error {
                 Text(error).font(.system(size: 12)).foregroundStyle(Ink.red)
             }
             HStack(spacing: 8) {
+                if !terminal && agent == .claude {
+                    Toggle(l.t("Remote Control с телефона", "Remote Control from your phone"), isOn: $remoteControl)
+                        .foregroundStyle(Ink.text2)
+                        .help(l.t("Включить Remote Control сразу, чтобы продолжить с телефона", "Turn Remote Control on right away, to continue from your phone"))
+                }
                 Spacer()
                 PillButton(title: l.cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
@@ -3579,6 +3561,15 @@ struct NewSessionSheet: View {
             if !backend.state.hasAgent(agent) { terminal = true }
             defaultRoute()
             remoteControl = backend.state.remoteControlDefault
+            promptFocused = !terminal
+            if Demo.active, Demo.scene == "new-session-files" {
+                prompt = l.t("Сверь экран оплаты с макетом", "Compare the checkout screen with the mockup")
+                images = ["ledger-api", "atlas-web"].compactMap { Demo.dir.map { d in URL(fileURLWithPath: d + "/icons") }?.appendingPathComponent($0 + ".png") }
+                direct = true
+            }
+            if Demo.active, Demo.scene == "new-session-resume" { mode = .resume }
+            if Demo.active, Demo.scene == "new-session-parallel" { mode = .parallel }
+            if Demo.active, Demo.scene == "new-session-terminal" { terminal = true }
         }
         // "спрашивать каждый раз": выбранный маршрут в те же direct и subscription, что открытие ниже
         .onChange(of: asked) {
@@ -3592,6 +3583,21 @@ struct NewSessionSheet: View {
             resetResumeIfNothingToContinue()
         }
         .onChange(of: projectPath) { resetResumeIfNothingToContinue() }
+    }
+
+    private func placeholder(_ last: AppState.Session?) -> String {
+        if terminal { return l.t("Терминал откроется в папке проекта, запрос ему не нужен", "The terminal opens in the project folder, no request needed") }
+        if mode == .resume {
+            let title = last.map { $0.title.isEmpty ? l.untitled : $0.title } ?? l.untitled
+            return l.t("Продолжится сессия \"\(title)\"", "Resumes the session \"\(title)\"")
+        }
+        return mode == .parallel ? l.t("Задача для второго Claude", "A task for the second Claude")
+            : l.t("Что сделать в этой сессии", "What this session should do")
+    }
+
+    private func startsOff(_ last: AppState.Session?) -> Set<StartMode> {
+        if terminal { return [.new, .resume, .parallel] }
+        return Set((last == nil ? [.resume] : []) + (agent == .claude ? [] : [.parallel]))
     }
 
     private var routeTarget: RouteTarget { terminal ? .terminal : RouteTarget(agent) }
@@ -3760,14 +3766,7 @@ struct ParallelSheet: View {
                     .help(forkSource == nil ? l.t("Нужна открытая вкладка Claude в этом проекте", "Needs an open Claude tab in this project") : "")
             }
             if direct {
-                Text(l.directWarning)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Ink.amber)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Ink.amberDot.opacity(0.14)))
-                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.amberDot.opacity(0.35)))
+                DirectWarning(text: l.directWarning)
             }
             if let error {
                 Text(error).font(.system(size: 12)).foregroundStyle(Ink.red)
@@ -3869,6 +3868,10 @@ struct SegmentedCapsule<T: Hashable>: View {
     @Binding var selection: T
     let options: [(T, String, Color?)]
     var compact = false
+    /// Значки перед подписями.
+    var icon: ((T) -> AgentBadge)?
+    /// Сегменты, которые сейчас не выбрать.
+    var disabled: Set<T> = []
 
     var body: some View {
         HStack(spacing: 2) {
@@ -3877,17 +3880,22 @@ struct SegmentedCapsule<T: Hashable>: View {
                 Button {
                     selection = option.0
                 } label: {
-                    Text(option.1)
-                        .fontWeight(.medium)
-                        .foregroundStyle(on ? (option.2 ?? Ink.strong) : Ink.muted)
-                        .lineLimit(compact ? 1 : nil)
-                        .padding(.horizontal, compact ? 14 : 0)
+                    HStack(spacing: 6) {
+                        if let icon { icon(option.0).opacity(on ? 1 : 0.75).accessibilityHidden(true) }
+                        Text(option.1)
+                            .fontWeight(.medium)
+                            .foregroundStyle(on ? (option.2 ?? Ink.strong) : Ink.muted)
+                            .lineLimit(compact ? 1 : nil)
+                    }
+                        .padding(.horizontal, compact ? (icon == nil ? 14 : 11) : 0)
                         .frame(maxWidth: compact ? nil : .infinity)
                         .frame(height: 30)
                         .background(Capsule().fill(on ? Ink.thumb : .clear).shadow(color: .black.opacity(on ? 0.2 : 0), radius: 3, y: 1))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.hoverCapsule())
+                .disabled(disabled.contains(option.0))
+                .opacity(disabled.contains(option.0) ? 0.45 : 1)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }

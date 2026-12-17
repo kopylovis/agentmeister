@@ -106,16 +106,17 @@ struct PromptImageStrip: View {
     }
 }
 
-/// Кнопка над полем запроса: выбрать картинки в Finder. То же, что ⌘V, для файлов, которых нет в буфере.
-struct PromptAttachButton: View {
-    @Binding var images: [URL]
-    let l: L
+/// Капсула над полем первого запроса.
+struct PromptToolButton: View {
+    let title: String
+    let icon: String
+    let action: () -> Void
 
     var body: some View {
-        Button(action: pick) {
+        Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: "paperclip")
-                Text(l.t("Картинка", "Image"))
+                Image(systemName: icon)
+                Text(title)
             }
             .font(.system(size: 12))
             .foregroundStyle(Ink.text2)
@@ -126,6 +127,16 @@ struct PromptAttachButton: View {
         }
         .buttonStyle(.hoverCapsule(.overlay))
         .fixedSize()
+    }
+}
+
+/// Кнопка над полем запроса: выбрать картинки в Finder. То же, что ⌘V, для файлов, которых нет в буфере.
+struct PromptAttachButton: View {
+    @Binding var images: [URL]
+    let l: L
+
+    var body: some View {
+        PromptToolButton(title: l.t("Картинка", "Image"), icon: "paperclip", action: pick)
         .help(l.t("Приложить картинку к первому запросу. Можно и вставить ее из буфера по ⌘V",
                   "Attach an image to the first prompt. You can also paste one with ⌘V"))
     }
@@ -152,6 +163,22 @@ extension View {
     /// Поле запроса принимает картинки по ⌘V в images, пока в нем курсор.
     func acceptsPastedImages(_ images: Binding<[URL]>, enabled: Bool = true) -> some View {
         modifier(PastedImagesTarget(images: images, enabled: enabled))
+    }
+}
+
+extension View {
+    /// Поле запроса принимает по ⌘V любые файлы.
+    func acceptsPastedFiles(_ add: @escaping ([URL]) -> Void) -> some View { modifier(PastedFilesTarget(add: add)) }
+}
+
+private struct PastedFilesTarget: ViewModifier {
+    let add: ([URL]) -> Void
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .background(PasteAnchor { anchor in PromptPaste.fields[id] = anchor.map { .init(anchor: $0, add: { _ in }, files: add) } })
+            .onDisappear { PromptPaste.fields[id] = nil }
     }
 }
 

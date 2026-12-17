@@ -22,6 +22,12 @@ struct RemoteMacHello: Equatable {
     var canAlert = false
     /// Режимы и обновление того Mac (status).
     var canStatus = false
+    /// Новую сессию там можно открыть напрямую, мимо proxy.
+    var canDirect = false
+    /// Файлы к первому запросу принимает до того, как вкладка открыта.
+    var canNewFiles = false
+    /// Переносит контекст Codex в новый Claude Code.
+    var canMoveToClaude = false
     /// Клавиши, которые тот Mac понимает сверх первых версий.
     var keys: Set<String> = []
     /// Его часы в момент ответа.
@@ -43,6 +49,9 @@ struct RemoteMacHello: Equatable {
         canWatch = o["screenEvents"] as? Bool ?? false
         canAlert = o["alerts"] as? Bool ?? false
         canStatus = o["status"] as? Bool ?? false
+        canDirect = o["direct"] as? Bool ?? false
+        canNewFiles = o["newFiles"] as? Bool ?? false
+        canMoveToClaude = o["moveToClaude"] as? Bool ?? false
         keys = Set((o["keys"] as? [Any] ?? []).prefix(32).compactMap { $0 as? String })
         at = (o["at"] as? NSNumber)?.doubleValue
         agents = (o["agents"] as? [Any] ?? []).compactMap { $0 as? String }.filter { $0.count <= 16 }

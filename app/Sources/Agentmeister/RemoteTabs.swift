@@ -160,6 +160,35 @@ struct RemoteProject: Equatable {
     }
 }
 
+/// Маршрут новой сессии, который назвал телефон или другой Mac.
+enum RemoteRoute: Hashable {
+    /// Не назвал: маршрут агента по умолчанию, только если он через proxy.
+    case standard
+    /// "" каскад, иначе подписка.
+    case proxy(String)
+    /// Мимо proxy и без песочницы. Только по явному выбору человека, сам сюда ни один маршрут не скатывается.
+    case direct
+
+    /// nil: поля спорят друг с другом или не того вида. Гадать нельзя: ошибка открыла бы сессию не тем маршрутом.
+    init?(wire o: [String: Any]) {
+        let via = o["via"] as? String
+        guard o["via"] == nil || via != nil else { return nil }
+        switch o["direct"] {
+        case nil: self = via.map(RemoteRoute.proxy) ?? .standard
+        case let direct as Bool where direct && via == nil: self = .direct
+        default: return nil
+        }
+    }
+
+    var wire: [String: Any] {
+        switch self {
+        case .standard: [:]
+        case .proxy(let via): ["via": via]
+        case .direct: ["direct": true]
+        }
+    }
+}
+
 /// Маршруты новой сессии и браузера для телефона: подписки proxy на выбор и что на Mac стоит по умолчанию у
 /// каждого агента и у браузера. Телефон показывает выбор с этим умолчанием и может его сменить.
 struct RemoteRoutes: Equatable {
@@ -195,6 +224,7 @@ struct RemoteRoutes: Equatable {
 @MainActor
 protocol RemoteTabSource: AnyObject {
     func remoteTabs() -> [RemoteTab]
+    func previewSession(_ id: String) -> (project: URL, session: String)?
     /// Видимый экран вкладки текстом, строки без хвостовых пробелов. nil: такой вкладки нет.
     /// Видимый экран вкладки. С [to]: только строки истории [from, to) без обрезки поля ввода (кусок над экраном).
     func remoteScreen(_ id: String, from: Int?, to: Int?) -> RemoteScreen?
@@ -202,25 +232,27 @@ protocol RemoteTabSource: AnyObject {
     func remoteOutput(_ id: String, _ handler: (@Sendable () -> Void)?) -> Bool
     /// now: отправить сразу, как Ctrl+Enter в Claude Code (пока агент занят, Enter ставит запрос в очередь).
     func remoteSend(_ id: String, text: String, now: Bool) -> RemoteRefusal?
+    func remoteAnswerText(_ id: String, text: String, mark: String) -> RemoteRefusal?
     func remoteKey(_ id: String, key: String) -> RemoteRefusal?
     /// Ответ кнопкой на вопрос с вариантами (choice). У Ori Code ответ уходит его серверу, у остальных клавишей.
     func remoteChoiceAnswer(_ id: String, key: String) -> RemoteRefusal?
     func remoteProjects() -> [RemoteProject]
     /// Подписки и маршруты по умолчанию для выбора на телефоне. nil: proxy не настроен.
     func remoteRoutes() -> RemoteRoutes?
-    /// Новая вкладка агента в проекте. [via] nil: маршрутом по умолчанию (не напрямую), "" каскад, иначе эта
-    /// подписка. Напрямую с телефона сессию не открыть. [model]: модель Ori Code, nil модель по умолчанию на Mac.
-    /// Возвращает id вкладки.
-    func remoteOpen(project: String, agent: String, prompt: String?, via: String?, model: String?) -> Result<String, RemoteRefusal>
+    /// Новая вкладка агента в проекте. [model]: модель Ori Code, nil модель по умолчанию на Mac. Возвращает id вкладки.
+    func remoteOpen(project: String, agent: String, prompt: String?, route: RemoteRoute, model: String?) -> Result<String, RemoteRefusal>
     /// Агенты, которые стоят на Mac, для выбора в новой сессии на телефоне.
     func remoteAgents() -> [String]
     /// Модель Ori Code по умолчанию на Mac: ее возьмет новая вкладка Ori с телефона без своей.
     func remoteOriModel() -> String?
     /// Последние сохраненные сессии проекта, новые первыми. [agent] nil: claude, codex и ori вместе.
     func remoteSessions(project: String, agent: String?) -> Result<[RemoteSession], RemoteRefusal>
-    /// Продолжить сохраненную сессию проекта маршрутом [via], как у [remoteOpen]. Уже открыта во вкладке, видной
+    /// Продолжить сохраненную сессию проекта маршрутом [route], как у [remoteOpen]. Уже открыта во вкладке, видной
     /// телефону: id этой вкладки без второго запуска. Возвращает id вкладки.
-    func remoteResume(project: String, agent: String, session: String, via: String?) -> Result<String, RemoteRefusal>
+    func remoteResume(project: String, agent: String, session: String, route: RemoteRoute) -> Result<String, RemoteRefusal>
+    /// Новая вкладка Claude Code с контекстом вкладки Codex, в той же папке и тем же маршрутом. [direct]: каким
+    /// маршрут видел человек, когда соглашался. Вкладка уже идет другим, отказ gone. Возвращает id вкладки.
+    func remoteMoveToClaude(_ id: String, direct: Bool) -> Result<String, RemoteRefusal>
     /// Перезапустить Agentmeister, как «Перезапустить…» в меню приложения: вкладки и сессии вернутся сами.
     func remoteRestart()
     /// Режимы и обновление Agentmeister.
@@ -265,7 +297,7 @@ protocol RemoteTabSource: AnyObject {
     /// Новая параллельная задача в своей ветке и worktree.
     func remoteParallelNew(_ task: RemoteParallelTask) async -> Result<RemoteOpened, RemoteRefusal>
     /// Агент в worktree задачи, у которой вкладки нет.
-    func remoteParallelOpen(project: String, branch: String, agent: String, prompt: String?, via: String?, model: String?) async -> Result<RemoteOpened, RemoteRefusal>
+    func remoteParallelOpen(project: String, branch: String, agent: String, prompt: String?, route: RemoteRoute, model: String?) async -> Result<RemoteOpened, RemoteRefusal>
     /// Завершить задачу: pr, merge или drop. Идет в фоне, как именно, говорит remoteParallelRuns.
     func remoteParallelFinish(project: String, branch: String, action: String, force: Bool) -> RemoteRefusal?
     func remoteParallelRuns(project: String) -> Result<[RemoteParallelRun], RemoteRefusal>
@@ -276,6 +308,8 @@ protocol RemoteTabSource: AnyObject {
 }
 
 extension RemoteTabSource {
+    func remoteAnswerText(_ id: String, text: String, mark: String) -> RemoteRefusal? { .unsupported }
+    func previewSession(_ id: String) -> (project: URL, session: String)? { nil }
     func remoteCanTranslate() -> Bool { false }
     func remoteStatus() -> RemoteStatus { .init() }
     func remoteMode(_ name: String, on: Bool) async -> RemoteRefusal? { .unsupported }
@@ -289,7 +323,8 @@ extension RemoteTabSource {
     func remoteChanges(project: String?, tab: String?) async -> Result<RemoteChanges, RemoteRefusal> { .failure(.noProject) }
     func remoteDiff(project: String?, tab: String?, path: String, from: Int) async -> Result<RemoteDiff, RemoteRefusal> { .failure(.noProject) }
     func remoteParallelNew(_ task: RemoteParallelTask) async -> Result<RemoteOpened, RemoteRefusal> { .failure(.noProject) }
-    func remoteParallelOpen(project: String, branch: String, agent: String, prompt: String?, via: String?, model: String?) async -> Result<RemoteOpened, RemoteRefusal> { .failure(.noProject) }
+    func remoteParallelOpen(project: String, branch: String, agent: String, prompt: String?, route: RemoteRoute, model: String?) async -> Result<RemoteOpened, RemoteRefusal> { .failure(.noProject) }
+    func remoteMoveToClaude(_ id: String, direct: Bool) -> Result<String, RemoteRefusal> { .failure(.unsupported) }
     func remoteParallelFinish(project: String, branch: String, action: String, force: Bool) -> RemoteRefusal? { .noProject }
     func remoteParallelRuns(project: String) -> Result<[RemoteParallelRun], RemoteRefusal> { .failure(.noProject) }
     func remoteSearch(_ query: String) async -> Result<RemoteSearchResults, RemoteRefusal> { .failure(.failed) }
@@ -333,6 +368,8 @@ struct RemoteChoice: Equatable {
     var detail = ""
     /// Метка, которую прислал другой Mac: текста диалога у нас нет.
     var sentMark: String?
+    var acceptsText = false
+    var answerMark: String? { kind == "codex" && acceptsText ? mark : nil }
 
     /// По метке Mac узнает, что отвечают на тот вопрос, который сейчас на экране. Пробелы не в счет: другая ширина
     /// терминала переносит строки иначе.
@@ -344,11 +381,12 @@ struct RemoteChoice: Equatable {
     }
 
     static func == (a: RemoteChoice, b: RemoteChoice) -> Bool {
-        a.kind == b.kind && a.title == b.title && a.question == b.question && a.options == b.options && a.mark == b.mark
+        a.kind == b.kind && a.title == b.title && a.question == b.question && a.options == b.options && a.mark == b.mark && a.acceptsText == b.acceptsText
     }
 
     var json: [String: Any] {
         var out: [String: Any] = ["kind": kind, "question": question, "mark": mark, "options": options.map { ["key": $0.key, "label": $0.label] }]
+        if acceptsText { out["acceptsText"] = true }
         if let title { out["title"] = title }
         return out
     }
@@ -693,6 +731,7 @@ enum RemoteInput {
             while top > 0, rule(lines[top - 1]) { top -= 1 }
             return top
         case "codex":
+            if CodexInteraction.read(lines)?.expanded == true { return lines.count }
             guard let i = (max(0, end - 8)..<end).reversed().first(where: {
                 lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("›")
             }) else { return lines.count }
@@ -800,19 +839,10 @@ enum RemoteInput {
             // поле на экране: диалога нет, а статус опаздывает на опрос
             return composerStart(lines, agent: agent) == lines.count && (waiting || dialogChoice(lines) != nil)
         case "codex":
-            return waiting || codexDialog(lines)
+            return waiting || CodexInteraction.read(lines)?.expanded == true
         default:
             return waiting
         }
-    }
-
-    /// Диалог Codex: выбранный пункт "› 1. Yes, proceed", рядом другие пункты и подсказка про Esc внизу. "›" стоит и
-    /// в поле ввода, поэтому одного знака мало.
-    private static func codexDialog(_ lines: [String]) -> Bool {
-        let tail = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.suffix(20)
-        func option(_ s: Substring) -> Bool { s.first?.isNumber == true && s.dropFirst().hasPrefix(". ") }
-        let chosen = tail.contains { $0.hasPrefix("›") && option($0.dropFirst().drop(while: \.isWhitespace)) }
-        return chosen && tail.contains { option($0[...]) } && tail.suffix(3).contains { $0.range(of: #"\besc\b"#, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
     /// Оценка сессии Claude Code: строка вопроса ("● How is Claude doing this session? (optional)") и под ней
@@ -1062,6 +1092,11 @@ extension Workspace: RemoteTabSource {
         return SessionContext.lastReply(agent: agent, sessionId: sid)
     }
 
+    func previewSession(_ id: String) -> (project: URL, session: String)? {
+        guard let t = visibleTab(id), t.spec.codexSession, let sid = t.sessionId else { return nil }
+        return (URL(fileURLWithPath: t.spec.projectPath, isDirectory: true), sid)
+    }
+
     func remoteScreen(_ id: String, from: Int?, to: Int?) -> RemoteScreen? {
         guard let t = visibleTab(id) else { return nil }
         guard let viewport = t.view.terminalContentSnapshot(region: .viewport) else { return RemoteScreen(lines: []) }
@@ -1071,12 +1106,14 @@ extension Workspace: RemoteTabSource {
         let oldest = max(normal ? (t.view.terminalContentSnapshot(region: .rows(0..<0))?.capturedRange.lowerBound ?? top) : top,
                          top - RemoteInput.scrollbackLimit)
         let start = from.map { min(top, max(oldest, $0)) } ?? top
+        let files = t.spec.codexSession ? CodexFiles(project: URL(fileURLWithPath: t.spec.projectPath, isDirectory: true)) : nil
         if let to {
             // кусок истории: телефон берет его один раз и держит у себя, экран дальше просит отдельно
             let end = min(max(start, to), top)
             let rows = end > start ? (t.view.terminalContentSnapshot(region: .rows(start..<end))?.rows ?? []) : []
             var chunk = RemoteInput.screen(rows, links: t.view.core.links(start..<end))
             chunk.rows = chunk.rows.map { start + $0 }
+            files?.annotate(&chunk)
             chunk.oldest = oldest
             chunk.cols = viewport.dimensions.cols
             return chunk
@@ -1088,6 +1125,7 @@ extension Workspace: RemoteTabSource {
         screen.cols = viewport.dimensions.cols
         let agent = t.spec.terminal ? "terminal" : RouteTarget(t.spec.agent).rawValue
         var composer = RemoteInput.composerStart(screen.lines, agent: agent)
+        if agent == "codex" { screen.choice = CodexInteraction.read(screen.lines)?.choice }
         screen.suggestion = RemoteInput.suggestion(screen, composer: composer, agent: agent)
         if screen.suggestion == nil { screen.draft = RemoteInput.draft(screen, composer: composer, agent: agent) }
         // запросы всей прокрутки, как у закрепленной полосы на Mac: прокрутка читается один раз и потом из кеша
@@ -1127,6 +1165,7 @@ extension Workspace: RemoteTabSource {
             composer = dialog
         }
         screen = screen.prefix(composer)
+        files?.annotate(&screen)
         // карточку заметки телефон показывает своей: из текста ее убираем, а что на ней, сообщаем отдельно
         if agent == "claude", let found = RemoteInput.noteCard(screen.lines) {
             screen = screen.removing(found.range)
@@ -1217,6 +1256,16 @@ extension Workspace: RemoteTabSource {
         if t.spec.terminal || t.spec.utility != nil { return .failure(.readOnly) }
         if !t.running { return .failure(.exited) }
         return .success(t)
+    }
+
+    func remoteAnswerText(_ id: String, text: String, mark: String) -> RemoteRefusal? {
+        guard case .success(let t) = agentTab(id), t.spec.codexSession,
+              let rows = t.view.terminalContentSnapshot(region: .viewport)?.rows,
+              let interaction = CodexInteraction.read(RemoteInput.screenLines(rows)),
+              interaction.acceptsText, interaction.choice.mark == mark else { return .gone }
+        guard let clean = RemoteInput.clean(text) else { return .badText }
+        t.view.send(txt: "\u{1b}[200~" + clean + "\u{1b}[201~\r")
+        return nil
     }
 
     func remoteSend(_ id: String, text: String, now: Bool) -> RemoteRefusal? {
@@ -1316,21 +1365,21 @@ extension Workspace: RemoteTabSource {
         model.count <= 200 && model.range(of: #"^[A-Za-z0-9~][A-Za-z0-9._:/~-]*$"#, options: .regularExpression) != nil
     }
 
-    func remoteOpen(project: String, agent: String, prompt: String?, via: String?, model: String?) -> Result<String, RemoteRefusal> {
+    func remoteOpen(project: String, agent: String, prompt: String?, route: RemoteRoute, model: String?) -> Result<String, RemoteRefusal> {
         guard let p = Backend.main?.state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
-        return remoteStart(name: p.name, path: p.path, agent: agent, prompt: prompt, via: via, model: model)
+        return remoteStart(name: p.name, path: p.path, agent: agent, prompt: prompt, route: route, model: model)
     }
 
     /// Новый агент в этой папке.
-    func remoteStart(name: String, path: String, agent: String, prompt: String?, via: String?, model: String?) -> Result<String, RemoteRefusal> {
+    func remoteStart(name: String, path: String, agent: String, prompt: String?, route: RemoteRoute, model: String?) -> Result<String, RemoteRefusal> {
         guard let state = Backend.main?.state else { return .failure(.noProject) }
         guard let a = LaunchSpec.Agent(rawValue: agent) else { return .failure(.badAgent) }
         let subscription: String?
-        switch remoteSubscription(state, target: RouteTarget(a), via: via) {
+        switch remoteSubscription(state, target: RouteTarget(a), route: route) {
         case .failure(let r): return .failure(r)
         case .success(let s): subscription = s
         }
-        var spec = LaunchSpec(projectName: name, projectPath: path, agent: a, direct: false, subscription: subscription)
+        var spec = LaunchSpec(projectName: name, projectPath: path, agent: a, direct: route == .direct, subscription: subscription)
         if a == .ori, let model {
             guard Self.validOriModel(model) else { return .failure(.badText) }
             spec.oriModel = model
@@ -1347,11 +1396,14 @@ extension Workspace: RemoteTabSource {
         return .success(tab.id.uuidString)
     }
 
-    /// Подписка новой сессии с телефона. [via] nil: маршрутом агента по умолчанию, только если он через proxy;
-    /// "" каскад, иначе эта подписка. nil в ответе: каскад. Напрямую с телефона никогда.
-    func remoteSubscription(_ state: AppState, target: RouteTarget, via: String?) -> Result<String?, RemoteRefusal> {
-        guard let via else {
+    /// Подписка новой сессии с телефона. nil в ответе: каскад, а у .direct подписки нет вовсе.
+    func remoteSubscription(_ state: AppState, target: RouteTarget, route: RemoteRoute) -> Result<String?, RemoteRefusal> {
+        let via: String
+        switch route {
+        case .direct: return .success(nil)
+        case .standard:
             return state.route(for: target).hasPrefix("vps") ? .success(state.defaultSubscription(target)) : .failure(.route)
+        case .proxy(let name): via = name
         }
         // телефон выбрал маршрут сам: каскад или подписку, только через proxy
         guard let proxy = state.proxy, proxy.configured else { return .failure(.route) }
@@ -1435,7 +1487,18 @@ extension Workspace: RemoteTabSource {
         return nil
     }
 
-    func remoteResume(project: String, agent: String, session: String, via: String?) -> Result<String, RemoteRefusal> {
+    func remoteMoveToClaude(_ id: String, direct: Bool) -> Result<String, RemoteRefusal> {
+        guard let t = visibleTab(id) else { return .failure(.noTab) }
+        // маршрут сменился после вопроса: человек соглашался на другой
+        guard t.spec.codexSession, let sid = t.sessionId, t.spec.direct == direct else { return .failure(.gone) }
+        guard remoteAgents().contains(LaunchSpec.Agent.claude.rawValue) else { return .failure(.badAgent) }
+        let before = Set(tabs.map(\.id))
+        open(CodexTransfer.launch(CodexTransfer.destination(t.spec), sessionID: sid), select: false)
+        guard let tab = tabs.last(where: { !before.contains($0.id) && $0.spec.claudeSession }) else { return .failure(.failed) }
+        return .success(tab.id.uuidString)
+    }
+
+    func remoteResume(project: String, agent: String, session: String, route: RemoteRoute) -> Result<String, RemoteRefusal> {
         guard let state = Backend.main?.state,
               let p = state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
         guard let a = LaunchSpec.Agent(rawValue: agent) else { return .failure(.badAgent) }
@@ -1445,12 +1508,12 @@ extension Workspace: RemoteTabSource {
         if let tab = remoteSessionTabs[session] { return .success(tab) }
         if remoteSessionsElsewhere.contains(session) { return .failure(.live) }
         let subscription: String?
-        switch remoteSubscription(state, target: RouteTarget(a), via: via) {
+        switch remoteSubscription(state, target: RouteTarget(a), route: route) {
         case .failure(let r): return .failure(r)
         case .success(let s): subscription = s
         }
         var spec = LaunchSpec.resume(saved, project: p, state: state)
-        spec.direct = false
+        spec.direct = route == .direct
         spec.subscription = subscription
         open(spec, select: false)
         guard let tab = tabs.last(where: { $0.sessionId == session }) else { return .failure(.live) }
@@ -1496,6 +1559,11 @@ extension Workspace: RemoteTabSource {
     }
 
     func remoteChoiceAnswer(_ id: String, key: String) -> RemoteRefusal? {
+        if case .success(let t) = agentTab(id), t.spec.codexSession,
+           let sequence = CodexInteraction.keys[key] ?? (["6", "7", "8", "9"].contains(key) ? key : nil) {
+            t.view.send(txt: sequence)
+            return nil
+        }
         guard case .success(let t) = agentTab(id), t.spec.agent == .ori else { return remoteKey(id, key: key) }
         guard let wait = t.oriWait, let question = t.oriPendingQuestion, let n = Int(key), n >= 1,
               n <= min(question.options.count, 9) else { return .gone }
