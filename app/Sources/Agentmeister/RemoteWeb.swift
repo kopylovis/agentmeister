@@ -23,7 +23,10 @@ struct RemoteWebRoute: Equatable {
 /// Поток одного соединения браузера: байты в обе стороны.
 @MainActor
 protocol RemoteWebStream: AnyObject {
-    func send(_ data: Data)
+    /// sent зовется, когда байты ушли дальше.
+    func send(_ data: Data, sent: @escaping @MainActor () -> Void)
+    /// Не читать дальше, пока не позовут с false.
+    func pause(_ on: Bool)
     func close()
 }
 
@@ -153,6 +156,9 @@ private final class WebConnection: RemoteWebStream {
     private let connection: NWConnection
     private let onData: (Data) -> Void
     private var onClose: (() -> Void)?
+    private var paused = false
+    /// Чтение остановилось из-за паузы: после нее начать снова.
+    private var idle = false
 
     init(port: Int, onData: @escaping (Data) -> Void, onClose: @escaping () -> Void) {
         connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(integerLiteral: UInt16(clamping: port)), using: .tcp)
@@ -173,13 +179,22 @@ private final class WebConnection: RemoteWebStream {
             Task { @MainActor in
                 guard let self else { return }
                 if let data, !data.isEmpty { self.onData(data) }
-                if done || error != nil { self.finish() } else { self.receive() }
+                if done || error != nil { self.finish() } else if self.paused { self.idle = true } else { self.receive() }
             }
         }
     }
 
-    func send(_ data: Data) {
-        connection.send(content: data, completion: .contentProcessed { _ in })
+    func pause(_ on: Bool) {
+        paused = on
+        guard !on, idle, onClose != nil else { return }
+        idle = false
+        receive()
+    }
+
+    func send(_ data: Data, sent: @escaping @MainActor () -> Void) {
+        connection.send(content: data, completion: .contentProcessed { error in
+            if error == nil { Task { @MainActor in sent() } }
+        })
     }
 
     func close() {

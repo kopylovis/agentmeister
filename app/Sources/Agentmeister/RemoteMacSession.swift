@@ -53,6 +53,8 @@ final class RemoteMacSession: ObservableObject {
     /// Потоки браузера: кто слушает, и что пришло до того, как начали слушать.
     private var web: [Int: (RemoteWebEvent) -> Void] = [:]
     private var webEarly: [Int: [RemoteWebEvent]] = [:]
+    /// Отправленное в поток, которое тот Mac еще не подтвердил, и кто ждет места. Только у Mac, который подтверждает.
+    private var webOut: [Int: (window: Int, unacked: Int, next: (() -> Void)?)] = [:]
     /// Канал и вкладка, о которой просили сообщать. У нового канала просить надо заново.
     private var watching: (link: ObjectIdentifier, tab: String)?
     private let keys: RemoteMacKeys
@@ -222,10 +224,18 @@ final class RemoteMacSession: ObservableObject {
             if let sid = message["sid"] as? Int, web[sid] == nil { webEarly[sid] = [] }
         case "web-data":
             if let sid = message["sid"] as? Int, let data = (message["data"] as? String).flatMap({ Data(base64Encoded: $0) }) { webEvent(sid, .data(data)) }
+        case "web-ack":
+            guard let sid = message["sid"] as? Int, let bytes = message["bytes"] as? Int, var out = webOut[sid] else { break }
+            out.unacked = max(0, out.unacked - bytes)
+            let next = out.unacked < out.window ? out.next : nil
+            if next != nil { out.next = nil }
+            webOut[sid] = out
+            next?()
         case "web-closed":
             if let sid = message["sid"] as? Int {
                 webEvent(sid, .closed)
                 web[sid] = nil
+                webOut[sid] = nil
             }
         case "approval-gone":
             approvals.removeAll { $0.rid == message["rid"] as? String }
@@ -531,10 +541,12 @@ final class RemoteMacSession: ObservableObject {
 extension RemoteMacSession {
     /// Новый поток до mihomo того Mac. [via]: подписка, "" каскад.
     func webOpen(via: String) async throws -> RemoteWebOpened {
-        let o = try await ask("web-open", ["via": via])
+        let o = try await ask("web-open", ["via": via, "window": RemoteHost.webWindow])
         guard let sid = o["sid"] as? Int else { throw RemoteMacError.broken("web") }
         func text(_ key: String) -> String? { (o[key] as? String).flatMap { $0.isEmpty || $0.count > 64 ? nil : $0 } }
-        return RemoteWebOpened(sid: sid, zone: text("zone"), language: text("language"), exit: text("exit"))
+        let window = (o["window"] as? Int).flatMap { $0 > 0 ? $0 : nil }
+        if let window { webOut[sid] = (window, 0, nil) }
+        return RemoteWebOpened(sid: sid, zone: text("zone"), language: text("language"), exit: text("exit"), window: window)
     }
 
     /// Слушать поток. Канал закрылся: придет closed.
@@ -545,13 +557,27 @@ extension RemoteMacSession {
         if early.last != .closed { web[sid] = handler }
     }
 
-    func webSend(_ sid: Int, _ data: Data) {
+    /// next: можно слать дальше. Сразу, если окно не заполнено, иначе после подтверждения. Поток закрыли: не зовется.
+    func webSend(_ sid: Int, _ data: Data, next: @escaping () -> Void = {}) {
         guard web[sid] != nil else { return }
         link?.post("web-data", ["sid": sid, "data": data.base64EncodedString()])
+        guard var out = webOut[sid] else { return next() }
+        out.unacked += data.count
+        let full = out.unacked >= out.window
+        if full { out.next = next }
+        webOut[sid] = out
+        if !full { next() }
+    }
+
+    /// Байты потока дошли до окна браузера.
+    func webAck(_ sid: Int, _ bytes: Int) {
+        guard web[sid] != nil else { return }
+        link?.post("web-ack", ["sid": sid, "bytes": bytes])
     }
 
     func webClose(_ sid: Int) {
         // поток закрыли с той стороны или вместе с каналом: в новом канале этот номер уже чужой
+        webOut[sid] = nil
         guard web.removeValue(forKey: sid) != nil || webEarly.removeValue(forKey: sid) != nil else { return }
         link?.post("web-close", ["sid": sid])
     }
@@ -564,6 +590,7 @@ extension RemoteMacSession {
         let open = web.values
         web = [:]
         webEarly = [:]
+        webOut = [:]
         open.forEach { $0(.closed) }
     }
 }

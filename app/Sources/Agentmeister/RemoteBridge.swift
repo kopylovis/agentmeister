@@ -83,6 +83,8 @@ final class RemoteBridge: ObservableObject {
     private var relayPushed: [String: Date] = [:]
     private var host: RemoteHost?
     private var task: URLSessionWebSocketTask?
+    private var unsent = 0
+    private var holding = false
     private let session = URLSession(configuration: .ephemeral)
     private var timer: Timer?
     private var watch: Set<AnyCancellable> = []
@@ -191,7 +193,7 @@ final class RemoteBridge: ObservableObject {
             return
         }
         let host = RemoteHost(macKey: key, mailbox: mailbox, relayURL: url, pageURL: page, phones: phones) { [weak self] frame in
-            self?.task?.send(.data(frame)) { _ in }
+            self?.send(frame)
         }
         host.onUnheard = { [weak self] phone, events in
             guard let self, let p = self.phones.first(where: { $0.id == phone }) else { return }
@@ -238,6 +240,8 @@ final class RemoteBridge: ObservableObject {
               let fields = login,
               let auth = try? JSONSerialization.data(withJSONObject: fields) else { return }
         generation += 1
+        unsent = 0
+        holding = false
         let gen = generation
         let task = session.webSocketTask(with: url)
         self.task = task
@@ -248,6 +252,31 @@ final class RemoteBridge: ObservableObject {
         task.send(.string(String(decoding: auth, as: UTF8.self))) { _ in }
         receive(task, gen)
     }
+
+    /// Сколько байт ждет в сокете. Телефонный интернет Mac или занятый канал медленнее, чем mihomo отдает страницу,
+    /// а URLSession складывает неотправленное в память без предела.
+    private func send(_ frame: Data) {
+        guard let task else { return }
+        let gen = generation
+        unsent += frame.count
+        if unsent > Self.unsentHigh, !holding {
+            holding = true
+            host?.holdWeb(true)
+        }
+        task.send(.data(frame)) { [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, gen == self.generation else { return }
+                    self.unsent -= frame.count
+                    guard self.holding, self.unsent < Self.unsentLow else { return }
+                    self.holding = false
+                    self.host?.holdWeb(false)
+                }
+            }
+        }
+    }
+
+    private static let unsentHigh = 2 << 20, unsentLow = 512 * 1024
 
     private func receive(_ task: URLSessionWebSocketTask, _ gen: Int) {
         task.receive { [weak self] result in

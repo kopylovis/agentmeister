@@ -455,7 +455,7 @@ parses CONNECT and regular requests, the Mac only moves bytes. It is off until "
 on the Mac (Settings › Remote access). Another Mac opens links from tabs or a browser without a tab the same way, through
 its own port on `127.0.0.1` and a window with its own cookies. `localhost` doesn't open from there, because WebKit reaches it bypassing the proxy.
 
-- `web-open {via?}`, answered with `web {sid, zone?, language?, exit?}`, opens a new stream to the route's port. `via` is the subscription (of the tab
+- `web-open {via?, window?}`, answered with `web {sid, zone?, language?, exit?, window?}`, opens a new stream to the route's port. `via` is the subscription (of the tab
   it was opened from, or the choice in the "New" sheet), `""` or an unknown one is the cascade, and without it the browser's default route. `zone` and `language` are those of the exit country, and the phone
   substitutes the time zone in pages, like the built-in browser window on the Mac. The refusals are `web-off`, `no-proxy`, `busy` (more
   than 48 streams per phone). Without a proxied session the Mac first starts mihomo and checks the exit, then answers. If that takes
@@ -463,6 +463,9 @@ its own port on `127.0.0.1` and a window with its own cookies. `localhost` doesn
   lets mihomo go five minutes after the last stream of the route.
 - `web-data {sid, data}` has no answer and carries bytes in base64, no more than 24 KB at a time. The Mac sends its bytes back the same way, with the event
   `web-data {sid, data}`.
+- `web-ack {sid, bytes}` has no answer and goes both ways. It says that this many bytes have been passed on. With `window` in `web-open` the Mac
+  stops reading from mihomo while that many bytes of the stream are unacknowledged (64 KB to 4 MB), answers with its own `window` and acknowledges the phone's bytes.
+  Without `window` there are no acknowledgements. The Mac pauses all streams while more than 2 MB wait in its own socket.
 - `web-close {sid}` has no answer and closes the stream. When mihomo closes the connection, the event is `web-closed {sid}`. When the channel
   closes, the Mac closes all of this phone's streams.
 
