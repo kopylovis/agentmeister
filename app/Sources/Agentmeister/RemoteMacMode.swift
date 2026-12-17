@@ -431,6 +431,14 @@ final class RemoteMacMode: ObservableObject {
         draftPushes += 1
     }
 
+    /// Запрос ушел или переведен. Поле вкладки за это время могло закрыться или открыться снова, поэтому меняем черновик,
+    /// а поле берет его заново. Дописали еще: не трогаем.
+    func replaceDraft(_ old: String, with new: String?, in tab: String) {
+        guard drafts[tab] == old else { return }
+        drafts[tab] = new
+        draftPushes += 1
+    }
+
     /// Заметка в запрос ее вкладки. На том Mac она уже может стоять в поле (Chat in main session на карточке), тогда
     /// второй раз не вписываем: запрос уйдет вместе с тем, что там стоит.
     func insertNote(_ note: HeadsUpData.Entry, into tab: String) async {
