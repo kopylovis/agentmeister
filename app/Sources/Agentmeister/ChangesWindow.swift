@@ -111,6 +111,8 @@ struct ChangesWindow: View {
     @State private var viewed: Set<String> = []
     @State private var selection: String?
     @State private var scrollTarget: String?
+    /// Файлы дальше первых 60, до которых докрутили.
+    @State private var shownLate: Set<String> = []
 
     var l: L { L(backend.state.lang) }
     private var files: [GitChange] { snapshot?.files ?? [] }
@@ -310,10 +312,16 @@ struct ChangesWindow: View {
             }
         } else {
             ProgressView().controlSize(.small).padding(12)
+                .onAppear { if shownLate.insert(file.path).inserted { Task { await reload() } } }
         }
     }
 
     // MARK: Данные
+
+    /// Диффы первых 60 файлов читаются сразу, остальных по мере прокрутки.
+    static func toRead(_ files: [GitChange], late: Set<String>) -> [GitChange] {
+        files.enumerated().filter { $0.offset < 60 || late.contains($0.element.path) }.map(\.element)
+    }
 
     /// Запрос от карточки инспектора для этого репозитория: выбрать файл и прокрутить к нему.
     private func take() {
@@ -339,7 +347,7 @@ struct ChangesWindow: View {
             if snapshot != empty { snapshot = empty }
             return
         }
-        let files = Array(now.files.prefix(60))
+        let files = Self.toRead(now.files, late: shownLate)
         let known = diffKeys, previous = diffs
         // git diff только у файлов, которые изменились с прошлого раза, остальные берем готовыми
         let (parsed, keys) = await Task.detached(priority: .utility) {

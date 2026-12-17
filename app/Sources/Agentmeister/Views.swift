@@ -1211,6 +1211,7 @@ struct SessionPreviewScreen: View {
 
     var body: some View {
         SessionDetail(id: id, onOpened: { ui.sessionPreview = nil }, onDeleted: { ui.sessionPreview = nil })
+            .id(id)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.regularMaterial))
             .clipShape(.windowCard)
             .background {

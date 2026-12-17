@@ -178,6 +178,8 @@ struct LibraryView: View {
                     self.selection = nil
                     if !query.isEmpty { Task { found = await backend.search(query) } }
                 }
+                // у каждой сессии свое состояние: запоздавший ответ прежней не попадет в новую
+                .id(selection)
             } else {
                 ContentUnavailableView(l.t("Выбери сессию", "Pick a session"), systemImage: "text.bubble")
             }

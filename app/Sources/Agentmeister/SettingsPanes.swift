@@ -1754,7 +1754,11 @@ struct DoctorPane: View {
         let warn = rows.filter { $0.level == "warn" }.count
         header(total: rows.count, bad: bad, warn: warn)
         if data == nil {
-            ProgressView().controlSize(.small)
+            if loading || checkedAt == nil { ProgressView().controlSize(.small) } else {
+                Text(l.t("Проверка не запустилась. Ошибку покажет команда agentmeister doctor в терминале.",
+                         "The check didn't run. Run agentmeister doctor in a terminal to see the error."))
+                    .font(.system(size: 12)).foregroundStyle(Ink.red)
+            }
         }
         let groups = CheckGroup.allCases
             .map { g in (g, rows.filter { group(of: $0.check) == g }.sorted { Self.rank($0.level) < Self.rank($1.level) }) }
@@ -2092,7 +2096,8 @@ struct DoctorPane: View {
         loading = true
         let fresh = await backend.doctor()
         let now = Date()
-        Self.last = (fresh, now)
+        // пустой ответ не запоминаем: иначе раздел пять минут ждал бы проверку, которая уже не придет
+        if let fresh { Self.last = (fresh, now) }
         withAnimation(.snappy(duration: 0.28)) {
             data = fresh
             checkedAt = now

@@ -517,6 +517,11 @@ private func repository(_ files: [String: String]) throws -> String {
     await model.load(try #require(model.changes?.files.first { $0.id == "a.txt" }))
     #expect(lines("a.txt", .add) == ["три"])
 
+    // дифф, который не пришел, виден как неудача, а не как вечная загрузка
+    let lost = RemoteChanges.File(change: GitChange(path: "нет такого.txt", code: " M"), key: "k")
+    await model.load(lost)
+    #expect(model.failed == [lost.id] && model.diffs[lost.id] == nil)
+
     // путь не из списка изменений ничего не открывает
     for path in ["../secret", "/etc/hosts", "win.txt"] {
         await #expect(throws: RemoteMacError.refused("gone")) { try await s.diff(.tab("a"), path: path) }

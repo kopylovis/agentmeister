@@ -11,3 +11,10 @@ import Testing
     #expect(en.bytes(3_500_000).contains("MB"))
     #expect(SessionDot.label(nil, ru) == "сохранена" && SessionDot.label("waiting", en) == "waiting for you")
 }
+
+/// У файлов дальше первых 60 дифф читается, когда до них докрутили, а не никогда.
+@Test func lateFilesGetTheirDiffs() {
+    let files = (0..<70).map { GitChange(path: "\($0).txt", code: " M") }
+    #expect(ChangesWindow.toRead(files, late: []).count == 60)
+    #expect(ChangesWindow.toRead(files, late: ["65.txt", "3.txt"]).map(\.path).last == "65.txt")
+}

@@ -179,7 +179,11 @@ struct RemoteSearchSheet: View {
             searching = false
             return
         }
-        guard online, wanted != answered || results == nil else { return }
+        // связь пропала посреди поиска: его уже не ждем, после возвращения он начнется заново
+        guard online, wanted != answered || results == nil else {
+            searching = false
+            return
+        }
         // поиск на том Mac идет секунду и больше: ждем, пока допишут
         if !Demo.active { try? await Task.sleep(for: .milliseconds(350)) }
         guard !Task.isCancelled else { return }
@@ -200,6 +204,7 @@ struct RemoteSearchSheet: View {
     private func read() async {
         transcript = nil
         guard online, let id = picked else { return }
+        error = nil
         do {
             let found = try await session.read(id)
             if !Task.isCancelled { transcript = found }
