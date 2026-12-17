@@ -104,6 +104,79 @@ def merge_spans(spans):
     return out
 
 
+def answer(raw):
+    """(id, модель, usage) ответа модели из строки переписки или None."""
+    if b'"usage"' not in raw or b'"assistant"' not in raw:
+        return None
+    try:
+        o = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    msg = o.get("message") if isinstance(o, dict) and o.get("type") == "assistant" else None
+    if not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
+        return None
+    model = msg.get("model")
+    if not isinstance(model, str) or not model or model.startswith("<"):
+        return None
+    return msg.get("id") or o.get("requestId") or o.get("uuid"), model, msg["usage"]
+
+
+def answer_ids(path, first=False):
+    """id ответов переписки по порядку, с first только самый первый."""
+    out = []
+    try:
+        with open(path, "rb") as f:
+            for raw in f:
+                found = answer(raw)
+                if found:
+                    out.append(found[0])
+                    if first:
+                        break
+    except OSError:
+        pass
+    return out
+
+
+def find_copies(found, saved):
+    """Ответвленная сессия и сжатая копия начинаются с ответов исходной, и эти ответы уже посчитаны в ней. Таким
+    сессиям в "copied" пишется id последнего общего ответа, своим считается то, что после него. Решение хранится:
+    исходную переписку Claude Code потом удалит. Родню видно по общему первому ответу. -> сессии, у которых
+    что-то записали: их надо сохранить, даже если сама переписка не изменилась."""
+    family, touched = {}, set()
+    for sid, data in saved.items():
+        if not data.get("first") and sid in found:
+            data["first"] = (answer_ids(found[sid], first=True) or [None])[0]
+            if data["first"]:
+                touched.add(sid)
+        if data.get("first"):
+            family.setdefault(data["first"], []).append(sid)
+    for sids in family.values():
+        known = [s for s in sids if "copied" in saved[s] or s not in found]
+        new = [s for s in sids if s not in known]
+        if len(sids) < 2 or not new:
+            continue
+        new.sort(key=lambda s: (born(found[s]), s))
+        older = set()
+        for s in known + new:
+            ids = answer_ids(found[s]) if s in found else []
+            if s in new:
+                shared = [i for i in ids if i in older]
+                saved[s]["copied"] = shared[-1] if shared else None
+                touched.add(s)
+                if shared:
+                    saved[s]["files"] = None  # общая часть уже могла попасть в итоги: посчитать заново
+            older.update(ids)
+    return touched
+
+
+def born(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return 0
+    return getattr(st, "st_birthtime", st.st_mtime)
+
+
 def read_file(data, key, path, st):
     f = data["files"].setdefault(key, {"ino": st.st_ino, "offset": 0, "last": None, "ids": []})
     with open(path, "rb") as fh:
@@ -113,6 +186,8 @@ def read_file(data, key, path, st):
     days, spans, ids = data["days"], [], f["ids"]
     seen = set(ids)
     last = f["last"]
+    # начало, скопированное из другой сессии, в ней и посчитано: ни токенов, ни времени
+    copied = data.get("copied") if key == "main" and not f["offset"] else None
     for raw in chunk[:end].split(b"\n"):
         m = TS.search(raw)
         if not m:
@@ -122,10 +197,11 @@ def read_file(data, key, path, st):
         t = epoch(m.group(1).decode("ascii", "replace"))
         if t is None:
             continue
-        if last is not None and 0 <= t - last < GAP:
-            spans.append([round(last), round(t)])
-        if last is None or t > last:
-            last = t
+        if copied is None:
+            if last is not None and 0 <= t - last < GAP:
+                spans.append([round(last), round(t)])
+            if last is None or t > last:
+                last = t
         if key == "main":
             if data["cwd"] is None:
                 c = CWD.search(raw)
@@ -135,24 +211,20 @@ def read_file(data, key, path, st):
                     except ValueError:
                         pass
             note_title(data, raw)
-        if b'"usage"' not in raw or b'"assistant"' not in raw:
+        found = answer(raw)
+        if not found:
             continue
-        try:
-            o = json.loads(raw.decode("utf-8", "replace"))
-        except ValueError:
+        mid, model, u = found
+        if copied is not None:
+            if mid == copied:
+                copied = None
+                seen.add(mid)
+                ids.append(mid)
             continue
-        msg = o.get("message") if isinstance(o, dict) and o.get("type") == "assistant" else None
-        if not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
-            continue
-        model = msg.get("model")
-        if not isinstance(model, str) or not model or model.startswith("<"):
-            continue
-        mid = msg.get("id") or o.get("requestId") or o.get("uuid")
         if mid in seen:  # у ответа из нескольких блоков usage повторяется в каждой строке
             continue
         seen.add(mid)
         ids.append(mid)
-        u = msg["usage"]
         row = days.setdefault(time.strftime("%Y-%m-%d", time.localtime(t)), {}).setdefault(model, [0] * 5)
         for i, k in enumerate(KINDS):
             v = u.get(k)
@@ -179,12 +251,16 @@ def note_title(data, raw):
             return
 
 
-def update(sid, path):
+def load(sid):
     try:
         with open(cache_path(sid), encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
-        data = None
+        return None
+    return data if isinstance(data, dict) and data.get("v") == VERSION and isinstance(data.get("days"), dict) else None
+
+
+def update(sid, path, data, changed=False):
     files = files_of(path)
     stats = {}
     for key, p in files.items():
@@ -195,11 +271,15 @@ def update(sid, path):
     if "main" not in stats:
         return None
     # переписанный файл (slim) или пропавший субагент: итоги по дням не вычесть, считаем заново
-    if not isinstance(data, dict) or data.get("v") != VERSION or data.get("path") != path or any(
+    kept = {k: data[k] for k in ("first", "copied") if k in data}
+    if data.get("path") != path or data.get("files") is None or any(
             key not in stats or stats[key].st_ino != f.get("ino") or f.get("offset", 0) > stats[key].st_size
-            for key, f in data.get("files", {}).items()):
+            for key, f in data["files"].items()):
         data = fresh(path)
-    changed = False
+        data.update(kept)
+        # общего ответа в переписке больше нет: без него пропуск съел бы ее целиком
+        if data.get("copied") and data["copied"] not in answer_ids(path):
+            data["copied"] = None
     for key, st in stats.items():
         if data["files"].get(key, {}).get("offset") != st.st_size:
             changed = read_file(data, key, files[key], st) or changed
@@ -214,24 +294,18 @@ def refresh():
     migrate()
     found = claude_search.sessions()
     out = {}
+    saved = {sid: load(sid) or {} for sid in found}
+    gone = [os.path.basename(f)[:-5] for f in glob.glob(os.path.join(glob.escape(STORE), "*.json"))]
+    saved.update((sid, data) for sid, data in ((s, load(s)) for s in gone if s not in found) if data)
+    touched = find_copies(found, saved)
     for sid, path in found.items():
         try:
-            data = update(sid, path)
+            data = update(sid, path, saved[sid], changed=sid in touched)
         except OSError:
             data = None
         if data:
             out[sid] = data
-    for f in glob.glob(os.path.join(glob.escape(STORE), "*.json")):
-        sid = os.path.basename(f)[:-5]
-        if sid in found:
-            continue
-        try:
-            with open(f, encoding="utf-8") as fh:
-                data = json.load(fh)
-        except (OSError, ValueError):
-            continue
-        if isinstance(data, dict) and data.get("v") == VERSION and isinstance(data.get("days"), dict):
-            out[sid] = data
+    out.update((sid, data) for sid, data in saved.items() if sid not in found)
     return out
 
 
