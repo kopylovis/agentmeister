@@ -463,7 +463,7 @@ struct MenuBarPanel: View {
                     dismiss()
                     // вопрос "закрыть идущие сессии?" должен встать впереди, а не за другим приложением
                     NSApp.activate()
-                    NSApp.terminate(nil)
+                    AppDelegate.quit()
                 }
             }
         }

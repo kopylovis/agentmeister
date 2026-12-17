@@ -158,9 +158,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         task.arguments = ["-c", "for i in $(seq 300); do kill -0 \(getpid()) 2>/dev/null || { \(start); exit 0; }; sleep 0.2; done",
                           target]
         try? task.run()
-        NSApp.terminate(nil)
+        quit()
         task.terminate()
         if let resumeKey { UserDefaults.standard.removeObject(forKey: resumeKey) }
+    }
+
+    /// Выйти, даже если открыт лист. С листом macOS молча отменяет terminate и applicationShouldTerminate не зовет:
+    /// перезапуск из мастера первого запуска, который сам лист, не делал ничего. О занятых агентах вопрос остается.
+    @MainActor static func quit() {
+        allowQuit(over: NSApp.windows)
+        NSApp.terminate(nil)
+    }
+
+    @MainActor static func allowQuit(over windows: [NSWindow]) {
+        for window in windows { window.preventsApplicationTerminationWhenModal = false }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

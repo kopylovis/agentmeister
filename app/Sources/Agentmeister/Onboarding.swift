@@ -28,8 +28,10 @@ struct OnboardingView: View {
     @State private var country = ""
     /// Источник серверов в шаге proxy: ссылка на подписку или свой прокси (proxy setup --upstream)
     @State private var ownProxy = false
-    @State private var screenAllowed = CGPreflightScreenCaptureAccess()
-    @State private var loginItem = SMAppService.mainApp.status == .enabled
+    @State private var screenAllowed = !Demo.active && CGPreflightScreenCaptureAccess()
+    @State private var loginItem = !Demo.active && SMAppService.mainApp.status == .enabled
+    /// Почему Agentmeister не добавился в объекты входа.
+    @State private var loginProblem: String?
     /// Агент, в которого сейчас входят через диалог входа.
     @State private var signingIn: LaunchSpec.Agent?
 
@@ -132,6 +134,8 @@ struct OnboardingView: View {
                              onFinish: { await reload() })
         }
         .task { await reload() }
+        // вернулись из Системных настроек: разрешение уже могло появиться
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in checkPermissions() }
         .interactiveDismissDisabled(!done)
         .onAppear {
             // шаг из ссылки agentmeister://onboarding или тот, на котором мастер перезапустил приложение
@@ -188,8 +192,43 @@ struct OnboardingView: View {
     private func reload() async {
         data = await backend.settings()
         if Step(rawValue: step) == .modes { doctor = await backend.doctor() }
+        checkPermissions()
+    }
+
+    private func checkPermissions() {
+        guard !Demo.active else { return }
         screenAllowed = CGPreflightScreenCaptureAccess()
         loginItem = SMAppService.mainApp.status == .enabled
+        if loginItem { loginProblem = nil }
+    }
+
+    /// macOS спрашивает о записи экрана один раз, потом запрос молча возвращает отказ. Тогда открываем настройки.
+    private func askScreen() {
+        let asked = UserDefaults.standard.bool(forKey: "screenAccessAsked")
+        UserDefaults.standard.set(true, forKey: "screenAccessAsked")
+        screenAllowed = CGRequestScreenCaptureAccess()
+        if !screenAllowed, asked { Self.openSettings(Self.screenSettings) }
+    }
+
+    /// Объект, который в настройках выключили, приложение само не включит: нужен переключатель в «Объектах входа».
+    private func addLoginItem() {
+        loginProblem = nil
+        var failure: String?
+        do { try SMAppService.mainApp.register() } catch { failure = error.localizedDescription }
+        let status = SMAppService.mainApp.status
+        loginItem = status == .enabled
+        if status == .requiresApproval {
+            loginProblem = l.t("Включи Agentmeister в открывшихся настройках", "Turn Agentmeister on in the settings that just opened")
+            SMAppService.openSystemSettingsLoginItems()
+        } else if !loginItem {
+            loginProblem = failure ?? l.t("macOS не добавила Agentmeister", "macOS didn't add Agentmeister")
+        }
+    }
+
+    private static let screenSettings = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+
+    private static func openSettings(_ address: String) {
+        if let url = URL(string: address) { NSWorkspace.shared.open(url) }
     }
 
     private func finish() {
@@ -525,28 +564,23 @@ struct OnboardingView: View {
             permission(l.t("Запись экрана", "Screen Recording"),
                        l.t("Для снимков окон, /shot. После разрешения macOS требует перезапустить Agentmeister, до этого запись не работает. Вкладки вернутся сами.",
                            "For window screenshots, /shot. Once you allow it, macOS needs Agentmeister restarted, until then recording stays off. Tabs come back by themselves."),
-                       allowed: screenAllowed, open: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                       allowed: screenAllowed, open: Self.screenSettings) {
                 if !screenAllowed {
-                    Button {
-                        CGRequestScreenCaptureAccess()
-                        screenAllowed = CGPreflightScreenCaptureAccess()
-                    } label: { Label(l.t("Попросить доступ", "Ask for access"), systemImage: "hand.raised") }
+                    Button(action: askScreen) { Label(l.t("Попросить доступ", "Ask for access"), systemImage: "hand.raised") }
                     Button {
                         // после перезапуска мастер откроется снова на этом шаге
                         UserDefaults.standard.set(Step.permissions.rawValue, forKey: "onboardingResumeStep")
                         AppDelegate.relaunch(resumeKey: "onboardingResumeStep")
-                    } label: { Label(l.t("Перезапустить Agentmeister", "Restart Agentmeister"), systemImage: "arrow.clockwise") }
+                    } label: { Label(l.t("Перезапустить", "Restart"), systemImage: "arrow.clockwise") }
                 }
             }
             permission(l.t("Объекты входа", "Login Items"),
-                       l.t("Agentmeister открывается при входе и возвращает вкладки, с ними поднимаются host-run и mihomo",
+                       // причина отказа встает на место пояснения: под кнопками она ушла бы за край листа
+                       loginProblem ?? l.t("Agentmeister открывается при входе и возвращает вкладки, с ними поднимаются host-run и mihomo",
                            "Agentmeister opens at login and brings back its tabs, host-run and mihomo start with them"),
                        allowed: loginItem, open: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
                 if !loginItem {
-                    Button {
-                        try? SMAppService.mainApp.register()
-                        loginItem = SMAppService.mainApp.status == .enabled
-                    } label: { Label(l.t("Добавить", "Add"), systemImage: "plus") }
+                    Button(action: addLoginItem) { Label(l.t("Добавить", "Add"), systemImage: "plus") }
                 }
             }
         }
@@ -571,7 +605,7 @@ struct OnboardingView: View {
             if allowed != true {
                 HStack {
                     Button {
-                        if let url = URL(string: open) { NSWorkspace.shared.open(url) }
+                        Self.openSettings(open)
                     } label: { Label(l.t("Открыть настройки", "Open Settings"), systemImage: "gearshape") }
                     extra()
                 }
