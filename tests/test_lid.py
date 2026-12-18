@@ -82,6 +82,41 @@ class Lid(unittest.TestCase):
         self.assertEqual(seen[0][:4], ["ps", "-o", "command=", "-p"])
         self.assertFalse(os.path.exists(path))
 
+    def test_watcher_file_stays_when_ps_is_blocked(self):
+        # в песочнице proxy-сессии ps запрещен: живой процесс считаем сторожем и его файл не трогаем
+        path = self.pidfile(os.getpid())
+        lid.run = lambda c, **kw: ""
+        with mock.patch.object(lid, "ps_blocked", return_value=True):
+            self.assertEqual(lid.watcher_pid(), os.getpid())
+        self.assertTrue(os.path.exists(path))
+
+    def test_empty_ps_without_sandbox_is_stale(self):
+        path = self.pidfile(os.getpid())
+        lid.run = lambda c, **kw: ""
+        with mock.patch.object(lid, "ps_blocked", return_value=False):
+            self.assertIsNone(lid.watcher_pid())
+        self.assertFalse(os.path.exists(path))
+
+    def test_status_from_sandbox_does_not_claim_the_lid_sleeps(self):
+        with mock.patch.object(lid, "switched_on", return_value=True), \
+                mock.patch.object(lid, "ready", return_value=None):
+            for held, want, absent in ((True, "disablesleep 1", "lid setup"), (False, "усыпит", "lid setup")):
+                lid.run = lambda c, _h=held, **kw: " SleepDisabled\t\t1\n" if _h else " hibernatemode 3\n"
+                line = lid.status_lines()[0]
+                self.assertIn(want, line)
+                self.assertIn("proxy", line)
+                self.assertNotIn(absent, line)
+
+    def test_watcher_restores_only_a_missing_pidfile(self):
+        path = self.pidfile(123)
+        lid.own_pidfile()
+        with open(path) as f:
+            self.assertEqual(f.read(), "123")
+        os.remove(path)
+        lid.own_pidfile()
+        with open(path) as f:
+            self.assertEqual(f.read(), str(os.getpid()))
+
     def test_dead_pid_is_stale_and_removed(self):
         path = self.pidfile(999999)
         lid.run = lambda c, **kw: ""

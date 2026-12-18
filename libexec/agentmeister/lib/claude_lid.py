@@ -93,8 +93,23 @@ def battery():
 
 
 def is_watcher(pid):
-    """Под этим pid сейчас идет сторож, а не чужой процесс, которому pid достался после сбоя или перезагрузки."""
-    return WATCHER.search(run(["ps", "-o", "command=", "-p", str(pid)]).strip()) is not None
+    """Под этим pid сейчас идет сторож, а не чужой процесс, которому pid достался после сбоя или перезагрузки.
+    None, если ps не запустить: в песочнице proxy-сессии он запрещен, и проверить оттуда нельзя."""
+    out = run(["ps", "-o", "command=", "-p", str(pid)]).strip()
+    if not out and ps_blocked():
+        return None
+    return WATCHER.search(out) is not None
+
+
+def ps_blocked():
+    """ps не запускается вовсе: песочница proxy-сессии запрещает его, и run вернул пусто не из-за пропавшего pid."""
+    try:
+        subprocess.run(["ps", "-o", "pid=", "-p", str(os.getpid())], capture_output=True, timeout=10)
+        return False
+    except PermissionError:
+        return True
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def watcher_pid():
@@ -111,7 +126,8 @@ def watcher_pid():
         alive = True  # процесс есть, но не наш пользователь: проверит командная строка
     except OSError:
         alive = False
-    if alive and is_watcher(pid):
+    # в песочнице ps запрещен: живой процесс под этим pid считаем сторожем, иначе удалили бы файл живого сторожа
+    if alive and is_watcher(pid) is not False:
         return pid
     try:
         with open(PIDFILE) as f:
@@ -134,10 +150,18 @@ def notify(text):
                    capture_output=True)
 
 
-def watch():
+def own_pidfile():
+    """Вернуть pid-файл сторожа, если его удалили: иначе lid status и doctor не видят живого сторожа, а keep
+    запустил бы второго. Чужой файл (уже идет другой сторож) не трогаем."""
+    if os.path.exists(PIDFILE):
+        return
     os.makedirs(STATE, exist_ok=True)
     with open(PIDFILE, "w") as f:
         f.write(str(os.getpid()))
+
+
+def watch():
+    own_pidfile()
     def stop(*_):
         raise SystemExit(0)  # прерывает и time.sleep, finally снимет запрет
     signal.signal(signal.SIGTERM, stop)
@@ -159,6 +183,7 @@ def watch():
             idle_since = None if alive else (idle_since or time.time())
             if idle_since and time.time() - idle_since >= grace():
                 break
+            own_pidfile()
             want = alive and not low
             if want != held or (want and not disabled()):
                 if set_disabled(want):
@@ -261,7 +286,18 @@ def status_lines():
                         "Lid: off, closing the lid puts the Mac to sleep even in a caffeinate session. "
                         "Turn on: agentmeister lid on"))
         return lines
-    if not ready():
+    state = ready()
+    if state is None:
+        # из песочницы ни sudo, ни ps: правило и сессии не проверить, виден только сам запрет сна
+        lines.append(tr("Крышка: из proxy-сессии правило и сторожа не проверить. Сейчас "
+                        + ("Mac не уснёт и с закрытой крышкой (pmset disablesleep 1)" if disabled()
+                           else "закрытая крышка на батарее усыпит Mac") + ". Точно: agentmeister lid в обычной вкладке",
+                        "Lid: the rule and the watcher can't be checked from a proxy session. Right now "
+                        + ("the Mac stays awake with the lid closed (pmset disablesleep 1)" if disabled()
+                           else "closing the lid on battery puts the Mac to sleep")
+                        + ". For sure: agentmeister lid in a regular tab"))
+        return lines
+    if not state:
         lines.append(tr("Крышка: закрытая крышка на батарее усыпит Mac и в caffeinate-сессии. "
                         "Чтобы не усыпляла: agentmeister lid setup",
                         "Lid: on battery, closing the lid puts the Mac to sleep even in a caffeinate session. "
