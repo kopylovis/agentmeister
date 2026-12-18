@@ -123,7 +123,7 @@ def git_line(d):
     return f"{branch or '-'}, {last}" if last else (branch or tr("не git", "not git"))
 
 
-def choices(root, dirs, note=""):
+def choices(root, dirs, note="", tool="open_claude"):
     lines = [note] if note else []
     lines.append(tr(f"Проекты в {root} (ветка, последний коммит):", f"Projects in {root} (branch, last commit):"))
     lines.append(tr("  ~  домашний каталог", "  ~  home folder"))
@@ -137,9 +137,9 @@ def choices(root, dirs, note=""):
     lines.append(tr("Можно добавить первый запрос (prompt) или продолжить прошлую сессию (continue).",
                     "You can add a first prompt (prompt) or continue the last session (continue)."))
     lines.append(tr("Покажи список пользователю и спроси, какой проект и режим открыть, "
-                    "затем вызови open_claude с project и mode.",
+                    f"затем вызови {tool} с project и mode.",
                     "Show the list to the user and ask which project and mode to open, "
-                    "then call open_claude with project and mode."))
+                    f"then call {tool} with project and mode."))
     return "\n".join(lines)
 
 
@@ -350,10 +350,11 @@ def app_tab():
     return tab if embedded and UUID_RE.match(tab) else ""
 
 
-def via_app(request):
+def via_app(request, answer_wait=0.0):
     """Попросить десктопный Agentmeister открыть вкладку: запрос файлом в APP_OPEN_DIR, приложение забирает его
     раз в секунду и пишет ответ <id>.reply.json. -> ответ dict или None, если сессия не во вкладке приложения
-    или оно не ответило (старая версия, приложение закрыто): тогда открываем как раньше, в терминале."""
+    или оно не ответило (старая версия, приложение закрыто): тогда открываем как раньше, в терминале.
+    answer_wait: сколько еще ждать ответа, когда приложение запрос уже взяло, но спрашивает пользователя."""
     tab = app_tab()
     if not tab:
         return None
@@ -370,18 +371,27 @@ def via_app(request):
     except OSError:
         return None
     deadline = time.time() + APP_WAIT
-    while time.time() < deadline:
+    extended = False
+    while True:
         try:
             with open(reply) as f:
                 answer = json.load(f)
             os.remove(reply)
             return answer if isinstance(answer, dict) else None
         except (OSError, ValueError):
-            time.sleep(0.1)
+            pass
+        if time.time() >= deadline:
+            if extended or not answer_wait or os.path.exists(req):
+                break
+            extended = True  # взяло и спрашивает пользователя: ждем его решения
+            deadline = time.time() + answer_wait
+        time.sleep(0.1)
     try:
         os.remove(req)  # приложение запрос так и не взяло
         return None
     except FileNotFoundError:
+        if extended:
+            return {"ok": False, "error": tr("ответа в приложении не дождался", "no answer in the app in time")}
         return {"ok": True}  # взяло, но ответ не успел
 
 
@@ -443,15 +453,16 @@ def current_flags():
     return session_flags(path) if path else []
 
 
-def open_claude(args, cm):
-    """-> (текст, ошибка ли)"""
+def find_target(args, listing):
+    """Папка проекта из project или path. -> (папка, None) или (None, (текст, ошибка ли)).
+    listing(root, dirs, note) пишет список проектов, когда project не задан или не нашелся."""
     root, dirs = project_dirs()
     project = (args.get("project") or "").strip()
     direct = args.get("path")
     if direct:
         found = [os.path.abspath(direct)]
     elif not project:
-        return choices(root, dirs), False
+        return None, (listing(root, dirs, ""), False)
     else:
         # по имени ищем и среди ссылок-псевдонимов, ссылка и ее папка считаются одним проектом
         found = list({os.path.realpath(d): d for d in match(project, project_entries())}.values())
@@ -460,8 +471,44 @@ def open_claude(args, cm):
         note = (tr(f"«{project}» подходит к нескольким: {listed}, укажи path.",
                    f"\"{project}\" matches several: {listed}, give path.") if found
                 else tr(f"Проекта «{project}» нет в {root}.", f"No project \"{project}\" in {root}."))
-        return choices(root, dirs, note), True
-    target = found[0]
+        return None, (listing(root, dirs, note), True)
+    return found[0], None
+
+
+def pick_placement(args):
+    """Терминал и место новой сессии вне приложения. -> (терминал, tab или window, примечание) или ValueError."""
+    term = terminal()
+    placement = args.get("placement", "tab" if term == "iTerm.app" else "window")
+    if placement not in ("tab", "window"):
+        raise ValueError(tr("placement должен быть tab или window", "placement must be tab or window"))
+    note = ""
+    if placement == "tab" and not iterm_installed():
+        # вкладку умеет только iTerm2; без него открываем окно Terminal, а не ошибку AppleScript
+        placement = "window"
+        note = tr(" Вкладку открывает только iTerm2, его на этом Mac нет, поэтому открыл окно Terminal.",
+                  " Only iTerm2 can open a tab and it isn't on this Mac, so a Terminal window opened instead.")
+    if placement == "tab":
+        term = "iTerm.app"
+    return term, placement, note
+
+
+SUB_RE = re.compile(r"[a-z][a-z0-9-]{0,19}")
+
+
+def session_route():
+    """Маршрут новой сессии вне приложения: из сессии через proxy тоже через proxy, иначе напрямую, без вопроса
+    в меню. Сессия только через одну подписку открывает новые через нее же. -> ("-x" или "-d", флаги agentmeister)"""
+    net = "-x" if os.environ.get("MNRH_PROXY") else "-d"
+    sub = os.environ.get("MNRH_PROXY_SUB", "") if net == "-x" else ""
+    return net, [f"--proxy={sub}"] if SUB_RE.fullmatch(sub) else [net]
+
+
+def open_claude(args, cm):
+    """-> (текст, ошибка ли)"""
+    target, refusal = find_target(args, choices)
+    if refusal:
+        return refusal
+    direct = args.get("path")
     settings = args.get("settings") or "defaults"
     if settings not in ("defaults", "current"):
         return tr(f"settings бывает defaults или current, а не «{settings}».",
@@ -473,18 +520,10 @@ def open_claude(args, cm):
         return tr(f"Режим бывает caffeinate или normal, а не «{mode}».",
                   f"Mode is caffeinate or normal, not \"{mode}\"."), True
 
-    term = terminal()
-    placement = args.get("placement", "tab" if term == "iTerm.app" else "window")
-    if placement not in ("tab", "window"):
-        return tr("placement должен быть tab или window", "placement must be tab or window"), True
-    note = ""
-    if placement == "tab" and not iterm_installed():
-        # вкладку умеет только iTerm2; без него открываем окно Terminal, а не ошибку AppleScript
-        placement = "window"
-        note = tr(" Вкладку открывает только iTerm2, его на этом Mac нет, поэтому открыл окно Terminal.",
-                  " Only iTerm2 can open a tab and it isn't on this Mac, so a Terminal window opened instead.")
-    if placement == "tab":
-        term = "iTerm.app"
+    try:
+        term, placement, note = pick_placement(args)
+    except ValueError as e:
+        return str(e), True
     destination = tr("новую вкладку", "a new tab") if placement == "tab" else tr("новое окно", "a new window")
 
     if not trusted(target):
@@ -504,11 +543,7 @@ def open_claude(args, cm):
                       f"Couldn't mark {tilde(target)} as trusted in {tilde(CLAUDE_JSON)}: {e}"), True
 
     name = "~" if target == HOME else os.path.basename(target)
-    # из сессии через proxy новое окно тоже идёт через proxy, иначе напрямую, без вопроса в меню
-    net = "-x" if os.environ.get("MNRH_PROXY") else "-d"
-    # сессия только через одну подписку открывает новые окна через нее же
-    sub = os.environ.get("MNRH_PROXY_SUB", "") if net == "-x" else ""
-    route = [f"--proxy={sub}"] if re.fullmatch(r"[a-z][a-z0-9-]{0,19}", sub) else [net]
+    net, route = session_route()
     # строгая сессия открывает строгие окна
     if net == "-x" and os.environ.get("MNRH_PROXY_STRICT") == "1":
         route.append("--strict")

@@ -167,7 +167,7 @@ Usage section, or `/forget` for its own session.
 ## Restarting a session
 
 `agentmeister setup` puts `restart.md`, `forget.md`, `fresh.md` and `slim.md` into `~/.claude/commands/` and registers
-the `agentmeister` MCP server with the tools `restart`, `forget`, `fresh`, `slim`, `open_claude`, `session_search`,
+the `agentmeister` MCP server with the tools `restart`, `forget`, `fresh`, `slim`, `open_claude`, `open_codex`, `open_terminal`, `session_search`,
 `session_read` and others (user scope, in every project). They then work in any session.
 
 `/restart` restarts right away without involving the model, and `/restart --no-update` skips the update. You can also
@@ -240,6 +240,18 @@ You can pass a first prompt and `--continue`. A first prompt with line breaks an
 word. Remote Control (`/rc`) is on from the start (`--remote-control <project>`), and `remote_control: false` turns it
 off. The reply contains the tab or window, tty, pid and the claude.ai/code link to the session, so you can continue
 from your phone or a browser.
+
+### Codex and a terminal
+
+`open_codex` opens Codex the same way. Its route can't be chosen: in Agentmeister it's the default Codex route from
+the settings (always through the proxy when one is set up), in a terminal the same as this session. Without the app it
+runs `agentmeister --harness codex <project> -k|-n <route> --new`.
+
+`open_terminal` opens a login shell in the project folder as a new Agentmeister tab and works only from an app tab. Its
+route is chosen with `route`: `default` (the terminal route from the settings), `direct`, `proxy` or a subscription
+name. It can't run a command, the terminal opens empty. A direct terminal bypasses the sandbox, so
+Agentmeister opens it only after you confirm it in a warning sheet; Return declines, and the question closes
+by itself after two minutes.
 
 ### Opening from a proxied session
 

@@ -1951,27 +1951,46 @@ final class Workspace: ObservableObject {
             guard id.range(of: Self.sessionPattern, options: .regularExpression) != nil,
                   let data = fm.contents(atPath: path) else { continue }
             try? fm.removeItem(atPath: path)
-            var reply: [String: Any] = ["ok": false]
-            switch openRequest(data, state: state) {
-            case .success(let tab):
-                reply = ["ok": true, "tab": tab.id.uuidString.lowercased(),
-                         "route": AskRoute.key(direct: tab.spec.direct, subscription: tab.spec.subscription)]
-            case .failure(let error): reply["error"] = error.text
+            // nil: ответ придет позже, после вопроса пользователю
+            if let result = openRequest(data, state: state, later: { Self.writeOpenReply(id, $0) }) {
+                Self.writeOpenReply(id, result)
             }
-            if let out = try? JSONSerialization.data(withJSONObject: reply) {
-                try? out.write(to: URL(fileURLWithPath: (Self.openDir as NSString).appendingPathComponent(id + ".reply.json")), options: .atomic)
-            }
+        }
+    }
+
+    private static func writeOpenReply(_ id: String, _ result: Result<TerminalTab, OpenRefusal>) {
+        var reply: [String: Any] = ["ok": false]
+        switch result {
+        case .success(let tab):
+            reply = ["ok": true, "tab": tab.id.uuidString.lowercased(),
+                     "agent": tab.spec.terminal ? "terminal" : tab.spec.agent.rawValue,
+                     "route": AskRoute.key(direct: tab.spec.direct, subscription: tab.spec.subscription)]
+        case .failure(let error): reply["error"] = error.text
+        }
+        if let out = try? JSONSerialization.data(withJSONObject: reply) {
+            try? out.write(to: URL(fileURLWithPath: (openDir as NSString).appendingPathComponent(id + ".reply.json")), options: .atomic)
         }
     }
 
     struct OpenRefusal: Error { let text: String }
 
     /// Запрос открыть вкладку. Он должен прийти из открытой вкладки этого окна (id в AGENTMEISTER_TAB), папка
-    /// должна лежать в папке проектов, а маршрут с настроенным proxy всегда через него (LaunchSpec.route): иначе
-    /// сессия из песочницы открыла бы себе сессию без нее.
-    private func openRequest(_ data: Data, state: AppState) -> Result<TerminalTab, OpenRefusal> {
-        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let path = o["path"] as? String, !path.isEmpty else { return .failure(OpenRefusal(text: "bad request")) }
+    /// должна лежать в папке проектов, а маршрут агента с настроенным proxy всегда через него (LaunchSpec.route):
+    /// иначе сессия из песочницы открыла бы себе сессию без нее. Claude Code и Codex (agent) идут по маршруту по
+    /// умолчанию. Терминал (agent terminal) открывается по маршруту из route и без команды, а напрямую только
+    /// после подтверждения пользователя: тогда ответ nil, а итог приходит в later. Папку Codex и терминала запрос
+    /// несет в cwd, а не в path: приложение, которое еще не знает agent, такой запрос отклонит, а не откроет вместо
+    /// них Claude.
+    private func openRequest(_ data: Data, state: AppState,
+                             later: @escaping (Result<TerminalTab, OpenRefusal>) -> Void) -> Result<TerminalTab, OpenRefusal>? {
+        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return .failure(OpenRefusal(text: "bad request"))
+        }
+        let kind = (o["agent"] as? String) ?? "claude"
+        guard ["claude", "codex", "terminal"].contains(kind),
+              let path = (kind == "claude" ? o["path"] : o["cwd"]) as? String, !path.isEmpty else {
+            return .failure(OpenRefusal(text: "bad request"))
+        }
         if let at = o["at"] as? Double, Date().timeIntervalSince1970 - at > 30 { return .failure(OpenRefusal(text: "stale request")) }
         guard let from = (o["from"] as? String).flatMap(UUID.init(uuidString:)),
               let requester = tabs.first(where: { $0.id == from && $0.running }) else {
@@ -1985,6 +2004,15 @@ final class Workspace: ObservableObject {
             return .failure(OpenRefusal(text: "the folder isn't inside the projects folder"))
         }
         let flags = (o["flags"] as? [String]) ?? []
+        let name = (o["name"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(80)) } ?? (folder as NSString).lastPathComponent
+        if kind != "claude" {
+            guard flags.isEmpty, o["subtask"] as? Bool != true, o["inherit"] as? Bool != true else {
+                return .failure(OpenRefusal(text: "flags, subtask and inherit are only for Claude Code"))
+            }
+        }
+        if kind == "terminal" {
+            return openTerminalRequest(o, name: name, folder: folder, requester: requester, state: state, later: later)
+        }
         var i = 0
         while i < flags.count {
             switch flags[i] {
@@ -1996,19 +2024,92 @@ final class Workspace: ObservableObject {
             default: return .failure(OpenRefusal(text: "flag \(flags[i]) isn't allowed"))
             }
         }
-        let name = (o["name"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(80)) } ?? (folder as NSString).lastPathComponent
         let inherit = o["inherit"] as? Bool == true
         let subtask = o["subtask"] as? Bool == true
-        var spec = LaunchSpec(projectName: name, projectPath: folder, agent: .claude)
+        var spec = LaunchSpec(projectName: name, projectPath: folder, agent: kind == "codex" ? .codex : .claude)
         spec.route(for: requester.spec, inherit: inherit || subtask, state: state)
         spec.firstPrompt = (o["prompt"] as? String) ?? ""
         spec.extraFlags = flags
         // current: caffeinate и Remote Control как у вкладки, которая просит, если их не задали явно
         spec.awake = (o["awake"] as? Bool) ?? (inherit && requester.spec.awake)
-        spec.remoteControl = (o["remote_control"] as? Bool) ?? (inherit && requester.remoteControlOn)
+        spec.remoteControl = spec.agent == .claude && ((o["remote_control"] as? Bool) ?? (inherit && requester.remoteControlOn))
         if subtask { spec.parent = requester.id }
         open(spec, select: false)
-        return tabs.last(where: { $0.spec.projectPath == folder }).map { .success($0) } ?? .failure(OpenRefusal(text: "the tab didn't open"))
+        if let tab = tabs.last(where: { $0.spec.projectPath == folder }) { return .success(tab) }
+        return .failure(OpenRefusal(text: "the tab didn't open"))
+    }
+
+    /// Сколько ждет вопрос о прямом терминале. CLI ждет ответа чуть дольше (tab_open.CONFIRM_WAIT).
+    static let directTerminalConfirmWait: TimeInterval = 120
+
+    /// Терминал по просьбе агента: маршрут из route (direct, vps, vps:<подписка>), без него маршрут терминала
+    /// из настроек. Команды нет. Напрямую терминал идет мимо песочницы и proxy, поэтому его открывает только
+    /// пользователь кнопкой в окне с предупреждением, итог уходит в later.
+    private func openTerminalRequest(_ o: [String: Any], name: String, folder: String, requester: TerminalTab,
+                                     state: AppState,
+                                     later: @escaping (Result<TerminalTab, OpenRefusal>) -> Void) -> Result<TerminalTab, OpenRefusal>? {
+        if let prompt = o["prompt"] as? String, !prompt.isEmpty {
+            return .failure(OpenRefusal(text: "a terminal takes no command"))
+        }
+        let configured = state.proxy?.configured == true
+        var direct = state.routeDirect(.terminal)
+        var subscription = direct ? nil : state.defaultSubscription(.terminal)
+        if let route = o["route"] as? String {
+            if route == "direct" {
+                direct = true
+                subscription = nil
+            } else if route == "vps" || route.hasPrefix("vps:") {
+                guard configured else { return .failure(OpenRefusal(text: "the proxy isn't set up")) }
+                direct = false
+                subscription = AskRoute.subscription(route)
+                if let only = subscription, !(state.proxy?.choices ?? []).contains(where: { $0.name == only }) {
+                    return .failure(OpenRefusal(text: "there's no subscription \(only)"))
+                }
+            } else {
+                return .failure(OpenRefusal(text: "unknown route \(route)"))
+            }
+        }
+        direct = direct || !configured
+        let openIt: () -> Result<TerminalTab, OpenRefusal> = { [weak self] in
+            guard let self else { return .failure(OpenRefusal(text: "the window closed")) }
+            self.openTerminal(name: name, path: folder, direct: direct, state: state, subscription: subscription)
+            if let tab = self.tabs.last(where: { $0.spec.projectPath == folder && $0.spec.terminal }) { return .success(tab) }
+            return .failure(OpenRefusal(text: "the tab didn't open"))
+        }
+        guard direct else { return openIt() }
+        guard let window = requester.view.window ?? NSApp.mainWindow ?? NSApp.keyWindow else {
+            return .failure(OpenRefusal(text: "no Agentmeister window to ask the user"))
+        }
+        let l = L(state.lang)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = l.t("Открыть терминал напрямую?", "Open a direct terminal?")
+        alert.informativeText = l.t(
+            "Агент во вкладке «\(requester.spec.projectName)» просит открыть терминал в \(tilde(folder)) напрямую: без "
+                + "песочницы и без proxy. Команду в нем агент не запустит, но все, что ты наберешь там сам, пойдет мимо "
+                + "песочницы. Открывай, только если сам об этом просил.",
+            "The agent in the \(requester.spec.projectName) tab asks to open a terminal in \(tilde(folder)) directly: "
+                + "without the sandbox and without the proxy. The agent can't run a command there, but everything you "
+                + "type there yourself bypasses the sandbox. Open it only if you asked for it.")
+        // Return отказывает, открыть можно только кнопкой
+        alert.addButton(withTitle: l.t("Не открывать", "Don't open"))
+        alert.addButton(withTitle: l.t("Открыть напрямую", "Open directly"))
+        alert.buttons[0].keyEquivalent = "\r"
+        alert.buttons[1].keyEquivalent = ""
+        alert.buttons[1].hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertSecondButtonReturn else {
+                later(.failure(OpenRefusal(text: response == .abort ? "the user didn't answer in time"
+                                                                    : "the user declined a direct terminal")))
+                return
+            }
+            later(openIt())
+        }
+        NSApp.requestUserAttention(.informationalRequest)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.directTerminalConfirmWait) { [weak alert, weak window] in
+            if let sheet = alert?.window, sheet.sheetParent != nil { window?.endSheet(sheet, returnCode: .abort) }
+        }
+        return nil
     }
 
     func terminateAll() {

@@ -13,6 +13,7 @@ from mnrhlib import CM, HOME, lang, tilde, tr  # noqa: E402
 from claude_proc import RestartError, current_sid  # noqa: E402
 from claude_restart import restart, slim_current  # noqa: E402
 import claude_open  # noqa: E402
+import tab_open  # noqa: E402
 import claude_search  # noqa: E402
 import codex_context  # noqa: E402
 import claude_usage  # noqa: E402
@@ -201,6 +202,8 @@ HANDLERS = {
     "fresh": lambda a: call_restart("fresh", a),
     "slim": call_slim,
     "open_claude": lambda a: claude_open.open_claude(schema_args(claude_open.TOOL, a), CM),
+    "open_codex": lambda a: tab_open.open_codex(schema_args(tab_open.CODEX_TOOL, a), CM),
+    "open_terminal": lambda a: tab_open.open_terminal(schema_args(tab_open.TERMINAL_TOOL, a), CM),
     "session_search": lambda a: claude_search.handle("session_search", a, current_sid()),
     "session_read": lambda a: claude_search.handle("session_read", a),
     "usage_report": claude_usage.handle,
@@ -228,7 +231,8 @@ def tools():
     if os.environ.get("MNRH_MCP_HARNESS") in ("codex", "agy", "ori"):
         found = mnrh_todo.TOOLS + release_notes.TOOLS
     else:
-        found = [TOOL, FORGET_TOOL, FRESH_TOOL, SLIM_TOOL, claude_open.TOOL] + EXTRA_TOOLS
+        found = [TOOL, FORGET_TOOL, FRESH_TOOL, SLIM_TOOL, claude_open.TOOL, tab_open.CODEX_TOOL,
+                 tab_open.TERMINAL_TOOL] + EXTRA_TOOLS
     if lang() == "en":
         import mcp_en
         found = mcp_en.english(found)
