@@ -2184,8 +2184,9 @@ struct SetupStepsSheet: View {
           l.t("Строка в ~/.zshrc, без нее /restart в iTerm2 и Terminal не откроет сессию снова.",
               "A line in ~/.zshrc; without it /restart can't reopen the session in iTerm2 or Terminal.")),
          ("mcp", l.t("MCP-сервер agentmeister", "agentmeister MCP server"),
-          l.t("Поиск по сессиям, open_claude, бэклог и другие инструменты. Инструменты чтения разрешены без вопроса.",
-              "Session search, open_claude, the backlog and other tools. Read-only tools are allowed without asking.")),
+          l.t("Поиск по сессиям, open_claude, open_codex, open_terminal, бэклог и другие инструменты. Инструменты чтения "
+                + "разрешены без вопроса.",
+              "Session search, open_claude, open_codex, open_terminal, the backlog and other tools. Read-only tools are allowed without asking.")),
          ("notify-app", l.t("Приложение уведомлений", "Notification app"),
           l.t("Маленькое приложение для уведомлений \"Claude ждет\" и звук в ~/Library/Sounds. Нужен swiftc.",
               "A small app for \"Claude is waiting\" notifications and a sound in ~/Library/Sounds. Needs swiftc.")),

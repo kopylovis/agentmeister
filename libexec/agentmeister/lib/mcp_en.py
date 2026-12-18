@@ -45,6 +45,27 @@ EN = {
                               "user explicitly agreed to trust this folder",
                      "remote_control": "turn on Remote Control (/rc) so the session can be driven from a phone or a "
                                        "browser. The default comes from agentmeister defaults"}),
+    "open_codex": ("Open a new Codex through agentmeister. From a tab of the Agentmeister desktop app it opens as a "
+                   "new app tab, otherwise as an iTerm2 tab or a Terminal window. The route can't be chosen: in "
+                   "Agentmeister it's the default Codex route from the settings, in a terminal the same as this "
+                   "session. First call it without project to get the list of projects and modes, show it to the "
+                   "user and ask what to pick (if they already named a project, go ahead). Then call it with project "
+                   "and mode.",
+                   {"project": "project folder name or its beginning; \"~\" is the home folder",
+                    "placement": "terminal only: tab opens a tab in the current iTerm2 window. By default iTerm2 gets "
+                                 "a tab and Terminal a window. From an Agentmeister tab it's always an app tab.",
+                    "mode": "caffeinate keeps the Mac awake while the session runs; normal is a plain session. "
+                            "The default comes from agentmeister defaults",
+                    "prompt": "first prompt for the new Codex (optional)"}),
+    "open_terminal": ("Open a terminal (the login shell) in a project folder as a new tab of the Agentmeister "
+                      "desktop app. It works only from an app tab. The route is chosen with route. First call it without project to get the list of projects and routes, show "
+                      "it to the user and ask what to pick (if they already named a project and a route, go ahead). "
+                      "It can't run a command, the terminal opens empty. Agentmeister opens a direct terminal only after the user "
+                      "confirms it in the app window: if they decline, don't retry without a new request from them.",
+                      {"project": "project folder name or its beginning; \"~\" is the home folder",
+                       "route": "default (the default): the terminal route from the Agentmeister settings; "
+                                "direct goes directly, without the sandbox, after the user confirms; proxy goes through the "
+                                "proxy, subscriptions in order; a subscription name goes only through it"}),
     "session_search": ("Search all past Claude Code sessions on this Mac (all projects): user prompts, your replies, "
                        "commands you ran, their errors (output with a non-zero exit code and the like; plain output "
                        "isn't searched) and /compact summaries. To find how the same error was fixed before, search its "

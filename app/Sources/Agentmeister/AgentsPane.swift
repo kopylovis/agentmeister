@@ -120,8 +120,8 @@ struct AgentsPane: View {
             if let d = settings.state.sessionDefaults {
                 Divider().padding(.vertical, 10)
                 SettingsRow(l.t("Сессии, которые открывает agentmeister", "Sessions agentmeister opens"),
-                            l.t("open_claude, /parallel и меню в терминале. caffeinate не дает Mac уснуть, пока идет сессия.",
-                                "open_claude, /parallel and the terminal menu. caffeinate keeps the Mac awake while the session runs.")) {
+                            l.t("open_claude, open_codex, /parallel и меню в терминале. caffeinate не дает Mac уснуть, пока идет сессия.",
+                                "open_claude, open_codex, /parallel and the terminal menu. caffeinate keeps the Mac awake while the session runs.")) {
                     SegmentedCapsule(selection: Binding(get: { d.mode }, set: { value in Task { _ = await backend.perform(["defaults", "mode", value]) } }),
                                      options: [("caffeinate", "caffeinate", nil), ("normal", l.t("Обычный", "Normal"), nil)], compact: true)
                 }
