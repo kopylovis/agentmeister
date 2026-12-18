@@ -8,16 +8,31 @@ import SwiftUI
 /// install) на Mac с сертификатом Developer ID. Sparkle предлагает только сборку новее (CFBundleVersion это время
 /// сборки), поэтому сборку из main заменит лишь следующий релиз.
 ///
-/// Sparkle сам раз в день проверяет appcast и скачивает новую версию. Ставит ее при выходе из приложения,
-/// а не сразу: перезапуск остановил бы агентов во вкладках. Скачанную версию видно в меню приложения и в меню
-/// строки меню, оттуда ее можно поставить сразу. Вкладки после перезапуска вернутся сами.
+/// Sparkle сам раз в день проверяет appcast и скачивает новую версию, а мы еще проверяем при запуске. Ставит ее при
+/// выходе из приложения, а не сразу: перезапуск остановил бы агентов во вкладках. Скачанную версию видно в меню
+/// приложения и в меню строки меню, оттуда ее можно поставить сразу. Вкладки после перезапуска вернутся сами.
+///
+/// Релизы выходят по несколько в день, и скачанная версия, пока ждет выхода, устаревает. Пока она ждет, Sparkle
+/// appcast не читает, поэтому при проверке мы читаем его сами: вышла версия новее, значит установщик скачанной
+/// отменяется ответом "Пропустить" (так Sparkle отменяет его и сам) и качается последняя.
 @MainActor
 final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     static let shared = Updates()
-    private var controller: SPUStandardUpdaterController?
+    private var updater: SPUUpdater?
+    private var driver: UpdateUserDriver?
     /// Скачанная версия, которая ждет выхода из приложения.
     @Published private(set) var ready: String?
-    private var install: (() -> Void)?
+    /// Ее sparkle:version (время сборки), с ним сравнивается appcast.
+    private var readyBuild: String?
+    /// Нажали "Перезапустить и обновить": поставить скачанную, как только Sparkle ее покажет.
+    private var installing = false
+    /// Устаревшая скачанная версия, ее установщик сейчас отменяется. После отмены идет проверка next.
+    private var discarding: String?
+    private var next: (() -> Void)?
+    private var skipped = false
+    private var tries = 0
+    /// Ежедневная проверка Sparkle наткнулась на скачанную версию: по концу цикла смотрим appcast сами.
+    private var recheck = false
     /// Чем кончилась последняя проверка, для другого Mac: окон Sparkle ему не видно.
     @Published private(set) var last = RemoteStatus.Update.State.idle
     private var found: String?
@@ -33,39 +48,55 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
     @Published private(set) var available = false
 
     func start() {
-        guard Self.distributed, controller == nil else { return }
-        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: self)
+        guard Self.distributed, updater == nil else { return }
+        let driver = UpdateUserDriver(hostBundle: .main, delegate: self)
+        driver.owner = self
+        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self)
+        do {
+            try updater.start()
+        } catch {
+            NSLog("Agentmeister: Sparkle не запустился: \(error)")
+            return
+        }
+        self.driver = driver
+        self.updater = updater
         available = true
+        // Sparkle проверяет через сутки после прошлой проверки, а релизы выходят чаще. Сразу после запуска
+        // скачиваем последнюю, она встанет при следующем выходе. Без автозагрузки Sparkle показал бы окно
+        // на каждом запуске, тогда хватит его ежедневной проверки.
+        if updater.automaticallyChecksForUpdates && updater.automaticallyDownloadsUpdates {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.refresh(manual: false) }
+        }
     }
 
     /// Sparkle сам проверяет appcast раз в день. Переключатель в Настройках > Основные.
     var autoCheck: Bool {
-        get { controller?.updater.automaticallyChecksForUpdates ?? false }
-        set { controller?.updater.automaticallyChecksForUpdates = newValue; objectWillChange.send() }
+        get { updater?.automaticallyChecksForUpdates ?? false }
+        set { updater?.automaticallyChecksForUpdates = newValue; objectWillChange.send() }
     }
 
     /// Sparkle сам скачивает новую версию и ставит ее при выходе (SUAutomaticallyUpdate). Выключено, значит спросит.
     var autoInstall: Bool {
-        get { controller?.updater.automaticallyDownloadsUpdates ?? false }
-        set { controller?.updater.automaticallyDownloadsUpdates = newValue; objectWillChange.send() }
+        get { updater?.automaticallyDownloadsUpdates ?? false }
+        set { updater?.automaticallyDownloadsUpdates = newValue; objectWillChange.send() }
     }
 
     /// Когда Sparkle последний раз проверял обновления, для окна "О программе".
-    var lastCheck: Date? { controller?.updater.lastUpdateCheckDate }
+    var lastCheck: Date? { updater?.lastUpdateCheckDate }
 
     func check() {
         NSApp.activate()
-        controller?.checkForUpdates(nil)
+        refresh(manual: true)
     }
 
     /// Проверить без окон: спросил другой Mac, а за этим может никого не быть. Новая версия скачается сама, если так
     /// стоит в настройках, иначе о ней только сообщаем.
     func checkQuietly() -> Bool {
-        guard let updater = controller?.updater else { return false }
-        guard ready == nil, !updater.sessionInProgress else { return true }
+        guard let updater else { return false }
+        guard !updater.sessionInProgress, discarding == nil else { return true }
         last = .checking
         found = nil
-        if updater.automaticallyDownloadsUpdates { updater.checkForUpdatesInBackground() } else { updater.checkForUpdateInformation() }
+        refresh(manual: false)
         return true
     }
 
@@ -76,8 +107,84 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
     }
 
     /// Поставить скачанную версию сейчас: приложение закроется (с вопросом, если агенты заняты) и откроется снова.
+    /// Sparkle снова находит ждущий установщик и показывает версию, UpdateUserDriver отвечает "Установить".
     func installNow() {
-        install?()
+        guard let updater, ready != nil, !updater.sessionInProgress, discarding == nil else { return }
+        installing = true
+        updater.checkForUpdatesInBackground()
+    }
+
+    /// Проверка. Скачанной версии нет: обычная проверка Sparkle. Есть: сначала свой взгляд в appcast, и если там
+    /// версия новее, скачанная отменяется. Иначе вручную Sparkle покажет скачанную, а в фоне делать нечего.
+    private func refresh(manual: Bool) {
+        guard let updater, !updater.sessionInProgress, discarding == nil else {
+            if manual { updater?.checkForUpdates() }
+            return
+        }
+        guard let build = readyBuild, let feed = updater.feedURL else { plainCheck(manual: manual); return }
+        Task { @MainActor in
+            let latest = await Self.latestBuild(feed)
+            if let latest, SUStandardVersionComparator.default.compareVersion(latest, toVersion: build) == .orderedDescending {
+                discard(build) { [weak self] in self?.plainCheck(manual: manual) }
+            } else if manual {
+                self.updater?.checkForUpdates()
+            } else if last == .checking {
+                last = latest == nil ? .failed : .found
+                found = latest == nil ? nil : ready
+            }
+        }
+    }
+
+    private func plainCheck(manual: Bool) {
+        guard let updater, !updater.sessionInProgress else { return }
+        if manual {
+            updater.checkForUpdates()
+        } else if updater.automaticallyDownloadsUpdates {
+            updater.checkForUpdatesInBackground()
+        } else {
+            updater.checkForUpdateInformation()
+        }
+    }
+
+    /// Отменить установщик устаревшей версии: фоновая проверка находит его, UpdateUserDriver отвечает "Пропустить".
+    private func discard(_ build: String, then check: @escaping () -> Void) {
+        guard let updater, !updater.sessionInProgress else { return }
+        discarding = build
+        next = check
+        skipped = false
+        tries = 0
+        updater.checkForUpdatesInBackground()
+    }
+
+    /// sparkle:version из appcast. В нем одна запись, последний релиз (release.sh).
+    nonisolated private static func latestBuild(_ feed: URL) async -> String? {
+        let request = URLRequest(url: feed, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let xml = String(data: data, encoding: .utf8),
+              let range = xml.range(of: "(?<=<sparkle:version>)[^<]+", options: .regularExpression) else { return nil }
+        let build = xml[range].trimmingCharacters(in: .whitespacesAndNewlines)
+        return build.isEmpty ? nil : build
+    }
+
+    /// Sparkle показывает скачанную версию, установщик которой ждет выхода. nil: пусть покажет как обычно.
+    fileprivate func waiting(_ item: SUAppcastItem, userInitiated: Bool) -> SPUUserUpdateChoice? {
+        if let discarding, item.versionString == discarding {
+            skipped = true
+            ready = nil
+            readyBuild = nil
+            return .skip
+        }
+        ready = item.displayVersionString
+        readyBuild = item.versionString
+        if installing {
+            installing = false
+            return .install
+        }
+        if userInitiated { return nil }
+        // Ежедневная проверка Sparkle: окно про уже скачанную версию не нужно, а вот не вышла ли новее, посмотрим.
+        recheck = true
+        return .dismiss
     }
 
     // MARK: SPUUpdaterDelegate
@@ -85,11 +192,20 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
     nonisolated func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
                              immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
         let version = item.displayVersionString
-        MainActor.assumeIsolated {
-            install = immediateInstallHandler
+        let build = item.versionString
+        return MainActor.assumeIsolated {
             ready = version
+            readyBuild = build
+            // нажали "Перезапустить и обновить", а установщика уже не было, и версия скачалась заново
+            if installing {
+                installing = false
+                immediateInstallHandler()
+                return true
+            }
+            // Цикл Sparkle не держим открытым: пока он открыт, Sparkle не читает appcast и "Проверить обновления"
+            // ничего не делает. Установщик ждет выхода и без нас.
+            return false
         }
-        return true
     }
 
     nonisolated func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
@@ -104,14 +220,47 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
         MainActor.assumeIsolated { last = .current }
     }
 
-    /// Проверка кончилась, а ответа не было: нет сети или appcast не открылся.
+    /// Проверка кончилась. Ответа не было: нет сети или appcast не открылся. Отменяли устаревшую версию: теперь
+    /// проверка заново. Установщик выходит не мгновенно, и если Sparkle снова его нашел, повторяем.
     nonisolated func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
-        MainActor.assumeIsolated { if last == .checking { last = .failed } }
+        MainActor.assumeIsolated {
+            installing = false
+            if discarding != nil {
+                if skipped, tries < 3 {
+                    skipped = false
+                    tries += 1
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.next?() }
+                    return
+                }
+                discarding = nil
+                next = nil
+            }
+            if recheck {
+                recheck = false
+                DispatchQueue.main.async { [weak self] in self?.refresh(manual: false) }
+                return
+            }
+            if last == .checking { last = .failed }
+        }
     }
 
     // MARK: SPUStandardUserDriverDelegate
 
     nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
+}
+
+/// Окна Sparkle как обычно, кроме скачанной версии, что ждет выхода: про нее решает Updates.waiting.
+private final class UpdateUserDriver: SPUStandardUserDriver {
+    weak var owner: Updates?
+
+    override func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState,
+                                  reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        if state.stage == .installing, let choice = owner?.waiting(appcastItem, userInitiated: state.userInitiated) {
+            reply(choice)
+            return
+        }
+        super.showUpdateFound(with: appcastItem, state: state, reply: reply)
+    }
 }
 
 /// Пункты меню приложения: проверить обновления и, когда версия скачана, поставить ее.
