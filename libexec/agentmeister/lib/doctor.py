@@ -446,13 +446,14 @@ def check_lid():
     if not claude_lid.switched_on():
         return [("ok", tr("крышка: выключено, закрытая крышка усыпит Mac (agentmeister lid on)",
                           "lid: off, closing the lid puts the Mac to sleep (agentmeister lid on)"))]
-    if claude_lid.disabled() and not claude_lid.watcher_pid():
-        return [("warn", tr("сон отключен (pmset disablesleep 1), а сторожа нет: agentmeister lid release",
-                            "sleep is disabled (pmset disablesleep 1) with no watcher: agentmeister lid release"))]
     ready = claude_lid.ready()
+    # из proxy-сессии сторожа не проверить: ps там запрещен, и без pid-файла он выглядел бы пропавшим
     if ready is None:
         return [("ok", tr("крышка: из proxy-сессии sudo не запустить, проверь в обычном терминале (agentmeister doctor)",
                           "lid: sudo can't run from a proxy session, check in a regular terminal (agentmeister doctor)"))]
+    if claude_lid.disabled() and not claude_lid.watcher_pid():
+        return [("warn", tr("сон отключен (pmset disablesleep 1), а сторожа нет: agentmeister lid release",
+                            "sleep is disabled (pmset disablesleep 1) with no watcher: agentmeister lid release"))]
     if ready:
         return [("ok", tr(f"крышка: caffeinate-сессии не уснут и с закрытой крышкой (на батарее до "
                           f"{claude_lid.low_battery()}% заряда)",
