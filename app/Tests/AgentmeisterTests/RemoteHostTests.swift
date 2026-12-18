@@ -1798,3 +1798,38 @@ private final class FakeWeb: RemoteWebSource {
     let hex = SHA256.hash(data: key).prefix(6).map { String(format: "%02X", $0) }.joined()
     #expect(RemoteHost.fingerprint(key) == [hex.prefix(4), hex.dropFirst(4).prefix(4), hex.dropFirst(8)].map(String.init).joined(separator: " · "))
 }
+
+@Test func remoteScreenFindsTrustDialogWithoutNumbers() {
+    let rule = String(repeating: "─", count: 40)
+    // вопрос о доверии домашней папке: у пунктов нет номеров, выбранный отмечен стрелкой
+    let trust = ["→ ~ · normal · via proxy main strict", rule, " Accessing workspace:", "", " /Users/mnrh", "",
+                 " Quick safety check: Is this a project you created or one you trust? (Like your own code, a",
+                 " well-known open source project, or work from your team). If not, take a moment to review",
+                 " what's in this folder first.", "", " Security guide", "", " ❯ No, exit", "   Yes, I trust this folder", "",
+                 " Enter to confirm · Esc to cancel"]
+    let d = RemoteInput.dialogChoice(trust)
+    #expect(d?.kind == "dialog" && d?.title == nil && d?.question == "Accessing workspace: /Users/mnrh")
+    #expect(d?.options.map(\.key) == ["1", "2"] && d?.options.map(\.label) == ["No, exit", "Yes, I trust this folder"])
+    #expect(d?.selected == 0)
+    #expect(RemoteInput.dialogOpen(trust, agent: "claude", waiting: false))
+    #expect(RemoteInput.composerStart(trust, agent: "claude") == trust.count)
+    // ответ: стрелки от выбранного пункта и Enter
+    #expect(d?.arrowPresses("2") == ["down", "enter"])
+    #expect(d?.arrowPresses("1") == ["enter"])
+    #expect(d?.arrowPresses("3") == nil)
+    // стрелку сдвинули на Mac: вопрос тот же, ответ считается от нового места
+    var moved = trust
+    moved[12] = "   No, exit"
+    moved[13] = " ❯ Yes, I trust this folder"
+    let m = RemoteInput.dialogChoice(moved)
+    #expect(m == d && m?.mark == d?.mark && m?.selected == 1 && m?.arrowPresses("1") == ["up", "enter"])
+    // у нумерованного диалога ответ цифрой
+    let numbered = RemoteInput.dialogChoice([rule, " Bash command", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"])
+    #expect(numbered?.selected == nil && numbered?.arrowPresses("1") == nil)
+    // без подсказки "Enter to confirm", без стрелки или с разной колонкой текста: не диалог
+    #expect(RemoteInput.dialogChoice(Array(trust.dropLast())) == nil)
+    #expect(RemoteInput.dialogChoice(trust.map { $0.replacingOccurrences(of: "❯", with: " ") }) == nil)
+    var ragged = trust
+    ragged[13] = "     Yes, I trust this folder"
+    #expect(RemoteInput.dialogChoice(ragged) == nil)
+}

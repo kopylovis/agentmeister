@@ -369,6 +369,10 @@ struct RemoteChoice: Equatable {
     /// Метка, которую прислал другой Mac: текста диалога у нас нет.
     var sentMark: String?
     var acceptsText = false
+    /// Диалог Claude Code без номеров у пунктов ("❯ No, exit"): номер пункта под стрелкой, с 0. Цифра такой
+    /// диалог не выбирает, ответ идет стрелками и Enter (arrowPresses). В метку и сравнение не входит: стрелку
+    /// могли сдвинуть на Mac, а вопрос тот же.
+    var selected: Int?
     var answerMark: String? { kind == "codex" && acceptsText ? mark : nil }
 
     /// По метке Mac узнает, что отвечают на тот вопрос, который сейчас на экране. Пробелы не в счет: другая ширина
@@ -382,6 +386,13 @@ struct RemoteChoice: Equatable {
 
     static func == (a: RemoteChoice, b: RemoteChoice) -> Bool {
         a.kind == b.kind && a.title == b.title && a.question == b.question && a.options == b.options && a.mark == b.mark && a.acceptsText == b.acceptsText
+    }
+
+    /// Клавиши (имена из RemoteInput.keys), которые выбирают пункт key в диалоге без номеров: стрелки от
+    /// выбранного пункта и Enter. nil: у пунктов номера, хватит цифры.
+    func arrowPresses(_ key: String) -> [String]? {
+        guard let selected, let n = options.firstIndex(where: { $0.key == key }) else { return nil }
+        return Array(repeating: n < selected ? "up" : "down", count: abs(n - selected)) + ["enter"]
     }
 
     var json: [String: Any] {
@@ -823,11 +834,64 @@ enum RemoteInput {
                 last = i
             }
         }
-        guard options.count >= 2, let first, last != nil else { return nil }
+        guard options.count >= 2, let first, last != nil else { return arrowChoice(lines, top: top) }
         let above = lines[(top + 1)..<first].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.allSatisfy { "─━═│╭╮╰╯".contains($0) } }
         guard let question = above.last else { return nil }
         let title = above.count > 1 ? above.first : nil
         return RemoteChoice(kind: "dialog", title: title, question: question, options: options, detail: above.joined(separator: "\n"))
+    }
+
+    /// Диалог, где у пунктов нет номеров, а выбранный отмечен "❯". Так Claude Code спрашивает о доверии папке:
+    /// "❯ No, exit", "Yes, I trust this folder", ниже "Enter to confirm · Esc to cancel". Пункты: строки подряд над
+    /// этой подсказкой, текст у всех с одной колонки, стрелка ровно у одной. Вопрос: последняя строка с "?" на конце,
+    /// иначе заголовок с двоеточием и строка под ним ("Accessing workspace: /Users/me").
+    private static func arrowChoice(_ lines: [String], top: Int) -> RemoteChoice? {
+        func blank(_ s: String) -> Bool { s.allSatisfy(\.isWhitespace) }
+        guard let footer = lines.indices.last(where: {
+            $0 > top && lines[$0].range(of: "enter to confirm", options: .caseInsensitive) != nil
+        }) else { return nil }
+        var end = footer
+        while end > top + 1, blank(lines[end - 1]) { end -= 1 }
+        var start = end
+        while start > top + 1, !blank(lines[start - 1]) { start -= 1 }
+        guard (2...9).contains(end - start) else { return nil }
+        var column: Int?
+        var selected: Int?
+        var options: [RemoteCard.Option] = []
+        for (n, line) in lines[start..<end].enumerated() {
+            let chars = Array(line)
+            let indent = chars.prefix { $0.isWhitespace }.count
+            var col = indent
+            if chars[indent] == "❯" {
+                guard selected == nil else { return nil }
+                selected = n
+                col = indent + 1 + chars[(indent + 1)...].prefix { $0.isWhitespace }.count
+            }
+            guard column == nil || column == col else { return nil }
+            column = col
+            let label = String(chars[col...]).trimmingCharacters(in: .whitespaces)
+            guard !label.isEmpty else { return nil }
+            options.append(.init(key: String(n + 1), label: String(label.prefix(180))))
+        }
+        guard let selected else { return nil }
+        let above = lines[(top + 1)..<start].map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.allSatisfy { "─━═│╭╮╰╯".contains($0) } }
+        guard let last = above.last else { return nil }
+        var title: String?
+        let question: String
+        if let asked = above.last(where: { $0.hasSuffix("?") }) {
+            question = asked
+            title = above.first == asked ? nil : above.first
+        } else if above.count > 1, above[0].hasSuffix(":") {
+            question = above[0] + " " + above[1]
+        } else {
+            question = last
+            title = above.count > 1 ? above.first : nil
+        }
+        var choice = RemoteChoice(kind: "dialog", title: title, question: String(question.prefix(320)), options: options,
+                                  detail: above.joined(separator: "\n"))
+        choice.selected = selected
+        return choice
     }
 
     /// На месте поля ввода диалог: разрешение, вопрос или план. Запрос туда печатать нельзя: цифра из текста выбрала
@@ -1318,6 +1382,16 @@ extension Workspace: RemoteTabSource {
 
     /// chat:sendNow у Claude Code: Ctrl+Enter или аккорд Ctrl+X Ctrl+S. Аккорд из простых управляющих байтов доходит из
     /// любого терминала, Ctrl+Enter без расширенного протокола клавиатуры нет.
+    /// Клавиши по одной с паузой: пачку в одной записи Claude Code может принять за вставку текста.
+    private func press(_ t: TerminalTab, _ keys: [String]) {
+        for (i, key) in keys.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06 * Double(i)) { [weak t] in
+                guard let t, t.running else { return }
+                t.view.send(txt: key)
+            }
+        }
+    }
+
     private func pressSendNow(_ t: TerminalTab) {
         t.view.send(txt: RemoteInput.sendNowChord[0])
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak t] in
@@ -1562,6 +1636,12 @@ extension Workspace: RemoteTabSource {
         if case .success(let t) = agentTab(id), t.spec.codexSession,
            let sequence = CodexInteraction.keys[key] ?? (["6", "7", "8", "9"].contains(key) ? key : nil) {
             t.view.send(txt: sequence)
+            return nil
+        }
+        // диалог Claude Code без номеров у пунктов: стрелки до нужного пункта и Enter
+        if case .success(let t) = agentTab(id), t.spec.agent == .claude,
+           let presses = remoteScreen(id, from: nil, to: nil)?.choice?.arrowPresses(key) {
+            press(t, presses.compactMap { RemoteInput.keys[$0] })
             return nil
         }
         guard case .success(let t) = agentTab(id), t.spec.agent == .ori else { return remoteKey(id, key: key) }

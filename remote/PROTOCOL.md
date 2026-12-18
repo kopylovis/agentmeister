@@ -364,6 +364,9 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
 - `choice-key {tab, key, question, mark?}`, answered with `ok`, answers with an option. The Mac presses the key only if the same question with
   this option is still on the screen, otherwise `gone`. `mark` comes back as it was in `choice`. It covers the whole text of the dialog, because
   "Do you want to proceed?" is the same for every command. Without it the Mac compares with the last question it sent on this channel.
+  A Claude Code dialog whose options have no numbers (the folder trust question: "❯ No, exit", "Yes, I trust this
+  folder", "Enter to confirm") still arrives as `kind: "dialog"` with keys `1`, `2`, … in screen order. For such a dialog
+  the Mac doesn't type the digit: it moves the selection with arrow keys from where it is now and presses Enter.
 - `card-key {tab, key, headline}`, answered with `ok`, presses a card button. The Mac presses it only if the card with this
   headline and this button is still on the screen, otherwise `gone`, because a bare digit would land in the input field or in a permission dialog.
 - `meter` is the session's context and the subscription limits, for Claude Code and Codex. `context {used, size?}` gives the tokens in the
