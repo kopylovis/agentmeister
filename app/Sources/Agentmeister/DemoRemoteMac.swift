@@ -27,8 +27,14 @@ extension RemoteMacMode {
             : scene == "remote-mac-locked" ? .locked : .online
         var approvals: [RemoteApproval] = []
         if scene == "remote-mac-question" {
-            let options = [["label": l.t("Экспоненциальная пауза", "Exponential backoff")], ["label": l.t("Каждые 30 секунд", "Every 30 seconds")]]
-            let alerts = [["label": l.t("В журнал", "Log")], ["label": "Slack"], ["label": l.t("Почта", "Email")]]
+            let options = [["label": l.t("Экспоненциальная пауза", "Exponential backoff"),
+                            "description": l.t("1, 2, 4, 8 секунд, до пяти попыток, с ключом идемпотентности, чтобы банк не списал дважды",
+                                               "1, 2, 4, 8 seconds, up to five tries, with an idempotency key so the bank doesn't charge twice")],
+                           ["label": l.t("Каждые 30 секунд", "Every 30 seconds"),
+                            "description": l.t("Проще, но медленнее, и банк дольше видит одни и те же запросы",
+                                               "Simpler but slower, and the bank sees the same requests for longer")]]
+            let alerts = [["label": l.t("В журнал", "Log")], ["label": "Slack", "description": l.t("Канал #payments-alerts", "The #payments-alerts channel")],
+                          ["label": l.t("Почта", "Email")]]
             let question: [[String: Any]] = [["question": l.t("Вебхук платежей падает с 502, когда банк отвечает дольше 10 секунд, и сейчас мы его просто теряем. "
                                                      + "Как повторять доставку, чтобы не задвоить списание у клиента и не завалить банк повторами?",
                                                      "The payments webhook fails with 502 when the bank takes longer than 10 seconds, and right now we "
