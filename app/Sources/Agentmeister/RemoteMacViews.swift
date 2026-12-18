@@ -1113,41 +1113,14 @@ struct RemoteApprovalCard: View {
 
     @ViewBuilder private var questionBody: some View {
         let answers = RemoteQuestion.answers(questions, picked: picked, own: own)
-        ForEach(Array(questions.enumerated()), id: \.offset) { i, q in
-            VStack(alignment: .leading, spacing: 6) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(q.question).font(.system(size: 13)).foregroundStyle(Ink.text).textSelection(.enabled)
-                    if q.multiSelect, q.options.count > 1 {
-                        Text(l.t("Можно выбрать несколько", "You can pick several")).font(.system(size: 11)).foregroundStyle(Ink.muted)
-                    }
-                }
-                FlowLayout {
-                    ForEach(q.options, id: \.label) { o in
-                        let on = picked[i]?.contains(o.label) == true
-                        Button {
-                            if q.multiSelect {
-                                picked[i, default: []].formSymmetricDifference([o.label])
-                            } else {
-                                picked[i] = on ? [] : [o.label]
-                                own[i] = nil
-                            }
-                        } label: {
-                            // квадрат с галочкой: можно несколько, круг: один
-                            Label(o.label, systemImage: q.multiSelect ? (on ? "checkmark.square.fill" : "square")
-                                                                      : (on ? "largecircle.fill.circle" : "circle"))
-                        }
-                        .buttonStyle(ChipStyle(on: on))
-                        .help(o.description)
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                    }
-                }
-                TextField(l.t("Свой ответ", "Your own answer"), text: Binding(get: { own[i] ?? "" }, set: { text in
-                    own[i] = text
-                    if !q.multiSelect && !text.isEmpty { picked[i] = [] }
-                }))
-                .textFieldStyle(.roundedBorder)
-            }
+        // вопросы целиком: терминал над карточкой иначе сжимает текст в одну строку с многоточием. Не влезают
+        // в окно: прокрутка внутри карточки, а поле ввода и кнопки остаются на месте
+        ViewThatFits(in: .vertical) {
+            questionList.frame(maxWidth: .infinity, alignment: .leading)
+            ScrollView { questionList.frame(maxWidth: .infinity, alignment: .leading) }
         }
+        .frame(maxHeight: 420)
+        .fixedSize(horizontal: false, vertical: true)
         HStack(spacing: 8) {
             Spacer()
             Button(l.t("Не отвечать", "Dismiss")) { send(allow: false) }.buttonStyle(PillStyle(small: true))
@@ -1155,6 +1128,47 @@ struct RemoteApprovalCard: View {
                 .buttonStyle(PillStyle(prominent: true, small: true)).disabled(answers == nil)
         }
         .disabled(busy || session.connection != .online)
+    }
+
+    private var questionList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(questions.enumerated()), id: \.offset) { i, q in
+                VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(q.question).font(.system(size: 13)).foregroundStyle(Ink.text).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if q.multiSelect, q.options.count > 1 {
+                            Text(l.t("Можно выбрать несколько", "You can pick several")).font(.system(size: 11)).foregroundStyle(Ink.muted)
+                        }
+                    }
+                    FlowLayout {
+                        ForEach(q.options, id: \.label) { o in
+                            let on = picked[i]?.contains(o.label) == true
+                            Button {
+                                if q.multiSelect {
+                                    picked[i, default: []].formSymmetricDifference([o.label])
+                                } else {
+                                    picked[i] = on ? [] : [o.label]
+                                    own[i] = nil
+                                }
+                            } label: {
+                                // квадрат с галочкой: можно несколько, круг: один
+                                Label(o.label, systemImage: q.multiSelect ? (on ? "checkmark.square.fill" : "square")
+                                                                          : (on ? "largecircle.fill.circle" : "circle"))
+                            }
+                            .buttonStyle(ChipStyle(on: on))
+                            .help(o.description)
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                        }
+                    }
+                    TextField(l.t("Свой ответ", "Your own answer"), text: Binding(get: { own[i] ?? "" }, set: { text in
+                        own[i] = text
+                        if !q.multiSelect && !text.isEmpty { picked[i] = [] }
+                    }))
+                    .textFieldStyle(.roundedBorder)
+                }
+            }
+        }
     }
 
     private func send(allow: Bool, answers: [String: String]? = nil, message: String? = nil) {

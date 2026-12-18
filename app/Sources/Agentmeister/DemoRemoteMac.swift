@@ -29,7 +29,10 @@ extension RemoteMacMode {
         if scene == "remote-mac-question" {
             let options = [["label": l.t("Экспоненциальная пауза", "Exponential backoff")], ["label": l.t("Каждые 30 секунд", "Every 30 seconds")]]
             let alerts = [["label": l.t("В журнал", "Log")], ["label": "Slack"], ["label": l.t("Почта", "Email")]]
-            let question: [[String: Any]] = [["question": l.t("Как повторять вебхук?", "How should the webhook retry?"), "options": options],
+            let question: [[String: Any]] = [["question": l.t("Вебхук платежей падает с 502, когда банк отвечает дольше 10 секунд, и сейчас мы его просто теряем. "
+                                                     + "Как повторять доставку, чтобы не задвоить списание у клиента и не завалить банк повторами?",
+                                                     "The payments webhook fails with 502 when the bank takes longer than 10 seconds, and right now we "
+                                                     + "just drop it. How should delivery retry without charging a customer twice or flooding the bank?"), "options": options],
                                              ["question": l.t("Куда сообщать о неудаче?", "Where should failures go?"), "options": alerts, "multiSelect": true]]
             let text = (try? JSONSerialization.data(withJSONObject: question)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
             approvals = [RemoteApproval(rid: "1", sid: "", tool: "AskUserQuestion", text: text, note: "", cut: false, warning: "",
