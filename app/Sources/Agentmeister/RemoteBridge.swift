@@ -96,6 +96,20 @@ final class RemoteBridge: ObservableObject {
     private var probing = false
     /// Номер подключения: ответы старого WebSocket после переподключения не трогают новое.
     private var generation = 0
+    /// Запрет App Nap, пока включен удаленный доступ. Под заставкой или с выключенным экраном окна приложения не видны,
+    /// и macOS душит его: таймеры, проверка связи и ответы телефонам и другому Mac откладываются, и они видят этот Mac
+    /// отключенным, пока к нему не вернешься. Сон системы это не запрещает: его держит кнопка «Не спать».
+    private var activity: NSObjectProtocol?
+
+    private func keepResponsive(_ on: Bool) {
+        if on, activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                              reason: "Agentmeister remote access")
+        } else if !on, let activity {
+            ProcessInfo.processInfo.endActivity(activity)
+            self.activity = nil
+        }
+    }
 
     func start() {
         guard timer == nil else { return }
@@ -176,6 +190,7 @@ final class RemoteBridge: ObservableObject {
         self.login = login
         disconnect()
         host = nil
+        keepResponsive(false)
         pairing = .idle
         guard let c = next, c.enabled == true else { status = .off; return }
         guard c.ready, login != nil, let mailbox = c.mailbox, let url = c.url, let page = c.page else {
@@ -214,6 +229,7 @@ final class RemoteBridge: ObservableObject {
         host.approvals = approvals
         host.web = RemoteWeb.shared
         self.host = host
+        keepResponsive(true)
         connect()
     }
 
