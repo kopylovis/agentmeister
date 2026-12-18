@@ -1161,6 +1161,17 @@ struct RemoteApprovalCard: View {
                             .accessibilityAddTraits(on ? .isSelected : [])
                         }
                     }
+                    // пояснения вариантов под кнопками, как в самом Claude Code: без них выбор только по названию
+                    let explained = q.options.filter { !$0.description.isEmpty }
+                    if !explained.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(explained, id: \.label) { o in
+                                (Text(o.label).foregroundStyle(Ink.text2).fontWeight(.medium) + Text(" — " + o.description))
+                                    .font(.system(size: 12)).foregroundStyle(Ink.muted).textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
                     TextField(l.t("Свой ответ", "Your own answer"), text: Binding(get: { own[i] ?? "" }, set: { text in
                         own[i] = text
                         if !q.multiSelect && !text.isEmpty { picked[i] = [] }
