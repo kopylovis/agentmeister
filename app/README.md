@@ -206,10 +206,15 @@ icon shows open sessions, the proxy, host-run and quick actions.
 
 ## Updates
 
-A release build updates through Sparkle, like tossling desktop. Once a day it reads
+A release build updates through Sparkle, like tossling desktop. At launch and then once a day it reads
 `https://github.com/kopylovis/agentmeister/releases/latest/download/appcast.xml`, downloads a new version and installs it
 when you quit the app, so the agents in the tabs aren't stopped. A downloaded version can be installed right away from
 the Agentmeister menu with "Restart to Update to <version>", and the tabs come back by themselves.
+
+While a downloaded version waits for the quit, Sparkle doesn't read the appcast, and releases come out several times a
+day. So `Updates.swift` reads it itself on every check: if there is a newer build, it answers Sparkle's prompt about the
+waiting installer with "Skip" (the way Sparkle cancels it) through its own `SPUStandardUserDriver` subclass and checks
+again, and the latest version is downloaded instead.
 
 ### Homebrew packages
 
