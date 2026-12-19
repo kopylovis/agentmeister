@@ -26,6 +26,18 @@ private func parse(_ text: String) -> BrowseRequest? { BrowseRequest.parse(URL(s
     #expect(sub.chrome)
 }
 
+/// Страница от BROWSER открывается там же, где ссылки по клику, но мимо proxy не уходит и вход не трогает.
+@Test func browseFromAgentFollowsLinkPlace() throws {
+    let auto = try #require(parse("agentmeister://browse?url=https%3A%2F%2Fexample.com&place=auto"))
+    #expect(auto.auto && !auto.chrome)
+    #expect(auto.inChrome(linkPlace: .chrome, signIn: false))
+    #expect(!auto.inChrome(linkPlace: .chrome, signIn: true))
+    for place in [LinkPlace.ask, .builtin, .system] { #expect(!auto.inChrome(linkPlace: place, signIn: false)) }
+    // agentmeister browse без --chrome просит встроенное окно, с ним Chrome при любой настройке
+    #expect(!BrowseRequest().inChrome(linkPlace: .chrome, signIn: false))
+    #expect(BrowseRequest(chrome: true).inChrome(linkPlace: .builtin, signIn: false))
+}
+
 /// Ссылку может прислать агент из песочницы: мимо proxy она не открывает ни с какими параметрами.
 @Test func browseLinkNeverGoesDirect() throws {
     let request = try #require(parse("agentmeister://browse?direct=1&place=chrome&url=https%3A%2F%2Fexample.com"))

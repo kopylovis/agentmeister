@@ -182,12 +182,12 @@ final class ProxyBrowser {
         let file = dir.appendingPathComponent("agentmeister-browse")
         let script = """
         #!/bin/sh
-        # Открывает ссылку во встроенном браузере Agentmeister, который ходит в сеть через mihomo.
+        # Открывает ссылку через приложение Agentmeister: во встроенном браузере или в профиле Chrome, оба через mihomo.
         # Его ставит BROWSER во вкладках через proxy. Файл пишет приложение при запуске.
         for u in "$@"; do
           enc=$(/usr/bin/python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$u") || exit 1
           # вкладка, из которой ссылка: приложение откроет ее через подписку этой вкладки
-          /usr/bin/open "agentmeister://browse?url=$enc&tab=${AGENTMEISTER_TAB:-}" || exit 1
+          /usr/bin/open "agentmeister://browse?url=$enc&tab=${AGENTMEISTER_TAB:-}&place=auto" || exit 1
         done
 
         """
