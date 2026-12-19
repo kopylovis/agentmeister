@@ -6,33 +6,34 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>Relay access · Agentmeister</title>
+<link rel="stylesheet" href="/kit/kit.css">
 <link rel="stylesheet" href="/style.css">
 <link rel="icon" href="/icon.png">
 <link rel="alternate" hreflang="ru" href="/ru/access/">
 </head>
 <body>
-<header class="wrap">
+<header class="k-wrap">
 <a class="brand" href="/"><img src="/icon.png" alt="">Agentmeister</a>
 <a href="/access/">Get a key</a>
 <a class="gh" href="https://github.com/kopylovis/agentmeister/blob/main/docs/remote.md">Docs</a>
 <a href="/ru/access/" hreflang="ru" lang="ru">Русский</a>
 </header>
-<main class="wrap narrow">
+<main class="k-wrap narrow">
 <h1>Ask for a relay key</h1>
 <p>The relay connects your Mac to your phone. I run this one myself, so I read each request and reply by email. The iPhone app is <a href="https://testflight.apple.com/join/vsGDyrRV">on TestFlight</a>, and for Android I send an invite along with the key.</p>
-<form method="post" action="https://relay.monoroh.com/v1/request">
+<form class="k-card" method="post" action="https://relay.monoroh.com/v1/request">
 <input type="hidden" name="lang" value="en">
-<label for="email">Your email</label>
-<input id="email" name="email" type="email" required maxlength="200" autocomplete="email" placeholder="name@example.com">
-<label for="about">Android or iPhone, and a few words about you</label>
-<textarea id="about" name="about" rows="4" maxlength="500" required placeholder="iPhone. I write Kotlin and would connect one Mac"></textarea>
+<label class="k-field">Your email
+<input id="email" name="email" type="email" required maxlength="200" autocomplete="email" placeholder="name@example.com"></label>
+<label class="k-field">Android or iPhone, and a few words about you
+<textarea id="about" name="about" rows="4" maxlength="500" required placeholder="iPhone. I write Kotlin and would connect one Mac"></textarea></label>
 <div class="trap" aria-hidden="true"><label for="website">Leave this field empty</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
-<button class="btn go" type="submit">Send</button>
+<button class="k-btn go" type="submit">Send</button>
 </form>
 <p>You can also <a href="https://github.com/kopylovis/agentmeister/blob/main/remote/relay/README.md">run your own relay</a> without a key from me.</p>
-<p class="note">The relay keeps your email and message until I answer. If I give you a key, the email stays next to it so I know whose it is, and goes away when the key is revoked.</p>
+<p class="k-small">The relay keeps your email and message until I answer. If I give you a key, the email stays next to it so I know whose it is, and goes away when the key is revoked.</p>
 </main>
-<footer class="wrap"><p><a href="https://github.com/kopylovis/agentmeister/blob/main/docs/remote.md">Documentation</a></p>
+<footer class="k-wrap"><p><a href="https://github.com/kopylovis/agentmeister/blob/main/docs/remote.md">Documentation</a></p>
 <p>The pairing code stays on the phone, because browsers don't send the part of an address after #. This site has no scripts and no cookies.</p></footer>
 </body>
 </html>
