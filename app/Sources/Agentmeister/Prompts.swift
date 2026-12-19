@@ -6,11 +6,16 @@ struct PromptMark: Equatable {
     /// Сквозной номер строки буфера, как absoluteRow у снимков SwiftTerm: не меняется при прокрутке.
     let row: Int
     let text: String
+    /// Строку с ❯ затерла перерисовка, и метка стоит на первой оставшейся строке запроса: text это не первая строка
+    /// запроса, а одна из следующих.
+    var headless = false
 }
 
 /// Что показать в закрепленной полосе: запрос, его номер из всех и сдвиг вверх, когда снизу подъезжает следующий.
 struct StickyPrompt: Equatable {
     let mark: PromptMark
+    /// Что написать в полосе: строка из вывода, а у метки без ❯ первая строка запроса из переписки.
+    let text: String
     let index: Int
     let total: Int
     let offset: CGFloat
@@ -24,6 +29,8 @@ struct SessionPrompt: Equatable {
     let date: Date
     let firstLine: String
     let renderedFirstLine: String?
+    /// Весь текст запроса одной строкой, для меток без ❯: их строка в выводе из середины запроса. Только у Claude.
+    let flat: String
 
     init(text: String, date: Date, agent: LaunchSpec.Agent) {
         self.text = text
@@ -36,14 +43,19 @@ struct SessionPrompt: Equatable {
         } else {
             renderedFirstLine = nil
         }
+        flat = agent == .claude && text.contains(where: \.isNewline) ? Self.normalized(text) : ""
     }
 
     static func normalized(_ text: String) -> String {
         text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
     }
 
-    func matches(_ shown: String, agent: LaunchSpec.Agent) -> Bool {
+    /// Короче этого строка метки без ❯ с запросом не сверяется: короткий кусок найдется и в чужом запросе.
+    static let headlessMatch = 12
+
+    func matches(_ shown: String, agent: LaunchSpec.Agent, headless: Bool = false) -> Bool {
         guard !firstLine.isEmpty, !shown.isEmpty else { return false }
+        if headless { return shown.count >= Self.headlessMatch && flat.contains(shown) }
         return firstLine.hasPrefix(shown) || renderedFirstLine?.hasPrefix(shown) == true
             || (agent == .claude && shown.hasPrefix(firstLine))
     }
@@ -81,6 +93,8 @@ final class PromptIndex: @unchecked Sendable {
     private var cols = 0
     private var scanned = 0
     private var history: [PromptMark] = []
+    /// Разбор строк на конце прочитанной прокрутки: живой экран продолжает с него.
+    private var markState = MarkState()
     /// Новая ширина, которая еще не простояла settle, и с какого момента она держится.
     private var pendingCols = 0
     private var pendingSince = Date.distantPast
@@ -122,22 +136,23 @@ final class PromptIndex: @unchecked Sendable {
             cols = width
             scanned = 0
             history = []
+            markState.inBlock = false
         }
         scanned = max(scanned, linesTop)
         if let first = history.first, first.row < linesTop {
             history.removeAll { $0.row < linesTop }
         }
-        let mark = { (row: TerminalContentRowSnapshot) in Self.mark(row, agent: agent) }
         while scanned < liveTop {
             let end = min(scanned + 600, liveTop)
             guard let chunk = view.terminalContentSnapshot(region: .rows(scanned..<end)) else { break }
-            history += chunk.rows.compactMap(mark)
+            history += Self.marks(chunk.rows, agent: agent, state: &markState)
             scanned = end
         }
         // не прокручено назад: живой экран и есть видимая часть, второй снимок не нужен
         let liveRows = viewport.capturedRange.lowerBound == liveTop && viewport.rows.count == rows ? viewport.rows
             : view.terminalContentSnapshot(region: .rows(liveTop..<(liveTop + rows)))?.rows ?? []
-        let live = liveRows.compactMap(mark)
+        var liveState = markState
+        let live = Self.marks(liveRows, agent: agent, state: &liveState)
         return .scan(PromptScan(marks: history + live, top: viewport.capturedRange.lowerBound, linesTop: linesTop, rows: rows,
                                 bottom: liveTop + rows))
     }
@@ -159,13 +174,49 @@ final class PromptIndex: @unchecked Sendable {
         return out
     }
 
+    /// Что разбор строк помнит между ними. Claude Code выводит запрос блоком на цветном фоне, ❯ только в первой
+    /// строке, продолжение с отступом. Если перерисовка затерла строку с ❯ (так бывает, когда ширина меняется в
+    /// момент отправки), запрос узнается по началу блока на том же фоне. Цвет фона берется из строк с ❯ этого же
+    /// вывода, а не задан здесь: он свой у каждой темы Claude Code.
+    struct MarkState {
+        var backgrounds: Set<Attribute.Color> = []
+        /// Прошлая строка лежит на фоне запроса.
+        var inBlock = false
+    }
+
+    static func marks(_ rows: [TerminalContentRowSnapshot], agent: LaunchSpec.Agent, state: inout MarkState) -> [PromptMark] {
+        var out: [PromptMark] = []
+        for row in rows {
+            if let mark = mark(row, agent: agent, state: &state) { out.append(mark) }
+        }
+        return out
+    }
+
     static func mark(_ row: TerminalContentRowSnapshot, agent: LaunchSpec.Agent) -> PromptMark? {
+        var state = MarkState()
+        return mark(row, agent: agent, state: &state)
+    }
+
+    static func mark(_ row: TerminalContentRowSnapshot, agent: LaunchSpec.Agent, state: inout MarkState) -> PromptMark? {
+        let wasInBlock = state.inBlock
+        let background = row.cells.first?.attribute.bg
+        state.inBlock = background.map { state.backgrounds.contains($0) } ?? false
         guard !row.isWrapped, let first = row.cells.firstIndex(where: { !$0.isBlank }) else { return nil }
         let cell = row.cells[first]
         switch agent {
         case .agy, .ori: return nil
         case .claude:
-            guard cell.text == "❯", cell.attribute.bg != .defaultColor, cell.attribute.bg != .defaultInvertedColor else { return nil }
+            if cell.text == "❯", cell.attribute.bg != .defaultColor, cell.attribute.bg != .defaultInvertedColor {
+                state.backgrounds.insert(cell.attribute.bg)
+                state.inBlock = true
+            } else {
+                // начало блока на фоне запроса без ❯: отступ продолжения (две клетки и больше), весь на том же фоне
+                guard state.inBlock, !wasInBlock, let background,
+                      let start = row.cells.firstIndex(where: { !$0.isBlank && $0.text != " " }), start >= 2,
+                      row.cells[..<start].allSatisfy({ $0.attribute.bg == background }) else { return nil }
+                let text = row.text.trimmingCharacters(in: .whitespaces)
+                return PromptMark(row: row.absoluteRow, text: text, headless: true)
+            }
         case .codex:
             // У отправленного текста знак бледный, у диктовки красный. В поле ввода знак без затемнения.
             guard first == 0, cell.text == "›", cell.attribute.style.contains(.bold),
@@ -270,12 +321,12 @@ enum SessionPrompts {
         var j = prompts.count - 1
         while i >= 0 && j >= 0 {
             let shown = SessionPrompt.normalized(marks[i].text).trimmingCharacters(in: CharacterSet(charactersIn: "…"))
-            if prompts[j].matches(shown, agent: agent) {
+            if prompts[j].matches(shown, agent: agent, headless: marks[i].headless) {
                 paired[j] = i
                 i -= 1
                 j -= 1
             } else if !shown.isEmpty, j > 0,
-                      let k = (0..<j).reversed().first(where: { prompts[$0].matches(shown, agent: agent) }) {
+                      let k = (0..<j).reversed().first(where: { prompts[$0].matches(shown, agent: agent, headless: marks[i].headless) }) {
                 // запросы между ними в выводе не нашлись (ушли с экрана при перерисовке или из другой вкладки): пропускаем
                 j = k
             } else {
@@ -361,8 +412,9 @@ extension TerminalTab {
             offset = min(0, y(scan.marks[current + 1]) - Self.stickyHeight)
         }
         let mark = scan.marks[current]
-        let date = prompts.entries.first { $0.mark == mark }?.date
-        return StickyPrompt(mark: mark, index: current + 1, total: scan.marks.count, offset: offset, date: date)
+        let entry = prompts.entries.first { $0.mark == mark }
+        let text = mark.headless ? entry.map { String($0.text.prefix(while: { !$0.isNewline })) } ?? mark.text : mark.text
+        return StickyPrompt(mark: mark, text: text, index: current + 1, total: scan.marks.count, offset: offset, date: entry?.date)
     }
 
     /// Прокрутить так, чтобы строка запроса встала первой, а ответ начался под полосой.
@@ -439,7 +491,7 @@ struct StickyPromptBar: View {
             Button { tab.scrollToPrompt(sticky.mark) } label: {
                 HStack(spacing: 8) {
                     Text(tab.spec.codexSession ? "›" : "❯").foregroundStyle(Ink.faint)
-                    Text(sticky.mark.text)
+                    Text(sticky.text)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .foregroundStyle(Ink.text)
@@ -449,7 +501,7 @@ struct StickyPromptBar: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(l.t("К началу ответа на этот запрос", "Back to the start of this answer") + "\n" + sticky.mark.text)
+            .help(l.t("К началу ответа на этот запрос", "Back to the start of this answer") + "\n" + sticky.text)
             if let date = sticky.date {
                 Text(date, format: .dateTime.hour().minute())
                     .font(.system(size: 11))

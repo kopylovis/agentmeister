@@ -41,3 +41,44 @@ private func marks(_ pass: PromptIndex.Pass) -> [String]? {
     let next = SessionPrompt(text: "and test", date: .distantPast, agent: .claude)
     #expect(index.merged(marks, [prompt, next], agent: .claude).count == 2)
 }
+
+/// Запрос Claude Code блоком на фоне bg: ❯ в первой строке (если она не затерта), дальше отступ продолжения.
+private func claudeBlock(_ lines: [String], bg: String = "48;5;237", head: Bool = true) -> String {
+    lines.enumerated().filter { head || $0.offset > 0 }
+        .map { "\u{1b}[\(bg)m\($0.offset == 0 ? "❯" : " ") \($0.element)\u{1b}[0m\r\n" }.joined()
+}
+
+@MainActor @Test func promptBlockWithoutArrowIsFound() {
+    let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 400))
+    view.feed(text: claudeBlock(["first", "first, second line"]) + "answer\r\n  indented answer\r\n"
+              + claudeBlock(["1) lost line", "2) shown line of the prompt", "wrapped tail"], head: false))
+    let index = PromptIndex()
+    guard case .scan(let scan) = index.update(TerminalRef(view: view), agent: .claude) else {
+        Issue.record("expected scan")
+        return
+    }
+    #expect(scan.marks.map(\.text) == ["first", "2) shown line of the prompt"])
+    #expect(scan.marks.map(\.headless) == [false, true])
+}
+
+@MainActor @Test func promptBackgroundComesFromOutput() {
+    // другая тема Claude Code: фон запроса truecolor, и блок без ❯ узнается по нему же
+    let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 400))
+    let bg = "48;2;230;230;230"
+    view.feed(text: claudeBlock(["first"], bg: bg) + "answer\r\n" + claudeBlock(["x", "second prompt line"], bg: bg, head: false)
+              + claudeBlock(["x", "other background"], bg: "48;5;22", head: false))
+    #expect(marks(PromptIndex().update(TerminalRef(view: view), agent: .claude)) == ["first", "second prompt line"])
+}
+
+@Test func headlessMarkMatchesLaterLineOfPrompt() {
+    let marks = [PromptMark(row: 1, text: "build it"),
+                 PromptMark(row: 9, text: "2) по поводу ai кода, что можно", headless: true)]
+    let prompts = [SessionPrompt(text: "build it", date: .distantPast, agent: .claude),
+                   SessionPrompt(text: "1) подключи версию\n2) по поводу ai кода, что можно вынести", date: .distantPast, agent: .claude)]
+    let entries = SessionPrompts.merge(marks, prompts, agent: .claude)
+    #expect(entries.map(\.mark) == marks)
+    #expect(entries.map(\.text) == prompts.map(\.text))
+    // короткая строка без ❯ с перепиской не сверяется: такой кусок найдется и в чужом запросе
+    let short = SessionPrompts.merge([PromptMark(row: 9, text: "2) по", headless: true)], [prompts[1]], agent: .claude)
+    #expect(short.count == 2 && short[0].mark == nil)
+}
