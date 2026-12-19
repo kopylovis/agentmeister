@@ -17,7 +17,7 @@ Colors, the Onest font, buttons, cards and fields come from `kit/`, a copy of `k
 To take a newer tag:
 
 ```sh
-git -C ~/Developer/kitmeister archive v0.15.0 kitmeister-web/kit.css kitmeister-web/fonts | tar -x --strip-components=1 -C remote/page/kit && echo v0.15.0 > remote/page/kit/VERSION
+git -C ~/Developer/kitmeister archive v0.16.0 kitmeister-web/kit.css kitmeister-web/fonts | tar -x --strip-components=1 -C remote/page/kit && echo v0.16.0 > remote/page/kit/VERSION
 ```
 
 It is served by nginx in the relay container (CT 120, `/var/www/phone`, config in the homelab repo). To update:

@@ -29,20 +29,32 @@
   --k-warn-bg:light-dark(#F7EAD4,#3A2C17);
   --k-bad:light-dark(#A3261B,#FF9D8A);
   --k-bad-bg:light-dark(#FBE5E2,#401D18);
+  --k-info:light-dark(#1B57C2,#8DB8FF);
+  --k-info-bg:light-dark(#E4ECFB,#1C2A45);
+  --k-on:light-dark(#FFFFFF,#3A3F4E);
   --k-glow1:light-dark(rgba(84,142,240,.28),rgba(36,104,219,.34));
   --k-glow2:light-dark(rgba(63,182,168,.22),rgba(38,132,120,.26));
   --k-shade:light-dark(0 24px 60px rgba(30,45,80,.2),0 30px 70px rgba(0,0,0,.55));
   --k-radius:28px;
+  --k-radius-box:16px;
+  --k-pad:24px;
+  --k-size:16px;
+  --k-size-s:14px;
+  --k-size-tag:14px;
+  --k-h:44px;
+  --k-h-field:48px;
   --k-font:Onest,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
 }
 :root[data-theme="light"]{color-scheme:light}
 :root[data-theme="dark"]{color-scheme:dark}
+/* A tool with a lot on the screen: <html class="k-dense"> makes text and components smaller */
+:root.k-dense{--k-radius:22px;--k-radius-box:14px;--k-pad:18px;--k-size:14px;--k-size-s:13px;--k-size-tag:12px;--k-h:42px;--k-h-field:42px;}
 
 /* Base */
 *,::before,::after{box-sizing:border-box}
 [hidden]{display:none!important}
-html{background:var(--k-bg);-webkit-text-size-adjust:100%}
-body{margin:0;min-height:100vh;color:var(--k-ink);font:400 16px/1.45 var(--k-font);overflow-wrap:break-word;
+html{background:var(--k-bg);accent-color:var(--k-go);-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100vh;color:var(--k-ink);font:400 var(--k-size)/1.45 var(--k-font);overflow-wrap:break-word;
   background:radial-gradient(900px 620px at 8% -8%,var(--k-glow1),transparent 70%) no-repeat,radial-gradient(800px 620px at 100% 24%,var(--k-glow2),transparent 70%) no-repeat}
 h1,h2,h3,p,ol,ul,dl,dd{margin:0;padding:0}
 h1{font-size:clamp(30px,4.6vw,42px);line-height:1.08;letter-spacing:-.03em;font-weight:700;text-wrap:balance}
@@ -55,35 +67,90 @@ button:disabled{cursor:default}
 svg{flex:none}
 :focus-visible{outline:2px solid var(--k-accent);outline-offset:3px}
 .k-muted{color:var(--k-ink2)}
-.k-small{font-size:14px}
+.k-small{font-size:var(--k-size-s)}
 .k-num{font-variant-numeric:tabular-nums}
 
 /* Layout */
 .k-wrap{width:100%;max-width:1280px;margin:0 auto;padding-left:20px;padding-right:20px}
 .k-stack{display:flex;flex-direction:column;gap:20px}
-.k-card{min-width:0;padding:24px;border-radius:var(--k-radius);background:var(--k-card);border:1px solid var(--k-line)}
+.k-card{min-width:0;padding:var(--k-pad);border-radius:var(--k-radius);background:var(--k-card);border:1px solid var(--k-line)}
+/* .flush has no padding: for lists and sections that set their own */
+.k-card:where(.flush){padding:0}
 
-/* Buttons. The main one is .k-btn.go, a dangerous one .k-btn.bad, a round one with an icon .k-btn.icon */
-.k-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 20px;border-radius:22px;
-  border:1px solid var(--k-line);background:var(--k-soft);color:var(--k-ink);font-weight:600;text-decoration:none;white-space:nowrap}
+/* Buttons. The main one is .k-btn.go, a dangerous one .k-btn.bad, a round one with an icon .k-btn.icon, one that looks like a
+   link .k-btn.text. Size: .small, .large. Width: .block takes the whole line, .grow shares it with its neighbours, .grow-phone
+   does so only on a phone, .grow-wrap goes to its own line under 12rem. .busy shows that the work is going on */
+.k-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;flex-shrink:0;min-height:var(--k-h);padding:0 20px;border-radius:99px;
+  border:1px solid var(--k-line);background:var(--k-soft);color:var(--k-ink);font-size:var(--k-size);font-weight:600;text-decoration:none;white-space:nowrap}
+.k-btn.small{min-height:34px;padding:0 14px;font-size:var(--k-size-s)}
+.k-btn.large{min-height:calc(var(--k-h) + 4px);padding:0 22px}
+.k-btn.block{display:flex;width:100%}
+.k-btn.grow{flex:1 1 0;min-width:0}
+.k-btn.grow-wrap{flex:1 1 12rem}
+@media (max-width:600px){.k-btn.grow-phone{flex:1 1 0}}
 .k-btn.go{border-color:transparent;background:var(--k-go);color:var(--k-on-go)}
 .k-btn.bad{border-color:currentColor;background:var(--k-bad-bg);color:var(--k-bad)}
-.k-btn.icon{width:46px;min-height:46px;padding:0;border-radius:23px}
+.k-btn.icon{width:calc(var(--k-h) + 2px);min-height:calc(var(--k-h) + 2px);padding:0}
+.k-btn.icon.small{width:34px;min-height:34px}
 .k-btn.text{border-color:transparent;background:transparent;color:var(--k-accent);font-weight:500;padding:0 12px}
-.k-btn:disabled{border-color:var(--k-line);background:var(--k-soft);color:var(--k-ink2)}
-@media (hover:hover){.k-btn:not(:disabled):hover{box-shadow:inset 0 0 0 99px var(--k-soft)}}
+.k-btn.icon.text{color:var(--k-ink2);padding:0}
+.k-btn[aria-pressed="true"]{border-color:var(--k-accent);color:var(--k-accent)}
+.k-btn:disabled,.k-btn[aria-disabled="true"]{border-color:var(--k-line);background:var(--k-soft);color:var(--k-ink2);cursor:not-allowed}
+.k-btn.text:disabled{border-color:transparent;background:transparent}
+.k-btn.busy,.k-btn.busy:disabled{cursor:progress}
+.k-btn.go.busy:disabled{border-color:transparent;background:var(--k-go);color:var(--k-on-go);opacity:.85}
+.k-btn.bad.busy:disabled{border-color:currentColor;background:var(--k-bad-bg);color:var(--k-bad)}
+.k-btn.busy::before{content:"";flex:none;width:16px;height:16px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:k-spin .8s linear infinite}
+@keyframes k-spin{to{transform:rotate(360deg)}}
+@media (hover:hover){.k-btn:not(:disabled,[aria-disabled="true"]):hover{box-shadow:inset 0 0 0 99px var(--k-soft)}}
 
-/* A short label: .good, .warn, .bad */
-.k-tag{display:inline-block;padding:2px 10px;border-radius:12px;font-size:14px;font-weight:500;background:var(--k-soft);color:var(--k-ink2)}
+/* A choice of one, links or radio buttons: <div class="k-seg"><a class="on">All</a><a>Mine</a></div>,
+   <div class="k-seg"><label><input type="radio" checked><span>Day</span></label></div> */
+.k-seg{display:inline-flex;gap:2px;max-width:100%;padding:3px;border-radius:99px;background:var(--k-soft);border:1px solid var(--k-line);overflow-x:auto;scrollbar-width:none}
+.k-seg>label{flex:none;position:relative;cursor:pointer}
+.k-seg>label>input{position:absolute;opacity:0;pointer-events:none}
+.k-seg>a,.k-seg>button,.k-seg>label>span{display:inline-flex;flex:none;align-items:center;justify-content:center;gap:6px;min-width:36px;min-height:calc(var(--k-h) - 12px);padding:0 12px;
+  border:0;border-radius:99px;background:transparent;color:var(--k-ink2);font-size:var(--k-size-tag);font-weight:500;text-decoration:none;white-space:nowrap}
+.k-seg>a:hover,.k-seg>button:hover,.k-seg>label:hover>span{color:var(--k-ink)}
+.k-seg>.on,.k-seg>[aria-current]:not([aria-current="false"]),.k-seg>label>input:checked+span{background:var(--k-on);color:var(--k-ink)}
+.k-seg>a:focus-visible,.k-seg>button:focus-visible,.k-seg>label>input:focus-visible+span{outline:2px solid var(--k-accent);outline-offset:-2px}
+
+/* Tabs of a page: <nav class="k-tabs"><a class="k-tab on">Routes</a><a class="k-tab">Devices</a></nav> */
+.k-tabs{display:flex;gap:4px;border-bottom:1px solid var(--k-line);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.k-tab{display:inline-flex;flex:none;align-items:center;gap:6px;min-height:var(--k-h);padding:0 12px;border-bottom:2px solid transparent;color:var(--k-ink2);font-weight:500;text-decoration:none;white-space:nowrap}
+.k-tab:hover{color:var(--k-ink)}
+.k-tab.on{color:var(--k-ink);border-bottom-color:var(--k-accent)}
+
+/* A short label: .good, .warn, .bad, .info. .dot puts a dot before the text, .live makes it breathe, .line and .dashed are outlines */
+.k-tag{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:12px;font-size:var(--k-size-tag);font-weight:500;background:var(--k-soft);color:var(--k-ink2)}
+.k-tag.dot{min-height:24px;font-weight:600;white-space:nowrap}
+.k-tag.dot::before{content:"";flex:none;width:6px;height:6px;border-radius:3px;background:currentColor}
+.k-tag.live{animation:k-breathe 1.8s ease-in-out infinite}
+@keyframes k-breathe{50%{opacity:.55}}
+.k-tag.line,.k-tag.dashed{border:1px solid var(--k-line);color:var(--k-ink)}
+.k-tag.dashed{border:1px dashed var(--k-edge);background:transparent}
 .k-tag.good,.k-note.good{background:var(--k-good-bg);color:var(--k-good)}
 .k-tag.warn,.k-note.warn{background:var(--k-warn-bg);color:var(--k-warn)}
 .k-tag.bad,.k-note.bad{background:var(--k-bad-bg);color:var(--k-bad)}
-.k-note{padding:12px 16px;border-radius:16px;background:var(--k-soft);white-space:pre-line;overflow-wrap:anywhere}
+.k-tag.info,.k-note.info{background:var(--k-info-bg);color:var(--k-info)}
+/* A message. .row puts an icon beside the text. .box is for a title in <b> with text and buttons under it: only the title is colored */
+.k-note{padding:12px 16px;border-radius:var(--k-radius-box);background:var(--k-soft);white-space:pre-line;overflow-wrap:anywhere}
+.k-note.row{display:flex;align-items:center;gap:10px;white-space:normal}
+.k-note.box{display:flex;flex-direction:column;gap:6px;border:1px solid var(--k-line);color:var(--k-ink);white-space:normal}
+.k-note.box>b{font-weight:600}
+.k-note.box.good>b{color:var(--k-good)}
+.k-note.box.warn>b{color:var(--k-warn)}
+.k-note.box.bad>b{color:var(--k-bad)}
+.k-note.box.info>b{color:var(--k-info)}
 
-/* Text field: <label class="k-field">Name <input></label>, or .k-search with an icon before the input */
+/* Text field: <label class="k-field">Name <input></label>, a field without a label is .k-input, or .k-search with an icon before the input */
 .k-field{display:flex;flex-direction:column;gap:6px;font-weight:600}
-.k-field input,.k-field select,.k-field textarea{width:100%;min-height:48px;padding:10px 16px;border:1px solid var(--k-edge);border-radius:16px;background:var(--k-solid);font-weight:400}
-.k-search{display:flex;align-items:center;gap:10px;height:46px;padding:0 16px;border-radius:23px;background:var(--k-card);border:1px solid var(--k-line);color:var(--k-ink2)}
+.k-field :where(input:not([type="checkbox"],[type="radio"]),select,textarea),.k-input{width:100%;min-height:var(--k-h-field);padding:0 16px;border:1px solid var(--k-edge);border-radius:var(--k-radius-box);
+  background:var(--k-solid);color:var(--k-ink);font-size:var(--k-size);font-weight:400}
+textarea.k-input,.k-field textarea{padding:10px 16px}
+.k-input.bad,.k-input[aria-invalid="true"]{border-color:var(--k-bad)}
+.k-input:disabled,.k-input[readonly]{color:var(--k-ink2)}
+.k-search{display:flex;align-items:center;gap:10px;height:calc(var(--k-h) + 2px);padding:0 16px;border-radius:99px;background:var(--k-card);border:1px solid var(--k-line);color:var(--k-ink2)}
 .k-search input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:0;background:transparent;color:var(--k-ink)}
 .k-search:focus-within{outline:2px solid var(--k-accent);outline-offset:2px}
 ::placeholder{color:var(--k-ink2);opacity:1}
@@ -123,10 +190,15 @@ svg{flex:none}
 .k-steps .bad::before{border-color:var(--k-bad);background:var(--k-bad)}
 .k-steps .wait{color:var(--k-ink2)}
 
-/* Dialog on the native <dialog>, on a phone it is a sheet at the bottom edge */
-.k-dialog{width:min(760px,calc(100vw - 40px));max-height:min(86vh,900px);padding:26px;border:1px solid var(--k-line);border-radius:var(--k-radius);background:var(--k-solid);color:var(--k-ink);box-shadow:var(--k-shade);overflow:auto;overscroll-behavior:contain}
+/* Dialog on the native <dialog>, on a phone it is a sheet at the bottom edge. Its width is --w, 760px by default.
+   The padding belongs to the dialog, so a click on it has the dialog as its target too: to close on a click outside compare the
+   coordinates with getBoundingClientRect() */
+.k-dialog{width:min(var(--w,760px),calc(100vw - 40px));max-height:min(86vh,900px);padding:26px;border:1px solid var(--k-line);border-radius:28px;background:var(--k-solid);color:var(--k-ink);box-shadow:var(--k-shade);overflow:auto;overscroll-behavior:contain}
 .k-dialog::backdrop{background:rgba(5,7,12,.55)}
+.k-dialog[open]{animation:k-rise .18s ease-out}
+@keyframes k-rise{from{opacity:0;transform:translateY(6px)}}
 @media (max-width:600px){
-  .k-card{padding:20px}
-  .k-dialog{width:100%;max-width:none;max-height:90vh;margin:auto 0 0;padding:22px 20px calc(22px + env(safe-area-inset-bottom));border-radius:var(--k-radius) var(--k-radius) 0 0}
+  .k-card:where(:not(.flush)){padding:min(20px,var(--k-pad))}
+  .k-dialog{width:100%;max-width:none;max-height:90vh;margin:auto 0 0;padding:22px 20px calc(22px + env(safe-area-inset-bottom));border-radius:28px 28px 0 0}
 }
+@media (prefers-reduced-motion:reduce){.k-dialog[open]{animation:none}}
