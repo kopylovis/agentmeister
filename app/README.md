@@ -265,8 +265,10 @@ editing), terminal search, ⌘↩ and ⌘1…9 can't be changed.
 
 For proxied tabs the app sets `BROWSER` to its own helper, `~/.cache/agentmeister/app/bin/agentmeister-browse`. The path
 has no spaces, because gh and other programs split `BROWSER` on spaces. Claude Code opens pages through `BROWSER`, so
-signing in, OAuth for MCP and other pages from the agent load in the built-in browser, which reaches the network through
-the same mihomo. The helper passes the link to the app with `agentmeister://browse?url=`. Without mihomo the browser
+signing in, OAuth for MCP, artifacts and other pages from the agent go through the same mihomo. They load in the built-in
+browser, or in the separate Chrome profile if it is picked for links in Settings › Proxy. With "Ask"
+or "Default browser" they stay built-in, because the system browser would bypass the proxy. Agent sign-in doesn't follow
+this setting. The helper passes the link to the app with `agentmeister://browse?url=…&place=auto`. Without mihomo the browser
 loads nothing. It has no direct way out except localhost, where the agent receives the sign-in response.
 
 When you click a link in an ordinary proxied tab, the app by default offers to open it in an Agentmeister window, in a
@@ -280,7 +282,7 @@ terminal, and it opens in the same place. That terminal appears in the window if
 ### Browser sheet
 
 Without a link, the browser opens from the ⇧⌘B sheet (`BrowserLaunch.swift`), from the "+" menu and from the menu of the
-menu bar icon. `agentmeister://browse` also understands `via=cascade|<subscription>` and `place=chrome`, and without
+menu bar icon. `agentmeister://browse` also understands `via=cascade|<subscription>` and `place=chrome|auto`, and without
 `url` it opens the start page of the exit. `agentmeister browse` and the MCP tool `open_browser` (`lib/browse.py`) send
 the same link, and take the session's route from its `MNRH_PROXY` or `HTTPS_PROXY`.
 

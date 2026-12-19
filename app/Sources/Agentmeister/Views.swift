@@ -397,7 +397,10 @@ struct MainView: View {
                 let spec = workspace.tabs.first { $0.id == request.tab }?.spec
                 let proxy = backend.state.proxy
                 guard let route = request.resolve(tabProxied: spec?.proxied == true, tabVia: spec?.subscription, proxy: proxy) else { return }
-                BrowserLauncher.open(request.url, chrome: request.chrome, route: route, proxy: proxy)
+                // открытый диалог входа забирает страницу себе, где бы ни открывались остальные
+                if request.auto, let page = request.url, ProxyBrowser.shared.offer(page) { return }
+                let chrome = request.inChrome(linkPlace: BrowserSettings.linkPlace, signIn: spec?.signIn == true || spec?.signInDialog == true)
+                BrowserLauncher.open(request.url, chrome: chrome, route: route, proxy: proxy)
                 return
             }
             // agentmeister://onboarding?step=N открывает мастер первого запуска на шаге N (с нуля)

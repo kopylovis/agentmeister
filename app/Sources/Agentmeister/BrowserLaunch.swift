@@ -77,7 +77,8 @@ enum BrowserRoute: Hashable {
 
 /// agentmeister://browse. Его шлют помощник BROWSER во вкладке через proxy, команда agentmeister browse и
 /// MCP-инструмент open_browser. url страница (без него стартовая страница выхода), tab вкладка, откуда пришел
-/// запрос, via cascade или имя подписки (без него маршрут вкладки), place=chrome профиль Chrome. Мимо proxy ссылка
+/// запрос, via cascade или имя подписки (без него маршрут вкладки), place=chrome профиль Chrome, place=auto (его шлет
+/// помощник BROWSER) место ссылок из настроек. Мимо proxy ссылка
 /// не открывает: ее может прислать агент из песочницы, а tab он пишет сам. Напрямую только из листа ⌘⇧B.
 struct BrowseRequest: Equatable {
     var url: URL?
@@ -85,6 +86,8 @@ struct BrowseRequest: Equatable {
     /// Nil значит маршрут вкладки.
     var route: BrowserRoute?
     var chrome = false
+    /// Страницу открыл агент через BROWSER: место берется из настройки ссылок.
+    var auto = false
 
     static func parse(_ link: URL) -> BrowseRequest? {
         guard link.scheme == "agentmeister", link.host() == "browse" else { return nil }
@@ -100,6 +103,7 @@ struct BrowseRequest: Equatable {
         }
         request.tab = value("tab").flatMap { UUID(uuidString: $0) }
         request.chrome = value("place") == "chrome"
+        request.auto = value("place") == "auto"
         if let via = value("via") {
             // имя подписки попадает в имя папки профиля Chrome: только как у proxy add, без путей
             guard via == "cascade" || via.range(of: #"^[a-z][a-z0-9-]{0,19}\z"#, options: .regularExpression) != nil
@@ -107,6 +111,13 @@ struct BrowseRequest: Equatable {
             request.route = via == "cascade" ? .cascade : .subscription(via)
         }
         return request
+    }
+
+    /// Открыть ли в профиле Chrome. Страница от BROWSER идет туда, только если Chrome выбран для ссылок. "Спрашивать" и
+    /// "Браузер по умолчанию" остаются встроенным окном: агент открывает страницу без клика, а браузер системы ушел бы
+    /// мимо proxy. Вход в агента тоже во встроенном окне, как ссылки по клику из вкладки входа.
+    func inChrome(linkPlace: LinkPlace, signIn: Bool) -> Bool {
+        chrome || (auto && linkPlace == .chrome && !signIn)
     }
 
     /// Маршрут с учетом вкладки. Nil значит не открывать: подписки больше нет.

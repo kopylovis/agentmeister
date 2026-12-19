@@ -1269,9 +1269,9 @@ struct ProxyHostRunPane: View {
             }
             GlassSection(spacing: 10) {
                 Text(l.t("Браузер через proxy", "Proxy browser")).font(.system(size: 13, weight: .semibold))
-                SettingsRow(l.t("Страницы от агента во встроенном браузере", "Pages the agent opens go to the built-in browser"),
+                SettingsRow(l.t("Страницы от агента через proxy", "Pages the agent opens go through the proxy"),
                             titleFont: .system(size: 13)) {
-                    Toggle(l.t("Страницы от агента во встроенном браузере", "Pages the agent opens go to the built-in browser"), isOn: $browserForAgent)
+                    Toggle(l.t("Страницы от агента через proxy", "Pages the agent opens go through the proxy"), isOn: $browserForAgent)
                         .toggleStyle(.switch)
                         .labelsHidden()
                 }
@@ -1301,8 +1301,8 @@ struct ProxyHostRunPane: View {
                         .onAppear { if !ChromeProfile.installed.contains(where: { $0.id == chromium }) { chromium = ChromeProfile.chosen?.id ?? "" } }
                     }
                 }
-                Note(text: l.t("Вход в агента, OAuth для MCP и другие страницы, которые агент во вкладке через proxy открывает сам, грузятся во встроенном браузере через тот же mihomo. Если mihomo не запущен, браузер ничего не грузит. Ссылку, по которой кликнули во вкладке через proxy, приложение открывает там, где выбрано, или спрашивает. В вопросе можно запомнить выбор.",
-                               "Agent sign-in, MCP OAuth and other pages a proxied tab opens by itself load in the built-in browser through the same mihomo. With mihomo stopped the browser loads nothing. A link you click in a proxied tab opens where you picked, or the app asks. The question can remember your choice."))
+                Note(text: l.t("Страницы, которые агент во вкладке через proxy открывает сам (артефакты, OAuth для MCP), идут через тот же mihomo: в отдельный профиль, если он выбран для ссылок, иначе во встроенный браузер. У входа в агента свое окно и свой выбор. Если mihomo не запущен, браузер ничего не грузит. Ссылку, по которой кликнули во вкладке через proxy, приложение открывает там, где выбрано, или спрашивает. В вопросе можно запомнить выбор.",
+                               "Pages a proxied tab opens by itself (artifacts, MCP OAuth) go through the same mihomo: to the separate profile if you picked it for links, otherwise to the built-in browser. Agent sign-in has its own window and its own choice. With mihomo stopped the browser loads nothing. A link you click in a proxied tab opens where you picked, or the app asks. The question can remember your choice."))
             }
         } else {
             ProgressView()
