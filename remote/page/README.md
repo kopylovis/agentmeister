@@ -12,6 +12,14 @@ steps go above them, because phones land here from the code.
 `/access/sent/` or `/access/error/`. nginx has to allow it: `form-action 'self' https://relay.monoroh.com` in the
 Content-Security-Policy.
 
+Colors, the Onest font, buttons, cards and fields come from `kit/`, a copy of `kitmeister-web` from the tag in
+`kit/VERSION`. Don't edit it, `style.css` has only the layout of this site. nginx has to allow the fonts: `font-src 'self'`.
+To take a newer tag:
+
+```sh
+git -C ~/Developer/kitmeister archive v0.15.0 kitmeister-web/kit.css kitmeister-web/fonts | tar -x --strip-components=1 -C remote/page/kit && echo v0.15.0 > remote/page/kit/VERSION
+```
+
 It is served by nginx in the relay container (CT 120, `/var/www/phone`, config in the homelab repo). To update:
 
 ```sh

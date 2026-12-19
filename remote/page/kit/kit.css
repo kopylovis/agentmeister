@@ -1,0 +1,132 @@
+/* kitmeister-web: the look of my web pages. No build step, no scripts. See README.md */
+@font-face{font-family:Onest;src:url(fonts/onest-latin-400.woff2) format("woff2");font-weight:400;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:Onest;src:url(fonts/onest-latin-500.woff2) format("woff2");font-weight:500;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:Onest;src:url(fonts/onest-latin-600.woff2) format("woff2");font-weight:600;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:Onest;src:url(fonts/onest-latin-700.woff2) format("woff2");font-weight:700;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:Onest;src:url(fonts/onest-cyrillic-400.woff2) format("woff2");font-weight:400;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:Onest;src:url(fonts/onest-cyrillic-500.woff2) format("woff2");font-weight:500;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:Onest;src:url(fonts/onest-cyrillic-600.woff2) format("woff2");font-weight:600;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:Onest;src:url(fonts/onest-cyrillic-700.woff2) format("woff2");font-weight:700;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+
+/* Colors: light, then dark. A page sets its own accent by overriding --k-accent, --k-go and --k-on-go.
+   The system theme is the default, <html data-theme="light|dark"> fixes one. */
+:root{
+  color-scheme:light dark;
+  --k-bg:light-dark(#F1F3F8,#0A0B0F);
+  --k-ink:light-dark(#15171C,#F2F3F7);
+  --k-ink2:light-dark(#555A67,#AEB2BF);
+  --k-card:light-dark(rgba(255,255,255,.82),rgba(38,42,54,.62));
+  --k-solid:light-dark(#FFFFFF,#1B1E27);
+  --k-soft:light-dark(rgba(21,23,28,.05),rgba(255,255,255,.07));
+  --k-line:light-dark(rgba(21,23,28,.1),rgba(255,255,255,.12));
+  --k-edge:light-dark(#7B8090,#747A8A);
+  --k-accent:light-dark(#1B57C2,#8DB8FF);
+  --k-go:light-dark(#2468DB,#2468DB);
+  --k-on-go:light-dark(#FFFFFF,#FFFFFF);
+  --k-good:light-dark(#0B6A5F,#8FE3D6);
+  --k-good-bg:light-dark(#DDEEEC,#19332F);
+  --k-warn:light-dark(#7A4A00,#FFCB8A);
+  --k-warn-bg:light-dark(#F7EAD4,#3A2C17);
+  --k-bad:light-dark(#A3261B,#FF9D8A);
+  --k-bad-bg:light-dark(#FBE5E2,#401D18);
+  --k-glow1:light-dark(rgba(84,142,240,.28),rgba(36,104,219,.34));
+  --k-glow2:light-dark(rgba(63,182,168,.22),rgba(38,132,120,.26));
+  --k-shade:light-dark(0 24px 60px rgba(30,45,80,.2),0 30px 70px rgba(0,0,0,.55));
+  --k-radius:28px;
+  --k-font:Onest,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+:root[data-theme="light"]{color-scheme:light}
+:root[data-theme="dark"]{color-scheme:dark}
+
+/* Base */
+*,::before,::after{box-sizing:border-box}
+[hidden]{display:none!important}
+html{background:var(--k-bg);-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100vh;color:var(--k-ink);font:400 16px/1.45 var(--k-font);overflow-wrap:break-word;
+  background:radial-gradient(900px 620px at 8% -8%,var(--k-glow1),transparent 70%) no-repeat,radial-gradient(800px 620px at 100% 24%,var(--k-glow2),transparent 70%) no-repeat}
+h1,h2,h3,p,ol,ul,dl,dd{margin:0;padding:0}
+h1{font-size:clamp(30px,4.6vw,42px);line-height:1.08;letter-spacing:-.03em;font-weight:700;text-wrap:balance}
+h2{font-size:20px;line-height:1.25;letter-spacing:-.015em;font-weight:600}
+h3{font-size:16px;line-height:1.35;font-weight:600}
+a{color:var(--k-accent)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:default}
+svg{flex:none}
+:focus-visible{outline:2px solid var(--k-accent);outline-offset:3px}
+.k-muted{color:var(--k-ink2)}
+.k-small{font-size:14px}
+.k-num{font-variant-numeric:tabular-nums}
+
+/* Layout */
+.k-wrap{width:100%;max-width:1280px;margin:0 auto;padding-left:20px;padding-right:20px}
+.k-stack{display:flex;flex-direction:column;gap:20px}
+.k-card{min-width:0;padding:24px;border-radius:var(--k-radius);background:var(--k-card);border:1px solid var(--k-line)}
+
+/* Buttons. The main one is .k-btn.go, a dangerous one .k-btn.bad, a round one with an icon .k-btn.icon */
+.k-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 20px;border-radius:22px;
+  border:1px solid var(--k-line);background:var(--k-soft);color:var(--k-ink);font-weight:600;text-decoration:none;white-space:nowrap}
+.k-btn.go{border-color:transparent;background:var(--k-go);color:var(--k-on-go)}
+.k-btn.bad{border-color:currentColor;background:var(--k-bad-bg);color:var(--k-bad)}
+.k-btn.icon{width:46px;min-height:46px;padding:0;border-radius:23px}
+.k-btn.text{border-color:transparent;background:transparent;color:var(--k-accent);font-weight:500;padding:0 12px}
+.k-btn:disabled{border-color:var(--k-line);background:var(--k-soft);color:var(--k-ink2)}
+@media (hover:hover){.k-btn:not(:disabled):hover{box-shadow:inset 0 0 0 99px var(--k-soft)}}
+
+/* A short label: .good, .warn, .bad */
+.k-tag{display:inline-block;padding:2px 10px;border-radius:12px;font-size:14px;font-weight:500;background:var(--k-soft);color:var(--k-ink2)}
+.k-tag.good,.k-note.good{background:var(--k-good-bg);color:var(--k-good)}
+.k-tag.warn,.k-note.warn{background:var(--k-warn-bg);color:var(--k-warn)}
+.k-tag.bad,.k-note.bad{background:var(--k-bad-bg);color:var(--k-bad)}
+.k-note{padding:12px 16px;border-radius:16px;background:var(--k-soft);white-space:pre-line;overflow-wrap:anywhere}
+
+/* Text field: <label class="k-field">Name <input></label>, or .k-search with an icon before the input */
+.k-field{display:flex;flex-direction:column;gap:6px;font-weight:600}
+.k-field input,.k-field select,.k-field textarea{width:100%;min-height:48px;padding:10px 16px;border:1px solid var(--k-edge);border-radius:16px;background:var(--k-solid);font-weight:400}
+.k-search{display:flex;align-items:center;gap:10px;height:46px;padding:0 16px;border-radius:23px;background:var(--k-card);border:1px solid var(--k-line);color:var(--k-ink2)}
+.k-search input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:0;background:transparent;color:var(--k-ink)}
+.k-search:focus-within{outline:2px solid var(--k-accent);outline-offset:2px}
+::placeholder{color:var(--k-ink2);opacity:1}
+.k-check{display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
+.k-check input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--k-go)}
+
+/* Rows that open something: <a class="k-row"><svg><span class="grow">Name</span><span class="k-muted">note</span></a> */
+.k-row{display:flex;align-items:center;gap:14px;min-height:52px;padding:6px 10px;border-radius:14px;color:inherit;text-decoration:none}
+.k-row>svg{color:var(--k-ink2)}
+.k-row .grow{flex:1;min-width:0;font-weight:500}
+/* A large tile with an icon */
+.k-tile{display:flex;flex-direction:column;justify-content:space-between;gap:18px;min-height:150px;padding:18px;border-radius:24px;background:var(--k-card);border:1px solid var(--k-line);color:inherit;text-decoration:none}
+.k-tile .mark{display:grid;place-items:center;width:46px;height:46px;border-radius:15px;background:var(--k-soft);color:var(--k-accent)}
+.k-tile b{display:block;font-size:17px;font-weight:600}
+@media (hover:hover){a.k-row:hover{background:var(--k-soft)}a.k-tile:hover{border-color:var(--k-edge)}}
+
+/* How full: <div class="k-meter"><i></i></div>, the width of <i> is the value. .warn when little is left */
+.k-meter{height:8px;border-radius:4px;background:var(--k-soft);overflow:hidden}
+.k-meter i{display:block;height:100%;border-radius:4px;background:var(--k-accent)}
+.k-meter.warn i{background:var(--k-warn)}
+
+/* Table in its own scrolling box: <div class="k-scroll"><table class="k-table"> */
+.k-scroll{overflow-x:auto}
+.k-table{width:100%;border-collapse:collapse;text-align:left}
+.k-table th,.k-table td{padding:8px 12px;height:52px;border-top:1px solid var(--k-line);font-weight:400}
+.k-table thead th{height:36px;border-top:0;font-size:14px;color:var(--k-ink2)}
+.k-table tbody th{font-weight:500}
+.k-table .end{text-align:right}
+
+/* Steps of a long job: <ol class="k-steps"><li class="done|now|bad|wait"> */
+.k-steps{display:flex;flex-direction:column;gap:10px;list-style:none}
+.k-steps li{display:flex;gap:12px;align-items:flex-start}
+.k-steps li::before{content:"";flex:none;width:18px;height:18px;margin-top:2px;border-radius:9px;border:2px solid var(--k-edge)}
+.k-steps .done::before{border-color:var(--k-accent);background:var(--k-accent)}
+.k-steps .now,.k-steps .bad{font-weight:600}
+.k-steps .now::before{border:5px solid var(--k-accent)}
+.k-steps .bad::before{border-color:var(--k-bad);background:var(--k-bad)}
+.k-steps .wait{color:var(--k-ink2)}
+
+/* Dialog on the native <dialog>, on a phone it is a sheet at the bottom edge */
+.k-dialog{width:min(760px,calc(100vw - 40px));max-height:min(86vh,900px);padding:26px;border:1px solid var(--k-line);border-radius:var(--k-radius);background:var(--k-solid);color:var(--k-ink);box-shadow:var(--k-shade);overflow:auto;overscroll-behavior:contain}
+.k-dialog::backdrop{background:rgba(5,7,12,.55)}
+@media (max-width:600px){
+  .k-card{padding:20px}
+  .k-dialog{width:100%;max-width:none;max-height:90vh;margin:auto 0 0;padding:22px 20px calc(22px + env(safe-area-inset-bottom));border-radius:var(--k-radius) var(--k-radius) 0 0}
+}

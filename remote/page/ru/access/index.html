@@ -6,33 +6,34 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>Доступ к ретранслятору · Agentmeister</title>
+<link rel="stylesheet" href="/kit/kit.css">
 <link rel="stylesheet" href="/style.css">
 <link rel="icon" href="/icon.png">
 <link rel="alternate" hreflang="en" href="/access/">
 </head>
 <body>
-<header class="wrap">
+<header class="k-wrap">
 <a class="brand" href="/ru/"><img src="/icon.png" alt="">Agentmeister</a>
 <a href="/ru/access/">Ключ</a>
 <a class="gh" href="https://github.com/kopylovis/agentmeister/blob/main/docs/ru/remote.md">Документация</a>
 <a href="/access/" hreflang="en" lang="en">English</a>
 </header>
-<main class="wrap narrow">
+<main class="k-wrap narrow">
 <h1>Попросить ключ</h1>
 <p>Ретранслятор связывает твой Mac с телефоном. Этот держу я сам, поэтому читаю каждую заявку и отвечаю письмом. Приложение для iPhone <a href="https://testflight.apple.com/join/vsGDyrRV">лежит в TestFlight</a>, а на Android пришлю приглашение вместе с ключом.</p>
-<form method="post" action="https://relay.monoroh.com/v1/request">
+<form class="k-card" method="post" action="https://relay.monoroh.com/v1/request">
 <input type="hidden" name="lang" value="ru">
-<label for="email">Твоя почта</label>
-<input id="email" name="email" type="email" required maxlength="200" autocomplete="email" placeholder="name@example.com">
-<label for="about">Android или iPhone и пара слов о себе</label>
-<textarea id="about" name="about" rows="4" maxlength="500" required placeholder="iPhone. Пишу на Kotlin, подключу один Mac"></textarea>
+<label class="k-field">Твоя почта
+<input id="email" name="email" type="email" required maxlength="200" autocomplete="email" placeholder="name@example.com"></label>
+<label class="k-field">Android или iPhone и пара слов о себе
+<textarea id="about" name="about" rows="4" maxlength="500" required placeholder="iPhone. Пишу на Kotlin, подключу один Mac"></textarea></label>
 <div class="trap" aria-hidden="true"><label for="website">Оставь это поле пустым</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
-<button class="btn go" type="submit">Отправить</button>
+<button class="k-btn go" type="submit">Отправить</button>
 </form>
 <p>Можно <a href="https://github.com/kopylovis/agentmeister/blob/main/remote/relay/README.ru.md">поставить свой ретранслятор</a>, для него мой ключ не нужен.</p>
-<p class="note">Почта и сообщение лежат на ретрансляторе, пока я не отвечу. Если я выдам ключ, почта останется рядом с ним, чтобы я знал, чей он, и удалится вместе с ключом.</p>
+<p class="k-small">Почта и сообщение лежат на ретрансляторе, пока я не отвечу. Если я выдам ключ, почта останется рядом с ним, чтобы я знал, чей он, и удалится вместе с ключом.</p>
 </main>
-<footer class="wrap"><p><a href="https://github.com/kopylovis/agentmeister/blob/main/docs/ru/remote.md">Документация</a></p>
+<footer class="k-wrap"><p><a href="https://github.com/kopylovis/agentmeister/blob/main/docs/ru/remote.md">Документация</a></p>
 <p>Код подключения остается на телефоне, потому что браузер не отправляет на сервер часть адреса после #. На сайте нет скриптов и cookie.</p></footer>
 </body>
 </html>
