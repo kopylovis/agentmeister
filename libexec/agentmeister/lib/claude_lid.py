@@ -5,8 +5,7 @@ caffeinate -is держит Mac от простоя, а от сети и с за
 Claude, и снимает через GRACE секунд после последней или когда батарея садится до LOW_BATTERY.
 pmset нужен root: agentmeister lid setup ставит правило sudoers ровно на две команды.
 
-Перенесено из mnrh sleep lid. Правило, pid-файл и журнал те же, что у mnrh: уже настроенное правило
-подхватывается, и при обоих установленных сторож все равно один.
+Правило, pid-файл и журнал носят старое имя mnrh: так подхватываются уже поставленное правило и идущий сторож.
 """
 import getpass
 import os
@@ -19,7 +18,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mnrhlib import HOME, config_int, lang, read_config, run, tilde, tr, write_config
 
-# Файлы lid остаются под старым именем mnrh и после agentmeister migrate: pid-файл и журнал общие с mnrh
+# Файлы lid остаются под старым именем mnrh и после agentmeister migrate: там их ищет уже запущенный сторож
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"), "mnrh")
 PIDFILE = os.path.join(STATE, "lid.pid")
 LOG = os.path.join(STATE, "lid.log")
@@ -46,7 +45,7 @@ SESSION = re.compile(r"^(?:\S*/)?caffeinate(?:\s+-\S+)*\s+(?:\S*/)?(?:claude|cod
 # "Не спать" во вкладке приложения: caffeinate -is -w <pid оболочки вкладки>, родитель сам Agentmeister
 APP_SESSION = re.compile(r"^(\S*/)?caffeinate(\s+-\S+)*\s+-w\s+\d+\s*$")
 APP = re.compile(r"(^|/)Agentmeister$")
-# сторож agentmeister (claude_lid.py watch) или mnrh (lid.py watch): pid-файл у них общий
+# сторож agentmeister (claude_lid.py watch) или оставшийся от старых версий mnrh (lid.py watch)
 WATCHER = re.compile(r"(^|[\s/])(claude_)?lid\.py\s+watch(\s|$)")
 
 
