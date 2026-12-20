@@ -208,7 +208,6 @@ HANDLERS = {
     "session_read": lambda a: claude_search.handle("session_read", a),
     "usage_report": claude_usage.handle,
     "codex_context": codex_context.handle,
-    # без полного mnrh этих инструментов нет и в tools/list
     "todo_list": lambda a: mnrh_todo.handle("todo_list", a, os.getcwd()),
     "todo_add": lambda a: mnrh_todo.handle("todo_add", a, os.getcwd()),
     "todo_done": lambda a: mnrh_todo.handle("todo_done", a, os.getcwd()),

@@ -46,9 +46,6 @@ projects_dirs() {
     echo "$p"
   done
 }
-projects_dir() {
-  projects_dirs | head -1
-}
 CLAUDE_BIN="${MNRH_CLAUDE_BIN:-claude}"
 MENU="$LIB/menu.py"
 
@@ -296,13 +293,6 @@ fi
 
 # setup на этом Mac не делали или после обновления в нем появился новый шаг: предложить настроить
 /usr/bin/python3 "$LIB/setup_steps.py" check
-
-DEV=$(projects_dir)
-# папку проектов спрашивает mnrh init, если стоит полный mnrh; без него остаются ~ и пути
-if [ ! -f "$CONF" ] && [ -z "${AGENTMEISTER_PROJECTS:-${MNRH_PROJECTS:-}}" ] && [ ! -d "$DEV" ] && command -v mnrh >/dev/null; then
-  mnrh init --projects-only || exit 1
-  DEV=$(projects_dir)
-fi
 
 dirs=()
 while IFS= read -r root; do
