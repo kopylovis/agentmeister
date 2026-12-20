@@ -34,7 +34,7 @@ def sandbox(files, code, promptsill=False):
                 f.write("#!/bin/sh\n")
             os.chmod(fake, 0o755)
         # тесты сверяют русский вывод, а без lang в config язык берется из macOS
-        config = os.path.join(home, ".config", "mnrh", "config")
+        config = os.path.join(home, ".config", "agentmeister", "config")
         if not os.path.exists(config):
             os.makedirs(os.path.dirname(config), exist_ok=True)
             with open(config, "w") as f:
@@ -76,7 +76,7 @@ def current_hooks():
 
 SETTINGS = ".claude/settings.json"
 RESTART = ".claude/commands/restart.md"
-STATE = ".config/mnrh/claude-setup.json"
+STATE = ".config/agentmeister/claude-setup.json"
 DONE = {"done": ALL, "skipped": []}
 
 

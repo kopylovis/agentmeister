@@ -21,7 +21,11 @@ CACHE_HOME = os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache")
 # Раньше папки agentmeister звались mnrh. Пока их не перенесли (agentmeister migrate), то есть есть
 # ~/.config/mnrh и нет ~/.config/agentmeister, все три места (config, cache, state) берутся по старому имени.
 # Решение одно на все, по папке настроек: случайная пустая ~/.local/state/agentmeister его не меняет.
-LEGACY_DIRS = os.path.isdir(os.path.join(CONFIG_HOME, "mnrh")) and not os.path.isdir(os.path.join(CONFIG_HOME, "agentmeister"))
+# ~/.config/mnrh считается своей, только если в ней есть что-то из LEGACY_MARKERS: config, scroll.json и другие
+# файлы там же заводит и отдельная утилита mnrh. Тот же список в cli.sh, install_claude.sh, restart.zsh и AppDirs.
+LEGACY_MARKERS = ('claude-setup.json', 'proxy', 'host-run', 'todo', 'remote', 'remote-answers')
+LEGACY_DIRS = (not os.path.isdir(os.path.join(CONFIG_HOME, "agentmeister"))
+               and any(os.path.lexists(os.path.join(CONFIG_HOME, "mnrh", m)) for m in LEGACY_MARKERS))
 
 
 def app_dir(base):

@@ -8,9 +8,11 @@ export MNRH_TTY=$TTY
 typeset -g _mnrh_restart_job=${${(%):-%x}:a:h:h:h}/libexec/agentmeister/lib/restart_job.py
 
 _mnrh_restart() {
-  # как mnrhlib.app_dir: старое имя mnrh, пока папки не перенесли (agentmeister migrate)
-  local c=${XDG_CONFIG_HOME:-$HOME/.config} d=$HOME/.cache/agentmeister
-  [[ -d $c/mnrh && ! -d $c/agentmeister ]] && d=$HOME/.cache/mnrh
+  # как mnrhlib.app_dir: старое имя mnrh, пока папки не перенесли (agentmeister migrate), по mnrhlib.LEGACY_MARKERS
+  local c=${XDG_CONFIG_HOME:-$HOME/.config} d=$HOME/.cache/agentmeister m
+  if [[ ! -d $c/agentmeister ]]; then
+    for m in claude-setup.json proxy host-run todo remote remote-answers; do [[ -e $c/mnrh/$m || -L $c/mnrh/$m ]] && { d=$HOME/.cache/mnrh; break; }; done
+  fi
   local f=$d/restart/${TTY:t} out
   local -a job
   while [[ -e $f || -L $f ]]; do

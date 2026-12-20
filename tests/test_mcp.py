@@ -198,8 +198,8 @@ class EnglishDescriptions(unittest.TestCase):
     def listed(self, lang, harness=None):
         conf = tempfile.mkdtemp(prefix="cm-mcp-lang-")
         try:
-            os.makedirs(os.path.join(conf, "mnrh"))
-            with open(os.path.join(conf, "mnrh", "config"), "w") as f:
+            os.makedirs(os.path.join(conf, "agentmeister"))
+            with open(os.path.join(conf, "agentmeister", "config"), "w") as f:
                 f.write(f"lang={lang}\n")
             env = dict(os.environ, XDG_CONFIG_HOME=conf, PYTHONDONTWRITEBYTECODE="1")
             env.pop("MNRH_MCP_HARNESS", None)
