@@ -39,7 +39,6 @@ class Migrate(unittest.TestCase):
         r = run(home, """
             import migrate_dirs as m
             m.blockers = lambda: []
-            m.shutil.which = lambda name: None
             sys.exit(m.main([]))
         """)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -52,20 +51,39 @@ class Migrate(unittest.TestCase):
         r = run(home, "import mnrhlib, proxy; print(mnrhlib.CONFIG, proxy.CONF_DIR)")
         self.assertEqual(r.stdout.split(), [f"{home}/.config/agentmeister/config", f"{home}/.config/agentmeister/proxy"])
 
-    def test_mnrh_keeps_a_link_to_the_config(self):
+    def test_mnrh_keeps_its_files_and_a_separate_config(self):
         home = self.home()
+        own = [f"{home}/.config/mnrh/ipapi.key", f"{home}/.cache/mnrh/maven/x"]
+        for path in own:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write("mnrh")
         r = run(home, """
             import migrate_dirs as m
             m.blockers = lambda: []
-            m.shutil.which = lambda name: "/usr/local/bin/mnrh"
             sys.exit(m.main([]))
         """)
         self.assertEqual(r.returncode, 0, r.stderr)
-        link = f"{home}/.config/mnrh/config"
-        self.assertTrue(os.path.islink(link))
-        self.assertEqual(os.path.realpath(link), os.path.realpath(f"{home}/.config/agentmeister/config"))
+        for path in own:
+            self.assertTrue(os.path.isfile(path), path)
+        copy = f"{home}/.config/mnrh/config"
+        self.assertFalse(os.path.islink(copy))
+        with open(copy) as f:
+            self.assertEqual(f.read(), "lang=ru\n")
         r = run(home, "import mnrhlib; print(mnrhlib.CONFIG)")
         self.assertEqual(r.stdout.strip(), f"{home}/.config/agentmeister/config")
+
+    def test_leaves_mnrh_folders_alone_once_agentmeister_has_its_own(self):
+        home = self.home()
+        os.makedirs(f"{home}/.config/agentmeister")
+        r = run(home, """
+            import migrate_dirs as m
+            m.blockers = lambda: []
+            sys.exit(m.main([]))
+        """)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.isfile(f"{home}/.config/mnrh/config"))
+        self.assertTrue(os.path.isfile(f"{home}/.cache/mnrh/restart/ttys001"))
 
     def test_refuses_inside_a_proxy_session(self):
         home = self.home()

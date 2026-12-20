@@ -6,9 +6,9 @@
 Запускать в обычном терминале, когда закрыты proxy-сессии, mihomo, исполнитель host-run и приложение Agentmeister:
 песочница уже запущенных сессий закрывает ссылки на подписки и белый список host-run по старому пути, и после
 переноса эти правила к новым файлам не относятся. Поэтому перенос из proxy-сессии не делается, и ссылок со
-старого пути на новый не остается. Исключения два: файлы lid (lid.pid, lid.log) остаются в ~/.local/state/mnrh,
-их делит с agentmeister утилита mnrh, и если mnrh установлена, ~/.config/mnrh/config остается ссылкой на новый
-config, потому что mnrh читает его же.
+старого пути на новый не остается. Файлы lid (lid.pid, lid.log) остаются в ~/.local/state/mnrh: там их ищет уже
+запущенный сторож. Собственные файлы отдельной утилиты mnrh (scroll.json, nomusic.json, ipapi.key, кеш maven)
+тоже остаются, и рядом с ними ее копия config. Когда ~/.config/agentmeister уже есть, папки mnrh не трогаются.
 """
 import os
 import shutil
@@ -16,9 +16,12 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CONFIG_HOME, HOME, STATE_HOME, tilde, tr  # noqa: E402
+from mnrhlib import CONFIG_HOME, HOME, LEGACY_DIRS, STATE_HOME, tilde, tr  # noqa: E402
 
 LID_FILES = ("lid.pid", "lid.log")
+# Файлы отдельной утилиты mnrh в тех же папках: agentmeister их не читает и с собой не забирает
+MNRH_CONFIG = ("scroll.json", "nomusic.json", "ipapi.key")
+MNRH_CACHE = ("scroll.json", "nomusic.json", "maven")
 
 HELP_EN = """agentmeister migrate: move the folders with the old name mnrh to agentmeister folders.
 
@@ -29,18 +32,19 @@ ones (mnrhlib.app_dir).
 Run it in a regular terminal with proxy sessions, mihomo, the host-run runner and the Agentmeister app closed.
 The sandbox of running sessions locks the subscription links and the host-run allowlist by the old path, and
 after the move those rules don't apply to the new files. So the move doesn't run from a proxy session, and no
-links from the old path to the new one are left. There are two exceptions. The lid files (lid.pid, lid.log)
-stay in ~/.local/state/mnrh because the mnrh utility shares them with agentmeister. And if mnrh is installed,
-~/.config/mnrh/config stays as a link to the new config, because mnrh reads the same file."""
+links from the old path to the new one are left. The lid files (lid.pid, lid.log) stay in ~/.local/state/mnrh,
+where a running watcher looks for them. The separate mnrh utility keeps its own files (scroll.json, nomusic.json,
+ipapi.key, the maven cache) and gets its own copy of config next to them. Once ~/.config/agentmeister exists, the
+mnrh folders are left alone."""
 
 
 def places():
     """[(старая, новая, что оставить на месте)], конфиг последним: его перенос переключает agentmeister на новые."""
     caches = []
     for base in dict.fromkeys([os.path.join(HOME, ".cache"), os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache")]):
-        caches.append((os.path.join(base, "mnrh"), os.path.join(base, "agentmeister"), ()))
+        caches.append((os.path.join(base, "mnrh"), os.path.join(base, "agentmeister"), MNRH_CACHE))
     return caches + [(os.path.join(STATE_HOME, "mnrh"), os.path.join(STATE_HOME, "agentmeister"), LID_FILES),
-                     (os.path.join(CONFIG_HOME, "mnrh"), os.path.join(CONFIG_HOME, "agentmeister"), ())]
+                     (os.path.join(CONFIG_HOME, "mnrh"), os.path.join(CONFIG_HOME, "agentmeister"), MNRH_CONFIG)]
 
 
 def running(pidfile):
@@ -103,9 +107,10 @@ def main(args):
         print("\nagentmeister migrate [--dry-run]")
         return 0
     todo = [(o, n, k) for o, n, k in places() if os.path.isdir(o) and not os.path.islink(o)
-            and any(name not in k for name in os.listdir(o))]
+            and any(name not in k for name in os.listdir(o))] if LEGACY_DIRS else []
     if not todo:
-        print(tr("Переносить нечего: папок mnrh нет.", "Nothing to move: there are no mnrh folders."))
+        print(tr("Переносить нечего: agentmeister уже работает со своими папками.",
+                 "Nothing to move: agentmeister already uses its own folders."))
         return 0
     for old, new, keep in todo:
         print(f"{tilde(old)} → {tilde(new)}" + (tr(f" (кроме {', '.join(keep)})", f" (except {', '.join(keep)})") if keep else ""))
@@ -123,11 +128,11 @@ def main(args):
         problems += clashes
     config_old = os.path.join(CONFIG_HOME, "mnrh")
     config_new = os.path.join(CONFIG_HOME, "agentmeister", "config")
-    if shutil.which("mnrh") and os.path.exists(config_new) and not os.path.lexists(os.path.join(config_old, "config")):
-        os.makedirs(config_old, exist_ok=True)
-        os.symlink(config_new, os.path.join(config_old, "config"))
-        print(tr(f"{tilde(config_old)}/config теперь ссылка на новый config: его читает mnrh",
-                 f"{tilde(config_old)}/config now links to the new config, mnrh reads it"))
+    copy = os.path.join(config_old, "config")
+    if any(os.path.exists(os.path.join(config_old, n)) for n in MNRH_CONFIG) and os.path.exists(config_new) \
+            and not os.path.lexists(copy):
+        shutil.copy2(config_new, copy)
+        print(tr(f"{tilde(copy)}: отдельная копия для утилиты mnrh", f"{tilde(copy)}: a separate copy for the mnrh utility"))
     for path in problems:
         print(tr(f"! {tilde(path)} уже есть, старый файл оставил на месте", f"! {tilde(path)} already exists, kept the old one in place"))
     print(tr("Готово. Открой приложение и сессии заново, они возьмут новые пути.",

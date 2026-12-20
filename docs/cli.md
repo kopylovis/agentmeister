@@ -155,5 +155,4 @@ the battery drops to 15% (`agentmeister lid battery <%>` sets another level), wi
 
 `agentmeister lid` shows whether the watcher holds the lid now. `off` turns the mode off and keeps the rule, so `on`
 brings it back without a password. `release` lets go until the next caffeinate session, and `remove` turns the mode off
-and deletes the rule. The watcher's log is `~/.local/state/mnrh/lid.log`. The rule and the watcher are shared with
-`mnrh sleep lid`, so if you set it up in mnrh, agentmeister picks it up.
+and deletes the rule. The watcher's log is `~/.local/state/mnrh/lid.log`.

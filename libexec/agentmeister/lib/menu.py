@@ -425,7 +425,7 @@ _ICONS = None
 
 
 def config_value(key):
-    """Строка key=значение из ~/.config/agentmeister/config, общего для agentmeister и mnrh."""
+    """Строка key=значение из ~/.config/agentmeister/config."""
     from mnrhlib import CONFIG as path
     try:
         with open(path, encoding="utf-8") as f:
