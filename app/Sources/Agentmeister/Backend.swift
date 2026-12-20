@@ -6,20 +6,31 @@ import Foundation
 /// интерактивный вход (-l -i): PATH часто дописывают в .zshrc, а zsh -l его не читает.
 /// Папки agentmeister, как mnrhlib.app_dir: раньше они звались mnrh. Пока их не перенесли (agentmeister migrate),
 /// то есть есть ~/.config/mnrh и нет ~/.config/agentmeister, берется старое имя. Кеш в ~/.cache, как mnrhlib.CACHE.
+/// ~/.config/mnrh своя, только если в ней есть файл agentmeister (mnrhlib.LEGACY_MARKERS): config там заводит и
+/// отдельная утилита mnrh.
 enum AppDirs {
     static var configHome: String {
         LoginEnvironment.shared["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : $0 }
             ?? (NSHomeDirectory() as NSString).appendingPathComponent(".config")
     }
 
-    static var name: String {
+    static let legacyMarkers = ["claude-setup.json", "proxy", "host-run", "todo", "remote", "remote-answers"]
+
+    static var name: String { name(configHome: configHome) }
+
+    static func name(configHome: String) -> String {
         let fm = FileManager.default
-        func isDir(_ path: String) -> Bool {
-            var dir: ObjCBool = false
-            return fm.fileExists(atPath: path, isDirectory: &dir) && dir.boolValue
-        }
         let base = configHome as NSString
-        return isDir(base.appendingPathComponent("mnrh")) && !isDir(base.appendingPathComponent("agentmeister")) ? "mnrh" : "agentmeister"
+        var dir: ObjCBool = false
+        if fm.fileExists(atPath: base.appendingPathComponent("agentmeister"), isDirectory: &dir) && dir.boolValue {
+            return "agentmeister"
+        }
+        let old = base.appendingPathComponent("mnrh") as NSString
+        let own = legacyMarkers.contains {
+            let path = old.appendingPathComponent($0)
+            return fm.fileExists(atPath: path) || (try? fm.destinationOfSymbolicLink(atPath: path)) != nil
+        }
+        return own ? "mnrh" : "agentmeister"
     }
 
     static var config: String { (configHome as NSString).appendingPathComponent(name) }

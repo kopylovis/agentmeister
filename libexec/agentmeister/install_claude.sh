@@ -5,7 +5,12 @@ set -eu
 ui_lang() {
   local v="" cfg="${XDG_CONFIG_HOME:-$HOME/.config}" conf
   case "${AGENTMEISTER_LANG:-}" in [Rr][Uu]) echo ru; return 0 ;; [Ee][Nn]) echo en; return 0 ;; esac
-  if [ -d "$cfg/mnrh" ] && [ ! -d "$cfg/agentmeister" ]; then conf="$cfg/mnrh/config"; else conf="$cfg/agentmeister/config"; fi
+  conf="$cfg/agentmeister/config"
+  if [ ! -d "$cfg/agentmeister" ]; then
+    for m in claude-setup.json proxy host-run todo remote remote-answers; do
+      if [ -e "$cfg/mnrh/$m" ] || [ -L "$cfg/mnrh/$m" ]; then conf="$cfg/mnrh/config"; break; fi
+    done
+  fi
   if [ -f "$conf" ]; then
     v=$(sed -n '/^[[:space:]]*lang[[:space:]]*=/{s/^[^=]*=[[:space:]]*//;s/[[:space:]]*$//;p;}' "$conf" | tail -1)
   fi

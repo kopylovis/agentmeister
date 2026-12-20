@@ -34,6 +34,30 @@ class Migrate(unittest.TestCase):
         r = run(home, "import mnrhlib; print(mnrhlib.CONFIG, mnrhlib.CACHE)")
         self.assertEqual(r.stdout.split(), [f"{home}/.config/mnrh/config", f"{home}/.cache/mnrh"])
 
+    def test_a_folder_of_the_mnrh_utility_is_not_ours(self):
+        home = tempfile.mkdtemp(prefix="cm-migrate-")
+        for name in ("config", "scroll.json", "ipapi.key"):
+            os.makedirs(f"{home}/.config/mnrh", exist_ok=True)
+            with open(f"{home}/.config/mnrh/{name}", "w") as f:
+                f.write("lang=ru\n")
+        r = run(home, "import mnrhlib; print(mnrhlib.CONFIG, mnrhlib.CACHE)")
+        self.assertEqual(r.stdout.split(), [f"{home}/.config/agentmeister/config", f"{home}/.cache/agentmeister"])
+        os.makedirs(f"{home}/.config/mnrh/proxy")
+        r = run(home, "import mnrhlib; print(mnrhlib.CONFIG)")
+        self.assertEqual(r.stdout.strip(), f"{home}/.config/mnrh/config")
+
+    def test_markers_are_the_same_everywhere(self):
+        r = run(tempfile.mkdtemp(prefix="cm-migrate-"), "import mnrhlib; print(' '.join(mnrhlib.LEGACY_MARKERS))")
+        markers = r.stdout.strip()
+        repo = os.path.dirname(os.path.dirname(os.path.dirname(LIB)))
+        for rel in ("libexec/agentmeister/cli.sh", "libexec/agentmeister/install_claude.sh",
+                    "share/agentmeister/restart.zsh", "app/Sources/Agentmeister/Tabs.swift"):
+            with open(os.path.join(repo, rel), encoding="utf-8") as f:
+                self.assertIn(f"for m in {markers}; do", f.read(), rel)
+        with open(os.path.join(repo, "app/Sources/Agentmeister/Backend.swift"), encoding="utf-8") as f:
+            swift = f.read()
+        self.assertIn("legacyMarkers = [" + ", ".join(f'"{m}"' for m in markers.split()) + "]", swift)
+
     def test_migrate_moves_everything_but_lid_and_flips_paths(self):
         home = self.home()
         r = run(home, """

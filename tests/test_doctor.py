@@ -52,7 +52,7 @@ class Doctor(unittest.TestCase):
     def doctor_in_fresh_home(self, lang):
         home = tempfile.mkdtemp(prefix="cm-doctor-")
         # без lang в config язык берется из macOS, тест закрепляет его
-        config = os.path.join(home, ".config", "mnrh", "config")
+        config = os.path.join(home, ".config", "agentmeister", "config")
         os.makedirs(os.path.dirname(config))
         with open(config, "w") as f:
             f.write(f"lang={lang}\n")

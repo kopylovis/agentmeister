@@ -497,7 +497,9 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     [[ -n $j && -f $j ]] || exit $r
     t=${TTY:-$(tty)}
     c=${XDG_CONFIG_HOME:-$HOME/.config} d=$HOME/.cache/agentmeister
-    [[ -d $c/mnrh && ! -d $c/agentmeister ]] && d=$HOME/.cache/mnrh
+    if [[ ! -d $c/agentmeister ]]; then
+      for m in claude-setup.json proxy host-run todo remote remote-answers; do [[ -e $c/mnrh/$m || -L $c/mnrh/$m ]] && { d=$HOME/.cache/mnrh; break; }; done
+    fi
     f=$d/restart/${t:t}
     while [[ -e $f || -L $f ]]; do
       out=$(/usr/bin/python3 -I -B $j take $f) || break

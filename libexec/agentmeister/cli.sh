@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-# как mnrhlib.app_dir: старое имя mnrh, пока папку не перенесли (agentmeister migrate)
+# как mnrhlib.app_dir: старое имя mnrh, пока папку не перенесли (agentmeister migrate). Своей ~/.config/mnrh
+# считается по файлам agentmeister в ней (mnrhlib.LEGACY_MARKERS), а не по config: его заводит и утилита mnrh
 CFG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
-if [ -d "$CFG_HOME/mnrh" ] && [ ! -d "$CFG_HOME/agentmeister" ]; then CONF="$CFG_HOME/mnrh/config"; else CONF="$CFG_HOME/agentmeister/config"; fi
+CONF="$CFG_HOME/agentmeister/config"
+if [ ! -d "$CFG_HOME/agentmeister" ]; then
+  for m in claude-setup.json proxy host-run todo remote remote-answers; do
+    if [ -e "$CFG_HOME/mnrh/$m" ] || [ -L "$CFG_HOME/mnrh/$m" ]; then CONF="$CFG_HOME/mnrh/config"; break; fi
+  done
+fi
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
 
 # язык вывода как mnrhlib.lang(): AGENTMEISTER_LANG, потом lang= в config, потом первый язык macOS
