@@ -133,7 +133,7 @@ test:
 	@printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./bin/agentmeister mcp | grep -q '"slim"'
 	@! MNRH_CLAUDE_HOME=/nonexistent-cm ./bin/agentmeister sessions slim no-such-session >/dev/null 2>&1
 	@! MNRH_CLAUDE_HOME=/nonexistent-cm ./bin/agentmeister sessions show no-such-session >/dev/null
-	@if command -v mnrh >/dev/null; then printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./bin/agentmeister mcp | grep '"session_search"' | grep -q '"session_read"'; fi
+	@printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./bin/agentmeister mcp | grep '"session_search"' | grep -q '"session_read"'
 	@printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | ./bin/agentmeister mcp | grep -q "\"version\": \"$$(cat VERSION)\""
 	@./bin/agentmeister restart -h >/dev/null
 	@./bin/agentmeister forget -h >/dev/null
