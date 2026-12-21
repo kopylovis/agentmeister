@@ -45,7 +45,7 @@ import Testing
 }
 
 @Test func commandSaysWhetherTheRelaySentTheLetter() throws {
-    #expect(IssuedRelayKey.mailed("✓ the key was emailed to a@example.com\namr_x") == true)
+    #expect(IssuedRelayKey.mailed("✓ the email to a@example.com was handed to the mail server. Keep the key until they confirm it arrived\namr_x") == true)
     #expect(IssuedRelayKey.mailed("✗ the email to a@example.com didn't go out\namr_x") == false)
     #expect(IssuedRelayKey.mailed("amr_x") == nil)
     #expect(try #require(RelayKeyList.parse(#"{"required":true,"keys":[],"mail":true}"#)).mail == true)

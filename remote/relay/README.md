@@ -113,6 +113,8 @@ The relay can also email the key itself. Add `--mail-file /etc/agentmeister-rela
 
 The letter goes out when you issue a user key for a request, in the language of the form. `keys approve <id> --no-mail`
 issues the key without it. If the mail server doesn't take the letter, you still get the key and can send it yourself.
+Even an accepted letter can bounce later, and the relay doesn't see that. Keep the key until the person confirms the
+letter arrived.
 
 ### Closing an open relay
 

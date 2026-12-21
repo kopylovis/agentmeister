@@ -188,7 +188,8 @@ class Store(unittest.TestCase):
             return {"keys": {"keys": [], "mail": True, "requests": [{"id": "cc", "email": "max@example.com", "about": "", "at": 1}]},
                     "add": {"id": "bb", "key": "amr_x", "mailed": mailed}}[msg["op"]]
         with mock.patch.object(remote, "admin", admin):
-            self.assertEqual(self.run_cli("keys", "approve", "cc")[1], "✓ the key was emailed to max@example.com\namr_x\n")
+            self.assertEqual(self.run_cli("keys", "approve", "cc")[1],
+                             "✓ the email to max@example.com was handed to the mail server. Keep the key until they confirm it arrived\namr_x\n")
             self.assertEqual(asked[-1], {"op": "add", "name": "max@example.com", "request": "cc", "mail": True})
             mailed = False
             self.assertEqual(self.run_cli("keys", "approve", "cc")[1],

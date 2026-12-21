@@ -272,7 +272,8 @@ def keys_cli(args):
         issued = admin(op="add", request=args[1], **{"name": email, **opts, **mail})
         # строка про письмо перед ключом: ключ всегда последний, по ✓ приложение узнает, что письмо ушло
         if mail:
-            print(tr(f"✓ письмо с ключом отправлено на {email}", f"✓ the key was emailed to {email}") if issued.get("mailed")
+            print(tr(f"✓ письмо на {email} передано почтовому серверу. Сохрани ключ, пока человек не подтвердит, что оно дошло",
+                     f"✓ the email to {email} was handed to the mail server. Keep the key until they confirm it arrived") if issued.get("mailed")
                   else tr(f"✗ письмо на {email} не ушло, отправь ключ сам", f"✗ the email to {email} didn't go out, send the key yourself"))
         print(issued["key"])
     elif args[0] == "dismiss" and len(args) == 2:
