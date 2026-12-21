@@ -540,9 +540,10 @@ struct RelayKeySheet: View {
             Text(l.t("Второй раз ключ не показать. Если потеряется, выдай новый, а этот отзови.", "The key can't be shown again. If it gets lost, issue a new one and revoke this one."))
                 .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             if let email = issued.email, let mailed = issued.mailed {
-                Label(mailed ? l.t("Письмо с ключом отправлено на \(email).", "The key was emailed to \(email).")
+                Label(mailed ? l.t("Письмо на \(email) передано почтовому серверу. Сохрани ключ, пока человек не подтвердит, что оно дошло.",
+                                   "The email to \(email) was handed to the mail server. Keep the key until they confirm it arrived.")
                           : l.t("Письмо на \(email) не ушло. Отправь ключ сам.", "The email to \(email) didn't go out. Send the key yourself."),
-                      systemImage: mailed ? "checkmark.circle" : "exclamationmark.triangle")
+                      systemImage: mailed ? "paperplane" : "exclamationmark.triangle")
                     .font(.system(size: 12)).foregroundStyle(mailed ? Ink.teal : Ink.amber).fixedSize(horizontal: false, vertical: true)
             }
             if issued.shared, issued.isForOthers {
