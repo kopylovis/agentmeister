@@ -2,6 +2,8 @@
 сокетах. Mac и телефон здесь подменены, шифрование Noise ретранслятору не видно и не нужно."""
 import asyncio
 import base64
+import email
+import email.policy
 import hashlib
 import io
 import json
@@ -782,18 +784,38 @@ class MailTest(unittest.TestCase):
             self.assertNotIn("secret", str(e.exception))
         self.mail(shared=False, relay="https://relay.example")
 
+    @staticmethod
+    def parts(letter):
+        letter = email.message_from_bytes(bytes(letter), policy=email.policy.default)
+        return letter, letter.get_body(("plain",)).get_content(), letter.get_body(("html",)).get_content()
+
     def test_letter_in_both_languages(self):
-        en, ru = self.mail().letter("a@example.com", "en", "amr_x"), self.mail().letter("a@example.com", "ru", "amr_x")
+        en, text, html = self.parts(self.mail().letter("a@example.com", "en", "amr_x"))
         self.assertEqual((en["To"], en["Reply-To"], en["Auto-Submitted"]), ("a@example.com", "support@example.com", "auto-generated"))
         self.assertTrue(en["Message-ID"].endswith("@example.com>"))
-        self.assertIn("amr_x\n", en.get_content())
-        self.assertIn(ORIGIN + "/.", en.get_content())
-        self.assertIn("amr_x\n", ru.get_content())
-        self.assertIn(ORIGIN + "/ru/.", ru.get_content())
+        ru, ru_text, ru_html = self.parts(self.mail().letter("a@example.com", "ru", "amr_x"))
         self.assertEqual(ru["Subject"], "Ключ доступа Agentmeister")
-        own = self.mail(shared=False, relay="https://relay.example").letter("a@example.com", "en", "amr_x").get_content()
-        self.assertIn("https://relay.example", own)
-        self.assertNotIn("TestFlight", own)
+        for body, page in ((text, "/\n"), (html, '/"'), (ru_text, "/ru/\n"), (ru_html, '/ru/"')):
+            self.assertIn("amr_x", body)
+            self.assertIn(ORIGIN + page, body)
+        self.assertIn("\namr_x\n", text)      # ключ отдельной строкой, чтобы его было легко выделить
+        own = self.mail(shared=False, relay="https://relay.example/?a=1&b=<2>").letter("a@example.com", "en", "amr_x")
+        _, text, html = self.parts(own)
+        self.assertIn("https://relay.example/?a=1&b=<2>", text)
+        self.assertIn("https://relay.example/?a=1&amp;b=&lt;2&gt;", html)
+        self.assertNotIn("TestFlight", text + html)
+
+    def test_letter_carries_its_icon_and_loads_nothing(self):
+        mail = self.mail()
+        letter, _, html = self.parts(mail.letter("a@example.com", "en", "amr_x"))
+        image = next(p for p in letter.walk() if p.get_content_type() == "image/png")
+        self.assertEqual(image.get_content(), mail.icon)
+        self.assertIn(f'src="cid:{image["Content-ID"][1:-1]}"', html)
+        self.assertNotIn('src="http', html)
+        mail.icon = None    # relay.py скопировали без картинки
+        letter, text, html = self.parts(mail.letter("a@example.com", "en", "amr_x"))
+        self.assertNotIn("<img", html)
+        self.assertIn("amr_x", text)
 
     def test_send_needs_tls_and_keeps_secrets_out_of_the_log(self):
         with mock.patch("smtplib.SMTP_SSL") as ssl_smtp:

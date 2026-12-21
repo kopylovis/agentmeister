@@ -15,7 +15,7 @@ Noise. Ключей у него нет, и содержимого он не ви
 # пользователь без входа и папки
 useradd --system --home /nonexistent --shell /usr/sbin/nologin amrelay
 install -d -m 755 /opt/agentmeister-relay
-install -m 644 relay.py /opt/agentmeister-relay/relay.py
+install -m 644 relay.py letter-icon.png /opt/agentmeister-relay/
 install -d -m 700 -o amrelay /etc/agentmeister-relay
 
 # токен администратора, его один раз вставляют в Agentmeister на Mac
@@ -111,8 +111,9 @@ agentmeister remote keys revoke <id>     # Mac с этим ключом откл
  "from": "Agentmeister <noreply@example.com>", "reply_to": "support@example.com", "relay": "https://relay.example"}
 ```
 
-Письмо уходит, когда ты выдаешь ключ пользователя по заявке, на языке формы. `keys approve <id> --no-mail` выдает ключ
-без письма. Если почтовый сервер письмо не принял, ключ все равно у тебя, и его можно отправить самому.
+Письмо уходит, когда ты выдаешь ключ пользователя по заявке, на языке формы. Файл
+`letter-icon.png` держи рядом с `relay.py`, иконка уходит внутри письма. `keys approve <id> --no-mail` выдает ключ без
+письма. Если почтовый сервер письмо не принял, ключ все равно у тебя, и его можно отправить самому.
 Принятое письмо тоже может потом вернуться, и ретранслятор этого не увидит. Сохрани ключ, пока человек не подтвердит,
 что письмо дошло.
 
