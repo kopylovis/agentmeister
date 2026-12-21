@@ -87,6 +87,14 @@ final class ProjectIcons: ObservableObject {
     private nonisolated static let skip: Set<String> = ["node_modules", ".git", "build", ".build", "Pods", "DerivedData", ".gradle",
                                                         ".worktrees", "dist", "third_party", "vendor", ".venv", "venv", "target", ".next"]
 
+    /// Кеши Unity рядом с ProjectSettings. В Library десятки тысяч файлов: обход упирался в предел раньше, чем доходил
+    /// до иконки. По одному имени не пропускаем, в других проектах Library и Logs бывают своими папками.
+    private nonisolated static func isUnityCache(_ url: URL) -> Bool {
+        guard ["Library", "Temp", "Logs", "obj"].contains(url.lastPathComponent) else { return false }
+        let settings = url.deletingLastPathComponent().appendingPathComponent("ProjectSettings/ProjectVersion.txt")
+        return FileManager.default.fileExists(atPath: settings.path)
+    }
+
     /// Лучший кандидат: чем ближе к иконке приложения и чем мельче вложенность, тем выше.
     nonisolated static func find(in root: String) -> String? {
         let base = URL(fileURLWithPath: root)
@@ -99,7 +107,7 @@ final class ProjectIcons: ObservableObject {
             if seen > 60_000 { break }
             let name = url.lastPathComponent
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                if skip.contains(name) || walker.level > 7 { walker.skipDescendants() }
+                if skip.contains(name) || walker.level > 7 || isUnityCache(url) { walker.skipDescendants() }
                 continue
             }
             let lower = name.lowercased()
