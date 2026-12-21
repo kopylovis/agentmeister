@@ -119,5 +119,10 @@ agentmeister notify         уведомления на Mac и телефон
 - [Телефон, другой Mac и ретранслятор](docs/ru/remote.md)
 - [Сборка из исходников и выпуск версий](docs/ru/development.md)
 
+## Связь
+
+Вопросы, ошибки и ключи к ретранслятору: [support@monoroh.com](mailto:support@monoroh.com). Можно открыть
+[issue](https://github.com/kopylovis/agentmeister/issues).
+
 На скриншотах выдуманные проекты из демо-режима. Как устроено и собирается приложение, описано в
 [app/README.ru.md](app/README.ru.md).

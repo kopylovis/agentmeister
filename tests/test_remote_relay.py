@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import hashlib
+import io
 import json
 import os
 import socket
@@ -12,8 +13,9 @@ import tempfile
 import threading
 import time
 import unittest
-import unittest.mock
 import urllib.parse
+from contextlib import redirect_stderr
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "remote", "relay"))
@@ -548,7 +550,7 @@ class KeysTest(RelayTest):
         """Диск полон: ключ остается в списке, иначе он вернулся бы после перезапуска, а повторить было бы нечего."""
         got = self.admin(op="add", name="A")[1]
         keys = self.relay.keys
-        with unittest.mock.patch.object(keys, "save", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+        with mock.patch.object(keys, "save", side_effect=OSError(28, "full")), self.assertRaises(OSError):
             keys.revoke(got["id"])
         self.assertIsNotNone(keys.find(got["key"]))
         self.assertTrue(keys.revoke(got["id"]))
@@ -558,7 +560,7 @@ class KeysTest(RelayTest):
         sent = []
         self.relay.fcm = types.SimpleNamespace(send=lambda *a: sent.append(a))
         loop = types.SimpleNamespace(run_in_executor=lambda _, f, *a: f(*a))
-        with unittest.mock.patch.object(rl.asyncio, "get_running_loop", lambda: loop):
+        with mock.patch.object(rl.asyncio, "get_running_loop", lambda: loop):
             for n in range(rl.PUSH_PER_KEY_HOUR + 50):
                 box = types.SimpleNamespace(id=f"box{n}", key="k1", admin=False)
                 self.relay.send_push(box, 1, f"token-{n:030d}".encode(), None, rl.PUSH_QUIET)
@@ -694,6 +696,46 @@ class RequestsTest(RelayTest):
         after = self.admin(op="keys")[1]
         self.assertEqual((len(after["keys"]), after["requests"]), (1, []))
 
+    class FakeMail:
+        def __init__(self, ok=True, wait=0):
+            self.sent, self.ok, self.wait = [], ok, wait
+
+        def send(self, email, lang, key):
+            time.sleep(self.wait)
+            self.sent.append((email, lang, key))
+            return self.ok
+
+    def issue(self, email="a@example.com", lang="en", **extra):
+        self.post(email=email, lang=lang)
+        return self.admin(op="add", name=email, request=self.relay.keys.requests[-1]["id"], **extra)[1]
+
+    def test_key_is_mailed_only_when_asked(self):
+        self.assertIs(self.admin(op="keys")[1]["mail"], False)
+        self.assertIs(self.issue(mail=True)["mailed"], False)       # почты нет, а ключ выдан
+        mail = self.relay.mail = self.FakeMail()
+        self.assertIs(self.admin(op="keys")[1]["mail"], True)
+        got = self.issue("b@example.com", "ru", mail=True)
+        self.assertIs(got["mailed"], True)
+        self.assertEqual(mail.sent, [("b@example.com", "ru", got["key"])])
+        self.assertNotIn("mailed", self.issue("c@example.com"))     # прежний Mac письма не просит
+        self.assertNotIn("mailed", self.admin(op="add", name="d@example.com", mail=True)[1])  # без заявки адреса нет
+        self.assertEqual(len(mail.sent), 1)
+
+    def test_admin_key_is_never_mailed(self):
+        mail = self.relay.mail = self.FakeMail()
+        self.assertNotIn("mailed", self.issue(role="admin", mail=True))
+        self.assertEqual(mail.sent, [])
+
+    def test_slow_or_broken_mail_still_gives_the_key(self):
+        self.relay.mail = self.FakeMail(ok=False)
+        got = self.issue(mail=True)
+        self.assertEqual((got["mailed"], got["key"][:4]), (False, "amr_"))
+        self.relay.mail = self.FakeMail(wait=0.5)
+        with mock.patch.object(rl, "MAIL_WAIT", 0.1), redirect_stderr(io.StringIO()):
+            got = self.issue("b@example.com", mail=True)
+        self.assertEqual((got["mailed"], got["key"][:4]), (False, "amr_"))
+        time.sleep(0.5)     # пусть поток с письмом закончит до остановки сервера
+
     def test_dismiss(self):
         self.post(email="a@example.com")
         rid = self.relay.keys.requests[0]["id"]
@@ -716,6 +758,55 @@ class RequestsTest(RelayTest):
     def test_closed_unless_asked_for(self):
         self.relay.requests_page = None
         self.assertIn(b" 404 ", http(self.port, "POST /v1/request HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n"))
+
+
+class MailTest(unittest.TestCase):
+    """Письмо с ключом: настройки, текст и отправка."""
+
+    CONF = {"host": "smtp.example", "user": "noreply@example.com", "password": "secret", "from": "Agentmeister <noreply@example.com>",
+            "reply_to": "support@example.com", "shared": True}
+
+    def mail(self, mode=0o600, **conf):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path = os.path.join(d.name, "mail.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({k: v for k, v in {**self.CONF, **conf}.items() if v is not None}, f)
+        os.chmod(path, mode)
+        return rl.Mail(path, ORIGIN)
+
+    def test_file_is_private_and_complete(self):
+        for bad in ({"mode": 0o644}, {"password": None}, {"from": ""}, {"shared": False}):
+            with self.assertRaises(SystemExit) as e:
+                self.mail(**bad)
+            self.assertNotIn("secret", str(e.exception))
+        self.mail(shared=False, relay="https://relay.example")
+
+    def test_letter_in_both_languages(self):
+        en, ru = self.mail().letter("a@example.com", "en", "amr_x"), self.mail().letter("a@example.com", "ru", "amr_x")
+        self.assertEqual((en["To"], en["Reply-To"], en["Auto-Submitted"]), ("a@example.com", "support@example.com", "auto-generated"))
+        self.assertTrue(en["Message-ID"].endswith("@example.com>"))
+        self.assertIn("amr_x\n", en.get_content())
+        self.assertIn(ORIGIN + "/.", en.get_content())
+        self.assertIn("amr_x\n", ru.get_content())
+        self.assertIn(ORIGIN + "/ru/.", ru.get_content())
+        self.assertEqual(ru["Subject"], "Ключ доступа Agentmeister")
+        own = self.mail(shared=False, relay="https://relay.example").letter("a@example.com", "en", "amr_x").get_content()
+        self.assertIn("https://relay.example", own)
+        self.assertNotIn("TestFlight", own)
+
+    def test_send_needs_tls_and_keeps_secrets_out_of_the_log(self):
+        with mock.patch("smtplib.SMTP_SSL") as ssl_smtp:
+            self.assertTrue(self.mail().send("a@example.com", "en", "amr_x"))
+        ssl_smtp.return_value.login.assert_called_once_with("noreply@example.com", "secret")
+        with mock.patch("smtplib.SMTP") as smtp:
+            self.assertTrue(self.mail(port=587).send("a@example.com", "en", "amr_x"))
+        names = [c[0] for c in smtp.return_value.method_calls]
+        self.assertLess(names.index("starttls"), names.index("login"))
+        log = io.StringIO()
+        with mock.patch("smtplib.SMTP_SSL", side_effect=OSError("a@example.com amr_x secret")), redirect_stderr(log):
+            self.assertFalse(self.mail().send("a@example.com", "en", "amr_x"))
+        self.assertEqual(log.getvalue(), "mail failed: OSError\n")
 
 
 class LimitsTest(RelayTest):

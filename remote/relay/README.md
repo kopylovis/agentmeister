@@ -103,6 +103,17 @@ emails.
 --notify-url https://ntfy.example --notify-topic agentmeister-relay --notify-token-file /etc/agentmeister-relay/notify-token
 ```
 
+The relay can also email the key itself. Add `--mail-file /etc/agentmeister-relay/mail.json` (mode 600, owned by
+`amrelay`). Port 465 uses TLS from the start, any other port uses STARTTLS.
+
+```json
+{"host": "mail.example", "port": 465, "user": "noreply@example.com", "password": "…",
+ "from": "Agentmeister <noreply@example.com>", "reply_to": "support@example.com", "relay": "https://relay.example"}
+```
+
+The letter goes out when you issue a user key for a request, in the language of the form. `keys approve <id> --no-mail`
+issues the key without it. If the mail server doesn't take the letter, you still get the key and can send it yourself.
+
 ### Closing an open relay
 
 Run it with `--keys-file` but without `--require-key` first, hand out the keys, and add `--require-key` after that.

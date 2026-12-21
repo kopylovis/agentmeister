@@ -103,6 +103,17 @@ agentmeister remote keys revoke <id>     # Mac с этим ключом откл
 --notify-url https://ntfy.example --notify-topic agentmeister-relay --notify-token-file /etc/agentmeister-relay/notify-token
 ```
 
+Ретранслятор может и сам отправить ключ письмом. Добавь `--mail-file /etc/agentmeister-relay/mail.json` (права 600,
+владелец `amrelay`). Порт 465 сразу с TLS, остальные через STARTTLS.
+
+```json
+{"host": "mail.example", "port": 465, "user": "noreply@example.com", "password": "…",
+ "from": "Agentmeister <noreply@example.com>", "reply_to": "support@example.com", "relay": "https://relay.example"}
+```
+
+Письмо уходит, когда ты выдаешь ключ пользователя по заявке, на языке формы. `keys approve <id> --no-mail` выдает ключ
+без письма. Если почтовый сервер письмо не принял, ключ все равно у тебя, и его можно отправить самому.
+
 ### Закрытие открытого ретранслятора
 
 Сначала запусти его с `--keys-file` без `--require-key`, раздай ключи, а потом добавь `--require-key`. Mac без ключа в

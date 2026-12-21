@@ -44,6 +44,14 @@ import Testing
     #expect(IssuedRelayKey(name: "a", key: "k", relay: "r", shared: true).mail(L("en")) == nil)
 }
 
+@Test func commandSaysWhetherTheRelaySentTheLetter() throws {
+    #expect(IssuedRelayKey.mailed("✓ the key was emailed to a@example.com\namr_x") == true)
+    #expect(IssuedRelayKey.mailed("✗ the email to a@example.com didn't go out\namr_x") == false)
+    #expect(IssuedRelayKey.mailed("amr_x") == nil)
+    #expect(try #require(RelayKeyList.parse(#"{"required":true,"keys":[],"mail":true}"#)).mail == true)
+    #expect(try #require(RelayKeyList.parse(#"{"required":true,"keys":[]}"#)).mail == nil)
+}
+
 @Test func keyFormSendsTheRoleAndTheLimits() {
     let limits = RelayLimits(macs: 1, phones: 0, rate: 500_000)
     #expect(RelayKeyTask.new.arguments(name: "--odd", role: .user, limits: limits) == ["add", "--macs", "1", "--phones", "0", "--speed", "0.5", "--", "--odd"])
