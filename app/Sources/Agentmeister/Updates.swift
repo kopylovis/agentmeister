@@ -3,6 +3,26 @@ import Combine
 import Sparkle
 import SwiftUI
 
+/// Файл программы, каким он был при запуске. Приложение могут заменить на диске, пока оно работает (host-run install,
+/// DMG поверх открытого). Тогда подпись процесса не сходится с файлом, macOS отказывает Sparkle в авторизации
+/// (-60008), и тот пишет только "An error occurred while launching the installer".
+struct LaunchedBinary: Equatable {
+    let inode: UInt64, size: UInt64, modified: Date
+
+    init?(path: String?) {
+        guard let path, let a = try? FileManager.default.attributesOfItem(atPath: path),
+              let inode = a[.systemFileNumber] as? UInt64, let size = a[.size] as? UInt64,
+              let modified = a[.modificationDate] as? Date else { return nil }
+        (self.inode, self.size, self.modified) = (inode, size, modified)
+    }
+
+    /// Файла нет: его, может быть, как раз меняют, об этом скажет следующая проверка.
+    func replaced(at path: String?) -> Bool {
+        guard let now = LaunchedBinary(path: path) else { return false }
+        return now != self
+    }
+}
+
 /// Обновления через Sparkle, как в tossling desktop. Работают в сборке с подписью Developer ID: в ее Info.plist
 /// есть SUFeedURL, SUPublicEDKey и AgentmeisterDistribution (bundle.sh). Это релиз и сборка для себя (host-run
 /// install) на Mac с сертификатом Developer ID. Sparkle предлагает только сборку новее (CFBundleVersion это время
@@ -36,6 +56,10 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
     /// Чем кончилась последняя проверка, для другого Mac: окон Sparkle ему не видно.
     @Published private(set) var last = RemoteStatus.Update.State.idle
     private var found: String?
+    private var launched: LaunchedBinary?
+
+    /// Приложение заменили на диске: обновиться оно сможет только после перезапуска.
+    var replaced: Bool { launched?.replaced(at: Bundle.main.executablePath) ?? false }
 
     static var distributed: Bool {
         Bundle.main.object(forInfoDictionaryKey: "AgentmeisterDistribution") as? Bool == true
@@ -49,6 +73,7 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
 
     func start() {
         guard Self.distributed, updater == nil else { return }
+        launched = LaunchedBinary(path: Bundle.main.executablePath)
         let driver = UpdateUserDriver(hostBundle: .main, delegate: self)
         driver.owner = self
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self)
@@ -137,6 +162,11 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
 
     private func plainCheck(manual: Bool) {
         guard let updater, !updater.sessionInProgress else { return }
+        if replaced {
+            if last == .checking { last = .failed }
+            if manual { AppDelegate.askRestart(l: L(UserDefaults.standard.string(forKey: "lastLang") ?? "en"), replaced: true) }
+            return
+        }
         if manual {
             updater.checkForUpdates()
         } else if updater.automaticallyDownloadsUpdates {
@@ -188,6 +218,15 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
     }
 
     // MARK: SPUUpdaterDelegate
+
+    /// Ежедневная проверка Sparkle идет мимо plainCheck. Скачанную версию, чей установщик уже запущен, не трогаем.
+    nonisolated func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        let refuse = MainActor.assumeIsolated { replaced && ready == nil && discarding == nil }
+        if refuse {
+            throw NSError(domain: "Agentmeister", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "The app was replaced on disk, restart it to update"])
+        }
+    }
 
     nonisolated func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
                              immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
