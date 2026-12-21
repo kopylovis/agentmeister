@@ -1126,58 +1126,82 @@ class Mail:
         if missing:
             raise SystemExit(f"{path}: не хватает {', '.join(missing)}")
         self.c, self.page = c, page
+        try:    # иконка лежит рядом с relay.py и уходит внутри письма; нет файла, письмо будет без нее
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "letter-icon.png"), "rb") as f:
+                self.icon = f.read()
+        except OSError:
+            self.icon = None
 
     def letter(self, email, lang, key):
         from email.message import EmailMessage
         from email.utils import formatdate, make_msgid, parseaddr
-        ru, c = lang == "ru", self.c
-        page = self.page + ("/ru/" if ru else "/")
-        if ru:
-            pick = 'Раскрой "Ретранслятор" и в строке с адресом нажми "Общий", если такая кнопка есть.' if c.get("shared") \
-                else f'Раскрой "Ретранслятор" и укажи адрес {c["relay"]}'
-            phone = f"Приложение для iPhone ставится по ссылке TestFlight на {page}. На Android приглашение придет отдельным письмом." \
-                if c.get("shared") else f"Приложение для телефона: {page}"
-            subject = "Ключ доступа Agentmeister"
-            text = f"""Привет! Вот твой ключ к ретранслятору Agentmeister:
-
-{key}
-
-1. На Mac открой Agentmeister › Настройки › Удаленный доступ.
-2. {pick}
-3. В строке "Ключ ретранслятора" вставь ключ.
-4. Включи доступ и подключи телефон по QR.
-
-{phone}
-
-Ключ только для тебя, никому его не передавай. Если ты не просил ключ, просто удали это письмо.
-"""
+        c, shared = self.c, self.c.get("shared")
+        if lang == "ru":
+            page = self.page + "/ru/"
+            subject, title = "Ключ доступа Agentmeister", "Твой ключ к ретранслятору"
+            hello = "Привет! Вот твой ключ к ретранслятору Agentmeister:"
+            steps = ["На Mac открой Agentmeister › Настройки › Удаленный доступ.",
+                     'Раскрой "Ретранслятор" и в строке с адресом нажми "Общий", если такая кнопка есть.' if shared
+                     else f'Раскрой "Ретранслятор" и укажи адрес {c["relay"]}',
+                     'В строке "Ключ ретранслятора" вставь ключ.', "Включи доступ и подключи телефон по QR."]
+            phone = "Приложение для iPhone ставится через TestFlight. На Android приглашение придет отдельным письмом." if shared else ""
+            button = "Приложение для телефона"
+            note = "Ключ только для тебя, никому его не передавай. Если ты не просил ключ, просто удали это письмо."
         else:
-            pick = "Open Relay and press Shared in the address row if the button is there." if c.get("shared") \
-                else f"Open Relay and enter the address {c['relay']}"
-            phone = f"The iPhone app installs from the TestFlight link on {page}. For Android, the invite comes in a separate email." \
-                if c.get("shared") else f"The phone app: {page}"
-            subject = "Your Agentmeister access key"
-            text = f"""Hi! Here's your key to the Agentmeister relay:
-
-{key}
-
-1. On the Mac open Agentmeister › Settings › Remote access.
-2. {pick}
-3. Paste the key in the Relay key row.
-4. Turn access on and connect your phone with the QR code.
-
-{phone}
-
-The key is only for you, so please don't pass it on. If you didn't ask for a key, just delete this email.
-"""
+            page = self.page + "/"
+            subject, title = "Your Agentmeister access key", "Your relay key"
+            hello = "Hi! Here's your key to the Agentmeister relay:"
+            steps = ["On the Mac open Agentmeister › Settings › Remote access.",
+                     "Open Relay and press Shared in the address row if the button is there." if shared
+                     else f"Open Relay and enter the address {c['relay']}",
+                     "Paste the key in the Relay key row.", "Turn access on and connect your phone with the QR code."]
+            phone = "The iPhone app installs through TestFlight. For Android, the invite comes in a separate email." if shared else ""
+            button = "Get the phone app"
+            note = "The key is only for you, so please don't pass it on. If you didn't ask for a key, just delete this email."
         m = EmailMessage()
         m["From"], m["To"], m["Subject"], m["Date"] = c["from"], email, subject, formatdate()
-        m["Message-ID"] = make_msgid(domain=parseaddr(c["from"])[1].rpartition("@")[2] or None)
+        domain = parseaddr(c["from"])[1].rpartition("@")[2] or None
+        m["Message-ID"] = make_msgid(domain=domain)
         m["Auto-Submitted"] = "auto-generated"
         if c.get("reply_to"):
             m["Reply-To"] = c["reply_to"]
-        m.set_content(text)
+        listed = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+        m.set_content("\n\n".join(p for p in (hello, key, listed, phone, f"{button}: {page}", note) if p) + "\n")
+        cid = make_msgid(domain=domain) if self.icon else None
+        m.add_alternative(self.html(lang, title, key, steps, phone, button, page, note, cid), subtype="html")
+        if cid:
+            m.get_payload()[1].add_related(self.icon, "image", "png", cid=cid, filename="agentmeister.png", disposition="inline")
         return m
+
+    @staticmethod
+    def html(lang, title, key, steps, phone, button, page, note, cid):
+        """Таблицы и стили в самих тегах: почта понимает только их. Темные цвета в <style>, где почта его читает.
+        Снаружи ничего не грузится."""
+        from html import escape as e
+        font = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif"
+        icon = f'<td width="60"><img src="cid:{e(cid[1:-1])}" width="48" height="48" alt="" style="display:block;border:0"></td>' if cid else ""
+        rows = "".join(f'<tr><td class="n" width="30" valign="top" style="padding:0 0 10px;color:#1B57C2;font-weight:600">{i}.</td>'
+                       f'<td valign="top" style="padding:0 0 10px">{e(s)}</td></tr>' for i, s in enumerate(steps, 1))
+        extra = f'<p style="margin:14px 0 0">{e(phone)}</p>' if phone else ""
+        return f"""<!DOCTYPE html>
+<html lang="{e(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>{e(title)}</title>
+<style>:root{{color-scheme:light dark}}
+@media (prefers-color-scheme:dark){{.bg{{background:#0A0B0F!important}}.card{{background:#1B1E27!important;border-color:#2F333F!important;color:#F2F3F7!important}}
+.key{{background:#0A0B0F!important;border-color:#3A3F4E!important;color:#F2F3F7!important}}.n{{color:#8DB8FF!important}}.soft{{color:#AEB2BF!important}}}}</style></head>
+<body class="bg" style="margin:0;padding:0;background:#F1F3F8">
+<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" style="background:#F1F3F8"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" class="card" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#FFFFFF;border:1px solid #DFE2EA;border-radius:24px;color:#15171C;{font};font-size:16px;line-height:1.5">
+<tr><td style="padding:28px">
+<table role="presentation" cellpadding="0" cellspacing="0"><tr>{icon}<td style="font-size:18px;font-weight:600">Agentmeister</td></tr></table>
+<h1 style="margin:24px 0 16px;font-size:26px;line-height:1.2;font-weight:700">{e(title)}</h1>
+<div class="key" style="padding:16px;background:#F1F3F8;border:1px solid #DFE2EA;border-radius:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;line-height:1.45;word-break:break-all">{e(key)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 0">{rows}</table>{extra}
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:20px 0 0"><tr><td style="background:#2468DB;border-radius:24px">
+<a href="{e(page)}" style="display:inline-block;padding:12px 22px;color:#FFFFFF;text-decoration:none;font-weight:600">{e(button)}</a></td></tr></table>
+<p class="soft" style="margin:24px 0 0;color:#555A67;font-size:14px">{e(note)}</p>
+</td></tr></table></td></tr></table></body></html>
+"""
 
     def send(self, email, lang, key):
         """Принял ли письмо почтовый сервер. В журнал не попадают ни адрес, ни ключ."""

@@ -15,7 +15,7 @@ Proxy Manager.
 # a user that can't log in, and the folders
 useradd --system --home /nonexistent --shell /usr/sbin/nologin amrelay
 install -d -m 755 /opt/agentmeister-relay
-install -m 644 relay.py /opt/agentmeister-relay/relay.py
+install -m 644 relay.py letter-icon.png /opt/agentmeister-relay/
 install -d -m 700 -o amrelay /etc/agentmeister-relay
 
 # the admin token, you paste it into Agentmeister on the Mac once
@@ -111,10 +111,10 @@ The relay can also email the key itself. Add `--mail-file /etc/agentmeister-rela
  "from": "Agentmeister <noreply@example.com>", "reply_to": "support@example.com", "relay": "https://relay.example"}
 ```
 
-The letter goes out when you issue a user key for a request, in the language of the form. `keys approve <id> --no-mail`
-issues the key without it. If the mail server doesn't take the letter, you still get the key and can send it yourself.
-Even an accepted letter can bounce later, and the relay doesn't see that. Keep the key until the person confirms the
-letter arrived.
+The letter goes out when you issue a user key for a request, in the language of the form. Keep `letter-icon.png`
+next to `relay.py`, the letter carries it inside. `keys approve <id> --no-mail` issues the key
+without it. If the mail server doesn't take the letter, you still get the key and can send it yourself. Even an accepted
+letter can bounce later, and the relay doesn't see that. Keep the key until the person confirms the letter arrived.
 
 ### Closing an open relay
 

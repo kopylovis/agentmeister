@@ -4,7 +4,7 @@
 #     -v /etc/agentmeister-relay:/etc/agentmeister-relay:ro agentmeister-relay --open --origin https://relay.example
 FROM python:3.12-alpine
 RUN adduser -D -H -s /sbin/nologin amrelay
-COPY relay.py /opt/agentmeister-relay/relay.py
+COPY relay.py letter-icon.png /opt/agentmeister-relay/
 USER amrelay
 EXPOSE 8790
 HEALTHCHECK --interval=60s --timeout=5s CMD wget -qO- http://127.0.0.1:8790/healthz || exit 1
