@@ -119,5 +119,10 @@ agentmeister notify         notifications on the Mac and the phone
 - [The phone app, another Mac and the relay](docs/remote.md)
 - [Building from source and releasing](docs/development.md)
 
+## Contact
+
+Questions, bugs and relay keys: [support@monoroh.com](mailto:support@monoroh.com). You can also open an
+[issue](https://github.com/kopylovis/agentmeister/issues).
+
 The screenshots show made-up projects from the app's demo mode. [app/README.md](app/README.md) explains how
 the app is built.

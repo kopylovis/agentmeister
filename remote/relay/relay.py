@@ -20,6 +20,7 @@ Mac и телефоном, поэтому ретранслятор ничего 
 присылает ключ вместе с секретом ящика. С --require-key без ключа занять ящик нельзя. На диске только хеши ключей.
 Ключ администратора (ama_) заменяет токен администратора и ничем не ограничен, у ключа пользователя (amr_) свои
 пределы: Mac, телефоны, скорость. С --requests-page люди просят ключ формой на этой странице (POST /v1/request), заявки ждут решения хозяина.
+С --mail-file ретранслятор сам отправляет человеку письмо с ключом, выданным по его заявке.
 """
 from __future__ import annotations
 
@@ -52,6 +53,7 @@ MAX_KEYS = 1000
 MAX_BODY = 8192
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}$")
 MAX_ABOUT = 500
+MAIL_WAIT = 8.0         # сколько выдача ключа ждет почтовый сервер: Mac ждет ответа 15 секунд, а ключ виден только в нем
 MAX_REQUESTS = 200      # заявок ждут решения
 REQUESTS_PER_DAY = 50   # со всех адресов
 REQUESTS_PER_IP = 3     # в сутки
@@ -185,7 +187,7 @@ def own_id(secret):
 
 class Keys:
     """Ключи доступа: {"keys": [{"id", "name", "role", "macs", "phones", "rate", "sha256", "added", "seen"}], "requests": [{"id", "email", "about",
-    "at"}]} в файле с правами 600. Сам ключ виден один раз, в ответе на выдачу. Заявка удаляется, когда хозяин
+    "lang", "at"}]} в файле с правами 600. Сам ключ виден один раз, в ответе на выдачу. Заявка удаляется, когда хозяин
     выдал по ней ключ или отклонил ее."""
 
     def __init__(self, path, macs=3, phones=4, rate=0):
@@ -239,8 +241,8 @@ class Keys:
                 raise
         return item
 
-    def ask(self, email, about):
-        self.requests.append({"id": secrets.token_hex(4), "email": email, "about": about, "at": int(time.time())})
+    def ask(self, email, about, lang="en"):
+        self.requests.append({"id": secrets.token_hex(4), "email": email, "about": about, "lang": lang, "at": int(time.time())})
         try:
             self.save()
         except OSError:
@@ -371,6 +373,7 @@ class Relay:
         self.closing = set()
         self.requests_page = None   # адрес страницы с формой, если заявки принимаются
         self.notify = None          # Notify: сказать хозяину о новой заявке
+        self.mail = None            # Mail: письмо с ключом тому, кто его просил
         self.asked = []             # (когда, адрес) принятых за сутки
 
     # --- HTTP ---
@@ -505,7 +508,7 @@ class Relay:
         if (len(self.keys.requests) >= MAX_REQUESTS or len(self.asked) >= REQUESTS_PER_DAY
                 or sum(1 for a in self.asked if a[1] == ip) >= REQUESTS_PER_IP):
             return False
-        self.keys.ask(email, about)
+        self.keys.ask(email, about, "ru" if fields.get("lang") == "ru" else "en")
         self.asked.append((now, ip))
         if self.notify:
             asyncio.get_running_loop().run_in_executor(None, self.notify.send, len(self.keys.requests))
@@ -553,7 +556,7 @@ class Relay:
                         "onlinePhones": sum(len(b.clients) for b in boxes)}
             return 200, {"required": self.require_key, "defaults": self.keys.defaults,
                          "keys": [shown(k) for k in self.keys.items],
-                         "requests": self.keys.requests}
+                         "requests": self.keys.requests, "mail": self.mail is not None}
         if op == "add":
             name, role, limits = self.key_name(msg), msg.get("role", "user"), self.key_limits(msg)
             if not name:
@@ -563,12 +566,16 @@ class Relay:
             if len(self.keys.items) >= MAX_KEYS:
                 return 429, {"error": "limit"}
             rid = msg.get("request")
-            if rid is not None and not any(r["id"] == rid for r in self.keys.requests):
+            asked = next((r for r in self.keys.requests if r["id"] == rid), None) if rid is not None else None
+            if rid is not None and asked is None:
                 return 404, {"error": "request"}    # по этой заявке ключ уже выдан на другом Mac
             item, key = self.keys.add(name, role, limits)
             if rid is not None:
                 self.keys.dismiss(rid)
-            return 200, {"id": item["id"], "name": name, "role": role, "key": key}
+            out = {"id": item["id"], "name": name, "role": role, "key": key}
+            if msg.get("mail") is True and asked and role == "user":
+                out["mailed"] = await self.mail_key(asked, key)
+            return 200, out
         if op == "set":
             item = next((k for k in self.keys.items if k["id"] == msg.get("id")), None)
             if item is None:
@@ -598,6 +605,17 @@ class Relay:
                 self.drop(b.host, NO_KEY)
             return 200, {"ok": True}
         return 400, {"error": "op"}
+
+    async def mail_key(self, asked, key):
+        """Письмо с ключом. Ключ уже выдан, поэтому любая ошибка почты это только mailed: false."""
+        if self.mail is None:
+            return False
+        sending = asyncio.get_running_loop().run_in_executor(None, self.mail.send, asked["email"], asked.get("lang", "en"), key)
+        try:
+            return await asyncio.wait_for(asyncio.shield(sending), MAIL_WAIT)
+        except asyncio.TimeoutError:
+            print("mail failed: timeout", file=sys.stderr, flush=True)
+            return False
 
     @staticmethod
     def key_name(msg):
@@ -1092,6 +1110,95 @@ class Notify:
             print(f"notify failed: {type(e).__name__}", file=sys.stderr, flush=True)
 
 
+class Mail:
+    """Письмо с ключом через SMTP. Файл с правами 600: {"host", "port": 465, "user", "password", "from", "reply_to",
+    "relay": адрес ретранслятора, "shared": true у общего}. Порт 465 сразу с TLS, остальные через STARTTLS: без
+    шифрования ключ не уходит."""
+
+    def __init__(self, path, page):
+        if os.stat(path).st_mode & 0o077:
+            raise SystemExit(f"{path}: доступен не только владельцу, нужно chmod 600")
+        with open(path, encoding="utf-8") as f:
+            c = json.load(f)
+        missing = [k for k in ("host", "user", "password", "from") if not c.get(k)]
+        if not c.get("shared") and not c.get("relay"):
+            missing.append("relay")
+        if missing:
+            raise SystemExit(f"{path}: не хватает {', '.join(missing)}")
+        self.c, self.page = c, page
+
+    def letter(self, email, lang, key):
+        from email.message import EmailMessage
+        from email.utils import formatdate, make_msgid, parseaddr
+        ru, c = lang == "ru", self.c
+        page = self.page + ("/ru/" if ru else "/")
+        if ru:
+            pick = 'Раскрой "Ретранслятор" и в строке с адресом нажми "Общий", если такая кнопка есть.' if c.get("shared") \
+                else f'Раскрой "Ретранслятор" и укажи адрес {c["relay"]}'
+            phone = f"Приложение для iPhone ставится по ссылке TestFlight на {page}. На Android приглашение придет отдельным письмом." \
+                if c.get("shared") else f"Приложение для телефона: {page}"
+            subject = "Ключ доступа Agentmeister"
+            text = f"""Привет! Вот твой ключ к ретранслятору Agentmeister:
+
+{key}
+
+1. На Mac открой Agentmeister › Настройки › Удаленный доступ.
+2. {pick}
+3. В строке "Ключ ретранслятора" вставь ключ.
+4. Включи доступ и подключи телефон по QR.
+
+{phone}
+
+Ключ только для тебя, никому его не передавай. Если ты не просил ключ, просто удали это письмо.
+"""
+        else:
+            pick = "Open Relay and press Shared in the address row if the button is there." if c.get("shared") \
+                else f"Open Relay and enter the address {c['relay']}"
+            phone = f"The iPhone app installs from the TestFlight link on {page}. For Android, the invite comes in a separate email." \
+                if c.get("shared") else f"The phone app: {page}"
+            subject = "Your Agentmeister access key"
+            text = f"""Hi! Here's your key to the Agentmeister relay:
+
+{key}
+
+1. On the Mac open Agentmeister › Settings › Remote access.
+2. {pick}
+3. Paste the key in the Relay key row.
+4. Turn access on and connect your phone with the QR code.
+
+{phone}
+
+The key is only for you, so please don't pass it on. If you didn't ask for a key, just delete this email.
+"""
+        m = EmailMessage()
+        m["From"], m["To"], m["Subject"], m["Date"] = c["from"], email, subject, formatdate()
+        m["Message-ID"] = make_msgid(domain=parseaddr(c["from"])[1].rpartition("@")[2] or None)
+        m["Auto-Submitted"] = "auto-generated"
+        if c.get("reply_to"):
+            m["Reply-To"] = c["reply_to"]
+        m.set_content(text)
+        return m
+
+    def send(self, email, lang, key):
+        """Принял ли письмо почтовый сервер. В журнал не попадают ни адрес, ни ключ."""
+        import smtplib
+        import ssl
+        c, tls = self.c, ssl.create_default_context()
+        port = int(c.get("port", 465))
+        try:
+            smtp = smtplib.SMTP_SSL(c["host"], port, timeout=MAIL_WAIT, context=tls) if port == 465 \
+                else smtplib.SMTP(c["host"], port, timeout=MAIL_WAIT)
+            with smtp:
+                if port != 465:
+                    smtp.starttls(context=tls)
+                smtp.login(c["user"], c["password"])
+                smtp.send_message(self.letter(email, lang, key))
+            return True
+        except Exception as e:
+            print(f"mail failed: {type(e).__name__}", file=sys.stderr, flush=True)
+            return False
+
+
 async def serve(relay, host, port):
     server = await asyncio.start_server(relay.handle, host, port, limit=16 * 1024)
     print(f"agentmeister relay listening on {host}:{port}", file=sys.stderr, flush=True)
@@ -1119,9 +1226,12 @@ def main(argv=None):
     ap.add_argument("--notify-url", help="сервер ntfy или Tossling: сказать хозяину о новой заявке")
     ap.add_argument("--notify-topic", default="agentmeister-relay")
     ap.add_argument("--notify-token-file")
+    ap.add_argument("--mail-file", help="JSON с доступом к SMTP: письмо с ключом тому, кто просил его на --requests-page")
     a = ap.parse_args(argv)
     if a.requests_page and not (a.keys_file and re.match(r"^https://[a-z0-9.-]+(:\d{1,5})?$", a.requests_page)):
         ap.error("--requests-page нужен вместе с --keys-file, адрес вида https://phone.example")
+    if a.mail_file and not a.requests_page:
+        ap.error("--mail-file нужен вместе с --requests-page")
     if a.require_key and not (a.open and a.keys_file):
         ap.error("--require-key нужен вместе с --open и --keys-file")
     host, _, port = a.listen.rpartition(":")
@@ -1132,6 +1242,8 @@ def main(argv=None):
     relay.requests_page = a.requests_page
     if a.notify_url:
         relay.notify = Notify(a.notify_url, a.notify_topic, read_token(a.notify_token_file, 8) if a.notify_token_file else None)
+    if a.mail_file:
+        relay.mail = Mail(a.mail_file, a.requests_page)
     if a.fcm_key_file:
         relay.fcm = Fcm(a.fcm_key_file)
     try:

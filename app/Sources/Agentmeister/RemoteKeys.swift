@@ -105,6 +105,8 @@ struct RelayKeyList: Decodable, Equatable {
     var requests: [RelayRequest]? = nil
     /// Пределы, которые ретранслятор дает новому ключу пользователя, если не выбрать другие.
     var defaults: RelayLimits? = nil
+    /// Ретранслятор сам отправляет письмо с ключом, выданным по заявке (relay.py --mail-file).
+    var mail: Bool? = nil
 
     static func parse(_ text: String) -> RelayKeyList? {
         try? JSONDecoder().decode(RelayKeyList.self, from: Data(text.utf8))
@@ -119,9 +121,20 @@ struct IssuedRelayKey: Identifiable {
     let shared: Bool
     /// Почта из заявки: письмо с ключом можно открыть сразу.
     var email: String? = nil
+    /// Отправил ли письмо ретранслятор. nil: он этого не умеет или ключ выдан не по заявке.
+    var mailed: Bool? = nil
     var id: String { key }
     /// Ключ администратора ставят на свои Mac, остальные отдают людям.
     var isForOthers: Bool { key.hasPrefix("amr_") }
+
+    /// Что напечатала команда про письмо: строка перед ключом с ✓ или ✗ (libexec/agentmeister/lib/remote.py).
+    static func mailed(_ output: String) -> Bool? {
+        for line in output.split(separator: "\n") {
+            if line.hasPrefix("✓") { return true }
+            if line.hasPrefix("✗") { return false }
+        }
+        return nil
+    }
 
     func mail(_ l: L) -> URL? {
         guard let email else { return nil }
@@ -241,11 +254,11 @@ struct RelayKeysSection: View {
             if Demo.scene == "settings-remote-key-new" { task = .request(r) }
             if Demo.scene == "settings-remote-key-limits" { task = list?.keys.last.map { .edit($0) } }
             if Demo.scene == "settings-remote-key-issued" {
-                issued = IssuedRelayKey(name: r.email, key: "amr_Zk3p8Qw1Tn5Vb7Yc2Xd9Fg4Hj6Ks0La8Me1Nr3Ps5Qt", relay: relay, shared: true, email: r.email)
+                issued = IssuedRelayKey(name: r.email, key: "amr_Zk3p8Qw1Tn5Vb7Yc2Xd9Fg4Hj6Ks0La8Me1Nr3Ps5Qt", relay: relay, shared: true, email: r.email, mailed: true)
             }
         }
         .sheet(item: $task) { t in
-            RelayKeyForm(task: t, defaults: list?.defaults ?? .standard, l: l) { name, role, limits in
+            RelayKeyForm(task: t, defaults: list?.defaults ?? .standard, mails: list?.mail == true, l: l) { name, role, limits in
                 await finish(t, name: name, role: role, limits: limits)
             }
         }
@@ -311,7 +324,7 @@ struct RelayKeysSection: View {
                 RelayKey(id: "1f2e3d4c", name: l.t("Анна, дизайн", "Anna, design"), seen: now, online: 1, onlinePhones: 1),
                 RelayKey(id: "5b6a7988", name: "max@example.com", limits: RelayLimits(macs: 1, phones: 2, rate: 1_000_000)),
             ], requests: [RelayRequest(id: "9c8d7e6f", email: "kim@example.com",
-                                       about: l.t("Пишу на Kotlin, хочу отвечать агентам с телефона в дороге", "Kotlin developer, I'd like to answer agents from my phone on the go"))])
+                                       about: l.t("Пишу на Kotlin, хочу отвечать агентам с телефона в дороге", "Kotlin developer, I'd like to answer agents from my phone on the go"))], mail: true)
             return
         }
         let before = edits
@@ -335,7 +348,7 @@ struct RelayKeysSection: View {
         guard let key = r.text.split(separator: "\n").last.map(String.init), key.hasPrefix("amr_") || key.hasPrefix("ama_") else { return r.text }
         var email: String?
         if case .request(let q) = t { email = q.email }
-        let fresh = IssuedRelayKey(name: name, key: key, relay: relay, shared: shared, email: email)
+        let fresh = IssuedRelayKey(name: name, key: key, relay: relay, shared: shared, email: email, mailed: IssuedRelayKey.mailed(r.text))
         // второй лист macOS покажет, только когда закроется первый
         Task { try? await Task.sleep(for: .milliseconds(400)); issued = fresh }
         return nil
@@ -358,6 +371,7 @@ struct RelayKeysSection: View {
 struct RelayKeyForm: View {
     @Environment(\.dismiss) private var dismiss
     let task: RelayKeyTask
+    let mails: Bool
     let l: L
     let save: (String, RelayRole, RelayLimits) async -> String?
     @State private var name: String
@@ -368,8 +382,8 @@ struct RelayKeyForm: View {
     @State private var tuning: Bool
     private let usual: RelayLimits
 
-    init(task: RelayKeyTask, defaults: RelayLimits, l: L, save: @escaping (String, RelayRole, RelayLimits) async -> String?) {
-        (self.task, self.l, self.save, usual) = (task, l, save, defaults)
+    init(task: RelayKeyTask, defaults: RelayLimits, mails: Bool = false, l: L, save: @escaping (String, RelayRole, RelayLimits) async -> String?) {
+        (self.task, self.mails, self.l, self.save, usual) = (task, mails, l, save, defaults)
         var start = (name: "", role: RelayRole.user, limits: defaults)
         switch task {
         case .new: break
@@ -385,6 +399,8 @@ struct RelayKeyForm: View {
 
     private var editing: Bool { if case .edit = task { return true } else { return false } }
     private var fixedName: Bool { if case .request = task { return true } else { return false } }
+    /// Ключ администратора письмом не уходит.
+    private var sendsMail: Bool { mails && fixedName && role == .user }
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
@@ -418,11 +434,15 @@ struct RelayKeyForm: View {
             } else {
                 tuner
             }
+            if sendsMail {
+                Label(l.t("Ретранслятор сразу отправит письмо с ключом и инструкцией.", "The relay emails the key with instructions right away."), systemImage: "envelope")
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
             if let error { Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled) }
             HStack(spacing: 8) {
                 Spacer()
                 Button(l.t("Отмена", "Cancel")) { dismiss() }.buttonStyle(PillStyle()).keyboardShortcut(.cancelAction)
-                Button(editing ? l.t("Сохранить", "Save") : l.t("Выдать ключ", "Issue key"), action: submit).buttonStyle(PillStyle(prominent: true))
+                Button(editing ? l.t("Сохранить", "Save") : sendsMail ? l.t("Выдать и отправить", "Issue and send") : l.t("Выдать ключ", "Issue key"), action: submit).buttonStyle(PillStyle(prominent: true))
                     .disabled(busy || trimmed.isEmpty).keyboardShortcut(.defaultAction)
             }
         }
@@ -519,18 +539,24 @@ struct RelayKeySheet: View {
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.fieldBorder))
             Text(l.t("Второй раз ключ не показать. Если потеряется, выдай новый, а этот отзови.", "The key can't be shown again. If it gets lost, issue a new one and revoke this one."))
                 .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            if let email = issued.email, let mailed = issued.mailed {
+                Label(mailed ? l.t("Письмо с ключом отправлено на \(email).", "The key was emailed to \(email).")
+                          : l.t("Письмо на \(email) не ушло. Отправь ключ сам.", "The email to \(email) didn't go out. Send the key yourself."),
+                      systemImage: mailed ? "checkmark.circle" : "exclamationmark.triangle")
+                    .font(.system(size: 12)).foregroundStyle(mailed ? Ink.teal : Ink.amber).fixedSize(horizontal: false, vertical: true)
+            }
             if issued.shared, issued.isForOthers {
                 Label(l.t("На iPhone человек сам поставит приложение по ссылке TestFlight с remote.monoroh.com. На Android пригласи его в Firebase App Distribution.",
                           "On an iPhone, they install the app from the TestFlight link on remote.monoroh.com. For Android, invite them in Firebase App Distribution."), systemImage: "iphone")
                     .font(.system(size: 12)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
-                if let mail = issued.mail(l) {
+                if issued.mailed != true, let mail = issued.mail(l) {
                     Button { NSWorkspace.shared.open(mail) } label: { Label(l.t("Написать письмо", "Write an email"), systemImage: "envelope") }
                         .buttonStyle(PillStyle(prominent: true))
                 }
                 if issued.isForOthers {
-                    copy(l.t("Скопировать с инструкцией", "Copy with instructions"), issued.message(l)).buttonStyle(PillStyle(prominent: issued.email == nil))
+                    copy(l.t("Скопировать с инструкцией", "Copy with instructions"), issued.message(l)).buttonStyle(PillStyle(prominent: issued.email == nil && issued.mailed != true))
                 }
                 Spacer()
                 Button(l.t("Готово", "Done")) { dismiss() }.buttonStyle(PillStyle()).keyboardShortcut(.cancelAction)

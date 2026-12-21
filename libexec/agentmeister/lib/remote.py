@@ -259,14 +259,22 @@ def keys_cli(args):
         admin(op="set", id=words[0], **opts)
         print(tr("✓ ключ изменен", "✓ key changed"))
     elif args[0] == "approve" and len(args) > 1:
-        words, opts = key_options(args[1:])
+        quiet = "--no-mail" in args
+        words, opts = key_options([a for a in args[1:] if a != "--no-mail"])
         if len(words) != 1:
             raise RemoteError(USAGE)
         args[1] = words[0]
-        email = next((r["email"] for r in admin(op="keys").get("requests", []) if r["id"] == args[1]), None)
+        got = admin(op="keys")
+        email = next((r["email"] for r in got.get("requests", []) if r["id"] == args[1]), None)
         if not email:
             raise RemoteError(tr(f"Заявки {args[1]} нет", f"No request {args[1]}"))
-        print(admin(op="add", request=args[1], **{"name": email, **opts})["key"])
+        mail = {"mail": True} if got.get("mail") and not quiet and opts.get("role") != "admin" else {}
+        issued = admin(op="add", request=args[1], **{"name": email, **opts, **mail})
+        # строка про письмо перед ключом: ключ всегда последний, по ✓ приложение узнает, что письмо ушло
+        if mail:
+            print(tr(f"✓ письмо с ключом отправлено на {email}", f"✓ the key was emailed to {email}") if issued.get("mailed")
+                  else tr(f"✗ письмо на {email} не ушло, отправь ключ сам", f"✗ the email to {email} didn't go out, send the key yourself"))
+        print(issued["key"])
     elif args[0] == "dismiss" and len(args) == 2:
         admin(op="dismiss", id=args[1])
         print(tr("✓ заявка удалена", "✓ request removed"))
@@ -397,7 +405,7 @@ agentmeister remote keys add <имя> [--admin | --macs N --phones N --speed М�
                                           выдать ключ, он показывается один раз; 0 значит без предела
 agentmeister remote keys set <id> [--name имя --macs N --phones N --speed МБ/с]  поменять имя или пределы
 agentmeister remote keys revoke <id>      отозвать ключ, Mac с ним отключатся сразу
-agentmeister remote keys approve <id>     выдать ключ по заявке с сайта
+agentmeister remote keys approve <id> [--no-mail]  выдать ключ по заявке с сайта и отправить его письмом, если ретранслятор умеет
 agentmeister remote keys dismiss <id>     удалить заявку
 agentmeister remote on|off                включить или выключить
 agentmeister remote rename <id> <имя>     назвать телефон или другой Mac, "" вернет его собственное имя
@@ -412,7 +420,7 @@ agentmeister remote keys add <name> [--admin | --macs N --phones N --speed MB/s]
                                           issue a key, shown once; 0 means no limit
 agentmeister remote keys set <id> [--name name --macs N --phones N --speed MB/s]  change the name or limits
 agentmeister remote keys revoke <id>      revoke a key, its Macs disconnect at once
-agentmeister remote keys approve <id>     issue a key for a request from the site
+agentmeister remote keys approve <id> [--no-mail]  issue a key for a request from the site and email it if the relay can
 agentmeister remote keys dismiss <id>     remove a request
 agentmeister remote on|off                turn on or off
 agentmeister remote rename <id> <name>    name a phone or another Mac, "" brings its own name back

@@ -180,6 +180,24 @@ class Store(unittest.TestCase):
             self.assertEqual(self.run_cli("keys", "nonsense")[0], 1)
         self.assertEqual(asked[-2:], [{"op": "add", "name": "Max B"}, {"op": "revoke", "id": "aa"}])
 
+    def test_approve_asks_the_relay_to_email_the_key(self):
+        asked, mailed = [], True
+
+        def admin(**msg):
+            asked.append(msg)
+            return {"keys": {"keys": [], "mail": True, "requests": [{"id": "cc", "email": "max@example.com", "about": "", "at": 1}]},
+                    "add": {"id": "bb", "key": "amr_x", "mailed": mailed}}[msg["op"]]
+        with mock.patch.object(remote, "admin", admin):
+            self.assertEqual(self.run_cli("keys", "approve", "cc")[1], "✓ the key was emailed to max@example.com\namr_x\n")
+            self.assertEqual(asked[-1], {"op": "add", "name": "max@example.com", "request": "cc", "mail": True})
+            mailed = False
+            self.assertEqual(self.run_cli("keys", "approve", "cc")[1],
+                             "✗ the email to max@example.com didn't go out, send the key yourself\namr_x\n")
+            self.assertEqual(self.run_cli("keys", "approve", "cc", "--no-mail")[1], "amr_x\n")
+            self.assertNotIn("mail", asked[-1])
+            self.assertEqual(self.run_cli("keys", "approve", "cc", "--admin")[1], "amr_x\n")
+            self.assertNotIn("mail", asked[-1])
+
     def test_on_needs_addresses(self):
         with self.assertRaises(remote.RemoteError):
             remote.set_enabled(True)
