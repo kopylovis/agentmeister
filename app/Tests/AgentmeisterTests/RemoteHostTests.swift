@@ -1116,6 +1116,7 @@ final class FakeApprovals: RemoteApprovalSource {
     let box = try #require(e.sealed(key: key))
     let got = try #require(RemotePushEvent.open(box, key: key, kind: "approval"))
     #expect(got["tab"] as? String == "t1" && got["project"] as? String == "agentmeister" && got["ask"] as? String == "permission")
+    #expect(got["rid"] as? String == "r1")
     // другой вид в aad или чужой ключ не открывают
     #expect(RemotePushEvent.open(box, key: key, kind: "done") == nil)
     #expect(RemotePushEvent.open(box, key: Data(repeating: 8, count: 32).b64u, kind: "approval") == nil)
