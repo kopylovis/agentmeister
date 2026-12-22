@@ -38,7 +38,7 @@ extension AppDelegate {
     /// вопрос говорит об этом, и второго вопроса о выходе уже не будет.
     /// replaced: приложение заменили на диске, и обновления ждут перезапуска (Updates).
     @MainActor static func askRestart(l: L, replaced: Bool = false) {
-        let busy = busyTabs()
+        let work = runningWork()
         let alert = NSAlert()
         alert.messageText = replaced ? l.t("Чтобы обновиться, перезапусти Agentmeister", "Restart Agentmeister to update")
             : l.t("Перезапустить Agentmeister?", "Restart Agentmeister?")
@@ -46,10 +46,7 @@ extension AppDelegate {
                                   "The app was replaced on disk while it was running, so macOS won't let it update. Updates work again after a restart.") + " " : ""
         info += l.t("Приложение закроется и откроется снова, вкладки и сессии вернутся.",
                        "The app quits and opens again, tabs and sessions come back.")
-        if busy > 0 {
-            info += " " + l.t("Агенты во вкладках (\(busy)) могут быть посреди ответа и остановятся.",
-                              "Agents in \(busy) tab(s) may be mid-answer and will stop.")
-        }
+        if !work.isEmpty { info += "\n\n" + l.t("Остановится:", "This stops:") + "\n" + describe(work, l) }
         alert.informativeText = info
         alert.showsSuppressionButton = !replaced
         alert.suppressionButton?.title = l.t("Очистить кэш (индекс поиска, список сессий, кэш приложения)",
