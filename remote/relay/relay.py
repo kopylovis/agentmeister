@@ -58,6 +58,7 @@ MAX_REQUESTS = 200      # заявок ждут решения
 REQUESTS_PER_DAY = 50   # со всех адресов
 REQUESTS_PER_IP = 3     # в сутки
 CLOSE_WAIT = 5.0
+MAX_HANDSHAKES = 256     # соединений, которые еще не прислали заголовки HTTP
 MAX_QUEUED = 32 << 20   # столько байт ждут все медленные телефоны вместе, дальше отключается самый отставший
 
 # кадры почтового ящика между ретранслятором и Mac: тип (1 байт), номер потока (4 байта), данные
@@ -351,7 +352,7 @@ class Relay:
     def __init__(self, admin_hash, origins=(), max_mailboxes=8, max_clients=4, per_ip=32,
                  trusted_proxies=(), auth_timeout=10.0, idle_timeout=50.0, ping_every=20.0, probe_wait=3.0,
                  open_hosts=False, max_mailboxes_per_ip=4, max_owners=None, keys=None, require_key=False,
-                 max_rate=0, max_queued=MAX_QUEUED):
+                 max_rate=0, max_queued=MAX_QUEUED, max_handshakes=MAX_HANDSHAKES):
         self.admin_hash, self.origins = admin_hash, set(origins)
         self.open_hosts, self.max_mailboxes_per_ip = open_hosts, max_mailboxes_per_ip
         self.max_owners = max_owners or max_mailboxes * 4
@@ -365,6 +366,9 @@ class Relay:
         self.probe_wait = probe_wait  # сколько ждать ответа от старого соединения, прежде чем отдать его место
         self.mailboxes = {}
         self.conns = {}  # адрес -> число открытых соединений
+        # соединения, которые еще не прислали заголовки (до auth_timeout секунд): всего и с одного адреса.
+        # Считаются с accept, иначе медленные соединения заняли бы все дескрипторы до проверки per_ip
+        self.max_handshakes, self.handshakes, self.handshakes_by = max_handshakes, 0, {}
         self.keys, self.require_key = keys, require_key
         if self.keys:   # срок считаем заново: пока ретранслятор не работал, хозяин и не мог прийти
             self.owners = {m: [bytes.fromhex(h), time.time()] for m, (h, _) in self.keys.owners.items()}
@@ -378,13 +382,34 @@ class Relay:
 
     # --- HTTP ---
 
+    def trusted_peer(self, peer):
+        try:
+            return any(ipaddress.ip_address(peer) in n for n in self.trusted)
+        except ValueError:
+            return False
+
     async def handle(self, reader, writer):
         ip = None
+        peer = (writer.get_extra_info("peername") or ("?",))[0]
+        # за обратным прокси все соединения с одного адреса: для него общий предел, без предела с адреса
+        own = None if self.trusted_peer(peer) else peer
+        if self.handshakes >= self.max_handshakes or (own and self.handshakes_by.get(own, 0) >= self.per_ip):
+            writer.close()
+            return
+        self.handshakes += 1
+        if own:
+            self.handshakes_by[own] = self.handshakes_by.get(own, 0) + 1
         try:
             try:
                 raw = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), self.auth_timeout)
             except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
                 return
+            finally:
+                self.handshakes -= 1
+                if own:
+                    self.handshakes_by[own] -= 1
+                    if not self.handshakes_by[own]:
+                        del self.handshakes_by[own]
             try:
                 method, target, headers = self.parse(raw)
             except ValueError:
@@ -422,11 +447,7 @@ class Relay:
 
     def client_ip(self, writer, headers):
         peer = (writer.get_extra_info("peername") or ("?",))[0]
-        try:
-            trusted = any(ipaddress.ip_address(peer) in n for n in self.trusted)
-        except ValueError:
-            trusted = False
-        if trusted and headers.get("x-forwarded-for"):
+        if self.trusted_peer(peer) and headers.get("x-forwarded-for"):
             return headers["x-forwarded-for"].split(",")[-1].strip()
         return peer
 
