@@ -164,10 +164,19 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         return env.map { "\($0.key)=\($0.value)" }.sorted()
     }
 
+    /// Первая строка вкладки: закрыть файлы, которые достались ей от приложения. Вкладку запускает forkpty, а Foundation
+    /// открывает файлы без O_CLOEXEC, поэтому все, что приложение читало в эту миллисекунду, осталось бы открытым у
+    /// агента: песочница уже открытый файл не закрывает, а «Остановить» у фоновой команды нашло бы вкладку среди тех,
+    /// кто держит ее вывод.
+    static let closeInherited = """
+    () { emulate -L zsh -o nullglob; local fd; for fd in /dev/fd/<3->(:t); do { exec {fd}>&- } 2>/dev/null; done; true }
+
+    """
+
     /// После agentmeister вкладка выполняет задания перезапуска, как хук share/agentmeister/restart.zsh в iTerm2.
     /// /restart, /forget, /fresh и /slim кладут задание в ~/.cache/agentmeister/restart/<tty>, restart_job.py take
     /// проверяет его поля, run строит argv сам. Без этого цикла вкладке после выхода Claude некуда вернуться.
-    static let shellScript = """
+    static let shellScript = closeInherited + """
     export MNRH_TTY=${TTY:-$(tty)}
     "$0" "$@"
     r=$?
@@ -207,7 +216,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         }
         // "$0" в shellScript: agentmeister или, у вкладки bare, сама команда
         let program = spec.bare ? spec.arguments.first ?? "true" : LoginEnvironment.agentmeister
-        let script = spec.agent == .agy && spec.utility == nil ? #"exec "$0" "$@""# : Self.shellScript
+        let script = spec.agent == .agy && spec.utility == nil ? Self.closeInherited + #"exec "$0" "$@""# : Self.shellScript
         let args = ["-l", "-c", script, program] + (spec.bare ? Array(spec.arguments.dropFirst()) : spec.arguments)
         view.startProcess(executable: "/bin/zsh", args: args, environment: Self.environment(tab: id, spec: spec), execName: "-zsh",
                           currentDirectory: FileManager.default.fileExists(atPath: spec.projectPath) ? spec.projectPath : NSHomeDirectory())
