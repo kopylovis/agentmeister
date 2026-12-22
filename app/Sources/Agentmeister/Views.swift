@@ -124,6 +124,25 @@ struct MainView: View {
                 ui.showNewSession = true
             case "new-tab":
                 ui.showNewTab = true
+            case "resume-route":
+                // продолжение сессии, которая шла напрямую: лист маршрута с уже выбранным прежним
+                if var spec = workspace.current?.spec {
+                    spec.resumeId = "demo"
+                    spec.direct = true
+                    spec.subscription = nil
+                    spec.routeRemembered = true
+                    ui.choosingRoute = true
+                    ui.pendingLaunch = spec
+                    ui.showNewTab = true
+                }
+            case "restart-update":
+                AgentUpdateRunner.shared.demo()
+                workspace.current?.pendingRestart = PendingRestart()
+            case "restart-ready":
+                workspace.current?.pendingRestart = PendingRestart(phase: .ready, hold: .answering)
+            case "forget-failed":
+                workspace.current?.commandFailed = .init(kind: .forget, text: l.t("Сессия открыта в другом окне. Сначала закрой ее.",
+                                                                                  "The session is open in another window. Close it first."))
             case "remote-choice":
                 RemoteBridge.shared.demo(status: .online, pairing: .idle, live: ["a1b2c3d4"], keyKind: "enclave")
             case "remote-qr":
@@ -1208,7 +1227,6 @@ struct DetailView: View {
                         if let tab = workspace.current { TerminalFindOverlay(tab: tab) }
                     }
                     .overlay {
-                        if let tab = workspace.current { AgentUpdateOverlay(tab: tab) }
                     }
                     .overlay {
                         if let tab = workspace.current { InputTranslationOverlay(tab: tab).clipShape(.windowCard) }
@@ -1871,7 +1889,7 @@ struct TabMenu: View {
 
     var body: some View {
         let claude = tab.spec.utility == nil && tab.spec.agent == .claude
-        Button(l.restart) { tab.restartPreferred(note: l.updating) }
+        Button(l.restart) { tab.restartPreferred() }
         if claude && tab.sessionId != nil {
             Button(l.slim) { tab.slim(note: l.slimming) }
             Button(l.rename + "…") { ui.renaming = tab }
@@ -2324,7 +2342,7 @@ extension InfoBar {
             }
             // перезапуск той же сессии тем же маршрутом. Напрямую уходят только из меню вкладки, с вопросом:
             // кнопка рядом с перезапуском снимала бы proxy одним случайным нажатием
-            Button { tab.restartPreferred(note: l.updating) } label: { Label(l.restart, systemImage: "arrow.clockwise") }
+            Button { tab.restartPreferred() } label: { Label(l.restart, systemImage: "arrow.clockwise") }
                 .buttonStyle(ChipStyle(iconOnly: true))
                 .accessibilityLabel(l.restart)
                 .help(restartHelp)
@@ -2513,42 +2531,10 @@ struct TerminalHost: NSViewRepresentable {
                 term.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -6),
             ])
         }
-        // пока открыта панель поиска, фокус у ее поля, а не у терминала; пока агент обновляется, ни у кого
-        if tab?.finding != true && tab?.updatingAgent != true {
+        // пока открыта панель поиска, фокус у ее поля, а не у терминала
+        if tab?.finding != true {
             // updateNSView идет на каждую перерисовку родителя: фокус ставим, только если его у терминала нет
             DispatchQueue.main.async { if term.window?.firstResponder !== term { term.window?.makeFirstResponder(term) } }
-        }
-    }
-}
-
-/// Плашка поверх терминала, пока агент вкладки обновляется перед перезапуском: терминал затемнен, клики до него
-/// не доходят, а сессия откроется сама, когда обновление закончится.
-struct AgentUpdateOverlay: View {
-    @EnvironmentObject var backend: Backend
-    @ObservedObject var tab: TerminalTab
-
-    var body: some View {
-        if tab.updatingAgent {
-            let l = L(backend.state.lang)
-            ZStack {
-                Rectangle().fill(.black.opacity(0.45))
-                VStack(spacing: 10) {
-                    ProgressView().controlSize(.regular)
-                    Text(l.updating).font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.strong)
-                    Text(l.t("Сессия откроется сама, когда обновление закончится. До этого терминал не принимает ввод.",
-                             "The session reopens by itself when the update finishes. Until then the terminal takes no input."))
-                        .font(.system(size: 12))
-                        .foregroundStyle(Ink.muted)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 320)
-                }
-                .padding(.horizontal, 28)
-                .padding(.vertical, 22)
-                .glassEffect(.regular, in: .rect(cornerRadius: 20))
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {}
-            .transition(.opacity)
         }
     }
 }
@@ -3186,7 +3172,7 @@ struct TabInspector: View {
                        hint: l.t("та же сессия, с того же места", "same session, picks up where it stopped"),
                        highlighted: !tab.running,
                        toggle: claude ? $withUpdate : nil, toggleTitle: l.t("сначала обновить", "update first")) {
-                tab.restartPreferred(note: l.updating)
+                tab.restartPreferred()
             }
         ]
         if claude && tab.sessionId != nil {

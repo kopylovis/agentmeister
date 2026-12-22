@@ -755,49 +755,18 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// ⌘R, палитры и панели сессии.
     static var restartUpdates: Bool { UserDefaults.standard.object(forKey: "restartWithUpdate") as? Bool ?? true }
 
-    func restartPreferred(note: String) {
-        if Self.restartUpdates && spec.agent == .claude && spec.utility == nil { restartWithUpdate(note: note) } else { restart() }
-    }
-
-    /// Перезапуск с claude update перед ним, как /restart. Обновление идет маршрутом вкладки, если в настройках не
-    /// выбран свой маршрут обновлений.
-    func restartWithUpdate(note: String) {
-        guard spec.agent == .claude, spec.utility == nil else { restart(); return }
-        // вкладка уже перезапускается без обновления: плашку было бы некому снять
-        guard afterStop({ self.updateThenRestart(note: note) }) else { return }
-        // пока агент выходит и обновляется, терминалом не пользуются: плашка поверх него, клавиатура не у него
-        updatingAgent = true
-        view.window?.makeFirstResponder(nil)
-    }
-
-    /// Идет обновление агента перед перезапуском: вкладка показывает плашку и не принимает ввод.
-    @Published var updatingAgent = false
-
-    private func updateThenRestart(note: String) {
-        view.feed(text: "\r\n\u{1b}[2m" + note + "\u{1b}[0m\r\n")
-        updateFailed = nil
-        let own: BrowserRoute = spec.direct ? .direct : BrowserRoute(via: spec.subscription)
-        let command = TerminalTab.updateCommand(route: BrowserRoute.updates(Backend.main?.state.proxy, tab: own), agent: .claude, tail: false)
-        Task.detached(priority: .userInitiated) {
-            let (code, out) = Self.shell(command)
-            // версия, на которой откроется сессия, если обновление не встало
-            let version = code == 0 ? nil : Self.shell("claude --version").1.split(whereSeparator: \.isWhitespace)
-                .map(String.init).first { $0.first?.isNumber == true }
-            let lines = out.split(separator: "\n", omittingEmptySubsequences: true).suffix(3)
-            await MainActor.run {
-                self.updatingAgent = false
-                guard !self.closed else { return }
-                self.view.window?.makeFirstResponder(self.view)
-                self.view.feed(text: lines.joined(separator: "\r\n") + (lines.isEmpty ? "" : "\r\n"))
-                if code != 0 {
-                    // сессия все равно открывается: старая версия Claude Code работает
-                    self.updateFailed = UpdateFailure(at: Date(), code: code, version: version,
-                                                      log: out.trimmingCharacters(in: .whitespacesAndNewlines))
-                }
-                self.relaunch()
-            }
+    /// Агент посреди ответа не останавливается молча: с обновлением вкладка ждет сама (restartWithUpdate), без него
+    /// сначала вопрос.
+    func restartPreferred() {
+        if Self.restartUpdates && spec.agent == .claude && spec.utility == nil {
+            restartWithUpdate()
+        } else if Demo.active || !AppDelegate.isBusy(self) || AppDelegate.confirmRestart(self) {
+            restart()
         }
     }
+
+    /// Перезапуск, который ждет обновления агента (PendingRestart.swift). Nil: вкладка ничего не ждет.
+    @Published var pendingRestart: PendingRestart?
 
     /// Команда zsh с окружением входа: код выхода и весь вывод вместе с ошибками.
     nonisolated static func shell(_ command: String) -> (Int32, String) {
@@ -1262,6 +1231,10 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
 
     func terminate() {
         closed = true
+        if pendingRestart != nil {
+            pendingRestart = nil
+            AgentUpdateRunner.shared.stopWaiting(id)
+        }
         pendingAfterExit = nil
         caffeinate?.terminate()
         caffeinate = nil

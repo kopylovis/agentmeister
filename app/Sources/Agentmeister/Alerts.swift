@@ -8,6 +8,7 @@ struct TabAlert: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     @ObservedObject var tab: TerminalTab
+    @ObservedObject private var updates = AgentUpdateRunner.shared
     @State private var dismissed: Set<String> = []
     @State private var busy = false
 
@@ -77,6 +78,7 @@ struct TabAlert: View {
                               primary: (l.t("Перезапустить mihomo", "Restart mihomo"), { perform(["proxy", "restart"]) }),
                               secondary: tab.spec.utility == nil ? (l.t("Продолжить напрямую", "Continue without proxy"), { ui.confirmingDirect = tab }) : nil))
         }
+        if let pending = tab.pendingRestart { items.append(restartItem(pending)) }
         if let failed = tab.updateFailed {
             items.append(Item(id: "update-\(failed.at.timeIntervalSince1970)", tone: .red, icon: "exclamationmark.triangle",
                               title: l.t("Обновление Claude Code не прошло", "Claude Code update failed"),
@@ -87,7 +89,7 @@ struct TabAlert: View {
                                        "The new version didn't download. The session is open and usable."),
                               primary: (l.t("Повторить", "Retry"), {
                                   tab.updateFailed = nil
-                                  tab.restartPreferred(note: l.updating)
+                                  tab.restartPreferred()
                               }),
                               secondary: (l.t("Журнал", "Log"), { showUpdateLog(failed) })))
         }
@@ -187,6 +189,33 @@ struct TabAlert: View {
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(color(item.tone).opacity(0.35)))
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isStaticText)
+        }
+    }
+
+    /// Перезапуск ждет обновления или агента: видно ход, можно не ждать или отменить.
+    private func restartItem(_ pending: PendingRestart) -> Item {
+        let id = "restart-\(pending.at.timeIntervalSince1970)-\(pending.phase)", cancel = (l.t("Отменить", "Cancel"), { tab.cancelRestart() })
+        switch pending.phase {
+        case .downloading:
+            let progress = updates.state(.claude) == .queued
+                ? updates.running.map { l.t("Ждет, пока обновится \($0.name).", "Waits for \($0.name) to finish.") }
+                : updates.progress[.claude].map { AgentUpdateRunner.describe($0, l: l) + "." }
+            return Item(id: id, tone: .teal, icon: "arrow.down.circle",
+                        title: l.t("Обновляется Claude Code", "Updating Claude Code"),
+                        body: [progress, l.t("Агент работает дальше. Сессия перезапустится сама, когда обновление встанет и агент закончит.",
+                                             "The agent keeps working. The session restarts by itself once the update is in and the agent is done.")]
+                            .compactMap { $0 }.joined(separator: " "),
+                        primary: nil, secondary: cancel)
+        case .ready:
+            let why: String
+            switch pending.hold {
+            case .question: why = l.t("Агент ждет ответа. Вкладка перезапустится после него.", "The agent is waiting for an answer. The tab restarts after it.")
+            case .draft: why = l.t("В строке ввода есть текст, перезапуск его сотрет.", "The prompt has text in it, and a restart would erase it.")
+            case .answering, nil: why = l.t("Вкладка перезапустится, когда агент закончит ответ.", "The tab restarts when the agent finishes its answer.")
+            }
+            return Item(id: id, tone: .teal, icon: "arrow.clockwise",
+                        title: l.t("Готово к перезапуску", "Ready to restart"), body: why,
+                        primary: (l.t("Перезапустить сейчас", "Restart now"), { tab.restartNow() }), secondary: cancel)
         }
     }
 

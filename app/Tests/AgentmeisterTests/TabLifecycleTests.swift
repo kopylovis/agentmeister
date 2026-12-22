@@ -47,14 +47,30 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
     #expect(LaunchSpec.withoutResume(["--resume", "--verbose"]) == ["--verbose"])
 }
 
+@Test func restartAfterAnUpdateWaitsForTheAgent() {
+    #expect(PendingRestart.hold(running: true, busy: true, status: "busy", promptEmpty: true) == .answering)
+    #expect(PendingRestart.hold(running: true, busy: false, status: "waiting", promptEmpty: false) == .question)
+    #expect(PendingRestart.hold(running: true, busy: false, status: "idle", promptEmpty: false) == .draft)
+    #expect(PendingRestart.hold(running: true, busy: false, status: "idle", promptEmpty: true) == nil)
+    #expect(PendingRestart.hold(running: false, busy: false, status: nil, promptEmpty: false) == nil)
+}
+
 @MainActor
-@Test func updateOverlayIsNotLeftByARestartAlreadyInProgress() async throws {
-    _ = NSApplication.shared
-    let tab = TerminalTab(spec: spec())
-    defer { tab.terminate() }
-    tab.restart()
-    tab.restartWithUpdate(note: "обновляю")
-    #expect(!tab.updatingAgent)
+@Test func tabsWaitingForAnUpdateHearHowItEnded() {
+    let runner = AgentUpdateRunner()
+    var heard: [String: AgentUpdateRunner.State] = [:]
+    let a = UUID(), b = UUID(), c = UUID()
+    runner.wait(.claude, id: a) { heard["a"] = $0 }
+    runner.wait(.claude, id: b) { heard["b"] = $0 }
+    runner.wait(.agy, id: c) { heard["c"] = $0 }
+    runner.stopWaiting(b)
+    #expect(runner.awaited(.claude))
+    runner.tellWaiters(.claude, .done(""))
+    #expect(heard == ["a": .done("")] && !runner.awaited(.claude) && runner.awaited(.agy))
+    // второй раз не зовут
+    heard = [:]
+    runner.tellWaiters(.claude, .stopped)
+    #expect(heard.isEmpty)
 }
 
 @MainActor
