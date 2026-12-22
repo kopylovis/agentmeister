@@ -585,6 +585,38 @@ final class FakeTabs: RemoteTabSource {
     #expect(RemoteApproval.digest(rid: "0123456789abcdef", sid: "11111111-2222-3333-4444-555555555555", tool: "Bash",
                                   text: "rm -rf build", note: "Remove build", warning: "", project: "app")
             == "cb1ef508d66ec5b6e0361822145e242afe36b52cda09773123b6a8c376cdfceb")
+    // v2 и cut, title, agent: тот же вектор, что DIGEST2 в tests/test_remote_approve.py
+    #expect(RemoteApproval.digest2(rid: "0123456789abcdef", sid: "11111111-2222-3333-4444-555555555555", tool: "Bash",
+                                   text: "rm -rf build", note: "Remove build", warning: "", project: "app",
+                                   cut: true, title: "Релиз", agent: "agent")
+            == "6433f4294fe0fab22507a15267634787c429f30d229a9f61ef241f97b7a0a543")
+}
+
+/// Папку requests забили файлами: держится не больше maxPending запросов, host-run первыми.
+@MainActor
+@Test func remoteApprovalsAreCapped() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("am-cap-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let ap = RemoteApprovals()
+    ap.requestsDir = root + "/req"
+    ap.hostRunDir = root + "/host-run"
+    ap.answersDir = root + "/ans"
+    let t = Date(timeIntervalSince1970: 1_765_500_000)
+    ap.now = { t }
+    ap.tabFor = { _ in nil }
+    ap.hiddenTabs = { [] }
+    for dir in [ap.requestsDir, ap.hostRunDir] { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
+    for i in 0..<(RemoteApprovals.maxPending + 5) {
+        let rid = String(format: "%016x", i)
+        let obj: [String: Any] = ["rid": rid, "sid": "11111111-2222-3333-4444-555555555555", "tool": "Bash", "text": "ls",
+                                  "at": t.timeIntervalSince1970]
+        try JSONSerialization.data(withJSONObject: obj).write(to: URL(fileURLWithPath: ap.requestsDir + "/\(rid).json"))
+    }
+    let host: [String: Any] = ["rid": "ffffffffffffffff", "sid": "", "tool": "host-run", "text": "code", "at": t.timeIntervalSince1970]
+    try JSONSerialization.data(withJSONObject: host).write(to: URL(fileURLWithPath: ap.hostRunDir + "/ffffffffffffffff.json"))
+    let added = ap.scan().added
+    #expect(added.count == RemoteApprovals.maxPending)
+    #expect(added.first?.rid == "ffffffffffffffff")
 }
 
 @MainActor
@@ -633,6 +665,9 @@ final class FakeTabs: RemoteTabSource {
     let answer = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: ap.answersDir + "/0123456789abcdef.json"))) as! [String: Any]
     #expect(answer["decision"] as? String == "allow")
     #expect(answer["hash"] as? String == "cb1ef508d66ec5b6e0361822145e242afe36b52cda09773123b6a8c376cdfceb")
+    #expect(answer["hash2"] as? String == RemoteApproval.digest2(rid: "0123456789abcdef", sid: "11111111-2222-3333-4444-555555555555",
+                                                                 tool: "Bash", text: "rm -rf build", note: "Remove build", warning: "",
+                                                                 project: "app", cut: false, title: "Сессия", agent: ""))
     #expect(!ap.remoteAnswer("1111111111111111", allow: true))
 
     // хук ушел: запрос пропадает с телефона, ответ стирает приложение

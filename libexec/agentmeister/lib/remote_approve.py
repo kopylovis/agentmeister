@@ -69,6 +69,13 @@ def digest(rid, sid, tool, text, note, warning, project):
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
 
+def digest2(rid, sid, tool, text, note, warning, project, cut, title, agent):
+    """Хеш v2: и то, обрезан ли текст, и название сессии, и агент. Тот же счет в приложении:
+    RemoteApproval.digest2, ответ несет его в hash2 рядом с прежним hash."""
+    parts = ["agentmeister-approval/2", rid, sid, tool, text, note, warning, project, "1" if cut else "0", title, agent]
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()
+
+
 def questions_of(inp):
     """Вопросы AskUserQuestion в том виде, в каком их покажет телефон: только нужные поля, строки."""
     out = []
@@ -110,16 +117,22 @@ def request(rid, payload, title, render, warning, project):
            "project": project, "title": title, "agent": fit(payload.get("agent_type"), AGENT_MAX), "at": time.time()}
     os.makedirs(REQ_DIR, exist_ok=True)
     write_json(os.path.join(REQ_DIR, f"{rid}.json"), req)
-    return digest(rid, sid, tool, text, note, warning, project)
+    return (digest(rid, sid, tool, text, note, warning, project),
+            digest2(rid, sid, tool, text, note, warning, project, req["cut"], title, req["agent"]))
 
 
 def answer(rid, want):
-    """Ответ приложения на этот самый запрос: {'decision', 'answers'?, 'message'?} или None."""
+    """Ответ приложения на этот самый запрос: {'decision', 'answers'?, 'message'?} или None. want: хеш из request,
+    пара (v1, v2) или строка v1 (host_run). Ответ с hash2 сверяется по v2, без него (приложение старее) по v1."""
     a = _read(os.path.join(ANSWERS_DIR, f"{rid}.json"))
     if a.get("decision") not in DECISIONS or not isinstance(a.get("hash"), str):
         return None
     import secrets
-    if not secrets.compare_digest(a["hash"].encode(), want.encode()):
+    want1, want2 = (want, None) if isinstance(want, str) else want
+    if want2 and isinstance(a.get("hash2"), str):
+        if not secrets.compare_digest(a["hash2"].encode(), want2.encode()):
+            return None
+    elif not secrets.compare_digest(a["hash"].encode(), want1.encode()):
         return None
     out = {"decision": a["decision"]}
     if isinstance(a.get("answers"), dict):
