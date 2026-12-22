@@ -779,6 +779,33 @@ private func repository(_ files: [String: String]) throws -> String {
     s.stop()
 }
 
+/// Обе попытки остались без ответа, и человек нажимает «Отправить» или «Открыть» еще раз: это та же просьба.
+@MainActor
+@Test func remoteMacPressedAgainWithoutAnAnswerAsksTheSameThing() async throws {
+    let net = Net(), keys = FakeKeys(), mac = try await paired(net, keys)
+    let s = session(net, mac, keys, .init(request: 0.15, online: 5, heartbeat: 60, second: 0.01))
+    s.start()
+    try await until("связь") { s.connection == .online }
+    let project = RemoteProject.id("/Users/x/ledger"), tabs = net.tabs.tabs.count
+    net.mute = true
+    await #expect(throws: RemoteMacError.self) { try await s.send("a", text: "закоммить") }
+    await #expect(throws: RemoteMacError.self) { _ = try await s.open(project: project, agent: "claude", text: "тесты") }
+    #expect(net.tabs.typed.count == 1 && net.tabs.tabs.count == tabs + 1)
+    // пропавшие ответы сбили счет сообщений: такой канал дальше не живет, просьбу повторяет уже новый
+    let dials = net.dials
+    net.mute = false
+    net.drop()
+    try await until("новая связь") { net.dials > dials && s.connection == .online }
+    try await s.send("a", text: "закоммить")
+    #expect(try await s.open(project: project, agent: "claude", text: "тесты") == "new")
+    #expect(net.tabs.typed.count == 1 && net.tabs.tabs.count == tabs + 1)
+    // ответ пришел: дальше это новая просьба, даже с тем же текстом
+    try await s.send("a", text: "закоммить")
+    _ = try await s.open(project: project, agent: "claude", text: "тесты")
+    #expect(net.tabs.typed.count == 2 && net.tabs.tabs.count == tabs + 2)
+    s.stop()
+}
+
 @MainActor
 @Test func remoteMacNoticesADeadConnection() async throws {
     let net = Net(), keys = FakeKeys()

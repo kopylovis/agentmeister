@@ -55,6 +55,9 @@ final class RemoteMacSession: ObservableObject {
     private var webEarly: [Int: [RemoteWebEvent]] = [:]
     /// Отправленное в поток, которое тот Mac еще не подтвердил, и кто ждет места. Только у Mac, который подтверждает.
     private var webOut: [Int: (window: Int, unacked: Int, next: (() -> Void)?)] = [:]
+    /// Просьбы без ответа: что просили -> номер и когда. Дольше десяти минут не помним: это уже новая просьба.
+    private var unanswered: [String: (req: String, at: Date)] = [:]
+    static let unansweredFor: TimeInterval = 600
     /// Канал и вкладка, о которой просили сообщать. У нового канала просить надо заново.
     private var watching: (link: ObjectIdentifier, tab: String)?
     private let keys: RemoteMacKeys
@@ -282,13 +285,36 @@ final class RemoteMacSession: ObservableObject {
     }
 
     /// Запрос с номером req: связь оборвалась посередине, он уходит еще раз, и тот Mac узнает повтор.
-    private func repeating(_ type: String, _ fields: [String: Any], tries: Int) async throws -> [String: Any] {
+    private func repeating(_ type: String, _ fields: [String: Any], tries: Int, extra: TimeInterval = 0) async throws -> [String: Any] {
         for _ in 1..<tries {
             do {
-                return try await ask(type, fields)
+                return try await ask(type, fields, extra: extra)
             } catch RemoteMacError.closed, RemoteMacError.timeout {}
         }
-        return try await ask(type, fields)
+        return try await ask(type, fields, extra: extra)
+    }
+
+    /// То, что второй раз делать нельзя: запрос агенту, новая вкладка. Ответа не было, и человек нажимает еще раз:
+    /// просьба уходит с прежним req, и тот Mac узнает повтор, даже если связь за это время пересоздали.
+    private func once(_ type: String, _ fields: [String: Any], tries: Int = 1, extra: TimeInterval = 0) async throws -> [String: Any] {
+        let same = Self.requestKey(type, fields)
+        unanswered = unanswered.filter { now().timeIntervalSince($0.value.at) < Self.unansweredFor }
+        let req = unanswered[same]?.req ?? UUID().uuidString
+        unanswered[same] = (req, now())
+        do {
+            let reply = try await repeating(type, fields.merging(["req": req]) { a, _ in a }, tries: tries, extra: extra)
+            unanswered[same] = nil
+            return reply
+        } catch {
+            // отказ это тоже ответ: следующая такая же просьба уже новая
+            if case .refused = error as? RemoteMacError { unanswered[same] = nil }
+            throw error
+        }
+    }
+
+    private static func requestKey(_ type: String, _ fields: [String: Any]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
+        return type + " " + String(decoding: data, as: UTF8.self)
     }
 
     /// Просить тот Mac сообщать об изменениях экрана. false: не умеет или такой вкладки нет, остается опрос.
@@ -318,10 +344,10 @@ final class RemoteMacSession: ObservableObject {
     /// Запрос агенту. now: отправить сразу, а не в очередь. Связь оборвалась посередине, запрос уходит еще раз с тем же
     /// номером: тот Mac узнает повтор и второй раз агенту его не отправит.
     func send(_ tab: String, text: String, now: Bool = false, answerMark: String? = nil) async throws {
-        var fields: [String: Any] = ["tab": tab, "text": text, "req": UUID().uuidString]
+        var fields: [String: Any] = ["tab": tab, "text": text]
         if now { fields["now"] = true }
         if let answerMark { fields["answerMark"] = answerMark }
-        _ = try await repeating("send", fields, tries: 2)
+        _ = try await once("send", fields, tries: 2)
     }
 
     /// Файл для агента частями по порядку. Возвращает путь на том Mac, он встает в запрос.
@@ -449,14 +475,17 @@ final class RemoteMacSession: ObservableObject {
     /// Контекст вкладки Codex в новый Claude Code на том Mac, возвращает id его вкладки. direct: маршрут, который
     /// человек видел в вопросе.
     func moveToClaude(_ tab: String, direct: Bool) async throws -> String {
-        guard let opened = try await ask("move-to-claude", ["tab": tab, "direct": direct])["tab"] as? String else { throw RemoteMacError.broken("no tab") }
+        guard let opened = try await once("move-to-claude", ["tab": tab, "direct": direct], tries: openTries)["tab"] as? String else { throw RemoteMacError.broken("no tab") }
         return opened
     }
 
     private func opened(_ fields: [String: Any]) async throws -> String {
-        guard let tab = try await ask("new", fields)["tab"] as? String else { throw RemoteMacError.broken("no tab") }
+        guard let tab = try await once("new", fields, tries: openTries)["tab"] as? String else { throw RemoteMacError.broken("no tab") }
         return tab
     }
+
+    /// Сам повторяет только с тем Mac, который узнает повтор: прежний открыл бы вторую вкладку.
+    private var openTries: Int { hello.canRepeatOpen ? 2 : 1 }
 
     /// «Не спать» и строгий режим вкладки. Строгий перезапускает ту же сессию.
     func set(_ tab: String, awake: Bool? = nil, strict: Bool? = nil) async throws {
@@ -493,7 +522,7 @@ final class RemoteMacSession: ObservableObject {
         if let via = task.via { fields["via"] = via }
         if let from = task.from { fields["tab"] = from }
         if task.fork { fields["fork"] = true }
-        return try Self.openedOrWhy(await ask("parallel-new", fields, extra: 90))
+        return try Self.openedOrWhy(await once("parallel-new", fields, tries: openTries, extra: 90))
     }
 
     /// Агент в ветке параллельной задачи.
@@ -504,7 +533,7 @@ final class RemoteMacSession: ObservableObject {
         fields["agent"] = agent
         if let text, !text.isEmpty { fields["text"] = text }
         if let model { fields["model"] = model }
-        return try Self.openedOrWhy(await ask("parallel-open", fields, extra: 15))
+        return try Self.openedOrWhy(await once("parallel-open", fields, tries: openTries, extra: 15))
     }
 
     private static func openedOrWhy(_ reply: [String: Any]) throws -> RemoteOpened {

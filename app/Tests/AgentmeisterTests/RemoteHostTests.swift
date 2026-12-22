@@ -436,11 +436,13 @@ final class FakeTabs: RemoteTabSource {
         }
     }
     var parallel: [RemoteParallelTask] = []
+    var slowParallel = false
     var finished: [String] = []
     var runs: [RemoteParallelRun] = []
     func remoteParallelNew(_ task: RemoteParallelTask) async -> Result<RemoteOpened, RemoteRefusal> {
         guard task.project == RemoteProject.id("/Users/x/ledger") else { return .failure(.noProject) }
         if task.text == "без git" { return .success(.reason("not a git repository")) }
+        if slowParallel { try? await Task.sleep(for: .milliseconds(100)) }
         parallel.append(task)
         tabs.append(RemoteTab(id: "par", title: task.text, project: "ledger · par/x", agent: "claude", status: "busy", direct: false,
                               subscription: task.via, exit: "KZ", strict: false, readOnly: false, parent: task.from))
@@ -1900,6 +1902,55 @@ private final class SlowPhone {
     try p.pull()
     try p.read(1000)
     #expect(p.got[2] == pushed && p.closed == [2])
+}
+
+/// Ответ на просьбу открыть вкладку потерялся вместе со связью: повтор с тем же req получает ту же вкладку.
+@MainActor
+@Test func repeatedOpenGetsTheSameTab() async throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let source = FakeTabs()
+    rig.host.source = source
+    func connect(_ sid: UInt32) throws {
+        rig.t = rig.t.addingTimeInterval(1)
+        rig.open(sid)
+        rig.data(sid, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+        try phone.finish(try #require(rig.lastData(sid)))
+    }
+    func ask(_ sid: UInt32, _ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(sid, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(sid)))
+    }
+    try connect(1)
+    #expect(try ask(1, ["t": "hello", "id": 1])["openReq"] as? Bool == true)
+    let start = source.tabs.count
+    let new: [String: Any] = ["t": "new", "id": 2, "project": RemoteProject.id("/Users/x/ledger"), "agent": "claude", "text": "тесты", "req": "n1"]
+    #expect(try ask(1, new)["tab"] as? String == "new")
+    try connect(2)
+    let again = try ask(2, new.merging(["id": 3]) { $1 })
+    #expect(again["t"] as? String == "opened" && again["tab"] as? String == "new" && again["repeat"] as? Bool == true && again["id"] as? Int == 3)
+    #expect(source.tabs.count == start + 1)
+    // другой req и старый телефон без него открывают новую
+    _ = try ask(2, new.merging(["req": "n2"]) { $1 })
+    _ = try ask(2, new.filter { $0.key != "req" })
+    _ = try ask(2, new.filter { $0.key != "req" })
+    #expect(source.tabs.count == start + 4)
+    // отказ не запоминается: причину могли исправить
+    source.directDefault = true
+    #expect(try ask(2, new.merging(["req": "n3"]) { $1 })["error"] as? String == "route")
+    source.directDefault = false
+    #expect(try ask(2, new.merging(["req": "n3"]) { $1 })["tab"] as? String == "new")
+
+    // параллельная задача создается не сразу: связь оборвалась раньше, повтор ждет ту же
+    source.slowParallel = true
+    let task: [String: Any] = ["t": "parallel-new", "id": 5, "project": RemoteProject.id("/Users/x/ledger"), "text": "почини", "req": "p1"]
+    rig.data(2, try phone.seal(task))
+    try connect(3)
+    let before = rig.frames.count
+    rig.data(3, try phone.seal(task))
+    for _ in 0..<200 where rig.frames.count == before { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(try phone.open(try #require(rig.lastData(3)))["tab"] as? String == "par" && source.parallel.count == 1)
+    #expect(try ask(3, task)["repeat"] as? Bool == true && source.parallel.count == 1)
 }
 
 /// Тот же вопрос "Do you want to proceed?", но уже о другой команде: нажатие с телефона туда не попадает.

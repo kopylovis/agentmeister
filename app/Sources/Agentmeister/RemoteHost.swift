@@ -176,6 +176,11 @@ final class RemoteHost {
     private var lastStatus: RemoteStatus?
     /// Номера недавних запросов send: повтор после обрыва связи не отправит запрос агенту второй раз.
     private var seenRequests: [String] = []
+    /// Открытые по просьбе телефона вкладки: «телефон req» -> ответ. Связь оборвалась до ответа, телефон просит еще
+    /// раз с тем же req и получает ту же вкладку, а не вторую.
+    private var opened: [(req: String, reply: [String: Any])] = []
+    /// То же, пока вкладка еще открывается: worktree параллельной задачи создается не сразу.
+    private var opening: [String: Task<Result<RemoteOpened, RemoteRefusal>, Never>] = [:]
     /// Последние события для других Mac: после сна и обрыва связи досылаем те, что еще в силе.
     private var recentAlerts: [RemotePushEvent] = []
     static let alertsKept = 50
@@ -476,6 +481,38 @@ final class RemoteHost {
                 }
             }
         }
+        /// Просьба открыть вкладку с номером req. nil: номера нет, старый телефон.
+        let openReq = (msg["req"] as? String).flatMap { $0.isEmpty || $0.count > 64 ? nil : (ch.phoneId ?? "") + " " + $0 }
+        /// Повтор просьбы, на которую вкладка уже открылась: прежний ответ.
+        func repeated() -> Bool {
+            guard let openReq, let old = opened.first(where: { $0.req == openReq })?.reply else { return false }
+            answer(old.merging(["repeat": true]) { a, _ in a })
+            return true
+        }
+        func remember(_ reply: [String: Any]) {
+            guard let openReq, reply["tab"] != nil else { return }
+            opened.append((openReq, reply))
+            if opened.count > 64 { opened.removeFirst(opened.count - 64) }
+        }
+        func answerOpened(_ tab: String) {
+            let reply = ["t": "opened", "tab": tab]
+            remember(reply)
+            answer(reply)
+        }
+        /// Открыть вкладку в фоне. Повтор, пока она открывается, ждет ее же.
+        func openLater(_ work: @escaping @MainActor () async -> Result<RemoteOpened, RemoteRefusal>) {
+            if repeated() { return }
+            guard ch.pending < Self.pendingLimit else { return refuse("busy") }
+            let task = openReq.flatMap { opening[$0] } ?? Task { [weak self] in
+                let result = await work()
+                if case .success(let opened) = result { remember(opened.json) }
+                if let openReq { self?.opening[openReq] = nil }
+                self?.refreshTabs()
+                return result
+            }
+            if let openReq { opening[openReq] = task }
+            later { await task.value.map(\.json) }
+        }
         if ch.alertsOnly {
             guard msg["t"] as? String == "hello" else { return refuse("not-allowed") }
             answer(["t": "hello", "v": 1, "name": Self.macName, "alerts": true, "at": now().timeIntervalSince1970])
@@ -523,6 +560,8 @@ final class RemoteHost {
             if source != nil { out["newFiles"] = true }
             // контекст вкладки Codex в новый Claude Code (move-to-claude)
             if source != nil { out["moveToClaude"] = true }
+            // повтор new, parallel-new, parallel-open и move-to-claude с тем же req второй вкладки не открывает
+            if source != nil { out["openReq"] = true }
             answer(out)
         case "tabs":
             guard let source else { return refuse("unsupported") }
@@ -717,6 +756,7 @@ final class RemoteHost {
             }
         case "new" where msg["resume"] != nil:
             guard let source else { return refuse("unsupported") }
+            if repeated() { return }
             // продолжение без запроса: у codex resume его не передать, а открытая вкладка его бы потеряла
             guard let session = msg["resume"] as? String, !session.isEmpty, session.count <= 64, msg["text"] == nil,
                   let route = RemoteRoute(wire: msg) else {
@@ -724,16 +764,17 @@ final class RemoteHost {
             }
             switch source.remoteResume(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
                                        session: session, route: route) {
-            case .success(let id): answer(["t": "opened", "tab": id])
+            case .success(let id): answerOpened(id)
             case .failure(let r): refuse(r.rawValue)
             }
         case "new":
             guard let source else { return refuse("unsupported") }
+            if repeated() { return }
             guard let route = RemoteRoute(wire: msg) else { return refuse("bad-request") }
             switch source.remoteOpen(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
                                      prompt: msg["text"] as? String, route: route,
                                      model: msg["model"] as? String) {
-            case .success(let id): answer(["t": "opened", "tab": id])
+            case .success(let id): answerOpened(id)
             case .failure(let r): refuse(r.rawValue)
             }
         case "history":
@@ -751,11 +792,12 @@ final class RemoteHost {
             }
         case "move-to-claude":
             guard let source else { return refuse("unsupported") }
+            if repeated() { return }
             guard let direct = msg["direct"] as? Bool else { return refuse("bad-request") }
             switch source.remoteMoveToClaude(tab, direct: direct) {
             case .failure(let r): refuse(r.rawValue)
             case .success(let id):
-                answer(["t": "opened", "tab": id])
+                answerOpened(id)
                 refreshTabs()
             }
         case "notes":
@@ -819,21 +861,13 @@ final class RemoteHost {
             guard let source else { return refuse("unsupported") }
             let task = RemoteParallelTask(project: msg["project"] as? String ?? "", text: msg["text"] as? String ?? "", via: msg["via"] as? String,
                                           from: msg["tab"] as? String, fork: msg["fork"] as? Bool ?? false)
-            later { [weak self] in
-                let opened = await source.remoteParallelNew(task)
-                self?.refreshTabs()
-                return opened.map(\.json)
-            }
+            openLater { await source.remoteParallelNew(task) }
         case "parallel-open":
             guard let source else { return refuse("unsupported") }
             guard let branch = msg["branch"] as? String, !branch.isEmpty, let route = RemoteRoute(wire: msg) else { return refuse("bad-request") }
             let project = msg["project"] as? String ?? "", agent = msg["agent"] as? String ?? "", text = msg["text"] as? String
             let model = msg["model"] as? String
-            later { [weak self] in
-                let opened = await source.remoteParallelOpen(project: project, branch: branch, agent: agent, prompt: text, route: route, model: model)
-                self?.refreshTabs()
-                return opened.map(\.json)
-            }
+            openLater { await source.remoteParallelOpen(project: project, branch: branch, agent: agent, prompt: text, route: route, model: model) }
         case "parallel-finish":
             guard let source else { return refuse("unsupported") }
             if let r = source.remoteParallelFinish(project: msg["project"] as? String ?? "", branch: msg["branch"] as? String ?? "",
