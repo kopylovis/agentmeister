@@ -7,6 +7,7 @@
 agentmeister agent-update claude|codex|agy|ori   обновить и сказать, с какой версии на какую
 agentmeister agent-update --print claude  только показать команду
 agentmeister agent-update --check claude  JSON с текущей и последней версией, ничего не ставит
+agentmeister agent-update --channel claude [stable|latest]  канал обновлений Claude Code: показать или сменить
 
 Маршрут обновлений из настроек (agentmeister proxy remember vps:kz --agent updates) действует и здесь.
 """
@@ -279,6 +280,112 @@ def npm_channel(agent):
     return "stable" if channel == "stable" else "latest"
 
 
+# Каналы обновлений Claude Code: stable выходит примерно на неделю позже и без выпусков, в которых нашли серьезные
+# ошибки, latest сразу. У Homebrew канал задает сам пакет, claude-code или claude-code@latest, и они конфликтуют:
+# сменить канал можно только заменой пакета. У установщика и npm это autoUpdatesChannel в ~/.claude/settings.json.
+CHANNELS = ("stable", "latest")
+CLAUDE_CASKS = {"stable": "claude-code", "latest": "claude-code@latest"}
+
+
+def channel(agent, path=None):
+    """Канал обновлений: stable или latest у Claude Code, None у других агентов и без бинарника."""
+    if agent != "claude":
+        return None
+    path = path or binary_path(agent)
+    if not path:
+        return None
+    package = brew_package(os.path.realpath(path), agent)
+    if package:
+        return "latest" if package[0] == CLAUDE_CASKS["latest"] else "stable"
+    return npm_channel(agent)
+
+
+def remember_channel(value):
+    """autoUpdatesChannel в ~/.claude/settings.json. У Homebrew Claude Code его не читает, но запись держит
+    канал и для установки не из Homebrew, если человек на нее перейдет."""
+    import claude_settings
+
+    def change(data):
+        if data.get("autoUpdatesChannel") == value:
+            return False
+        data["autoUpdatesChannel"] = value
+        return True
+
+    claude_settings.update(change)
+
+
+def run_step(argv):
+    print("$ " + " ".join(argv), flush=True)
+    try:
+        return subprocess.run(argv).returncode
+    except OSError as e:
+        print(tr(f"не запустил {argv[0]}: {e}", f"couldn't start {argv[0]}: {e}"), file=sys.stderr)
+        return 127
+
+
+def switch_channel(agent, value):
+    """Перевести Claude Code на канал stable или latest. Установку не из Homebrew обновляет claude update по
+    новому каналу. У Homebrew пакет заменяется: сначала скачивается новый, потом снимается старый и ставится
+    новый, а если новый не встал, возвращается старый. Настройки, вход, MCP и история остаются (без --zap)."""
+    path = binary_path(agent)
+    if not path:
+        print(tr(f"{agent} не найден в PATH", f"{agent} isn't in PATH"), file=sys.stderr)
+        return 127
+    try:
+        remember_channel(value)
+    except (OSError, ValueError) as e:
+        print(tr(f"claude: не записал канал в settings.json: {e}", f"claude: couldn't save the channel in settings.json: {e}"),
+              file=sys.stderr)
+        return 1
+    package = brew_package(os.path.realpath(path), agent)
+    if not package:
+        print(tr(f"claude: канал {value} записан в ~/.claude/settings.json (autoUpdatesChannel)",
+                 f"claude: channel {value} saved in ~/.claude/settings.json (autoUpdatesChannel)"), flush=True)
+        return update(agent)
+    name, cask = package
+    target = CLAUDE_CASKS[value]
+    if name == target:
+        print(tr(f"claude: уже на канале {value} ({name})", f"claude: already on the {value} channel ({name})"))
+        return 0
+    if not cask:
+        print(tr(f"claude стоит из формулы Homebrew {name}, канал меняется только у cask claude-code",
+                 f"claude is from the Homebrew formula {name}, only the claude-code cask has channels"), file=sys.stderr)
+        return 1
+    command = f"brew uninstall --cask {name} && brew install --cask {target}"
+    if not nested_sandbox_ok():
+        print(tr(f"claude: Homebrew не работает внутри песочницы proxy-сессии. Смени канал в Настройки › Агенты "
+                 f"или в обычном терминале: {command}",
+                 f"claude: Homebrew can't run inside a proxied session's sandbox. Change the channel in Settings › "
+                 f"Agents or in a regular terminal: {command}"), file=sys.stderr)
+        return 1
+    before = version(path, agent)
+    started = time.time()
+    write_status(agent, phase="preparing", started=started, command=command)
+    download, total = cask_download(target)
+    write_status(agent, phase="running", started=started, command=command, download=download, total=total)
+    b = brew()
+    # сначала скачать: без старого пакета claude нет только на время установки, а не на время загрузки
+    code = run_step([b, "fetch", "--cask", target])
+    if code == 0:
+        code = run_step([b, "uninstall", "--cask", name])
+        if code == 0:
+            code = run_step([b, "install", "--cask", target])
+            if code != 0:
+                run_step([b, "install", "--cask", name])
+    if code != 0:
+        line = tr(f"claude: канал не сменился (код {code}), остался {name} {before or '?'}",
+                  f"claude: the channel didn't change (exit {code}), still {name} {before or '?'}")
+        print(line)
+        write_status(agent, phase="failed", started=started, command=command, code=code, line=line)
+        return code
+    after = version(binary_path(agent) or path, agent)
+    line = tr(f"claude: канал {value}, {target} {after or '?'} вместо {name} {before or '?'}",
+              f"claude: {value} channel, {target} {after or '?'} instead of {name} {before or '?'}")
+    print(line)
+    write_status(agent, phase="done", started=started, command=command, code=0, line=line)
+    return 0
+
+
 def check(agent):
     """Есть ли новая версия. JSON в stdout, ошибка сети или источника в поле error."""
     path = binary_path(agent)
@@ -286,6 +393,7 @@ def check(agent):
     if path:
         out["current"] = version(path, agent)
         out["via"] = installed_via(agent, path)
+        out["channel"] = channel(agent, path)
         try:
             out["latest"] = latest_version(agent, path)
             latest, current = parse_version(out["latest"]), parse_version(out["current"])
@@ -308,6 +416,16 @@ def reroute(argv):
 
 
 def main(argv):
+    if "--channel" in argv:
+        rest = [a for a in argv if a != "--channel"]
+        if not rest or rest[0] != "claude" or len(rest) > 2 or (len(rest) == 2 and rest[1] not in CHANNELS):
+            print("agentmeister agent-update --channel claude [stable|latest]", file=sys.stderr)
+            return 2
+        if len(rest) == 1:
+            print(channel("claude") or tr("claude не найден в PATH", "claude isn't in PATH"))
+            return 0
+        reroute(argv)
+        return switch_channel("claude", rest[1])
     show = "--print" in argv
     if "--check" in argv:
         rest = [a for a in argv if a != "--check"]

@@ -88,6 +88,7 @@ Start
 From inside Claude Code (same as /restart, /forget, /fresh, /slim)
   agentmeister restart             close and reopen this session, updating Claude Code
   agentmeister agent-update claude|codex|agy|ori  update the agent the same way it was installed
+  agentmeister agent-update --channel claude stable|latest  Claude Code update channel
   agentmeister forget              delete this session without a trace and open a clean one
   agentmeister fresh               new untitled session, this one stays in /resume
   agentmeister slim                compact this session and open it again
@@ -167,6 +168,7 @@ EOF
 Изнутри Claude Code (они же /restart, /forget, /fresh, /slim)
   agentmeister restart             закрыть и открыть эту же сессию, с обновлением Claude Code
   agentmeister agent-update claude|codex|agy|ori  обновить агента тем способом, каким он установлен
+  agentmeister agent-update --channel claude stable|latest  канал обновлений Claude Code
   agentmeister forget              удалить эту сессию без следа и открыть чистую
   agentmeister fresh               новая сессия без названия, эта остается в /resume
   agentmeister slim                сжать эту сессию и открыть снова
