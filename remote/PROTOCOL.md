@@ -419,8 +419,9 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
   `asked: true`. The agent ends when the session gets to that request, and a repeat within two minutes doesn't write it a second time. The refusals are `gone`
   (no longer running), and for an agent also `waiting` (the session is waiting for an answer to a question or a permission) and `draft` (there is text in its field).
   A parallel task is closed by a regular `close` of its tab.
-- `file` is a file of up to 100 MB (video from the phone; a Mac on an earlier version accepts up to 20 MB and answers `bad-file`) in parts of 32 KB (`data` in base64, the last part is shorter), in order, the next one after
-  `file-part`. `parts` = size / 32 KB rounded up, and `req` is made up by the phone (up to 64 characters from
+- `file` is a file of up to 100 MB (video from the phone; a Mac on an earlier version accepts up to 20 MB and answers `bad-file`) in parts of 32 KB (`data` in base64, the last part is shorter), in order. The next part doesn't have to wait
+  for `file-part`. Up to 8 parts go ahead without an answer, and the answers come in the same order. After a dropped connection the
+  sender goes on with the first unconfirmed part, with the same `req`. `parts` = size / 32 KB rounded up, and `req` is made up by the phone (up to 64 characters from
   `[A-Za-z0-9_-]`). A repeat of a part already accepted is confirmed again. The Mac forgets an incomplete file after 2 minutes
   without new parts. A completed one stays in `~/.cache/agentmeister/remote/uploads/<time>-<req>/<name>` for a week (the folder name takes the first 8 characters of `req`), and
   the path arrives in the last answer. The errors are `bad-file` (size, order, name), `no-tab`, `read-only`, `exited`.
