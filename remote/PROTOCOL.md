@@ -176,7 +176,7 @@ The Mac uses `GET /v1/mailbox/{id}/host`, a WebSocket without an `Origin` header
    A user key from the relay's owner goes in the same place, `{"claim": "…", "key": "amr_…"}`. An admin key takes the
    token's place, `{"admin": "ama_…"}`. With `--require-key`, coming without a valid key or
    token gets a 4403 close. On the Mac the user key is in `remote/access-key` and the admin key in
-   `remote/admin-token`, on the relay there is only their SHA-256. With an admin token or key the Mac sends the mailbox
+   `remote/admin-token` or, encrypted by the Secure Enclave and opened with Touch ID, in `remote/admin-sealed.json`; then the Mac logs in with its own user key. On the relay there is only their SHA-256. With an admin token or key the Mac sends the mailbox
    secret too, `{"admin": "…", "claim": "…"}`. The relay then remembers the owner, and anyone else who took the mailbox
    while the Mac was away is disconnected with 4401.
 2. The answer is a binary frame `00` (READY) with a flags byte. Bit 0 means that the relay sends push, bit 1 that it understands PUSH_BOX (push with encrypted text), bit 2 that it understands PROBE. Without bit 1 the Mac sends only PUSH. If the mailbox is already held by another connection, the answer is a
@@ -247,8 +247,8 @@ gets 401 after half a second.
 
 | Body | Answer |
 |---|---|
-| `{"op": "keys"}` | `{"required": true, "defaults": {"macs", "phones", "rate"}, "keys": [{"id", "name", "role", "macs", "phones", "rate", "added", "seen", "online", "onlinePhones"}], "requests": [{"id", "email", "about", "lang", "at"}], "mail": true, "status": {…}}`, `mail` tells whether the relay can email keys (`--mail-file`) |
-| `{"op": "add", "name": "…", "role": "user", "macs": 3, "phones": 4, "rate": 2000000, "request": "…"}` | `{"id", "name", "role", "key"}`, and the key itself is visible only here. The `admin` role accepts no limits, for `user` the missing ones come from `defaults`. With `request`, the request the key was issued for is deleted. With `"mail": true` as well, the relay emails a `user` key to the address in the request and adds `"mailed"`: `true` if the mail server took the letter, `false` if not. The key is issued either way |
+| `{"op": "keys"}` | `{"required": true, "defaults": {"macs", "phones", "rate"}, "keys": [{"id", "name", "role", "macs", "phones", "rate", "added", "seen", "online", "onlinePhones"}], "requests": [{"id", "email", "about", "lang", "at"}], "mail": true, "open": true, "status": {…}}`, `mail` tells whether the relay can email keys (`--mail-file`), `open` whether it runs with `--open` and so lets user keys in. A key issued with `own` has `own: true` |
+| `{"op": "add", "name": "…", "role": "user", "macs": 3, "phones": 4, "rate": 2000000, "request": "…"}` | `{"id", "name", "role", "key"}`, and the key itself is visible only here. The `admin` role accepts no limits, for `user` the missing ones come from `defaults`. With `request`, the request the key was issued for is deleted. With `"mail": true` as well, the relay emails a `user` key to the address in the request and adds `"mailed"`: `true` if the mail server took the letter, `false` if not. The key is issued either way. With `"own": true` a `user` key is for the relay owner's own Mac. It has a seat on a full relay and no limits, like an admin key, but `/v1/admin` doesn't accept it. Setting limits on it later makes it an ordinary key |
 | `{"op": "dismiss", "id": "…"}` | `{"ok": true}`, the request is deleted without a key |
 | `{"op": "set", "id": "…", "name": "…", "macs": 1, "phones": 2, "rate": 0}` | `{"ok": true}`, only the fields sent are changed, the speed takes effect at once |
 | `{"op": "revoke", "id": "…"}` | `{"ok": true}`, all Macs with this key are disconnected at once with code 4403 |

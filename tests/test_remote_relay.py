@@ -621,6 +621,34 @@ class KeysTest(RelayTest):
         # тот же Mac перешел на ключ пользователя
         self.assertEqual(self.claim(MBX, user).recv()[0], 2)
 
+    def test_own_key_has_the_seat_but_not_the_rights(self):
+        """Ключ, которым входит Mac хозяина вместо ключа администратора: место есть всегда, ключами управлять нельзя."""
+        self.relay.max_mailboxes = 1
+        admin = self.admin(op="add", name="Мой", role="admin")[1]["key"]
+        first = self.ws(f"/v1/mailbox/{MBX}/host")
+        first.json({"admin": admin, "claim": "A" * 43})
+        self.assertEqual(first.recv()[0], 2)
+        self.assertTrue(self.admin(op="keys")[1]["open"])
+        got = self.admin(auth=admin, op="add", name="Mac", role="user", own=True, macs=0, phones=0, rate=0)[1]
+        self.assertTrue(got["key"].startswith("amr_"))
+        # тот же Mac возвращается уже с ним, ящик его
+        first.close()
+        time.sleep(0.2)
+        self.assertEqual(self.claim(MBX, got["key"]).recv()[0], 2)
+        other = self.ws(f"/v1/mailbox/{'b' * 23}/host")
+        other.json({"claim": "C" * 43, "key": got["key"]})
+        self.assertEqual(other.recv()[0], 2)     # мест на ретрансляторе одно
+        self.assertIsNone(self.relay.mailboxes[MBX].meter)
+        self.assertEqual(self.admin(auth=got["key"], op="keys")[0], 401)
+        h = self.ws(f"/v1/mailbox/{'c' * 23}/host")
+        h.json({"admin": got["key"]})
+        self.assertEqual(h.recv(), (8, rl.BAD_AUTH))
+        self.assertTrue(rl.Keys(self.path).find(got["key"])["own"])
+        # с пределами это уже обычный ключ
+        self.assertEqual(self.admin(op="set", id=got["id"], macs=1)[0], 200)
+        self.assertFalse(self.relay.keys.find(got["key"])["own"])
+        self.assertEqual(self.admin(op="add", name="A", role="admin", own=True)[0], 400)
+
     def test_revoke_drops_the_mac_at_once(self):
         got = self.admin(op="add", name="A")[1]
         h = self.claim(MBX, got["key"])

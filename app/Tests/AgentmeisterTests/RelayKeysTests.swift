@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import Agentmeister
@@ -58,6 +59,23 @@ import Testing
     #expect(RelayKey(id: "cc", name: "Max", limits: .guest).subtitle(L("ru")) == "еще не подключался · 1 Mac · 2 телефона · 1 МБ/с")
     #expect(RelayKeyList.parse("The relay is unreachable") == nil)
     #expect(list.status == nil)
+}
+
+/// Ключ администратора открывает только тот ключ, для которого его закрыли, и только для своего ретранслятора.
+@Test func adminKeyIsSealedForOneRelay() throws {
+    let mine = P256.KeyAgreement.PrivateKey(), foreign = P256.KeyAgreement.PrivateKey(), token = "ama_" + String(repeating: "x", count: 43)
+    let s = try RelayAdminKey.seal(token, relay: "https://a.example", key: Data([1]), to: mine.publicKey)
+    #expect(try RelayAdminKey.open(s) { try mine.sharedSecretFromKeyAgreement(with: $0) } == token)
+    #expect(!String(decoding: try JSONEncoder().encode(s), as: UTF8.self).contains("xxxx"))
+    #expect(throws: (any Error).self) { try RelayAdminKey.open(s) { try foreign.sharedSecretFromKeyAgreement(with: $0) } }
+    var moved = s
+    moved.relay = "https://b.example"
+    #expect(throws: (any Error).self) { try RelayAdminKey.open(moved) { try mine.sharedSecretFromKeyAgreement(with: $0) } }
+}
+
+@Test func ownKeyOfAMacHasNoLimits() throws {
+    let list = try #require(RelayKeyList.parse(#"{"required":true,"keys":[{"id":"aa","name":"Mac","role":"user","own":true,"macs":0,"phones":0,"rate":0}]}"#))
+    #expect(!list.keys[0].isAdmin && list.keys[0].subtitle(L("en")) == "hasn't connected yet · no limits")
 }
 
 @Test func relayTellsHowItIsDoing() throws {

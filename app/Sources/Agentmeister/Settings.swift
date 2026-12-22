@@ -241,6 +241,8 @@ struct SettingsData: Decodable {
         var page: String? = nil
         let enabled: Bool
         let token: Bool
+        /// Ключ администратора убран под Touch ID, Mac входит отдельным (RelayAdminKey).
+        var adminSealed: Bool? = nil
         /// Есть ключ доступа к чужому ретранслятору.
         var accessKey: Bool? = nil
         /// Общий ретранслятор Agentmeister (relay.monoroh.com).
