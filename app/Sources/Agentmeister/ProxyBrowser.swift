@@ -299,6 +299,7 @@ final class BrowserExit: ObservableObject {
         guard let p = NWEndpoint.Port(rawValue: UInt16(clamping: port)) else { return }
         var proxy = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: p))
         proxy.allowFailover = false
+        if let remote { proxy.applyCredential(username: remote.user, password: remote.password) }
         proxy.excludedDomains = ["localhost", "127.0.0.1", "::1"]
         store.proxyConfigurations = [proxy]
     }

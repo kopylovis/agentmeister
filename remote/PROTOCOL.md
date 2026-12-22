@@ -508,7 +508,10 @@ The browser in the phone app goes online through the Mac's proxy, like proxy bro
 phone (`127.0.0.1`), which carries each of its connections as a stream over the channel to the mihomo HTTP port on the Mac. mihomo itself
 parses CONNECT and regular requests, the Mac only moves bytes. It is off until "Browser through this Mac's proxy" is turned on
 on the Mac (Settings › Remote access). Another Mac opens links from tabs or a browser without a tab the same way, through
-its own port on `127.0.0.1` and a window with its own cookies. `localhost` doesn't open from there, because WebKit reaches it bypassing the proxy.
+its own port on `127.0.0.1` and a window with its own cookies. The local proxy asks for a random password that only its own
+browser window has and answers the rest with 407. It removes `Proxy-Authorization` from the first request of a connection
+and passes the bytes after it as they are. The window opens every connection with `CONNECT`, plain `http` too, so what
+follows already belongs to the site. `localhost` doesn't open from there, because WebKit reaches it bypassing the proxy.
 
 - `web-open {via?, window?}`, answered with `web {sid, zone?, language?, exit?, window?}`, opens a new stream to the route's port. `via` is the subscription (of the tab
   it was opened from, or the choice in the "New" sheet), `""` or an unknown one is the cascade, and without it the browser's default route. `zone` and `language` are those of the exit country, and the phone

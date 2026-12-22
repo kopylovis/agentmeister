@@ -2177,21 +2177,39 @@ private final class EchoWeb: RemoteWebSource {
     #expect(tunnel.running && tunnel.route?.zone == "Asia/Almaty" && tunnel.route?.exit == "KZ")
     #expect(try await tunnel.start() == port && web.vias.allSatisfy { $0 == "home" })
 
-    let c = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(port))!, using: .tcp)
     var got = Data(), ended = false
-    func read() {
-        c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { data, _, done, error in
-            MainActor.assumeIsolated {
-                if let data { got.append(data) }
-                if done || error != nil { ended = true } else { read() }
+    func dial(_ bytes: Data) -> NWConnection {
+        got = Data()
+        ended = false
+        let c = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(port))!, using: .tcp)
+        func read() {
+            c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { data, _, done, error in
+                MainActor.assumeIsolated {
+                    if let data { got.append(data) }
+                    if done || error != nil { ended = true } else { read() }
+                }
             }
         }
+        c.start(queue: .main)
+        read()
+        c.send(content: bytes, completion: .contentProcessed { _ in })
+        return c
     }
-    c.start(queue: .main)
-    read()
-    // больше одного куска: порядок и целость
-    let sent = Data((0..<9000).map { "a\($0)," }.joined().utf8)
-    c.send(content: sent, completion: .contentProcessed { _ in })
+    func connect(_ auth: String) -> Data { Data("CONNECT a.com:443 HTTP/1.1\r\nHost: a.com\r\n\(auth)\r\n".utf8) }
+
+    // чужая программа этого Mac: без пароля поток до того Mac не открывается
+    let before = web.streams.count
+    for auth in ["", "Proxy-Authorization: Basic " + Data("agentmeister:nope".utf8).base64EncodedString() + "\r\n"] {
+        let foreign = dial(connect(auth))
+        try await until("отказ") { ended }
+        #expect(String(decoding: got, as: UTF8.self).hasPrefix("HTTP/1.1 407 ") && web.streams.count == before)
+        foreign.cancel()
+    }
+
+    // больше одного куска: порядок и целость. Пароль тот Mac не видит
+    let password = Data("\(tunnel.user):\(tunnel.password)".utf8).base64EncodedString()
+    let body = Data((0..<9000).map { "a\($0)," }.joined().utf8), sent = connect("") + body
+    _ = dial(connect("proxy-authorization: basic \(password)\r\n") + body)
     try await until("эхо") { got.count == sent.count }
     #expect(got == Data(String(decoding: sent, as: UTF8.self).uppercased().utf8))
     // пробные потоки закрыты, открыт один
@@ -2290,7 +2308,8 @@ private final class PageWeb: RemoteWebSource {
     #expect(model.starting)
     for _ in 0..<500 where model.webView.title != "тот Mac" { try await Task.sleep(for: .milliseconds(20)) }
     #expect(model.webView.title == "тот Mac" && model.proxyUp && model.error == nil && model.identity.zone == "Asia/Almaty")
-    #expect(web.streams.contains { $0.got.contains("example.com:80") })
+    // WebKit отдал пароль, который ему дали, а дальше этого Mac он не ушел
+    #expect(web.streams.contains { $0.got.contains("example.com:80") } && !web.streams.contains { $0.got.lowercased().contains("proxy-authorization") })
     // без имени браузера Google отдает упрощенную страницу и не пускает вход
     let agent = try await model.webView.evaluateJavaScript("navigator.userAgent") as? String
     #expect(agent?.contains(" Version/") == true && agent?.contains(" Safari/605.1.15") == true)
