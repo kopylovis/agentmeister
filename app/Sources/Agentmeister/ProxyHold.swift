@@ -86,10 +86,14 @@ final class ProxyHold {
         hold.waiting[id] = done
         out.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
+            // конец потока: без снятия обработчика он зовется снова и снова с пустыми данными и крутит процессор
+            if data.isEmpty { handle.readabilityHandler = nil; return }
             Task { @MainActor in self.output(key, id, data, error: false) }
         }
         err.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
+            // конец потока: без снятия обработчика он зовется снова и снова с пустыми данными и крутит процессор
+            if data.isEmpty { handle.readabilityHandler = nil; return }
             Task { @MainActor in self.output(key, id, data, error: true) }
         }
         task.terminationHandler = { process in
