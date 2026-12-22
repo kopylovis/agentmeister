@@ -309,6 +309,16 @@ class RelayTest(unittest.TestCase):
         time.sleep(0.1)
         self.assertEqual(self.client(good).recv(), (8, rl.OFFLINE))
 
+    def test_one_time_token_taken_while_waiting_lets_no_one_in(self):
+        h, once = self.host(), token()
+        self.add_token(h, once, once=True)
+        time.sleep(0.1)
+        box = self.relay.mailboxes[MBX]
+        real = box.knows
+        # после проверки токена, пока ретранслятор ждал старые соединения, одноразовый токен забрал другой телефон
+        box.knows = lambda t: real(t) and (box.take_token(t) or True)
+        self.assertEqual(self.client(once).recv(), (8, rl.OFFLINE))
+
     def test_mac_offline_looks_like_bad_token(self):
         self.assertEqual(self.client(token()).recv(), (8, rl.OFFLINE))
 

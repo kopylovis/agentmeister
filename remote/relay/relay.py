@@ -997,7 +997,9 @@ class Relay:
             return await ws.close(OFFLINE)
         if self.full(box):
             return await ws.close(LIMIT)  # одноразовый токен при этом остается
-        box.take_token(token)
+        # пока ждали старые соединения, токен могли удалить или забрать (одноразовый): проверяем еще раз
+        if not box.take_token(token):
+            return await self.reject(ws, OFFLINE)
         sid = box.next_sid
         box.next_sid += 1
         client = box.clients[sid] = Client(ws, sid)
