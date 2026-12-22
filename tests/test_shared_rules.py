@@ -161,6 +161,10 @@ for name, action in shut.items():
     sys.exit("changed: " + name)
 for path in (".claude/settings.json", ".claude/skills/synced/a", "lib/src/a.kt", "lib/skills/other/SKILL.md", "work/a"):
     write(path)
+# сам Claude Code создает свою папку, если ее нет, и меняет настройки через временный файл
+os.makedirs(".claude", exist_ok=True)
+write(".claude/settings.json.tmp")
+os.replace(".claude/settings.json.tmp", ".claude/settings.json")
 os.makedirs(".claude/skills/.trash/1")
 os.rename(".claude/skills/synced/a", ".claude/skills/.trash/1/a")
 assert open(".claude/CLAUDE.md").read() == "x"
