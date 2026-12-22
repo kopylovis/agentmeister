@@ -496,7 +496,7 @@ def forget_history(sid, on_written=None):
     появилось после чтения, переносится во временный файл перед заменой. on_written — крючок для тестов."""
     path = os.path.join(CLAUDE, "history.jsonl")
     marker = f'"sessionId":"{sid}"'.encode()
-    tmp = path + ".mnrh-tmp"
+    tmp = f"{path}.{os.getpid()}.mnrh-tmp"  # две чистки сразу не пишут в один файл
     for _ in range(5):
         try:
             src = open(path, "rb")

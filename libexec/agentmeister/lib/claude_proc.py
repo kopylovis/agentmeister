@@ -214,9 +214,10 @@ def current_sid():
 
 
 def claude_version(path=None):
+    """Версия из пути: …/claude/versions/2.1.3 у своего установщика, …/Caskroom/claude-code/2.1.3/claude у Homebrew."""
     path = path or os.environ.get("CLAUDE_CODE_EXECPATH") or os.path.realpath(shutil.which("claude") or "")
-    name = os.path.basename(path)
-    return name if re.match(r"^\d+(\.\d+)+$", name) else ""
+    names = os.path.basename(path), os.path.basename(os.path.dirname(path))
+    return next((name for name in names if re.match(r"^\d+(\.\d+)+$", name)), "")
 
 
 def session_path(sid):

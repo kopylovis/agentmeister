@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -62,6 +63,38 @@ class Undo(unittest.TestCase):
         with open(self.path, "rb") as f:
             self.assertEqual(f.read(), self.original + extra)
         self.assertEqual(slim.backups_of(self.sid), [])
+
+    def test_undo_works_for_each_compaction_in_turn(self):
+        added = "".join(line(o) for o in (
+            {"type": "user", "uuid": "u4", "parentUuid": "u3", "cwd": "/Users/x/proj", "message": {"content": "z" * 20000}},
+            {"type": "system", "subtype": "compact_boundary", "uuid": "b3", "cwd": "/Users/x/proj"},
+            {"type": "user", "uuid": "u5", "parentUuid": "b3", "cwd": "/Users/x/proj", "message": {"content": "hi"}})).encode()
+        with open(self.path, "ab") as f:
+            f.write(added)
+        with patch.object(slim.time, "strftime", return_value="29991231-000000"):  # вторая копия новее первой
+            self.assertTrue(slim.apply(self.path, self.sid)["changed"])
+        self.assertEqual(len(slim.backups_of(self.sid)), 2)
+        slim.undo(self.path, self.sid)
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.slimmed + added)
+        self.assertEqual(slim.undo(self.path, self.sid), len(added))
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.original + added)
+
+    def test_failed_compaction_does_not_block_undo(self):
+        with open(self.path, "ab") as f:
+            f.write("".join(line(o) for o in (
+                {"type": "user", "uuid": "u4", "parentUuid": "u3", "message": {"content": "z" * 20000}},
+                {"type": "system", "subtype": "compact_boundary", "uuid": "b3"},
+                {"type": "user", "uuid": "u5", "parentUuid": "b3", "message": {"content": "hi"}})).encode())
+        before = sorted(os.listdir(slim.BACKUPS))
+        with patch.object(slim.time, "strftime", return_value="29991231-000000"), \
+                patch.object(slim.os, "replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            slim.apply(self.path, self.sid)
+        self.assertEqual(sorted(os.listdir(slim.BACKUPS)), before)
+        slim.undo(self.path, self.sid)
+        with open(self.path, "rb") as f:
+            self.assertTrue(f.read().startswith(self.original))
 
     def test_moved_session_is_not_spliced(self):
         session_store.rewrite(self.path, self.path, {"/Users/x/proj"}, "/Users/x/a-much-longer-project-path")
