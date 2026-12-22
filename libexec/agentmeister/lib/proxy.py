@@ -78,16 +78,16 @@ PROBE_URL = "https://www.gstatic.com/generate_204"
 
 
 def check_url():
-    """Адрес, по которому видно IP и страну выхода: proxy_check_url в config, ответ в формате Cloudflare
+    """Адрес, по которому видно IP и страну выхода: proxy_check_url в выключателях защиты, ответ в формате Cloudflare
     /cdn-cgi/trace (строки ip= и loc=). Нужен, если 1.1.1.1 в сети закрыт."""
-    url = mnrhlib.read_config().get("proxy_check_url", "").strip()
+    url = mnrhlib.read_switches().get("proxy_check_url", "").strip()
     return url if re.match(r"^https?://\S+$", url) else CHECK_URL
 
 
 def probe_url():
-    """Адрес проверки живости серверов в mihomo: proxy_probe_url в config, отвечает 204 или 200. Нужен, если
+    """Адрес проверки живости серверов в mihomo: proxy_probe_url там же, отвечает 204 или 200. Нужен, если
     gstatic.com в сети закрыт. Меняется после agentmeister proxy restart."""
-    url = mnrhlib.read_config().get("proxy_probe_url", "").strip()
+    url = mnrhlib.read_switches().get("proxy_probe_url", "").strip()
     return url if re.match(r"^https?://\S+$", url) else PROBE_URL
 SESSION_PROFILE = """(version 1)
 (allow default)
@@ -2052,8 +2052,9 @@ STRICT_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__fil
 
 
 def strict_setting():
-    """proxy_strict=on в config: все Claude-сессии через proxy строгие, и из приложения, и после перезапуска."""
-    return mnrhlib.read_config().get("proxy_strict", "").strip() == "on"
+    """proxy_strict=on (mnrhlib.read_switches): все Claude-сессии через proxy строгие, и из приложения, и после
+    перезапуска."""
+    return mnrhlib.read_switches().get("proxy_strict", "").strip() == "on"
 
 
 def strict_path(path, strict):
@@ -2336,6 +2337,11 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False, u
         return 2
     if in_session():
         return run_inside(cmd, claude=claude, sub=sub, strict=strict)
+    try:
+        # до песочницы: дальше сессия выключатели защиты не поменяет
+        mnrhlib.migrate_switches()
+    except OSError:
+        pass
     # строгим бывает только Claude Code в песочнице: у Codex и proxy run свой строгий профиль и так
     strict = session_strict(claude, sandbox, strict)
     with locked():
@@ -3349,7 +3355,13 @@ def remove():
             claim_orphan()
         stop()
     if os.path.isdir(CONF_DIR):
+        # выключатели защиты лежат в этой же папке, а guard работает и без proxy: копия в config сверяется с ними
+        # (ее могла поменять сессия), и файл создается заново из нее
+        switches = mnrhlib.read_switches()
+        mnrhlib.write_switches(**{k: switches.get(k) for k in mnrhlib.SWITCH_KEYS})
         shutil.rmtree(CONF_DIR)
+        if switches:
+            mnrhlib.migrate_switches()
     print(f"{OK} " + tr(f"прокси удалён: {tilde(CONF_DIR)}", f"proxy removed: {tilde(CONF_DIR)}"))
     return 0
 
@@ -3750,13 +3762,24 @@ def strict_test():
     return run([sys.executable, STRICT_PROBE], claude=True, strict=True)
 
 
+def save_switches(**values):
+    """Поменять выключатели защиты. Из сессии через proxy файл закрыт: сказать об этом и вернуть False."""
+    try:
+        mnrhlib.write_switches(**values)
+        return True
+    except mnrhlib.SwitchesClosed as e:
+        print(f"{BAD} {e}", file=sys.stderr)
+        return False
+
+
 def strict_cmd(value):
     """agentmeister proxy strict [on|off]: строгий режим для всех Claude-сессий через proxy."""
     if value is not None:
         if value not in ("on", "off"):
             print(f"{BAD} " + tr("нужен on или off", "use on or off"), file=sys.stderr)
             return 2
-        mnrhlib.write_config(proxy_strict="on" if value == "on" else None)
+        if not save_switches(proxy_strict="on" if value == "on" else None):
+            return 1
     if strict_setting():
         print(f"{OK} " + tr("строгий режим: все сессии Claude Code через proxy без прямой сети и DNS",
                             "strict mode: every proxied Claude Code session has no direct network or DNS"))
@@ -3877,7 +3900,8 @@ def main(argv):
             print(f"{BAD} " + tr("нужен адрес https://… или default", "you need an https://… address or default"),
                   file=sys.stderr)
             return 2
-        mnrhlib.write_config(**{key: None if value == "default" else value})
+        if not save_switches(**{key: None if value == "default" else value}):
+            return 1
         print(tr(f"{OK} проверка выхода: {check_url()}\n{OK} проверка серверов: {probe_url()}",
                  f"{OK} exit check: {check_url()}\n{OK} server check: {probe_url()}")
               + (tr("\nНовый адрес проверки серверов mihomo возьмет после agentmeister proxy restart.",

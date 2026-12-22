@@ -19,6 +19,20 @@ import harness_launch
 import open_flow
 import restart_job
 
+# proxy.run переносит выключатели защиты в закрытый файл рядом с config: настоящие настройки тесты не трогают
+_CONFIG_DIR = tempfile.TemporaryDirectory()
+_CONFIG = patch.object(proxy.mnrhlib, "CONFIG", os.path.join(_CONFIG_DIR.name, "config"))
+
+
+def setUpModule():
+    _CONFIG.start()
+
+
+def tearDownModule():
+    _CONFIG.stop()
+    _CONFIG_DIR.cleanup()
+
+
 
 class Folder(unittest.TestCase):
     """Настройка proxy во временной папке: основная подписка и subs.json."""

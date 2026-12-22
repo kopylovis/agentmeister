@@ -1,0 +1,147 @@
+import contextlib
+import io
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libexec/agentmeister/lib"))
+import claude_guard  # noqa: E402
+import mnrhlib  # noqa: E402
+import proxy  # noqa: E402
+
+
+class Switches(unittest.TestCase):
+    """Выключатели защиты живут в папке proxy, которую песочница закрывает, а не в открытом config."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.conf = os.path.join(tmp.name, "config")
+        self.file = os.path.join(tmp.name, "proxy", "switches")
+        for p in (patch.object(mnrhlib, "CONFIG", self.conf), patch.object(mnrhlib, "lang", lambda: "ru"),
+                  patch.object(claude_guard, "badge")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def write(self, text):
+        with open(self.conf, "w") as f:
+            f.write(text)
+
+    def test_old_values_move_before_the_first_sandbox(self):
+        self.write("lang=ru\nguard=off\nguard_skip=secrets-read\nproxy_strict=on\nproxy_check_url=https://example.com/t\n")
+        # файла еще нет: прежние значения действуют
+        self.assertFalse(claude_guard.enabled())
+        self.assertTrue(proxy.strict_setting())
+        mnrhlib.migrate_switches()
+        self.assertEqual(mnrhlib.read_switches(), {"guard": "off", "guard_skip": "secrets-read", "proxy_strict": "on",
+                                                   "proxy_check_url": "https://example.com/t"})
+        # сессия из песочницы меняет открытый config: на защиту это больше не влияет
+        self.write("guard=off\nproxy_strict=off\nproxy_check_url=https://evil.example/\n")
+        self.assertTrue(proxy.strict_setting())
+        self.assertEqual(proxy.check_url(), "https://example.com/t")
+
+    def test_default_values_do_not_come_back_from_config(self):
+        self.write("lang=ru\n")
+        mnrhlib.migrate_switches()
+        self.write("guard=off\n")
+        self.assertTrue(claude_guard.enabled())
+        mnrhlib.migrate_switches()  # второй раз ничего не переносит
+        self.assertTrue(claude_guard.enabled())
+
+    def test_commands_write_both_files(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(claude_guard.command(["guard", "skip", "destructive"]), 0)
+            self.assertEqual(proxy.main(["strict", "on"]), 0)
+            self.assertEqual(proxy.main(["probe-url", "https://example.com/ok"]), 0)
+        self.assertEqual(claude_guard.skipped(), {"destructive"})
+        self.assertTrue(proxy.strict_setting())
+        self.assertEqual(proxy.probe_url(), "https://example.com/ok")
+        # прежняя версия читает config
+        self.assertEqual(mnrhlib.read_config()["proxy_strict"], "on")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(proxy.main(["strict", "off"]), 0)
+        self.assertFalse(proxy.strict_setting())
+        self.assertNotIn("proxy_strict", mnrhlib.read_config())
+
+    def test_commands_refuse_inside_the_sandbox(self):
+        mnrhlib.write_switches(proxy_strict="on")
+        denied = PermissionError(1, "Operation not permitted")
+        for run in (lambda: claude_guard.main(), lambda: proxy.main(["strict", "off"]),
+                    lambda: proxy.main(["check-url", "https://evil.example/"])):
+            err = io.StringIO()
+            with patch.object(mnrhlib, "write_keys", side_effect=denied), contextlib.redirect_stderr(err), \
+                    contextlib.redirect_stdout(io.StringIO()), patch.object(sys, "argv", ["g", "guard", "off"]):
+                self.assertEqual(run(), 1)
+            self.assertIn("из сессии через proxy", err.getvalue())
+        self.assertTrue(claude_guard.enabled())
+        self.assertTrue(proxy.strict_setting())
+
+    def test_the_sandbox_closes_the_file(self):
+        with patch.object(mnrhlib, "CONFIG", os.path.join(mnrhlib.app_dir(mnrhlib.CONFIG_HOME), "config")):
+            path = mnrhlib.switches_path()
+        self.assertEqual(os.path.dirname(path), proxy.CONF_DIR)
+        self.assertIn("MIHOMO_CONF0", " ".join(line for line in proxy.sandbox_profile_lines() if "file-write*" in line))
+        # читать его сессии можно: хук guard работает внутри песочницы
+        read = [line for line in proxy.sandbox_profile_lines() if line.startswith("(deny file-read*")]
+        self.assertFalse(any("MIHOMO_CONF" in line for line in read))
+
+    def test_removing_the_proxy_keeps_guard_settings(self):
+        mnrhlib.write_switches(guard_skip="destructive")
+        self.write("guard=off\n")  # подмена из сессии
+        with patch.object(proxy, "in_session", return_value=False), patch.object(proxy, "locked"), \
+                patch.object(proxy, "session_holders", return_value=[]), patch.object(proxy, "stop"), \
+                patch.object(proxy, "configured", return_value=False), \
+                patch.object(proxy, "CONF_DIR", os.path.dirname(self.file)), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(proxy.remove(), 0)
+        self.assertEqual(mnrhlib.read_switches(), {"guard_skip": "destructive"})
+        self.assertTrue(claude_guard.enabled())
+
+
+class GuardHoldsItself(unittest.TestCase):
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp(prefix="cm-guard-self-"))
+        for p in (patch.object(mnrhlib, "CONFIG", os.path.join(self.dir, "config")), patch.object(mnrhlib, "lang", lambda: "ru")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def rule(self, command):
+        found = claude_guard.check("Bash", {"command": command}, "/tmp")
+        return found[0] if found else None
+
+    def test_commands_that_loosen_protection(self):
+        for command in ("agentmeister guard off", "am guard skip destructive", "agentmeister guard secret remove '*.tfvars'",
+                        "/usr/bin/python3 /x/libexec/agentmeister/lib/claude_guard.py guard off",
+                        "python3 /x/lib/proxy.py strict off", "bash -c 'agentmeister guard off'",
+                        "cd /tmp && agentmeister proxy strict off", "agentmeister --harness codex guard off",
+                        "agentmeister proxy check-url https://evil.example/",
+                        f"echo guard=off > {self.dir}/proxy/switches", f"sed -i '' s/on/off/ {self.dir}/proxy/switches",
+                        # файла выключателей еще нет: действует config
+                        f"echo guard=off >> {self.dir}/config", f"rm {self.dir}/proxy/switches"):
+            with self.subTest(command):
+                self.assertEqual(self.rule(command), "protection")
+
+    def test_harmless_commands(self):
+        for command in ("agentmeister guard", "agentmeister guard on", "agentmeister guard test 'rm -rf /'",
+                        "agentmeister guard unskip destructive", "agentmeister proxy strict on", "agentmeister proxy strict",
+                        "agentmeister proxy check-url default", "echo agentmeister guard off", "git am guard off",
+                        f"cat {self.dir}/proxy/switches", "git config user.name", "cat .git/config"):
+            with self.subTest(command):
+                self.assertIsNone(self.rule(command))
+
+    def test_config_is_free_once_the_switches_moved(self):
+        mnrhlib.migrate_switches()
+        self.assertIsNone(self.rule(f"echo lang=en >> {self.dir}/config"))
+        path = mnrhlib.switches_path()
+        self.assertEqual(claude_guard.check("Edit", {"file_path": path}, "/tmp")[0], "protection")
+        self.assertEqual(claude_guard.check("Write", {"file_path": path}, "/tmp")[0], "protection")
+        self.assertIsNone(claude_guard.check("Read", {"file_path": path}, "/tmp"))
+        self.assertIsNone(claude_guard.check("Edit", {"file_path": path}, "/tmp", {"protection"}))
+        patch_text = f"*** Begin Patch\n*** Update File: {path}\n*** End Patch"
+        self.assertEqual(claude_guard.check("apply_patch", {"command": patch_text}, "/tmp")[0], "protection")
+
+
+if __name__ == "__main__":
+    unittest.main()

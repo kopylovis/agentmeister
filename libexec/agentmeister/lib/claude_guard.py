@@ -11,7 +11,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import BADGES, CACHE, HOME, badge, lang, read_config, tilde, tr, write_config, write_json
+import mnrhlib
+from mnrhlib import BADGES, CACHE, HOME, badge, lang, read_switches, tilde, tr, write_json, write_switches
 
 LOG = os.path.join(HOME, "Library", "Logs", "mnrh-guard.log")
 TAIL = 4 << 20
@@ -24,6 +25,8 @@ RULES = {
     "destructive": "необратимые команды: git reset --hard, push --force, clean -fd, checkout/restore всего, "
                    "branch -D, rm -r вне проекта, самого проекта или ~, curl | sh, dd на диск, diskutil erase, mkfs, "
                    "chmod -R системных папок; и внутри bash -c, eval, xargs, sudo",
+    "protection": "выключение самой защиты: agentmeister guard off и skip, proxy strict off, proxy check-url и "
+                  "probe-url, правка файла этих настроек",
 }
 # Те же правила по-английски, для окна настроек приложения
 RULES_EN = {
@@ -33,6 +36,8 @@ RULES_EN = {
                       "security delete-*",
     "destructive": "git reset --hard, push --force, clean -fd, checkout or restore of everything, branch -D, rm -r outside "
                    "the project, curl | sh, dd to a disk. Finds them inside bash -c, eval, sudo too",
+    "protection": "Turning protection off: agentmeister guard off and skip, proxy strict off, proxy check-url and probe-url, "
+                  "editing the file with these settings",
 }
 GUARD_STATE = os.path.join(CACHE, "guard")
 YES = re.compile(r"^\W*(да|ага|угу|ок|окей|ok|okay|yes|y|давай|выполняй|можно|разрешаю|разреши|делай|go|sure|yep|yeah|proceed|confirm|approve|approved|allow)\b", re.I)
@@ -66,7 +71,7 @@ READERS = {"cat", "less", "more", "head", "tail", "bat", "cp", "scp", "rsync", "
 
 
 def enabled():
-    return read_config().get("guard", "on") != "off"
+    return read_switches().get("guard", "on") != "off"
 
 
 def sync_badge(on=None):
@@ -92,7 +97,7 @@ def hold_badge(sid, rule):
 
 
 def skipped():
-    return {r.strip() for r in read_config().get("guard_skip", "").split(",") if r.strip()}
+    return {r.strip() for r in read_switches().get("guard_skip", "").split(",") if r.strip()}
 
 
 def log(line):
@@ -104,9 +109,9 @@ def log(line):
 
 
 def user_secrets():
-    """Свои маски секретов: guard_secrets в config через запятую. Маска без "/" сверяется с именем файла
+    """Свои маски секретов: guard_secrets через запятую (mnrhlib.read_switches). Маска без "/" сверяется с именем файла
     (*.tfvars), с "/" с полным путем (~/.kube/config, ~/.config/gcloud/ для всей папки)."""
-    return [p.strip() for p in read_config().get("guard_secrets", "").split(",") if p.strip()]
+    return [p.strip() for p in read_switches().get("guard_secrets", "").split(",") if p.strip()]
 
 
 def matches_user_secret(path, name):
@@ -543,6 +548,47 @@ def whole_tree(spec, cwd, env):
     return p is not None and within(cwd, p)
 
 
+AGENTMEISTER = {"agentmeister", "claudemeister", "am", "cm", "cli.sh"}
+
+
+def switch_file(path):
+    """Файл, где лежат выключатели защиты: свой или, пока его нет, общий config."""
+    if os.path.basename(path) not in ("switches", "config"):
+        return False
+    path = os.path.realpath(path)
+    own = mnrhlib.switches_path()
+    return path == os.path.realpath(own) or not os.path.exists(own) and path == os.path.realpath(mnrhlib.CONFIG)
+
+
+def check_protection(ws, seg, cwd, env):
+    """Команда, которая выключает guard, строгий режим или меняет адрес, по которому сторож узнает страну выхода."""
+    names = [os.path.basename(w) for w in ws]
+    # agentmeister guard off, /usr/bin/python3 …/claude_guard.py guard off, sh …/cli.sh guard off
+    first = 3 if names[0] in SHELLS or INTERPRETER.match(names[0]) else 1
+    at = next((i for i, n in enumerate(names[:first]) if n in AGENTMEISTER or n in ("claude_guard.py", "proxy.py")), None)
+    if at is not None:
+        args = ws[at + 1:]
+        while len(args) > 1 and args[0] == "--harness":
+            args = args[2:]
+        if names[at] == "proxy.py":
+            args = ["proxy"] + args
+        off = args[:2] == ["guard", "off"] or args[:2] == ["guard", "skip"] and len(args) > 2 or \
+            args[:3] == ["guard", "secret", "remove"] or args[:3] == ["proxy", "strict", "off"] or \
+            args[:2] in (["proxy", "check-url"], ["proxy", "probe-url"]) and args[2:3] != ["default"] and len(args) > 2
+        if off:
+            what = " ".join(args[:3])
+            return tr(f"agentmeister {what} ослабит защиту всех следующих сессий",
+                      f"agentmeister {what} loosens protection for every later session")
+    if names[0] in ("cat", "grep", "head", "tail", "less", "more", "ls", "stat", "wc", "diff") and ">" not in seg:
+        return None
+    targets = ws[1:] + re.findall(r">[>|]?\s*([^\s<>|;&]+)", seg)
+    for t in targets:
+        p = resolve(t.strip("'\""), cwd, env)
+        if p and switch_file(p):
+            return tr(f"{names[0]} {tilde(p)}: тут лежат выключатели защиты", f"{names[0]} {tilde(p)}: protection settings live here")
+    return None
+
+
 def check_git(ws, cwd, env):
     args, i = ws[1:], 0
     while i < len(args) and args[i].startswith("-"):
@@ -686,6 +732,9 @@ def scan_bash(cmd, cwd, env, root, depth=0):
             for found in (check_secret_delete(ws, cwd, env), check_secrets_cmd(ws, seg)):
                 if found:
                     yield found
+            weak = check_protection(ws, seg, cwd, env)
+            if weak:
+                yield "protection", weak
             why = check_destructive(ws, seg, cwd, env, root)
             if not why and fetched and runs_stdin(ws):
                 why = tr(f"curl | {os.path.basename(ws[0])} выполнит скрипт прямо из сети, не глядя",
@@ -703,6 +752,10 @@ def check_bash(cmd, cwd, skip=()):
     return next((f for f in scan_bash(cmd, cwd, env, project_of(cwd)) if f[0] not in skip), None)
 
 
+def editing_switches(path):
+    return tr(f"правка {tilde(path)}: тут лежат выключатели защиты", f"editing {tilde(path)}: protection settings live here")
+
+
 def check(tool, inp, cwd, skip=()):
     """(правило, почему) для первого правила, которое не в skip, или None."""
     cwd = os.path.normpath(cwd or os.getcwd())
@@ -712,6 +765,8 @@ def check(tool, inp, cwd, skip=()):
         for kind, path in re.findall(r"^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$",
                                      str(inp.get("command") or ""), re.M):
             path = os.path.normpath(os.path.join(cwd, os.path.expanduser(path.strip())))
+            if switch_file(path) and "protection" not in skip:
+                return "protection", editing_switches(path)
             if is_secret(path):
                 rule = "secrets-delete" if kind == "Delete File" else "secrets-read"
                 if rule not in skip:
@@ -727,6 +782,9 @@ def check(tool, inp, cwd, skip=()):
             found = "secrets-read", tr(f"поиск в {tilde(path or mask)}: это секрет, найденные строки попадут в переписку",
                                        f"searching {tilde(path or mask)}: it's a secret, matching lines would end up in the conversation")
     path = inp.get("file_path") or inp.get("notebook_path") or ""
+    if tool in ("Edit", "Write", "MultiEdit") and path and "protection" not in skip and \
+            switch_file(os.path.join(cwd, os.path.expanduser(path))):
+        return "protection", editing_switches(path)
     if tool in ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit") and path and is_secret(path):
         if tool == "Read":
             found = "secrets-read", tr(f"чтение {tilde(path)}: это секрет, его содержимое попадёт в переписку",
@@ -1044,7 +1102,14 @@ def status():
 
 
 def main():
-    args = sys.argv[1:]
+    try:
+        return command(sys.argv[1:])
+    except mnrhlib.SwitchesClosed as e:
+        print(f"agentmeister guard: {e}", file=sys.stderr)
+        return 1
+
+
+def command(args):
     if args[:1] == ["guard-hook"]:
         return hook()
     if args[:1] == ["ori-guard"]:
@@ -1058,7 +1123,7 @@ def main():
         usage()
         return 0
     if cmd in ("on", "off"):
-        write_config(guard=cmd)
+        write_switches(guard=cmd)
         sync_badge(cmd == "on")
         print(tr(f"agentmeister guard {'включён' if cmd == 'on' else 'выключен'}", f"agentmeister guard {cmd}"))
         return 0
@@ -1069,7 +1134,7 @@ def main():
             return 2
         skip = skipped()
         skip = skip | {rest[1]} if cmd == "skip" else skip - {rest[1]}
-        write_config(guard_skip=",".join(sorted(skip)))
+        write_switches(guard_skip=",".join(sorted(skip)))
         print(tr(f"Правило {rest[1]} {'выключено' if cmd == 'skip' else 'включено'}",
                  f"Rule {rest[1]} {'off' if cmd == 'skip' else 'on'}"))
         return 0
@@ -1082,7 +1147,7 @@ def main():
                       file=sys.stderr)
                 return 2
             own = own + [pattern] if rest[1] == "add" and pattern not in own else [p for p in own if p != pattern]
-            write_config(guard_secrets=",".join(own) or None)
+            write_switches(guard_secrets=",".join(own) or None)
         elif len(rest) != 1:
             print(tr("agentmeister guard secret [add|remove <маска>]", "agentmeister guard secret [add|remove <pattern>]"),
                   file=sys.stderr)
