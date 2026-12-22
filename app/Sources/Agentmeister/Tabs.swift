@@ -521,6 +521,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         restarting = false
         guard !closed else { return }
         exitCode = nil
+        commandFailed = nil
         running = true
         status = nil
         startedAt = Date()
@@ -1083,17 +1084,52 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
 
     /// Команда agentmeister над сессией этой вкладки, когда агент уже остановлен, потом продолжение.
     /// Пока команда идет, во вкладке видно, что происходит.
-    private func whileStopped(_ note: String, _ args: [String], then: @escaping @MainActor (Bool) -> Void) {
+    private func whileStopped(_ note: String, _ args: [String], then: @escaping @MainActor ((ok: Bool, text: String)) -> Void) {
         // команда идет только после выхода агента: иначе Claude Code еще дописывает переписку
         afterStop {
+            self.commandFailed = nil
             self.view.feed(text: "\r\n\u{1b}[2m" + note + "\u{1b}[0m\r\n")
+            let command = self.runCommand
             Task.detached(priority: .userInitiated) {
-                let ok: Bool
-                if case .success = Backend.run(args) { ok = true } else { ok = false }
+                let result = command(args)
                 await MainActor.run {
                     // вкладку закрыли, пока шла команда: продолжать некуда
-                    if self.closed { self.restarting = false } else { then(ok) }
+                    if self.closed { self.restarting = false } else { then(result) }
                 }
+            }
+        }
+    }
+
+    /// Команда над сессией вкладки не прошла: сессию не удалили или не сжали. Вкладка говорит об этом баннером.
+    struct CommandFailure {
+        enum Kind { case forget, slim }
+        let kind: Kind
+        let at = Date()
+        let text: String
+    }
+
+    @Published var commandFailed: CommandFailure?
+
+    /// Команда agentmeister и список живых сессий Claude Code. Тесты подставляют свои.
+    var runCommand: @Sendable ([String]) -> (ok: Bool, text: String) = { Backend.runForText($0) }
+    var liveSessions: @Sendable () -> Set<String> = { Set(Backend.readLive().compactMap(\.sessionId)) }
+
+    /// Сколько ждать, пока Claude Code закончит с сессией после выхода оболочки вкладки.
+    nonisolated static let releaseTimeout: Double = 10
+
+    /// Выполнить action, когда сессию вкладки больше никто не держит. Оболочка вкладки выходит сразу, а сам Claude Code
+    /// закрывается еще несколько секунд и дописывает переписку: удалить или сжать ее в это время agentmeister
+    /// откажется, а второй Claude на той же переписке перемешал бы ответы. Дольше releaseTimeout не ждем.
+    private func whenReleased(_ action: @escaping @MainActor () -> Void) {
+        guard spec.agent == .claude, spec.utility == nil, let sid = sessionId else { return action() }
+        let live = liveSessions
+        Task.detached(priority: .userInitiated) {
+            let start = Date()
+            while live().contains(sid), Date().timeIntervalSince(start) < Self.releaseTimeout {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            await MainActor.run {
+                if self.closed { self.restarting = false } else { action() }
             }
         }
     }
@@ -1103,8 +1139,9 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     private var pendingAfterExit: (@MainActor () -> Void)?
 
     /// False: вкладка закрыта или уже перезапускается, и action не выполнится.
+    /// keepsSession: action работает с той же сессией, поэтому ждет, пока прежний процесс ее отпустит.
     @discardableResult
-    private func afterStop(_ action: @escaping @MainActor () -> Void) -> Bool {
+    private func afterStop(keepsSession: Bool = true, _ action: @escaping @MainActor () -> Void) -> Bool {
         guard !closed else { return false }
         if restarting {
             // агент еще не вышел: повторяем сигнал, а действие остается первым
@@ -1112,11 +1149,12 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
             return false
         }
         restarting = true
+        let step: @MainActor () -> Void = { keepsSession ? self.whenReleased(action) : action() }
         if running {
-            pendingAfterExit = action
+            pendingAfterExit = step
             view.terminate()
         } else {
-            action()
+            step()
         }
         return true
     }
@@ -1125,7 +1163,11 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// then: первый запрос сессии после сжатия, например /compact, чтобы сжать и сам разговор.
     func slim(note: String, then prompt: String = "") {
         guard let sid = sessionId, spec.agent == .claude else { return }
-        whileStopped(note, ["sessions", "slim", sid, "-y"]) { _ in self.relaunch(prompt: prompt) }
+        whileStopped(note, ["sessions", "slim", sid, "-y"]) { result in
+            // не сжалась: сессия все равно открывается, но без запроса, который рассчитывал на сжатую
+            self.relaunch(prompt: result.ok ? prompt : "")
+            if !result.ok { self.commandFailed = CommandFailure(kind: .slim, text: result.text) }
+        }
     }
 
     /// Вписать команду агенту и отправить ее, как будто ее набрали и нажали Enter.
@@ -1136,7 +1178,12 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// Удалить сессию без следа и открыть чистую в той же папке, как /forget.
     func forget(note: String) {
         guard let sid = sessionId, spec.agent == .claude else { fresh(); return }
-        whileStopped(note, ["sessions", "rm", sid, "-y"]) { _ in self.startFresh() }
+        whileStopped(note, ["sessions", "rm", sid, "-y"]) { result in
+            if result.ok { return self.startFresh() }
+            // переписка осталась на диске: чистая сессия сделала бы вид, что она удалена. Вкладка стоит с прежней
+            self.restarting = false
+            self.commandFailed = CommandFailure(kind: .forget, text: result.text)
+        }
     }
 
     /// Переименовать сессию, как /rename. Работает и на ходу: Claude Code дописывает название в конец переписки.
@@ -1182,7 +1229,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
 
     /// Новая сессия в той же вкладке. Нынешняя остается в списке сессий.
     func fresh() {
-        afterStop { self.startFresh() }
+        afterStop(keepsSession: false) { self.startFresh() }
     }
 
     private func startFresh() {
