@@ -451,6 +451,21 @@ class Lookup(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2:], ["New name", "New name"])
 
+    def test_commands_with_a_full_id_do_not_read_every_transcript(self):
+        r, _ = with_sessions("""
+            from unittest.mock import patch
+            import session_store as s, claude_sessions as cs
+            def no_load(*a, **k):
+                raise AssertionError("read every transcript")
+            with patch.object(cs, "load", no_load), \\
+                    patch.object(sys, "argv", ["sessions", "rename", ids["real"].upper(), "Quick", "one"]):
+                cs.main()
+            print(s.by_id(ids["real"])[0]["title"])
+            print(cs.lookup("Quick one")["id"] == ids["real"], cs.lookup(ids["real"])["id"] == ids["real"])
+        """)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-2:], ["Quick one", "True True"])
+
     def test_rename_after_a_line_without_newline(self):
         r, _ = with_sessions("""
             import session_store as s, claude_sessions as cs

@@ -1135,9 +1135,44 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     }
 
     /// Переименовать сессию, как /rename. Работает и на ходу: Claude Code дописывает название в конец переписки.
-    func rename(_ title: String) {
+    /// Вкладка показывает новое название сразу, а если записать его не вышло, возвращает прежнее.
+    func rename(_ title: String, backend: Backend) {
         guard let sid = sessionId else { return }
-        Task.detached(priority: .userInitiated) { _ = Backend.run(["sessions", "rename", sid, title]) }
+        let before = Self.splitTitle(self.title).name
+        showRenamed(title, session: sid)
+        Task {
+            guard await !backend.perform(["sessions", "rename", sid, title]) else { return }
+            guard let r = renamed, r.session == sid, r.name == title else { return }
+            renamed = nil
+            self.title = Self.splitTitle(self.title).mark + before
+        }
+    }
+
+    /// Название, которое дали из приложения, пока агент шлет в заголовке терминала прежнее (stale).
+    private var renamed: (session: String, name: String, stale: Set<String>)?
+
+    func showRenamed(_ name: String, session: String) {
+        let now = Self.splitTitle(title)
+        var stale = renamed?.session == session ? renamed!.stale : []
+        stale.insert(now.name)
+        stale.remove(name)
+        renamed = (session, name, stale)
+        title = now.mark + name
+    }
+
+    /// Заголовок для вкладки: прежнее название меняем на новое, а любое другое значит, что агент уже обновил свое.
+    func titleAfterRename(_ next: String) -> String {
+        guard let r = renamed else { return next }
+        let (mark, name) = Self.splitTitle(next)
+        if r.session == sessionId, r.stale.contains(name) { return mark + r.name }
+        renamed = nil
+        return next
+    }
+
+    /// Claude Code ставит перед названием значок состояния с пробелом ("✳ Название").
+    nonisolated static func splitTitle(_ title: String) -> (mark: String, name: String) {
+        guard let first = title.first, !first.isLetter, !first.isNumber, title.dropFirst().first == " " else { return ("", title) }
+        return (String(title.prefix(2)), String(title.dropFirst(2)))
     }
 
     /// Новая сессия в той же вкладке. Нынешняя остается в списке сессий.
@@ -1192,7 +1227,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         let trimmed = String(title.trimmingCharacters(in: .whitespaces).prefix(300))
         // агент может обновлять заголовок с каждым кадром спиннера: одинаковый не публикуем, иначе вкладка
         // перерисовывается впустую
-        let next = trimmed.isEmpty ? spec.projectName : trimmed
+        let next = titleAfterRename(trimmed.isEmpty ? spec.projectName : trimmed)
         if self.title != next { self.title = next }
     }
 
