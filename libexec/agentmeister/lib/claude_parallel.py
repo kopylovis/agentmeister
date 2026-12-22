@@ -8,7 +8,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CLAUDE_HOME, find_project, projects_dir, tilde, tr
+from mnrhlib import CLAUDE_HOME, GIT, find_project, projects_dir, tilde, tr
 
 TRANSLIT = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
                     ["a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s",
@@ -18,7 +18,7 @@ COPY = ["local.properties", ".env", ".env.*", "fastlane/.env", "fastlane/.env.*"
 
 
 def git(root, *args, check=False):
-    r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, timeout=120)
+    r = subprocess.run([*GIT, "-C", root, *args], capture_output=True, text=True, timeout=120)
     if check and r.returncode:
         raise RuntimeError((r.stderr or r.stdout).strip() or tr(f"git {' '.join(args)} упал", f"git {' '.join(args)} failed"))
     return r.stdout.strip()

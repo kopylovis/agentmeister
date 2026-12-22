@@ -5,7 +5,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import find_project, read_config, run, tilde, tr
+from mnrhlib import GIT, find_project, read_config, run, tilde, tr
 import claude_search
 
 LIMITS = {"play": 500, "appstore": 4000, "testflight": 4000, "rustore": 5000, "firebase": 16000}
@@ -42,7 +42,7 @@ def since_point(root, since=None):
         commit = run(["git", "-C", root, "rev-parse", "--verify", "--quiet", "--end-of-options", since + "^{commit}"]).strip()
         return commit or None, tr(f"задано: {since}", f"given {since}")
     tag = run(["git", "-C", root, "describe", "--tags", "--abbrev=0"]).strip()
-    tag_ts = int(run(["git", "-C", root, "log", "-1", "--format=%ct", tag]).strip() or 0) if tag else 0
+    tag_ts = int(run([*GIT, "-C", root, "log", "-1", "--format=%ct", tag]).strip() or 0) if tag else 0
     report = os.path.join(root, "fastlane", "report.xml")
     rep_ts = int(os.path.getmtime(report)) if os.path.exists(report) else 0
     notes = sorted(glob.glob(os.path.join(glob.escape(root), NOTES_DIR, "*.txt")), key=os.path.getmtime)
@@ -65,7 +65,7 @@ def commits(root, since):
         args = ["log", f"{since}..HEAD", "--date=short", fmt]
     else:
         args = ["log", "-30", "--date=short", fmt]
-    out = run(["git", "-C", root] + args, timeout=20)
+    out = run([*GIT, "-C", root] + args, timeout=20)
     items = []
     for chunk in out.split("\x1e"):
         chunk = chunk.strip()
@@ -123,7 +123,7 @@ def context(project=None, since=None, cwd=None):
         return tr(f"В {tilde(root)} нет тега или коммита «{since}»", f"No tag or commit \"{since}\" in {tilde(root)}"), True
     log = commits(root, point)
     ts = int(point[1:]) if point and point.startswith("@") else \
-        int(run(["git", "-C", root, "log", "-1", "--format=%ct", point]).strip() or 0) if point else 0
+        int(run([*GIT, "-C", root, "log", "-1", "--format=%ct", point]).strip() or 0) if point else 0
     name = os.path.basename(root)
     langs = ', '.join(locales(root))
     lines = [tr(f"Проект {name} ({tilde(root)}), версия {version or '?'}",

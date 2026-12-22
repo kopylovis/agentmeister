@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from menu import Quit, Screen  # noqa: E402
-from mnrhlib import HOME, project_label, projects_dirs, tilde, tr  # noqa: E402
+from mnrhlib import GIT, HOME, project_label, projects_dirs, tilde, tr  # noqa: E402
 import session_defaults  # noqa: E402
 
 SKIP = object()
@@ -51,7 +51,7 @@ def git_info(path):
     """(ветка, [(когда, тема)] трех последних коммитов). Не git-папка: ("", [])."""
     def git(*args):
         try:
-            return subprocess.run(["git", "-C", path] + list(args), capture_output=True, text=True,
+            return subprocess.run([*GIT, "-C", path, *args], capture_output=True, text=True,
                                   timeout=5).stdout
         except (OSError, subprocess.TimeoutExpired):
             return ""

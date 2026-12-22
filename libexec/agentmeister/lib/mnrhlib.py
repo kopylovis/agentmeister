@@ -143,6 +143,12 @@ def parse_env(env=None):
     return env
 
 
+# git для опроса репозитория: приложение и команды зовут его вне песочницы, а .git/config мог записать агент из нее или
+# принести чужой архив. core.fsmonitor запускает программу на каждом status, log.showSignature зовет gpg.program на log.
+# Фильтры clean так не закрыть. Вызовам, которые просят diff, добавлять --no-ext-diff и --no-textconv.
+GIT = ["git", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false"]
+
+
 def run(cmd, timeout=30, env=None):
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=parse_env(env)).stdout

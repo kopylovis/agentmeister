@@ -1083,12 +1083,13 @@ def project(path):
 
     def git(*args):
         try:
-            return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, timeout=5).stdout.strip()
+            return subprocess.run([*mnrhlib.GIT, "-C", root, *args], capture_output=True, text=True, timeout=5).stdout.strip()
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
     out = {"path": root, "name": os.path.basename(root), "errors": {}}
     is_git = bool(git("rev-parse", "--git-dir"))
+    # dirty: status не заходит в подмодули, у них свои настройки git, и ключи GIT до них не доходят
     out["git"] = None
     if is_git:
         commits = []
@@ -1096,7 +1097,7 @@ def project(path):
             sha, ts, subject = (line.split("\t", 2) + ["", ""])[:3]
             commits.append({"sha": sha, "time": int(ts) if ts.isdigit() else None, "subject": subject})
         out["git"] = {"branch": git("branch", "--show-current") or None,
-                      "dirty": len(git("status", "--porcelain").splitlines()), "commits": commits}
+                      "dirty": len(git("status", "--porcelain", "--ignore-submodules=dirty").splitlines()), "commits": commits}
 
     def last():
         import claude_brief
