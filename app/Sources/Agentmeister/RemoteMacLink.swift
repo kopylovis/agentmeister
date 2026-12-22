@@ -99,6 +99,25 @@ enum RemoteMacHandshake {
     }
 }
 
+/// Сообщение, разобранное не на главном потоке. Меняет его только тот, кто разбирал.
+struct RemoteMacMessage: @unchecked Sendable { let fields: [String: Any] }
+
+/// Расшифровка и разбор того, что пришло от другого Mac. Страница в браузере через него это мегабайты в секунду, на
+/// главном потоке они тормозили все окно.
+actor RemoteMacReader {
+    private let cipher: NoiseCipher
+
+    init(_ cipher: NoiseCipher) { self.cipher = cipher }
+
+    /// Байты страницы (`web-data`) отдаются уже как Data.
+    func read(_ frame: Data) throws -> RemoteMacMessage {
+        let plain = try NoiseCrypto.open(cipher, frame)
+        guard var fields = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else { throw RemoteMacError.broken("not json") }
+        if fields["t"] as? String == "web-data" { fields["data"] = (fields["data"] as? String).flatMap { Data(base64Encoded: $0) } }
+        return RemoteMacMessage(fields: fields)
+    }
+}
+
 /// Живой зашифрованный канал до другого Mac. Запросы несут `id`, ответ приходит с тем же `id`, сообщения без него это
 /// события. Все на главном потоке: шифрование и отправка идут подряд, и порядок кадров совпадает с порядком nonce.
 @MainActor
@@ -107,7 +126,7 @@ final class RemoteMacLink {
 
     private let channel: RelayChannel
     private let sendCipher: NoiseCipher
-    private let recvCipher: NoiseCipher
+    private let reader: RemoteMacReader
     /// Каждое сообщение Mac в порядке прихода, и ответы, и события, до того как ответ получит тот, кто спрашивал.
     /// Состояние обновляется здесь, иначе ответ со старым списком вкладок лег бы поверх более нового события.
     private let onMessage: ([String: Any]) -> Void
@@ -134,7 +153,7 @@ final class RemoteMacLink {
     private init(_ channel: RelayChannel, send: NoiseCipher, recv: NoiseCipher, onMessage: @escaping ([String: Any]) -> Void) {
         self.channel = channel
         sendCipher = send
-        recvCipher = recv
+        reader = RemoteMacReader(recv)
         self.onMessage = onMessage
     }
 
@@ -232,10 +251,8 @@ final class RemoteMacLink {
     private func readLoop() async {
         do {
             while true {
-                let plain = try NoiseCrypto.open(recvCipher, try await channel.receive())
-                guard let message = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else {
-                    throw RemoteMacError.broken("not json")
-                }
+                // следующее сообщение берем после этого: порядок кадров это порядок nonce
+                let message = try await reader.read(try await channel.receive()).fields
                 guard closed == nil else { return }
                 lastHeard = Date()
                 onMessage(message)
