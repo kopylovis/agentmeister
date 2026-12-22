@@ -167,6 +167,8 @@ struct RemotePairSheet: View {
         case .phoneLeft: return l.t("Устройство отключилось до подтверждения.", "The device disconnected before confirmation.")
         case .timedOut: return l.t("Две минуты прошли, код больше не действует.", "Two minutes passed, and the code no longer works.")
         case .wrongCode: return l.t("Код трижды не совпал, подключение отменено.", "The code didn't match three times, so the connection was cancelled.")
+        case .tooMany: return l.t("Сопряжено уже \(RemoteHost.maxPhones) устройств, больше ретранслятор не держит. Отзови ненужные в списке устройств.",
+                                  "\(RemoteHost.maxPhones) devices are already paired, the relay holds no more. Revoke the ones you don't need in the device list.")
         }
     }
 }

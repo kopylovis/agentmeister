@@ -31,7 +31,7 @@ enum RemotePairing: Equatable {
     case paired(name: String)
     case failed(Failure)
 
-    enum Failure: Equatable { case relayDropped, phoneLeft, timedOut, wrongCode }
+    enum Failure: Equatable { case relayDropped, phoneLeft, timedOut, wrongCode, tooMany }
 }
 
 @MainActor
@@ -39,6 +39,9 @@ final class RemoteHost {
     static let skew: TimeInterval = 120
     static let replayWindow: TimeInterval = 300
     static let pairingLifetime: TimeInterval = 120
+    /// Сколько устройств можно сопрячь. Ретранслятор держит на ящик 64 токена вместе с одноразовым токеном QR и
+    /// на 65-м закрывает ящик (relay.py TOKEN_ADD).
+    static let maxPhones = 64
 
     /// Вкладки, вывод которых сейчас слушаем.
     private var watched: Set<String> = []
@@ -1099,6 +1102,11 @@ final class RemoteHost {
     @discardableResult
     func startPairing() -> RemotePairing {
         cancelPairing(silently: true)
+        refreshPhones()
+        guard phones.count < Self.maxPhones else {
+            onPairing(.failed(.tooMany))
+            return .failed(.tooMany)
+        }
         let psk = Data.random(32), token = Data.random(32).b64u
         let expires = now().addingTimeInterval(Self.pairingLifetime)
         offer = Offer(psk: psk, token: token, expires: expires)
