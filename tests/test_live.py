@@ -62,6 +62,39 @@ class Lost(unittest.TestCase):
         """)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_record_without_vouch_reopens_only_through_the_proxy(self):
+        r, _ = in_sandbox("""
+            import os, claude_live as l, restart_job
+            from unittest.mock import patch
+            sid = "11111111-0000-0000-0000-000000000009"
+            vouches = os.path.join(os.environ["HOME"], "open-ok")
+            with patch.object(l, "OPEN_VOUCHES", vouches), patch("claude_proc.argv_of",
+                    return_value=["claude", "--resume", sid, "--model", "opus", "--remote-control", "app"]), \
+                    patch("claude_proc.caffeinate_args", return_value=None):
+                l.remember(sid, "/w/app", 1, "/dev/ttys001", "", False)
+                r = l.records()[0]
+                # запись не из песочницы: как есть
+                assert l.launch_plan(r) == (False, False, ["--model", "opus", "--remote-control", "app"]), l.launch_plan(r)
+                # сессия из песочницы подменила запись: proxy снят, флаг чужой
+                forged = dict(r, flags=["--dangerously-skip-permissions", "--evil", "x"])
+                assert l.launch_plan(forged) == (True, False, ["--dangerously-skip-permissions"]), l.launch_plan(forged)
+                assert l.launch_plan(dict(r, proxy="home", strict=True)) == ("home", True, ["--model", "opus", "--remote-control", "app"])
+                seen = {}
+                def fake_open(args, cm):
+                    seen.update(args, env={k: os.environ.get(k) for k in ("MNRH_PROXY", "MNRH_PROXY_SUB", "MNRH_PROXY_STRICT")})
+                    return "ok", False
+                with patch("claude_open.trusted", return_value=True), patch("claude_open.open_claude", fake_open), \
+                        patch("proxy.configured", return_value=True):
+                    assert l.reopen(dict(r, proxy="home", strict=True)) == ("ok", False)
+                assert seen["env"] == {"MNRH_PROXY": "1", "MNRH_PROXY_SUB": "home", "MNRH_PROXY_STRICT": "1"}, seen
+                assert seen["flags"] == ["--resume", sid, "--model", "opus"] and seen["remote_control"], seen
+                with patch("claude_open.trusted", return_value=True), patch("proxy.configured", return_value=False):
+                    assert l.reopen(forged)[1]
+                l.forget(sid)
+                assert not os.listdir(vouches)
+        """)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_only_dead_sessions_with_a_transcript_come_back(self):
         r, _ = in_sandbox("""
             import json, os, time, claude_live as l

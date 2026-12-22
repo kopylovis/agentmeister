@@ -2,8 +2,12 @@
 те, что были открыты, когда Mac перезагрузился или Claude Code упал.
 
 SessionStart (хук notice) записывает каждую сессию в ~/.cache/agentmeister/open/<id>.json: папку, терминал, вкладку,
-caffeinate, прокси и флаги запуска. SessionEnd (хук session-end) убирает запись. Запись, у которой процесса
+caffeinate, прокси, строгость и флаги запуска. SessionEnd (хук session-end) убирает запись. Запись, у которой процесса
 больше нет, значит, что сессия закрылась не сама.
+
+Хук сессии через proxy идет в ее песочнице, и запись могла написать сама сессия. Поэтому хук вне песочницы кладет
+рядом расписку в папке состояния proxy (OPEN_VOUCHES), куда песочница писать не может. Запись без расписки restore
+открывает только через proxy: напрямую сессия из песочницы выйти не должна.
 """
 import json
 import os
@@ -13,8 +17,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mnrhlib import CACHE, CLAUDE_HOME, CM, OK, WARN, confirm, paint, run, tilde, tr, write_json  # noqa: E402
+import restart_job  # noqa: E402
 
 OPEN = os.path.join(CACHE, "open")
+OPEN_VOUCHES = os.path.join(restart_job.PROXY_STATE, "open-ok")
 KEEP_DAYS = 30
 STATUS = {"waiting": (("ждет тебя", "waiting"), "33"), "busy": (("работает", "working"), "36"),
           "idle": (("свободна", "idle"), "2")}
@@ -30,20 +36,47 @@ def record_path(sid):
     return os.path.join(OPEN, sid + ".json")
 
 
-def remember(sid, cwd, pid, tty, bundle, proxy):
+def remember(sid, cwd, pid, tty, bundle, proxy, strict=False):
     """Из хука SessionStart, в фоне: caffeinate и флаги читаются из процесса Claude."""
     from claude_proc import argv_of, caffeinate_args, drop_name, resume_flags
     flags = drop_name(resume_flags(argv_of(pid)[1:]))
     os.makedirs(OPEN, exist_ok=True)
-    write_json(record_path(sid), {"sid": sid, "cwd": cwd, "pid": pid, "tty": tty, "bundle": bundle, "proxy": proxy,
-                                  "caffeinate": caffeinate_args(pid) is not None, "flags": flags, "at": time.time()})
+    record = {"sid": sid, "cwd": cwd, "pid": pid, "tty": tty, "bundle": bundle, "proxy": proxy,
+              "strict": bool(strict and proxy), "caffeinate": caffeinate_args(pid) is not None, "flags": flags,
+              "at": time.time()}
+    write_json(record_path(sid), record)
+    try:
+        # из песочницы proxy папка расписок закрыта: там записи остаются без расписки
+        restart_job.write_private(os.path.join(OPEN_VOUCHES, os.path.basename(sid)), {"sha": restart_job.digest(record)})
+    except OSError:
+        pass
 
 
 def forget(sid):
-    try:
-        os.remove(record_path(sid))
-    except OSError:
-        pass
+    for path in (record_path(sid), os.path.join(OPEN_VOUCHES, os.path.basename(sid))):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def vouched(r):
+    """Запись написана не из песочницы: рядом расписка с ее sha256."""
+    data = restart_job.read_private(os.path.join(OPEN_VOUCHES, os.path.basename(str(r.get("sid") or ""))))
+    return bool(data) and data.get("sha") == restart_job.digest(r)
+
+
+def launch_plan(r):
+    """Как открыть запись заново: (proxy, strict, флаги). Флаги только из списка claude_proc, остальное отбрасывается.
+    Запись без расписки могла написать сессия из песочницы, такая открывается только через proxy."""
+    proxy, strict = r.get("proxy") or False, r.get("strict") is True
+    if not (proxy is True or proxy is False or (isinstance(proxy, str) and restart_job.SUB_NAME.fullmatch(proxy))):
+        proxy = True
+    flags = r.get("flags") if isinstance(r.get("flags"), list) else []
+    flags = restart_job.clean_flags([f for f in flags if isinstance(f, str)])[0]
+    if not vouched(r) and not proxy:
+        proxy = True
+    return proxy, strict and proxy is not False, flags
 
 
 def alive(pid, sid):
@@ -204,13 +237,24 @@ def reopen(r):
         where = tilde(r["cwd"])
         return tr(f"Открой Claude Code в {where} и подтверди доверие к папке перед восстановлением.",
                   f"Open Claude Code in {where} and trust the folder before restoring."), True
-    flags = [f for f in r.get("flags") or [] if f != "--remote-control"]
-    rc = "--remote-control" in (r.get("flags") or [])
-    saved = {name: os.environ.pop(name, None) for name in ("MNRH_PROXY", "MNRH_PROXY_SUB")}
-    if r.get("proxy"):
+    proxy, strict, all_flags = launch_plan(r)
+    if proxy:
+        import proxy as proxy_lib
+        if not proxy_lib.configured():
+            return tr(f"Сессия {r['sid'][:8]} шла через proxy, а он не настроен. Открой ее сам: claude --resume {r['sid']}",
+                      f"Session {r['sid'][:8]} went through the proxy, which isn't set up. Open it yourself: "
+                      f"claude --resume {r['sid']}"), True
+    groups = restart_job.flag_groups(all_flags)
+    # имя у --remote-control open_claude дает свое, по папке
+    rc = any(g[0] == "--remote-control" for g in groups)
+    flags = [a for g in groups if g[0] != "--remote-control" for a in g]
+    saved = {name: os.environ.pop(name, None) for name in ("MNRH_PROXY", "MNRH_PROXY_SUB", "MNRH_PROXY_STRICT")}
+    if proxy:
         os.environ["MNRH_PROXY"] = "1"
-        if isinstance(r["proxy"], str):
-            os.environ["MNRH_PROXY_SUB"] = r["proxy"]  # сессия шла только через эту подписку
+        if isinstance(proxy, str):
+            os.environ["MNRH_PROXY_SUB"] = proxy  # сессия шла только через эту подписку
+        if strict:
+            os.environ["MNRH_PROXY_STRICT"] = "1"
     try:
         return claude_open.open_claude({"placement": "window", "path": r["cwd"], "mode": "caffeinate" if r.get("caffeinate") else "normal",
                                         "flags": ["--resume", r["sid"]] + flags,
@@ -231,8 +275,9 @@ def restore_cmd(args):
     print(tr(f"Были открыты и закрылись не сами ({len(todo)}):", f"Were open and did not close normally ({len(todo)}):"))
     for r in todo:
         s = (by_id(r["sid"]) or [{}])[0]
+        proxy, strict, _ = launch_plan(r)
         mode = (("caffeinate" if r.get("caffeinate") else tr("обычная", "normal"))
-                + (tr(", через proxy", ", via proxy") if r.get("proxy") else ""))
+                + (tr(", через proxy", ", via proxy") if proxy else "") + (", strict" if strict else ""))
         print(f"  {r['sid'][:8]}  {tilde(r.get('cwd') or '?'):30} {(s.get('title') or '')[:40]:40} {mode}")
     if not confirm(tr("Открыть их заново, каждую в своем окне?", "Open them again, each in its own window?"), "-y" in args):
         return 0

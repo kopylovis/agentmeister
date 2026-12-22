@@ -388,7 +388,7 @@ def remember_open(sid, payload):
     import claude_live
     tty = tty if tty.startswith("/dev/") else "/dev/" + tty
     background(claude_live.remember, sid, payload.get("cwd") or os.getcwd(), pid, tty,
-               os.environ.get("__CFBundleIdentifier", ""), proxy_job_value())
+               os.environ.get("__CFBundleIdentifier", ""), proxy_job_value(), os.environ.get("MNRH_PROXY_STRICT") == "1")
 
 
 def session_end():
