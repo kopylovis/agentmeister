@@ -39,3 +39,17 @@ import Testing
     #expect(RemoteUploads.safeName("  Screen Shot  1.png ") == "Screen_Shot_1.png")
     #expect(RemoteUploads.safeName(String(repeating: "я", count: 150) + ".png").count == 100)
 }
+
+/// Недособранных файлов не больше maxOpen: каждый держит свои части в памяти до конца.
+@Test func remoteUploadLimitsOpenUploads() {
+    let u = RemoteUploads()
+    u.dir = FileManager.default.temporaryDirectory.appendingPathComponent("am-up-\(UUID().uuidString)").path
+    let p = Data(count: RemoteUploads.partSize)
+    let size = RemoteUploads.partSize * 3
+    for i in 0..<RemoteUploads.maxOpen {
+        #expect(u.receive(req: "r\(i)", name: "a.bin", size: size, part: 0, parts: 3, data: p) == .part(0))
+    }
+    #expect(u.receive(req: "extra", name: "a.bin", size: size, part: 0, parts: 3, data: p) == .refused("bad-file"))
+    // начатые продолжаются
+    #expect(u.receive(req: "r0", name: "a.bin", size: size, part: 1, parts: 3, data: p) == .part(1))
+}
