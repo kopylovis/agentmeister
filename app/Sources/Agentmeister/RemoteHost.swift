@@ -420,6 +420,8 @@ final class RemoteHost {
         if data.count > NoiseCrypto.maxPlaintext, let id = obj["id"], obj["t"] as? String != "error" {
             return reply(ch, ["t": "error", "error": "too-big", "id": id])
         }
+        // событие без номера, которое не влезло: пропускаем его, а не рвем канал (seal бы не смог)
+        if data.count > NoiseCrypto.maxPlaintext { return }
         guard let sealed = try? NoiseCrypto.seal(send, data) else { return drop(ch.sid, tellRelay: true) }
         sendFrame(RelayFrame.sid(RelayFrame.data, ch.sid, sealed))
     }
@@ -503,7 +505,7 @@ final class RemoteHost {
             ch.watching = true
             let tabs = source.remoteTabs()
             lastTabs = tabs
-            answer(["t": "tabs", "tabs": tabs.map(\.json)])
+            answer(["t": "tabs", "tabs": RemoteTab.wire(tabs)])
         case "screen":
             guard let source else { return refuse("unsupported") }
             // from: телефон листает историю над экраном и держит верх на месте
@@ -1064,7 +1066,7 @@ final class RemoteHost {
         let tabs = source.remoteTabs()
         if tabs != lastTabs {
             lastTabs = tabs
-            let event: [String: Any] = ["t": "tabs", "tabs": tabs.map(\.json)]
+            let event: [String: Any] = ["t": "tabs", "tabs": RemoteTab.wire(tabs)]
             for ch in channels.values where ch.watching && ch.phase == .live && ch.phoneId != nil { reply(ch, event) }
         }
         // режимы и обновление только тем, кто их спрашивал
