@@ -1,0 +1,163 @@
+{
+ "skills": [
+  {
+   "name": "code-review",
+   "state": "ok",
+   "description": "Проверить изменения перед коммитом",
+   "problems": [],
+   "weight": 0,
+   "agents": {
+    "claude": {
+     "path": "/Users/demo/.claude/skills/code-review",
+     "real": "/Users/demo/.claude/skills/code-review",
+     "link": true,
+     "broken": false
+    },
+    "codex": {
+     "path": "/Users/demo/.agents/skills/code-review",
+     "real": "/Users/demo/.agents/skills/code-review",
+     "link": true,
+     "broken": false
+    }
+   }
+  },
+  {
+   "name": "deploy-checklist",
+   "state": "differs",
+   "description": "Шаги перед выкладкой",
+   "problems": [],
+   "weight": 0,
+   "agents": {
+    "claude": {
+     "path": "/Users/demo/.claude/skills/deploy-checklist",
+     "real": "/Users/demo/.claude/skills/deploy-checklist",
+     "link": false,
+     "broken": false
+    },
+    "codex": {
+     "path": "/Users/demo/.agents/skills/deploy-checklist",
+     "real": "/Users/demo/.agents/skills/deploy-checklist",
+     "link": false,
+     "broken": false
+    }
+   },
+   "differs": [
+    "SKILL.md",
+    "check.sh"
+   ],
+   "newer": "claude"
+  },
+  {
+   "name": "figma-tokens",
+   "state": "single",
+   "description": "Цвета и шрифты из Figma",
+   "problems": [],
+   "weight": 0,
+   "agents": {
+    "codex": {
+     "path": "/Users/demo/.agents/skills/figma-tokens",
+     "real": "/Users/demo/.agents/skills/figma-tokens",
+     "link": false,
+     "broken": false
+    }
+   }
+  },
+  {
+   "name": "git-pr",
+   "state": "ok",
+   "description": "Ветка, PR и слияние",
+   "problems": [],
+   "weight": 0,
+   "agents": {
+    "claude": {
+     "path": "/Users/demo/.claude/skills/git-pr",
+     "real": "/Users/demo/.claude/skills/git-pr",
+     "link": true,
+     "broken": false
+    },
+    "codex": {
+     "path": "/Users/demo/.agents/skills/git-pr",
+     "real": "/Users/demo/.agents/skills/git-pr",
+     "link": true,
+     "broken": false
+    }
+   }
+  },
+  {
+   "name": "old-lint",
+   "state": "broken",
+   "description": "",
+   "problems": [
+    "ссылка никуда не ведет"
+   ],
+   "weight": 0,
+   "agents": {
+    "codex": {
+     "path": "/Users/demo/.agents/skills/old-lint",
+     "real": "/Users/demo/.agents/skills/old-lint",
+     "link": false,
+     "broken": true
+    }
+   }
+  },
+  {
+   "name": "release-notes",
+   "state": "ok",
+   "description": "Что нового в выпуске",
+   "problems": [],
+   "weight": 0,
+   "agents": {
+    "claude": {
+     "path": "/Users/demo/.claude/skills/release-notes",
+     "real": "/Users/demo/.claude/skills/release-notes",
+     "link": true,
+     "broken": false
+    },
+    "codex": {
+     "path": "/Users/demo/.agents/skills/release-notes",
+     "real": "/Users/demo/.agents/skills/release-notes",
+     "link": true,
+     "broken": false
+    }
+   }
+  },
+  {
+   "name": "sql-migrations",
+   "state": "copies",
+   "description": "Безопасные миграции Postgres",
+   "problems": [],
+   "weight": 0,
+   "agents": {
+    "claude": {
+     "path": "/Users/demo/.claude/skills/sql-migrations",
+     "real": "/Users/demo/.claude/skills/sql-migrations",
+     "link": false,
+     "broken": false
+    },
+    "codex": {
+     "path": "/Users/demo/.agents/skills/sql-migrations",
+     "real": "/Users/demo/.agents/skills/sql-migrations",
+     "link": false,
+     "broken": false
+    }
+   }
+  }
+ ],
+ "rules": {
+  "claude": {
+   "path": "/Users/demo/.claude/CLAUDE.md",
+   "real": "/Users/demo/rules/RULES.md",
+   "bytes": 3480
+  },
+  "codex": {
+   "path": "/Users/demo/.codex/AGENTS.md",
+   "real": "/Users/demo/rules/RULES.md",
+   "bytes": 3480
+  }
+ },
+ "load": {
+  "claude": 4210,
+  "codex": 5120
+ },
+ "shared": true
+}
