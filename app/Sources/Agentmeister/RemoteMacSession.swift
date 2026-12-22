@@ -409,8 +409,12 @@ final class RemoteMacSession: ObservableObject {
         }
     }
 
-    /// Клавиша из списка RemoteInput.keys.
-    func key(_ tab: String, _ key: String) async throws { _ = try await ask("key", ["tab": tab, "key": key]) }
+    /// Клавиша из списка RemoteInput.keys. mark: вопрос, который здесь видно. Там уже другой, отказ waiting.
+    func key(_ tab: String, _ key: String, mark: String? = nil) async throws {
+        var fields = ["tab": tab, "key": key]
+        if let mark { fields["mark"] = mark }
+        _ = try await ask("key", fields)
+    }
 
     /// Ответ на вопрос с экрана. Вопроса там уже нет, отказ gone.
     func choose(_ tab: String, _ choice: RemoteChoice, key: String) async throws {

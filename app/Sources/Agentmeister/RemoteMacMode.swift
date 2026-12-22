@@ -777,13 +777,14 @@ final class RemoteMacFeed: ObservableObject {
         return false
     }
 
-    private var keys: [String] = []
+    private var keys: [(key: String, mark: String?)] = []
     private var pressing = false
 
     /// Клавиша агенту. Стрелки нажимают быстрее, чем отвечает тот Mac, поэтому они уходят по очереди и не теряются.
     func press(_ key: String) {
         guard let session, keys.count < 30 else { return }
-        keys.append(key)
+        // вопрос, который видел человек, когда нажимал: пока клавиша ждет очереди, там может открыться другой
+        keys.append((key, screen?.choice?.mark))
         guard !pressing else { return }
         pressing = true
         Task {
@@ -792,7 +793,7 @@ final class RemoteMacFeed: ObservableObject {
                 // еще идет другое действие, например запрос
                 if sending { try? await Task.sleep(for: .milliseconds(30)); continue }
                 let key = keys.removeFirst()
-                guard self.session === session, await act({ try await $0.key(self.tab, key) }) else { return keys = [] }
+                guard self.session === session, await act({ try await $0.key(self.tab, key.key, mark: key.mark) }) else { return keys = [] }
             }
         }
     }

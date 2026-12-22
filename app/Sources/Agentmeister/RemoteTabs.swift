@@ -258,6 +258,8 @@ protocol RemoteTabSource: AnyObject {
     func remoteSend(_ id: String, text: String, now: Bool) -> RemoteRefusal?
     func remoteAnswerText(_ id: String, text: String, mark: String) -> RemoteRefusal?
     func remoteKey(_ id: String, key: String) -> RemoteRefusal?
+    /// Вопрос, на который ответила бы клавиша, нажатая сейчас.
+    func remoteQuestion(_ id: String) -> RemoteKeyQuestion?
     /// Ответ кнопкой на вопрос с вариантами (choice). У Ori Code ответ уходит его серверу, у остальных клавишей.
     func remoteChoiceAnswer(_ id: String, key: String) -> RemoteRefusal?
     func remoteProjects() -> [RemoteProject]
@@ -336,6 +338,7 @@ protocol RemoteTabSource: AnyObject {
 }
 
 extension RemoteTabSource {
+    func remoteQuestion(_ id: String) -> RemoteKeyQuestion? { remoteScreen(id, from: nil, to: nil)?.choice.map(RemoteKeyQuestion.init) }
     func remoteAnswerText(_ id: String, text: String, mark: String) -> RemoteRefusal? { .unsupported }
     func previewSession(_ id: String) -> (project: URL, session: String)? { nil }
     func remoteCanTranslate() -> Bool { false }
@@ -431,6 +434,26 @@ struct RemoteChoice: Equatable {
         if let title { out["title"] = title }
         return out
     }
+}
+
+/// Вопрос на экране вкладки глазами клавиши с телефона.
+struct RemoteKeyQuestion: Equatable {
+    /// Метка вопроса (RemoteChoice.mark). nil: на телефоне он в листе разрешений или еще не показан, и клавишей на него
+    /// не ответить.
+    var mark: String?
+    /// Оценка сессии висит над полем ввода и берет только цифры, остальное попадает в поле.
+    var digits = false
+
+    init(mark: String?) { self.mark = mark }
+    init(_ choice: RemoteChoice) {
+        mark = choice.mark
+        digits = choice.kind == "survey"
+    }
+
+    /// Отменить, прервать, сдвинуть стрелку и открыть переписку можно и вслепую: ответа из этого не получится.
+    static let safe: Set<String> = ["esc", "ctrl-c", "up", "down", "ctrl-o", "ctrl-e"]
+
+    func takes(_ key: String) -> Bool { digits ? key.allSatisfy(\.isNumber) : !Self.safe.contains(key) }
 }
 
 /// Экран вкладки для телефона: строки и отрезки с цветом и начертанием (раздел 8 PROTOCOL.md).
@@ -939,6 +962,17 @@ enum RemoteInput {
         default:
             return waiting
         }
+    }
+
+    /// Вопрос, на который ответила бы клавиша. choice: что из него показано телефону кнопками, sheet: он в листе
+    /// разрешений. Меню без пунктов, которые мы узнаем (/model, /config), вопросом не считаем: метки у него нет, а
+    /// ходить по нему с телефона можно только клавишами.
+    static func question(_ lines: [String], agent: String, choice: RemoteChoice?, sheet: Bool) -> RemoteKeyQuestion? {
+        if agent == "codex", CodexInteraction.read(lines)?.expanded == false { return nil }  // свернут в очередь, клавиши идут в поле
+        if let choice { return RemoteKeyQuestion(choice) }
+        guard agent == "claude", !transcript(lines), composerStart(lines, agent: agent) == lines.count,
+              sheet || dialogChoice(lines) != nil else { return nil }
+        return RemoteKeyQuestion(mark: nil)
     }
 
     /// Оценка сессии Claude Code: строка вопроса ("● How is Claude doing this session? (optional)") и под ней
@@ -1750,6 +1784,13 @@ extension Workspace: RemoteTabSource {
             t.view.send(txt: seq)
             return nil
         }
+    }
+
+    func remoteQuestion(_ id: String) -> RemoteKeyQuestion? {
+        guard let t = visibleTab(id), let rows = t.view.terminalContentSnapshot(region: .viewport)?.rows else { return nil }
+        return RemoteInput.question(RemoteInput.screenLines(rows), agent: t.spec.terminal ? "terminal" : RouteTarget(t.spec.agent).rawValue,
+                                    choice: remoteScreen(id, from: nil, to: nil)?.choice,
+                                    sheet: RemoteBridge.shared.approvals.remoteApprovals().contains { $0.tab == id })
     }
 
     func remoteQueueEdit(_ id: String, done: @escaping @MainActor (Result<String, RemoteRefusal>) -> Void) -> RemoteRefusal? {

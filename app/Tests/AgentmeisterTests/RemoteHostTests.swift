@@ -1993,6 +1993,47 @@ private final class SlowPhone {
     #expect(try ask(marked)["t"] as? String == "ok")
 }
 
+/// Вопрос открылся, пока телефон показывал прежний экран: «2» или Enter ответили бы на то, чего человек не видел.
+@MainActor
+@Test func keyNeedsTheMarkOfTheOpenQuestion() throws {
+    let rule = String(repeating: "─", count: 40)
+    func dialog(_ command: String) -> [String] { [rule, " Bash command", "", command, " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"] }
+    let shown = try #require(RemoteInput.dialogChoice(dialog("git status"))), other = try #require(RemoteInput.dialogChoice(dialog("rm -rf build")))
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let source = FakeTabs()
+    rig.host.source = source
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func press(_ key: String, _ mark: String? = nil) throws -> String? {
+        rig.data(1, try phone.seal(["t": "key", "id": 1, "tab": "a", "key": key].merging(mark.map { ["mark": $0] } ?? [:]) { $1 }))
+        let got = try phone.open(try #require(rig.lastData(1)))
+        return got["error"] as? String ?? got["t"] as? String
+    }
+    rig.data(1, try phone.seal(["t": "hello", "id": 1]))
+    #expect(try phone.open(try #require(rig.lastData(1)))["keyMark"] as? Bool == true)
+    #expect(try press("2") == "ok" && press("enter", shown.mark) == "ok")  // вопроса нет
+    source.choice = shown
+    let before = source.typed.count
+    #expect(try press("2") == "waiting" && press("enter") == "waiting" && press("y", other.mark) == "waiting")
+    #expect(source.typed.count == before)
+    #expect(try press("2", shown.mark) == "ok" && press("enter", shown.mark) == "ok")
+    for key in ["esc", "ctrl-c", "up", "down", "ctrl-o", "ctrl-e"] { #expect(try press(key) == "ok") }
+    // оценка сессии над полем ввода берет только цифры
+    source.choice = RemoteChoice(kind: "survey", title: nil, question: "How is Claude doing this session?", options: [.init(key: "1", label: "Bad"), .init(key: "0", label: "Dismiss")])
+    #expect(try press("1") == "waiting" && press("enter") == "ok" && press("1", source.choice?.mark) == "ok")
+
+    // разрешение, которое телефон показывает своим листом или еще не показал: метки нет, клавишей не ответить
+    let lines = ["⏺ Запускаю"] + dialog("rm -rf build")
+    #expect(RemoteInput.question(lines, agent: "claude", choice: nil, sheet: true) == RemoteKeyQuestion(mark: nil))
+    #expect(RemoteInput.question(lines, agent: "claude", choice: nil, sheet: false) == RemoteKeyQuestion(mark: nil))
+    #expect(RemoteInput.question(lines, agent: "claude", choice: other, sheet: false)?.mark == other.mark)
+    // меню без известных пунктов и поле ввода
+    #expect(RemoteInput.question(["⏺ Готово", rule, " Select model", "   Opus"], agent: "claude", choice: nil, sheet: false) == nil)
+    #expect(RemoteInput.question(["⏺ Готово", rule, "❯ ", rule, "  opus"], agent: "claude", choice: nil, sheet: true) == nil)
+}
+
 /// Телефон уснул, а канал еще числится открытым: событие приходит через push, когда канал закрылся.
 @MainActor
 @Test func eventOfASilentPhoneGoesToPush() throws {

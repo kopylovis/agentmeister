@@ -539,6 +539,8 @@ final class RemoteHost {
             if source != nil { out["models"] = true }
             // клавиши сверх старого списка
             if source != nil { out["keys"] = RemoteInput.extraKeys }
+            // key сверяет mark с вопросом на экране
+            if source != nil { out["keyMark"] = true }
             // прочитанные заметки (notes-read)
             if source != nil { out["notesRead"] = true }
             // остановка подзадач (subtask-stop)
@@ -1032,7 +1034,12 @@ final class RemoteHost {
             answer(["t": "ok"])
         case "key":
             guard let source else { return refuse("unsupported") }
-            if let r = source.remoteKey(tab, key: msg["key"] as? String ?? "") { return refuse(r.rawValue) }
+            let key = msg["key"] as? String ?? ""
+            // вопрос открылся, пока телефон показывал прежний экран: клавиша ответила бы на то, чего человек не видел
+            if let question = source.remoteQuestion(tab), question.takes(key), question.mark == nil || question.mark != msg["mark"] as? String {
+                return refuse(RemoteRefusal.waiting.rawValue)
+            }
+            if let r = source.remoteKey(tab, key: key) { return refuse(r.rawValue) }
             answer(["t": "ok"])
         default:
             refuse("unsupported")
