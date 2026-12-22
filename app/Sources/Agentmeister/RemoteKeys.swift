@@ -12,13 +12,15 @@ struct RelayKey: Decodable, Identifiable, Equatable {
     var onlinePhones: Int? = nil
     var role: RelayRole? = nil
     var limits: RelayLimits? = nil
+    /// Ключ, которым входит Mac хозяина ретранслятора.
+    var own: Bool? = nil
 
     init(id: String, name: String, seen: Double = 0, online: Int = 0, onlinePhones: Int = 0, role: RelayRole = .user, limits: RelayLimits? = .standard) {
         (self.id, self.name, self.seen, self.online) = (id, name, seen, online)
         (self.onlinePhones, self.role, self.limits) = (onlinePhones, role, role == .user ? limits : nil)
     }
 
-    private enum Keys: String, CodingKey { case id, name, added, seen, online, onlinePhones, role }
+    private enum Keys: String, CodingKey { case id, name, added, seen, online, onlinePhones, role, own }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -29,8 +31,9 @@ struct RelayKey: Decodable, Identifiable, Equatable {
         online = try c.decodeIfPresent(Int.self, forKey: .online) ?? 0
         onlinePhones = try c.decodeIfPresent(Int.self, forKey: .onlinePhones)
         role = try c.decodeIfPresent(RelayRole.self, forKey: .role)
+        own = try c.decodeIfPresent(Bool.self, forKey: .own)
         // пределы лежат рядом с остальными полями ключа
-        limits = role == .admin ? nil : try? RelayLimits(from: decoder)
+        limits = role == .admin || own == true ? nil : try? RelayLimits(from: decoder)
     }
 
     var isAdmin: Bool { role == .admin }
@@ -248,6 +251,34 @@ enum RelayKeyTask: Identifiable {
     }
 }
 
+/// Предложение убрать ключ администратора под Touch ID. Само ничего не меняется: Mac мог бы остаться без связи.
+struct ProtectAdminRow: View {
+    let l: L
+    let relay: String
+    let reload: () async -> Void
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        SettingsRow(l.t("Ключ администратора под Touch ID", "Admin key under Touch ID"),
+                    l.t("Сейчас этот Mac входит ключом, который управляет всеми ключами. Он останется под Touch ID, а входить Mac будет отдельным ключом без этих прав.",
+                        "Right now this Mac logs in with the key that manages all keys. It will stay under Touch ID, and the Mac will log in with a separate key without those rights."),
+                    titleFont: .system(size: 13, weight: .medium)) {
+            Button(busy ? l.t("Перехожу…", "Switching…") : l.t("Убрать…", "Protect…")) {
+                busy = true
+                Task {
+                    let problem = await RelayAdminKey.shared.protect(relay: relay, l)
+                    error = problem.flatMap { $0.isEmpty ? nil : $0 }
+                    await reload()
+                    busy = false
+                }
+            }
+            .buttonStyle(PillStyle(small: true)).disabled(busy)
+        }
+        if let error { Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+    }
+}
+
 /// Состояние ретранслятора над списком ключей: какая версия стоит, сколько подключено и уходят ли push и письма.
 struct RelayStatusCard: View {
     let status: RelayStatus
@@ -284,6 +315,9 @@ struct RelayKeysSection: View {
     let l: L
     let relay: String
     let shared: Bool
+    /// Ключ администратора под Touch ID: без него список не посмотреть.
+    var sealed = false
+    @ObservedObject private var admin = RelayAdminKey.shared
     @State private var list: RelayKeyList?
     @State private var error: String?
     @State private var busy = false
@@ -296,9 +330,11 @@ struct RelayKeysSection: View {
     @State private var failures = 0
 
     /// Перезапускает опрос, когда меняется ретранслятор или раздел раскрыли.
-    private struct Poll: Equatable { let relay: String; let open: Bool }
+    private struct Poll: Equatable { let relay: String; let open: Bool; let locked: Bool }
+    private var locked: Bool { sealed && admin.token == nil }
 
     private var summary: String {
+        if locked { return l.t("под Touch ID", "under Touch ID") }
         guard let list else { return error == nil ? "" : l.t("не загрузились", "didn't load") }
         let keys = list.keys.isEmpty ? l.t("никому не выдано", "none issued") : l.count(list.keys.count, "ключ", "ключа", "ключей", "key", "keys")
         return waiting == 0 ? keys : keys + " · " + l.count(waiting, "заявка", "заявки", "заявок", "request", "requests")
@@ -312,12 +348,18 @@ struct RelayKeysSection: View {
                          "Keep an admin key to your own Macs, it can issue and revoke keys. Other people need a user key, which doesn't show them your tabs."))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button(l.t("Выдать ключ…", "Issue a key…")) { task = .new }.buttonStyle(PillStyle(small: true)).disabled(busy || list == nil)
+                if locked {
+                    Button(l.t("Показать ключи…", "Show the keys…")) { unlock() }.buttonStyle(PillStyle(prominent: true, small: true)).disabled(busy)
+                } else {
+                    Button(l.t("Выдать ключ…", "Issue a key…")) { task = .new }.buttonStyle(PillStyle(small: true)).disabled(busy || list == nil)
+                }
             }
             if let error {
                 Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled)
             }
-            if let list {
+            if locked {
+                EmptyView()
+            } else if let list {
                 if let status = list.status { RelayStatusCard(status: status, l: l) }
                 if !list.required {
                     Label(l.t("Сейчас ретранслятор пускает и без ключа, он запущен без --require-key", "The relay currently lets Macs in without a key, it runs without --require-key"),
@@ -325,11 +367,24 @@ struct RelayKeysSection: View {
                 }
                 ForEach(list.requests ?? []) { r in request(r) }
                 ForEach(list.keys) { k in row(k) }
+                if sealed, let token = admin.token {
+                    HStack {
+                        Text(l.t("Ключ администратора понадобится, чтобы управлять ключами с другого Mac.", "You'll need the admin key to manage keys from another Mac."))
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Spacer(minLength: 12)
+                        Button(l.t("Скопировать", "Copy")) { copy(token) }.buttonStyle(PillStyle(small: true))
+                    }
+                }
             } else if error == nil {
                 ProgressView().controlSize(.small)
             }
         }
-        .task(id: Poll(relay: relay, open: open)) {
+        .onDisappear { admin.lock() }
+        .task(id: Poll(relay: relay, open: open, locked: locked)) {
+            if locked {
+                list = nil
+                return
+            }
             await load()
             // кто на связи и новые заявки: ретранслятор сам о них не сообщает
             while !Demo.active {
@@ -354,7 +409,7 @@ struct RelayKeysSection: View {
             Button(l.t("Отозвать", "Revoke"), role: .destructive) { change(["revoke", k.id]) }
         } message: { k in
             Text(l.t("Все Mac с ключом \"\(k.name)\" отключатся сразу.", "Every Mac using the \"\(k.name)\" key disconnects right away.")
-                + (k.isAdmin ? l.t(" Если это ключ этого Mac, он отключится тоже.", " If it's this Mac's key, this Mac disconnects too.") : ""))
+                + (k.isAdmin || k.own == true ? l.t(" Если это ключ этого Mac, он отключится тоже.", " If it's this Mac's key, this Mac disconnects too.") : ""))
         }
     }
 
@@ -398,7 +453,20 @@ struct RelayKeysSection: View {
     }
 
     private func command(_ args: [String]) async -> (ok: Bool, text: String) {
-        await Task.detached(priority: .userInitiated) { Backend.runForText(["remote", "keys"] + args) }.value
+        let token = sealed ? admin.token : nil
+        return await Task.detached(priority: .userInitiated) {
+            if let token { return Backend.runWithInput(["remote", "keys", "--admin-stdin"] + args, input: token + "\n") }
+            return Backend.runForText(["remote", "keys"] + args)
+        }.value
+    }
+
+    private func unlock() {
+        busy = true
+        Task {
+            let problem = await admin.unlock(relay: relay, l)
+            error = problem.flatMap { $0.isEmpty ? nil : $0 }
+            busy = false
+        }
     }
 
     /// quiet: опрос по таймеру. Разовый сбой сети он не показывает, список остается прежним.

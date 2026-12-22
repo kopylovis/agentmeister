@@ -72,6 +72,8 @@ final class RemoteBridge: ObservableObject {
     private var config: RemoteStore.Relay?
     /// Чем Mac входит в ящик. Сменили ключ или токен, подключаемся заново.
     private var login: [String: String]?
+    /// Mac входит токеном или ключом администратора.
+    var managesKeys: Bool { login?["admin"] != nil }
     let approvals = RemoteApprovals()
     let push = RemotePush()
     var dialogs = RemoteDialogWait()
