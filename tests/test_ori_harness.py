@@ -19,6 +19,7 @@ import harness_launch
 import host_run
 import ori_harness
 import proxy
+import proxy_sandbox
 
 
 def routes(tmp):
@@ -672,7 +673,7 @@ class SecretFiles(unittest.TestCase):
     """Вкладка Ori не читает учетки агентов, облака, связку ключей и ключи подписи; сборкам нужное остается."""
 
     def test_only_ori_tabs_get_the_secret_rules(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(proxy, "HOME", tmp):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(proxy_sandbox, "HOME", tmp):
             own = proxy.session_command(17890, ["true"], unix_dirs=[os.path.join(tmp, "route")])
             other = proxy.session_command(17890, ["true"])
         real = os.path.realpath(tmp)
@@ -703,7 +704,7 @@ for rel, readable in ((".aws/credentials", False), (".codex/auth.json", False), 
                 Path(home, rel).write_text("x")
             route = os.path.join(home, "route")
             os.makedirs(route)
-            with patch.object(proxy, "HOME", home):
+            with patch.object(proxy_sandbox, "HOME", home):
                 command = proxy.session_command(17890, [sys.executable, "-c", client, os.path.realpath(home)],
                                                 unix_dirs=[route])
             subprocess.run(command, check=True, timeout=10)
