@@ -310,6 +310,8 @@ struct SubAgentSheet: View {
                 if log != fresh { log = fresh }
                 finished = done || agent.finished || log?.entries.last?.kind == .report
                 now = Date()
+                // закончил: переписка больше не растет, перечитывать до 2 МБ каждые 2 секунды незачем
+                if finished { return }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
