@@ -66,6 +66,7 @@ WATCH_LOG = os.path.join(STATE, "watch.log")
 WATCH_POLL = 2        # как часто сторож смотрит на сеть, группы и серверы: смену сервера он ловит за эти секунды
 GUARD_TTL = 1800      # столько сторож верит проверке страны сервера
 GUARD_RETRY = 300     # закрытая подписка: так часто сторож заново ищет в ней сервер нужной страны
+GUARD_UNKNOWN = 30    # страну узнать не вышло (сеть моргнула): столько помнить неудачу и первый повтор поиска
 RESTART_AFTER = 30    # столько секунд группа может стоять на REJECT при живой сети, потом перезапуск mihomo
 RESTART_GAP = 300     # если сервер и правда лежит, перезапускать не чаще раза в пять минут
 SUB_URL = os.path.join(CONF_DIR, "subscription.url")
@@ -1561,6 +1562,7 @@ class Guard:
         self.seen = {}      # подписка -> сервер, который выбрал fallback при прошлом взгляде
         self.cache = {}     # сервер -> (страна или None, когда проверен)
         self.searched = {}  # подписка с закрытыми воротами -> когда искали сервер нужной страны
+        self.unsure = {}    # подписка, закрытая из-за серверов с неизвестной страной -> через сколько искать снова
         self.pinned = {}    # ворота -> сервер, который сторож поставил в них по proxy pin
         self.pin_alive = {}  # ворота -> (отвечает ли закрепленный сервер, когда проверен)
         self.pid = None
@@ -1569,6 +1571,7 @@ class Guard:
         """mihomo перезапущен или перечитал конфиг: ворота снова на выборе fallback, проверять заново."""
         self.seen.clear()
         self.searched.clear()
+        self.unsure.clear()
         self.pinned.clear()
         self.pin_alive.clear()
         self.pid = pid
@@ -1585,7 +1588,7 @@ class Guard:
 
     def country(self, node):
         loc, at = self.cache.get(node, (None, 0))
-        if node in self.cache and self.clock() - at < GUARD_TTL:
+        if node in self.cache and self.clock() - at < (GUARD_TTL if loc else GUARD_UNKNOWN):
             return loc
         loc = self.probe_fn(node)
         self.cache[node] = (loc, self.clock())
@@ -1624,15 +1627,26 @@ class Guard:
             pass
 
     def search(self, key, gate):
-        """Найти живой сервер нужной страны и поставить его в ворота. Не нашелся: ворота закрыты."""
-        self.searched[key] = self.clock()
+        """Найти живой сервер нужной страны и поставить его в ворота. Не нашелся: ворота закрыты. Если страну хоть
+        одного сервера узнать не вышло, следующий поиск раньше: через 30 секунд, потом вдвое реже, до GUARD_RETRY."""
+        unknown = False
         for node, sub in self.nodes(key):
             want = self.want(key, sub)
-            if want and self.country(node) == want:
+            loc = self.country(node) if want else None
+            unknown = unknown or bool(want and not loc)
+            if want and loc == want:
+                self.searched[key] = self.clock()
+                self.unsure.pop(key, None)
                 self.api(f"/proxies/{gate}", "PUT", {"name": node})
                 self.record(key, node, sub, want)
                 self.log(f"{gate}: закреплен сервер {node} ({want})")
                 return True
+        # отсчет от конца поиска: проверка каждого сервера ждет ответа до 12 секунд
+        self.searched[key] = self.clock()
+        if unknown:
+            self.unsure[key] = min(self.unsure[key] * 2, GUARD_RETRY) if key in self.unsure else GUARD_UNKNOWN
+        else:
+            self.unsure.pop(key, None)
         self.api(f"/proxies/{gate}", "PUT", {"name": "REJECT"})
         self.record(key, None, None, None, blocked=True)
         self.log(f"{gate}: живого сервера нужной страны нет, подписка закрыта")
@@ -1751,10 +1765,11 @@ class Guard:
             if want and self.country(chosen) == want:
                 self.api(f"/proxies/{gate}", "PUT", {"name": fallback})
                 self.searched.pop(key, None)
+                self.unsure.pop(key, None)
                 self.record(key, chosen, sub, want)
                 self.log(f"{gate}: fallback снова на {chosen} ({want}), открыто")
                 return
-        if self.clock() - self.searched.get(key, 0) < (GUARD_RETRY if current == "REJECT" else 30):
+        if self.clock() - self.searched.get(key, 0) < (self.unsure.get(key, GUARD_RETRY) if current == "REJECT" else 30):
             return
         if current == "REJECT":
             self.search(key, gate)

@@ -433,6 +433,42 @@ class CountryGuard(Folder):
         self.assertEqual(self.api.puts[0], ("GATE-home", "REJECT"))
         self.assertNotIn(("GATE-home", "VPS-home"), self.api.puts)
 
+    def test_unknown_country_is_checked_again_soon(self):
+        """Проверка страны сорвалась на 15 секунд: подписка открывается через 30 секунд, а не через полчаса."""
+        exits = {}
+        g = self.guard({"VPS-home": "se-1", "GATE-home": "VPS-home"}, [("se-1", True)], exits)
+        now = [1000.0]
+        g.clock = lambda: now[0]
+        g.step("home")
+        self.assertEqual(self.api.groups["GATE-home"], "REJECT")
+        exits["se-1"] = "SE"
+        now[0] += 28
+        g.step("home")
+        self.assertEqual(self.api.groups["GATE-home"], "REJECT")
+        now[0] += 2
+        g.step("home")
+        self.assertEqual(self.api.groups["GATE-home"], "se-1")
+        self.assertEqual(self.probed, ["se-1", "se-1"])
+
+    def test_unknown_country_is_checked_less_and_less_often(self):
+        g = self.guard({"VPS-home": "se-1", "GATE-home": "VPS-home"}, [("se-1", True)], {})
+        now = [1000.0]
+        g.clock = lambda: now[0]
+        for _ in range(500):  # 1000 секунд шагами по две
+            g.step("home")
+            now[0] += 2
+        # сразу, затем через 30, 60, 120, 240 и 300 секунд
+        self.assertEqual(len(self.probed), 6)
+
+    def test_known_wrong_country_keeps_the_long_pause(self):
+        g = self.guard({"VPS-home": "us-1", "GATE-home": "VPS-home"}, [("us-1", True)], {"us-1": "US"})
+        now = [1000.0]
+        g.clock = lambda: now[0]
+        for _ in range(500):
+            g.step("home")
+            now[0] += 2
+        self.assertEqual(self.probed, ["us-1"])
+
     def test_cascade_uses_the_main_country(self):
         g = self.guard({"VPS": "kz-1", "GATE": "VPS"}, [], {"kz-1": "RU"})
         g.step(None)
