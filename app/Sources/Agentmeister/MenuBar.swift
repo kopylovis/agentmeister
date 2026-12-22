@@ -147,13 +147,18 @@ struct MenuBarLabel: View {
     @ObservedObject private var screen = ScreenAwake.shared
     @ObservedObject private var mode = RemoteMacMode.shared
     @ObservedObject private var alerts = RemoteMacMode.shared.alerts
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let status = MenuBarStatus.of(workspace, backend.state, other: alerts.unseen.isEmpty ? mode.menuStatus : .waiting)
         let l = L(backend.state.lang)
         Image(nsImage: status == .busy ? MenuBarGlyph.spinner[frame % MenuBarGlyph.spinner.count] : status.image)
             .accessibilityLabel("Agentmeister, " + (status == .waiting ? l.waiting : status == .busy ? l.working : l.idle))
-            .onAppear { spin(status == .busy && screen.awake) }
+            .onAppear {
+                spin(status == .busy && screen.awake)
+                // значок живет и без окон: через него горячая клавиша открывает закрытое главное окно
+                Workspace.openMainWindow = { [openWindow] in openWindow(id: "main") }
+            }
             .onChange(of: status == .busy && screen.awake) { spin(status == .busy && screen.awake) }
     }
 
