@@ -10,6 +10,7 @@ pmset нужен root: agentmeister lid setup ставит правило sudoer
 import getpass
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -234,39 +235,48 @@ def release():
         set_disabled(False)
 
 
-def install_command(tmp, gui):
+def install_script(rule):
+    """Скрипт для root: правило пишется во временный файл в самой /etc/sudoers.d (туда пишет только root, а имя с
+    точкой sudo не читает), там же проверяется visudo и переименовывается на место. Промежуточного файла, который
+    можно подменить между проверкой и установкой, нет. Код 3: visudo не принял правило."""
+    folder = os.path.dirname(SUDOERS)
+    return (f"t=$(/usr/bin/mktemp {shlex.quote(folder)}/.mnrh-pmset.XXXXXX) || exit 1; "
+            "trap '/bin/rm -f \"$t\"' EXIT; "
+            f"/usr/bin/printf '%s\\n' {shlex.quote(rule.strip())} > \"$t\" || exit 1; "
+            "/usr/sbin/visudo -cf \"$t\" >/dev/null 2>&1 || exit 3; "
+            "/bin/chmod 0440 \"$t\" && /usr/sbin/chown root:wheel \"$t\" && "
+            f"/bin/mv -f \"$t\" {shlex.quote(SUDOERS)}")
+
+
+def install_command(rule, gui):
     """Чем поставить правило: sudo в терминале или, с gui, системное окно пароля macOS через osascript. Окно
     нужно приложению: у его команд нет терминала, где sudo спросил бы пароль."""
+    script = install_script(rule)
     if not gui:
-        return ["sudo", "install", "-m", "0440", "-o", "root", "-g", "wheel", tmp, SUDOERS]
+        return ["sudo", "/bin/sh", "-c", script]
     prompt = tr("Agentmeister ставит правило sudoers для pmset, чтобы caffeinate-сессии не засыпали с закрытой крышкой.",
                 "Agentmeister is installing a sudoers rule for pmset so caffeinate sessions stay awake with the lid closed.")
-    script = (f'do shell script "/usr/bin/install -m 0440 -o root -g wheel " & quoted form of "{tmp}" & " " & '
-              f'quoted form of "{SUDOERS}" with administrator privileges with prompt "{prompt}"')
-    return ["/usr/bin/osascript", "-e", script]
+    quoted = script.replace("\\", "\\\\").replace('"', '\\"')
+    return ["/usr/bin/osascript", "-e",
+            f'do shell script "{quoted}" with administrator privileges with prompt "{prompt}"']
 
 
 def setup(gui=False):
     user = getpass.getuser()
     rule = f"{user} ALL=(root) NOPASSWD: {' '.join(ON)}, {' '.join(OFF)}\n"
-    tmp = os.path.join(STATE, "mnrh-pmset.sudoers")
-    os.makedirs(STATE, exist_ok=True)
-    with open(tmp, "w") as f:
-        f.write(rule)
-    if subprocess.run(["/usr/sbin/visudo", "-cf", tmp], capture_output=True).returncode:
-        sys.exit(tr("visudo не принял правило, ничего не поставил", "visudo rejected the rule, nothing installed"))
     if gui:
         print(tr(f"Ставлю {SUDOERS}:\n  {rule.strip()}", f"Installing {SUDOERS}:\n  {rule.strip()}"))
     else:
         print(tr(f"Ставлю {SUDOERS}, sudo спросит пароль:\n  {rule.strip()}",
                  f"Installing {SUDOERS}, sudo will ask for your password:\n  {rule.strip()}"))
-    r = subprocess.run(install_command(tmp, gui), capture_output=gui, text=True)
-    os.remove(tmp)
+    r = subprocess.run(install_command(rule, gui), capture_output=gui, text=True)
     if r.returncode:
         # osascript: -128, когда в окне пароля нажали "Отменить"
         canceled = gui and "-128" in (r.stderr or "")
+        rejected = r.returncode == 3 or (gui and "(3)" in (r.stderr or ""))
         sys.exit(tr("отменено, правило не поставлено", "canceled, the rule isn't installed") if canceled
-                 else tr("не поставил", "not installed"))
+                 else tr("visudo не принял правило, ничего не поставил", "visudo rejected the rule, nothing installed")
+                 if rejected else tr("не поставил", "not installed"))
     print(tr("Готово. Caffeinate-сессии Claude Code и Codex теперь не дают Mac уснуть и с закрытой крышкой на батарее.",
              "Done. Caffeinate sessions of Claude Code and Codex now keep the Mac awake with the lid closed on battery."))
 
