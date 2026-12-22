@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mac_files import RENAME_EXCL, rename_with_flags
 from mnrhlib import HOME, confirm, has_flag, paint, projects, tilde, tr, write_json  # noqa: E402
 from menu import Quit, Screen, facts as fact_lines, pick  # noqa: E402
-from session_store import (PROJECTS, UUID, ago, clip, decode, delete, encode, find, forget_deleted_session, fmt_size, folder,  # noqa: E402
+from session_store import (PROJECTS, UUID, ago, by_id, clip, decode, delete, encode, find, forget_deleted_session, fmt_size, folder,  # noqa: E402
                            is_junk, load, misnamed_home, offline, remove_if_empty, require_idle, rewrite, running_ids, SessionInUse, tree_size)
 import claude_search  # noqa: E402
 
@@ -763,6 +763,15 @@ def rename(s, title):
     print(tr(f"Переименовал: {title}", f"Renamed: {title}"))
 
 
+def lookup(arg, links=True):
+    """Сессия по id, началу id или заголовку. По полному id читаем одну переписку: разбор всех занимает секунды,
+    а приложение всегда передает полный id. links=False пропускает ссылки-копии с тем же id."""
+    def usable(ss):
+        return [s for s in ss if links or not s.get("link")]
+
+    return find(usable(by_id(arg.lower())) or usable(load()), arg)
+
+
 def choose_session(cwd):
     found = session_list(cwd)
     if not found:
@@ -798,15 +807,14 @@ def main():
         print_list(load())
     elif cmd == "resume" and len(args) >= 2:
         mode = "normal" if has_flag(args, "-n", "--normal") else "caffeinate"
-        resume(find(load(), args[1]), mode)
+        resume(lookup(args[1]), mode)
     elif cmd == "mv" and len(args) == 3:
-        move(find(load(), args[1]), resolve_dest(args[2]))
+        move(lookup(args[1]), resolve_dest(args[2]))
     elif cmd == "rename" and len(args) >= 3:
         # у сессии бывает ссылка-копия с тем же id: переименовываем оригинал
-        rename(find([s for s in load() if not s.get("link")], args[1]), " ".join(args[2:]))
+        rename(lookup(args[1], links=False), " ".join(args[2:]))
     elif cmd == "rm" and len(args) >= 2:
-        ss = load()
-        targets = [find(ss, a) for a in args[1:]]
+        targets = [lookup(a) for a in args[1:]]
         for s in targets:
             print(f"  {s['id'][:8]}  {row(s)}")
         if confirm(tr(f"Удалить {len(targets)}?", f"Delete {len(targets)}?"), yes):

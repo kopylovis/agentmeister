@@ -1953,9 +1953,8 @@ struct RenameSheet: View {
     private func save() {
         let clean = title.trimmingCharacters(in: .whitespaces)
         guard !clean.isEmpty else { return }
-        tab.rename(clean)
+        tab.rename(clean, backend: backend)
         dismiss()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { backend.refresh() }
     }
 }
 

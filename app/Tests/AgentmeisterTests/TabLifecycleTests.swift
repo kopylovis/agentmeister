@@ -77,3 +77,32 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
     #expect(!Workspace.onMissingVolume("/Users/me/app", exists: mounted))
     #expect(!Workspace.onMissingVolume("/Volumes", exists: mounted))
 }
+
+@MainActor
+@Test func renamedTabKeepsTheNewTitleWhileTheAgentSendsTheOldOne() {
+    _ = NSApplication.shared
+    let tab = TerminalTab(spec: spec())
+    defer { tab.terminate() }
+    tab.sessionId = "a"
+    tab.title = "✳ Old"
+    tab.showRenamed("New", session: "a")
+    #expect(tab.title == "✳ New")
+    #expect(tab.titleAfterRename("⠂ Old") == "⠂ New")
+    // второе переименование подряд: агент может прислать и первое название, и второе
+    tab.showRenamed("Newer", session: "a")
+    #expect(tab.titleAfterRename("✳ Old") == "✳ Newer")
+    #expect(tab.titleAfterRename("✳ New") == "✳ Newer")
+    // агент обновил название сам: дальше верим ему
+    #expect(tab.titleAfterRename("✳ Newer") == "✳ Newer")
+    #expect(tab.titleAfterRename("✳ Old") == "✳ Old")
+    // в другой сессии той же вкладки замены нет
+    tab.showRenamed("Mine", session: "a")
+    tab.sessionId = "b"
+    #expect(tab.titleAfterRename("✳ Old") == "✳ Old")
+}
+
+@Test func titleMarkIsSplitFromTheName() {
+    #expect(TerminalTab.splitTitle("✳ Fix login") == ("✳ ", "Fix login"))
+    #expect(TerminalTab.splitTitle("A plan") == ("", "A plan"))
+    #expect(TerminalTab.splitTitle("Fix") == ("", "Fix"))
+}
