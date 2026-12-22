@@ -93,6 +93,9 @@ struct MainView: View {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var agentUpdates = AgentUpdates.shared
     @ObservedObject private var remoteMac = RemoteMacMode.shared
+    /// Секундный опрос запросов фокуса и открытия. Издатель один на все перерисовки: Timer.publish прямо в
+    /// onReceive создавался заново на каждом body и пересоздавал таймер.
+    private static let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var l: L { L(backend.state.lang) }
 
@@ -463,7 +466,7 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             workspace.writeFront(active: false)
         }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+        .onReceive(Self.tick) { _ in
             workspace.takeFocusRequest(state: backend.state)
             workspace.takeOpenRequests(state: backend.state)
             workspace.trackCodexThreads()
