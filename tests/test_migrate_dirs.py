@@ -51,7 +51,7 @@ class Migrate(unittest.TestCase):
         markers = r.stdout.strip()
         repo = os.path.dirname(os.path.dirname(os.path.dirname(LIB)))
         for rel in ("libexec/agentmeister/cli.sh", "libexec/agentmeister/install_claude.sh",
-                    "share/agentmeister/restart.zsh", "app/Sources/Agentmeister/Tabs.swift"):
+                    "share/agentmeister/restart.zsh", "app/Sources/Agentmeister/TerminalTab.swift"):
             with open(os.path.join(repo, rel), encoding="utf-8") as f:
                 self.assertIn(f"for m in {markers}; do", f.read(), rel)
         with open(os.path.join(repo, "app/Sources/Agentmeister/Backend.swift"), encoding="utf-8") as f:
