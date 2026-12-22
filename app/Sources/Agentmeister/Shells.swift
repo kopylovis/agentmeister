@@ -26,7 +26,10 @@ enum BackgroundShells {
     /// Что уже прочитано из переписки сессии. Переписка растет до мегабайт, поэтому каждый опрос читает только
     /// дописанное с прошлого раза, и команда, запущенная давно, не теряется.
     private final class Cursor {
-        var offset: UInt64 = 0
+        /// Свой замок у каждой переписки: пока большая читается в первый раз, остальные и главный поток не ждут.
+        let lock = NSLock()
+        /// Nil: еще не читали.
+        var offset: UInt64?
         /// Вызовы Bash, на которые еще не пришел ответ: id вызова -> описание, команда, время. Обычный вызов
         /// Claude Code тоже может увести в фон, поэтому здесь все вызовы, а ответы без фона просто вытесняют старые.
         var pending: [String: (String, String, Date)] = [:]
@@ -60,6 +63,9 @@ enum BackgroundShells {
     /// Последняя строка файла вывода, которую Claude Code дописывает, когда команда кончилась.
     private static let tailRe = try! NSRegularExpression(pattern: #"(?:^|\n)\[(killed|exited with code (-?\d+))\]\s*$"#)
 
+    /// Сколько идущая команда остается в ряду, секунды.
+    private static let keep: Double = 24 * 3600
+
     /// Команды, которые идут сейчас или закончились за последние 15 минут, новые первыми. Идущая дольше суток
     /// считается брошенной: сессию закрыли, а уведомление не пришло.
     static func list(_ sessionId: String) -> [BackgroundShell] {
@@ -67,10 +73,13 @@ enum BackgroundShells {
     }
 
     static func list(path: String) -> [BackgroundShell] {
-        lock.lock()
-        defer { lock.unlock() }
-        let cursor = cursors[path] ?? Cursor()
-        cursors[path] = cursor
+        let (cursor, hidden) = lock.withLock {
+            let cursor = cursors[path] ?? Cursor()
+            cursors[path] = cursor
+            return (cursor, Self.hidden)
+        }
+        cursor.lock.lock()
+        defer { cursor.lock.unlock() }
         read(path, into: cursor)
         // сессию закрыли или команду остановили, и уведомление не придет, а конец виден в файле вывода
         for shell in cursor.shells.values where shell.status == nil {
@@ -85,7 +94,7 @@ enum BackgroundShells {
         let shown = cursor.shells.values.filter { shell in
             guard !hidden.contains(shell.id) else { return false }
             if let done = shell.finishedAt { return now.timeIntervalSince(done) < 15 * 60 }
-            return now.timeIntervalSince(shell.started) < 24 * 3600
+            return now.timeIntervalSince(shell.started) < keep
         }
         return Array(shown.sorted { $0.started > $1.started }.prefix(8))
     }
@@ -94,31 +103,23 @@ enum BackgroundShells {
     /// говорит только переписка. Читает list, поэтому звать после него.
     static func stoppedAgents(_ sessionId: String) -> [String: Date] {
         guard let path = SessionContext.file(sessionId) else { return [:] }
-        lock.lock()
-        defer { lock.unlock() }
-        return cursors[path]?.stoppedAgents ?? [:]
+        guard let cursor = lock.withLock({ cursors[path] }) else { return [:] }
+        return cursor.lock.withLock { cursor.stoppedAgents }
     }
 
     private static func read(_ path: String, into cursor: Cursor) {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return }
-        defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()) ?? 0
+        guard let size = TranscriptLines.size(path) else { return }
         // переписку переписали заново (/slim): читаем с начала
-        if size < cursor.offset {
-            cursor.offset = 0
+        if let offset = cursor.offset, size < offset {
+            cursor.offset = nil
             cursor.pending = [:]
             cursor.shells = [:]
             cursor.stoppedAgents = [:]
         }
-        guard size > cursor.offset else { return }
-        try? handle.seek(toOffset: cursor.offset)
-        guard let data = try? handle.readToEnd(), let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")) else { return }
-        // недописанная последняя строка дочитается в следующий раз
-        let complete = data[data.startIndex...lastNewline]
-        cursor.offset += UInt64(complete.count)
-        for line in complete.split(separator: UInt8(ascii: "\n")) {
-            parse(Data(line), into: cursor)
-        }
+        // команды старше суток в ряд не попадают: большую переписку читаем не с начала, а с последних суток
+        let offset = cursor.offset ?? TranscriptLines.offset(path, since: Date().addingTimeInterval(-Self.keep - 3600))
+        guard size > offset else { return }
+        cursor.offset = TranscriptLines.read(path, from: offset) { parse($0, into: cursor) }
     }
 
     /// Команды из куска переписки, для тестов.
@@ -266,12 +267,12 @@ enum BackgroundShells {
 
     /// Команда без процессов, об окончании которой никто не сообщил.
     private static func lost(_ id: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        for cursor in cursors.values {
-            guard let shell = cursor.shells[id], shell.status == nil else { continue }
-            let end = shell.output.flatMap(ending) ?? ("killed", nil, Date())
-            cursor.shells[id] = shell.finished(end.0, code: end.1, at: end.2)
+        for cursor in lock.withLock({ Array(cursors.values) }) {
+            cursor.lock.withLock {
+                guard let shell = cursor.shells[id], shell.status == nil else { return }
+                let end = shell.output.flatMap(ending) ?? ("killed", nil, Date())
+                cursor.shells[id] = shell.finished(end.0, code: end.1, at: end.2)
+            }
         }
     }
 

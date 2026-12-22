@@ -11,6 +11,82 @@ enum TranscriptBytes {
     }
 }
 
+/// Чтение переписки строками, кусками по 4 МБ. Большие переписки доходят до сотен мегабайт, и целиком в память они
+/// не читаются.
+enum TranscriptLines {
+    static let chunk = 4 << 20
+    private static let newline = UInt8(ascii: "\n")
+
+    static func size(_ path: String) -> UInt64? {
+        (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.uint64Value
+    }
+
+    /// Отдать целые строки, начиная с места offset, которое стоит на начале строки. Возвращает место, до которого
+    /// дочитали: недописанная последняя строка дочитается в следующий раз.
+    static func read(_ path: String, from offset: UInt64, chunk: Int = chunk, _ line: (Data) -> Void) -> UInt64 {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return offset }
+        defer { try? handle.close() }
+        guard (try? handle.seek(toOffset: offset)) != nil else { return offset }
+        var done = offset, rest = Data()
+        while autoreleasepool(invoking: {
+            guard let part = try? handle.read(upToCount: chunk), !part.isEmpty else { return false }
+            guard let last = part.lastIndex(of: newline) else {
+                rest.append(part)
+                return true
+            }
+            let lines = rest + part[part.startIndex...last]
+            rest = Data(part[(last + 1)...])
+            done += UInt64(lines.count)
+            for text in lines.split(separator: newline) { line(Data(text)) }
+            return true
+        }) {}
+        return done
+    }
+
+    /// Начало строки, раньше которой все записи старше date. Записи идут по времени, поэтому место ищется делением
+    /// пополам, а не чтением всего файла. Не нашлось времени, значит с начала.
+    static func offset(_ path: String, since date: Date) -> UInt64 {
+        guard let size = size(path), size > UInt64(chunk), let handle = FileHandle(forReadingAtPath: path) else { return 0 }
+        defer { try? handle.close() }
+        var low: UInt64 = 0, high = size
+        while high - low > 1 << 20 {
+            let middle = low + (high - low) / 2
+            if let (start, time) = stamp(handle, from: middle, to: high), time < date {
+                // строка на start старше date: искать дальше нее
+                if start <= low { break }
+                low = start
+            } else {
+                high = middle
+            }
+        }
+        return low
+    }
+
+    private static let stampRe = try! NSRegularExpression(pattern: #""timestamp":"(\d{4}-\d\d-\d\dT[0-9:.]+Z)""#)
+
+    /// Первая строка после from, у которой есть время: ее начало и время.
+    private static func stamp(_ handle: FileHandle, from: UInt64, to end: UInt64) -> (UInt64, Date)? {
+        var start = from
+        while start < end {
+            guard (try? handle.seek(toOffset: start)) != nil, let part = try? handle.read(upToCount: 256 << 10), !part.isEmpty else { return nil }
+            guard let first = part.firstIndex(of: newline) else {
+                start += UInt64(part.count)
+                continue
+            }
+            let text = String(decoding: part[(first + 1)...], as: UTF8.self)
+            if let match = stampRe.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), let range = Range(match.range(at: 1), in: text) {
+                let f = ISO8601DateFormatter()
+                f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                if let time = f.date(from: String(text[range])) ?? ISO8601DateFormatter().date(from: String(text[range])) {
+                    return (start + UInt64(first + 1), time)
+                }
+            }
+            start += UInt64(max(first + 1, part.count - 64))
+        }
+        return nil
+    }
+}
+
 /// Сколько токенов в контексте сессии Claude Code, по ее переписке в ~/.claude/projects. Та же логика, что у
 /// claude_slim.context_tokens: последний ответ модели (вход вместе с кэшем) или граница /compact.
 enum SessionContext {
