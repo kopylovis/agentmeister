@@ -368,7 +368,7 @@ struct MainView: View {
                      "The agent stops, and the transcript, its file history and its lines in history.jsonl are deleted. This can't be undone. A clean session opens in the tab."))
         }
         .sheet(isPresented: Binding(get: { workspace.pendingRestore != nil },
-                                    set: { if !$0, workspace.pendingRestore != nil { workspace.finishRestore([]) } })) {
+                                    set: { if !$0, let pending = workspace.pendingRestore { workspace.finishRestore([], skipped: pending.specs) } })) {
             if let pending = workspace.pendingRestore { RestoreSheet(pending: pending) }
         }
         .alert(l.t("Сессия уже открыта в другом окне", "The session is already open in another window"),
@@ -1204,7 +1204,13 @@ struct DetailView: View {
         } else if let id = ui.sessionPreview {
             SessionPreviewScreen(id: id)
         } else if workspace.tabs.isEmpty {
-            ContentUnavailableView(l.noTabs, systemImage: "terminal", description: Text(l.noTabsHint(ShortcutStore.shared.label(.newSession))))
+            ContentUnavailableView {
+                Label(l.noTabs, systemImage: "terminal")
+            } description: {
+                Text(l.noTabsHint(ShortcutStore.shared.label(.newSession)))
+            } actions: {
+                if !workspace.previousTabs.isEmpty { PreviousTabsRow() }
+            }
         } else {
             VStack(spacing: 10) {
                 TabStrip()

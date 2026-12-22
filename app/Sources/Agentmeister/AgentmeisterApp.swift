@@ -496,6 +496,12 @@ struct AppCommands: Commands {
                 }
             }
             .shortcut(.waitingTab)
+            Divider()
+            Button(l.t("Вернуть прошлые вкладки", "Reopen previous tabs")) {
+                ui.projectScreen = nil
+                workspace.reopenPrevious()
+            }
+            .disabled(mode.active || workspace.previousTabs.isEmpty)
         }
     }
 }
