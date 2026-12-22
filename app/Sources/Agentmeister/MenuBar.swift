@@ -26,11 +26,11 @@ enum MenuBarStatus: Equatable {
     }
 
     @MainActor
-    static func of(_ workspace: Workspace, _ state: AppState, other: MenuBarStatus = .idle) -> MenuBarStatus {
-        let (tabs, others) = workspace.openSessions(state)
+    static func of(_ workspace: Workspace, other: MenuBarStatus = .idle) -> MenuBarStatus {
+        let (tabs, others) = workspace.openSessions()
         // реестр Claude Code знает и наши вкладки, поэтому статусы берутся и из него: вкладка узнает свой статус
         // только после sync, а значок перерисовывается по новому состоянию сразу
-        let statuses = tabs.map(\.status) + others.map(\.status) + state.live.map(\.status)
+        let statuses = tabs.map(\.status) + others.map(\.status) + LiveSessions.shared.list.map(\.status)
         let here = sum(statuses)
         return here == .waiting || other == .waiting ? .waiting : here == .busy || other == .busy ? .busy : .idle
     }
@@ -139,6 +139,7 @@ final class ScreenAwake: ObservableObject {
 /// Значок в строке меню. Свой вид с наблюдаемыми объектами: метка MenuBarExtra иначе не узнает о смене статуса.
 struct MenuBarLabel: View {
     @ObservedObject var backend: Backend
+    @ObservedObject private var liveSessions = LiveSessions.shared
     @ObservedObject var workspace: Workspace
     /// Кадр спиннера. Таймер идет, только пока агент пишет, и 4 раза в секунду: каждый кадр AppKit перерисовывает
     /// значок на каждом мониторе, при 8 кадрах это было около 5% времени главного потока.
@@ -150,7 +151,7 @@ struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        let status = MenuBarStatus.of(workspace, backend.state, other: alerts.unseen.isEmpty ? mode.menuStatus : .waiting)
+        let status = MenuBarStatus.of(workspace, other: alerts.unseen.isEmpty ? mode.menuStatus : .waiting)
         let l = L(backend.state.lang)
         Image(nsImage: status == .busy ? MenuBarGlyph.spinner[frame % MenuBarGlyph.spinner.count] : status.image)
             .accessibilityLabel("Agentmeister, " + (status == .waiting ? l.waiting : status == .busy ? l.working : l.idle))
@@ -179,6 +180,7 @@ struct MenuBarLabel: View {
 /// что и окно: пока оно управляет другим, сверху его вкладки, а этот Mac сжат в одну строку.
 struct MenuBarPanel: View {
     @EnvironmentObject var backend: Backend
+    @ObservedObject private var liveSessions = LiveSessions.shared
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     @Environment(\.openWindow) private var openWindow
@@ -214,7 +216,7 @@ struct MenuBarPanel: View {
     }
 
     private var entries: [Entry] {
-        let (tabs, others) = workspace.openSessions(backend.state)
+        let (tabs, others) = workspace.openSessions()
         let open = Set(tabs.map(\.id))
         // подзадача, чей агент открыт, идет под ним; группа встает по самому важному статусу в ней
         let list = tabs.filter { tab in tab.spec.parent.map { !open.contains($0) } ?? true }.map { tab -> Entry in
@@ -531,14 +533,14 @@ private struct MenuBarTabRow: View {
 
 /// Подзадача под агентом: линия дерева, состояние, имя и "ветка · статус".
 private struct MenuBarSubtaskRow: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject var tab: TerminalTab
     /// Последняя в группе: линия дерева заканчивается уголком.
     let last: Bool
     let action: () -> Void
 
     var body: some View {
-        let l = L(backend.state.lang)
+        let l = L(lang)
         let parts = tab.spec.projectName.components(separatedBy: " · ")
         let branch = parts.count > 1 ? parts.last! : nil
         let status = tab.running ? l.statusTitle(tab.status) : l.t("готово", "done")

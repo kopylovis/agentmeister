@@ -259,6 +259,7 @@ struct AgentmeisterApp: App {
         Window("Agentmeister", id: "main") {
             MainView()
                 .environmentObject(backend)
+                .environment(\.appLang, backend.state.lang)
                 .environmentObject(SettingsState.shared)
                 .environmentObject(workspace)
                 .environmentObject(ui)
@@ -267,6 +268,7 @@ struct AgentmeisterApp: App {
         Window(L(backend.state.lang).t("О программе", "About Agentmeister"), id: "about") {
             AboutView()
                 .environmentObject(backend)
+                .environment(\.appLang, backend.state.lang)
                 .environmentObject(SettingsState.shared)
         }
         .windowStyle(.hiddenTitleBar)
@@ -274,6 +276,7 @@ struct AgentmeisterApp: App {
         Window(L(backend.state.lang).t("Сессии", "Sessions"), id: "library") {
             LibraryView()
                 .environmentObject(backend)
+                .environment(\.appLang, backend.state.lang)
                 .environmentObject(SettingsState.shared)
                 .environmentObject(workspace)
                 .environmentObject(ui)
@@ -284,6 +287,7 @@ struct AgentmeisterApp: App {
         WindowGroup(L(backend.state.lang).t("Изменения", "Changes"), id: "changes", for: String.self) { $root in
             ChangesWindow(root: root ?? "")
                 .environmentObject(backend)
+                .environment(\.appLang, backend.state.lang)
                 .environmentObject(SettingsState.shared)
         }
         .defaultSize(width: 1060, height: 680)
@@ -293,6 +297,7 @@ struct AgentmeisterApp: App {
         MenuBarExtra(isInserted: Binding(get: { showMenuBar && !Demo.active }, set: { _ in })) {
             MenuBarPanel()
                 .environmentObject(backend)
+                .environment(\.appLang, backend.state.lang)
                 .environmentObject(SettingsState.shared)
                 .environmentObject(workspace)
                 .environmentObject(ui)
@@ -303,6 +308,7 @@ struct AgentmeisterApp: App {
         Settings {
             SettingsView()
                 .environmentObject(backend)
+                .environment(\.appLang, backend.state.lang)
                 .environmentObject(SettingsState.shared)
                 .environmentObject(workspace)
                 .environmentObject(ui)

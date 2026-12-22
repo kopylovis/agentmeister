@@ -352,11 +352,11 @@ struct AgentUpdateBar: View {
 /// Индикатор в верхней панели, пока обновляются агенты: кто качается, процент, "1 из 2" и полоска снизу.
 /// Лист обновлений можно закрыть "Готово", а ход остается виден. Клик показывает каждого агента пачки.
 struct AgentUpdateBadge: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject private var runner = AgentUpdateRunner.shared
     @State private var open = false
 
-    private var l: L { L(backend.state.lang) }
+    private var l: L { L(lang) }
 
     var body: some View {
         if runner.busy, let agent = runner.running ?? runner.batch.first(where: { runner.state($0) == .queued }) {
@@ -409,11 +409,11 @@ struct AgentUpdateBadge: View {
 
 /// Ход обновления по агентам пачки: версия качается, ждет очереди или уже готова.
 struct AgentUpdatePopover: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject private var runner = AgentUpdateRunner.shared
     @ObservedObject private var model = AgentUpdates.shared
 
-    private var l: L { L(backend.state.lang) }
+    private var l: L { L(lang) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
