@@ -278,7 +278,7 @@ struct PaletteView: View {
         out.append(slash("t-release", l.t("Заметки к релизу", "Release notes"),
                          l.t("\"Что нового\" для fastlane", "\"What's new\" for fastlane"), "/release-notes"))
         out.append(PaletteItem(id: "t-usage", group: .tools, title: l.t("Статистика", "Usage"),
-                               detail: l.t("токены и время", "tokens and time"), shortcut: keys.label(.usage), remember: true) {
+                               detail: l.t("расход, токены и время", "spending, tokens and time"), shortcut: keys.label(.usage), remember: true) {
             UsageOpener.open(openSettings)
         })
 
@@ -321,6 +321,14 @@ struct PaletteView: View {
             out.append(PaletteItem(id: "o-\(section.rawValue)", group: .app, title: section.title(l),
                                    detail: l.t("настройки", "settings"), remember: true) {
                 UserDefaults.standard.set(section.rawValue, forKey: "settingsSection")
+                openSettings()
+                NSApp.activate()
+            })
+        }
+        for hit in SettingsIndex.all {
+            out.append(PaletteItem(id: "o-" + hit.id, group: .app, title: hit.title(l),
+                                   detail: l.t("настройки", "settings") + " · " + hit.section.title(l) + (hit.words.isEmpty ? "" : " · " + hit.words)) {
+                hit.aim(l)
                 openSettings()
                 NSApp.activate()
             })

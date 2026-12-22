@@ -281,6 +281,9 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case general, proxy, modes, notify, remote, terminal, agents, shortcuts, usage, doctor
     var id: String { rawValue }
 
+    /// Группы в списке разделов: приложение, агенты и их маршрут, связь, сведения.
+    static let groups: [[SettingsSection]] = [[.general, .terminal, .shortcuts], [.agents, .proxy, .modes], [.notify, .remote], [.usage, .doctor]]
+
     func title(_ l: L) -> String {
         switch self {
         case .general: return l.t("Основные", "General")
@@ -307,6 +310,9 @@ struct SettingsView: View {
     @State private var data: SettingsData?
     @State private var failed = false
     @AppStorage("settingsSection") private var section = SettingsSection.general.rawValue
+    @State private var query = Demo.active && Demo.scene == "settings-search" ? "строг" : ""
+    @ObservedObject private var target = SettingsTarget.shared
+    @FocusState private var searching: Bool
 
     var l: L { L(settings.state.lang) }
 
@@ -314,8 +320,18 @@ struct SettingsView: View {
         let current = SettingsSection(rawValue: section) ?? .proxy
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(SettingsSection.allCases) { item in
-                    sidebarButton(item.title(l), selected: item == current) { section = item.rawValue }
+                searchField
+                if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    ForEach(Array(SettingsSection.groups.enumerated()), id: \.offset) { index, group in
+                        ForEach(group) { item in
+                            sidebarButton(item.title(l), selected: item == current) { section = item.rawValue }
+                        }
+                        if index < SettingsSection.groups.count - 1 {
+                            Rectangle().fill(Ink.hairline).frame(height: 1).padding(.horizontal, 12).padding(.vertical, 6)
+                        }
+                    }
+                } else {
+                    found
                 }
                 Spacer()
             }
@@ -359,6 +375,11 @@ struct SettingsView: View {
                 .padding(.bottom, 28)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // поиск привел к настройке: раздел сменился в этой же перерисовке, прокрутить можно на следующей. Раздел, который
+            // ждет ответа app-state, прокручивается еще раз, когда данные пришли
+            .onChange(of: target.title) { show(target.title, scroller) }
+            .onChange(of: data == nil) { show(target.title, scroller) }
+            .onAppear { show(target.title, scroller) }
             // демо settings-notify-phone снимает каналы на телефон: прокрутить к ним, когда данные загрузились
             .onAppear {
                 // settings-agents так же прокручивает к карточкам агентов
@@ -385,6 +406,67 @@ struct SettingsView: View {
         .frame(minWidth: 960, idealWidth: 1080, minHeight: 640, idealHeight: 740)
         .commandSheets(.settings)
         .task { await reload() }
+    }
+
+    private func show(_ title: String?, _ scroller: ScrollViewProxy) {
+        guard let title else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            withAnimation(.easeOut(duration: 0.25)) { scroller.scrollTo("setting-" + title, anchor: .center) }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Ink.muted)
+            TextField(l.t("Поиск", "Search"), text: $query)
+                .textFieldStyle(.plain)
+                .focused($searching)
+                .onSubmit { if let first = SettingsIndex.find(query).first { first.aim(l) } }
+                .onExitCommand { query = "" }
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(Ink.faint) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(l.t("Очистить поиск", "Clear the search"))
+            }
+        }
+        .font(.system(size: 13))
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Ink.card))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(searching ? Ink.modeOnBorder : Ink.hairline))
+        .padding(.bottom, 8)
+        // ⌘F, как в любом окне с поиском
+        .background {
+            Button("") { searching = true }.keyboardShortcut("f", modifiers: .command).hidden().accessibilityHidden(true)
+        }
+    }
+
+    /// Что нашлось: заголовок настройки и под ним раздел.
+    @ViewBuilder private var found: some View {
+        let hits = SettingsIndex.find(query)
+        if hits.isEmpty {
+            Text(l.t("Ничего не нашлось", "Nothing found")).font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 12).padding(.top, 6)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(hits) { hit in
+                        Button { hit.aim(l) } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(hit.title(l)).font(.system(size: 12.5)).foregroundStyle(Ink.text).lineLimit(2).multilineTextAlignment(.leading)
+                                Text(hit.section.title(l)).font(.system(size: 11)).foregroundStyle(Ink.faint)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(target.title == hit.title(l) ? Ink.selection : .clear))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.hover(10))
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+        }
     }
 
     private func sidebarButton(_ title: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
@@ -480,6 +562,7 @@ struct SettingsRow<Control: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             control().fixedSize()
         }
+        .settingsAnchor(title)
     }
 }
 
@@ -850,7 +933,7 @@ struct GeneralPane: View {
             Divider()
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(l.t("Оформление", "Appearance")).font(.system(size: 13, weight: .semibold))
+                    SettingsHeading(l.t("Оформление", "Appearance"))
                     Text(l.t("Превью показывают окно приложения в каждой теме.", "Previews show the app window in each theme."))
                         .font(.system(size: 12)).foregroundStyle(Ink.muted)
                 }
@@ -871,7 +954,7 @@ struct GeneralPane: View {
             }
         }
         GlassSection {
-            Text(l.t("Папки с проектами", "Project folders")).font(.system(size: 13, weight: .semibold))
+            SettingsHeading(l.t("Папки с проектами", "Project folders"))
             ProjectsFolderPicker(l: l)
             Note(text: l.t("Это папки, в которых лежат проекты, например ~/Developer и ~/Work, а не сами проекты. Проектом считается каждая их подпапка. Список общий с agentmeister в терминале, это agentmeister projects-dir.",
                            "These are folders that hold projects, like ~/Developer and ~/Work, not projects themselves. Each of their subfolders is a project. The app and agentmeister in a terminal share the list, same as agentmeister projects-dir."))
@@ -1270,7 +1353,7 @@ struct ProxyHostRunPane: View {
                 }
             }
             GlassSection(spacing: 10) {
-                Text(l.t("Браузер через proxy", "Proxy browser")).font(.system(size: 13, weight: .semibold))
+                SettingsHeading(l.t("Браузер через proxy", "Proxy browser"))
                 SettingsRow(l.t("Страницы от агента через proxy", "Pages the agent opens go through the proxy"),
                             titleFont: .system(size: 13)) {
                     Toggle(l.t("Страницы от агента через proxy", "Pages the agent opens go through the proxy"), isOn: $browserForAgent)
@@ -1313,6 +1396,7 @@ struct ProxyHostRunPane: View {
             GlassSection {
                 HStack(spacing: 12) {
                     Text("host-run").font(.system(size: 17, weight: .semibold))
+                        .settingsAnchor(l.t("Команды host-run", "host-run commands"))
                     Text(l.t("Команды, которые приложение запускает вне песочницы с прямой сетью", "Commands the app runs outside the sandbox with direct network access"))
                         .foregroundStyle(Ink.muted)
                         .lineLimit(2)
@@ -1876,7 +1960,7 @@ struct ProxySubscriptions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(l.t("Подписки", "Subscriptions")).font(.system(size: 13, weight: .semibold))
+                SettingsHeading(l.t("Подписки", "Subscriptions"))
                 Spacer()
                 Button { adding = true } label: { Label(l.t("Добавить подписку", "Add subscription"), systemImage: "plus") }
                     .buttonStyle(PillStyle(small: true))
@@ -2361,7 +2445,7 @@ private struct TargetRoutes: View {
         let l = L(settings.state.lang)
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(l.t("Маршрут по агентам", "Route per agent")).font(.system(size: 13, weight: .semibold))
+                SettingsHeading(l.t("Маршрут по агентам", "Route per agent"))
                 Text(l.t("Свой маршрут новых вкладок для агента, терминала или браузера. Остальные идут как новые сессии.",
                          "Its own route for new tabs of an agent, the terminal or the browser. The rest follow New sessions."))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted)

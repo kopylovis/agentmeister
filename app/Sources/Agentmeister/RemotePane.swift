@@ -144,7 +144,7 @@ struct RemotePane: View {
     private func devices(_ r: SettingsData.Remote) -> some View {
         GlassSection(spacing: 12) {
             HStack {
-                Text(l.t("Устройства", "Devices")).font(.system(size: 13, weight: .semibold))
+                SettingsHeading(l.t("Устройства", "Devices"))
                 Spacer()
                 connectMenu
             }
@@ -516,7 +516,7 @@ struct FoldRow<Content: View>: View {
                 HStack(spacing: 12) {
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.muted)
                         .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
-                    Text(title).font(.system(size: 13, weight: .semibold))
+                    Text(title).font(.system(size: 13, weight: .semibold)).settingsAnchor(title)
                     Spacer(minLength: 12)
                     Text(verbatim: summary).font(.system(size: 12)).foregroundStyle(attention ? Ink.amber : Ink.muted).lineLimit(1).truncationMode(.middle)
                 }
