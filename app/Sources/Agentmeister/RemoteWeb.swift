@@ -43,6 +43,36 @@ extension RemoteWebSource {
     func webRoute(via: String?, done: @escaping @MainActor (Result<RemoteWebRoute, RemoteRefusal>) -> Void) { done(webRoute(via: via)) }
 }
 
+/// Кадры браузера в пути к телефону по одному каналу. Ретранслятор держит на телефон 64 кадра и на следующем закрывает
+/// весь канал, вместе с вкладками и разрешениями (relay.py Client), а окно у каждого потока страницы свое. Поэтому у
+/// канала есть и общий предел, вместе с пробными кадрами меньше мегабайта. Кадры идут строго по порядку: телефон
+/// подтвердил один, значит, получил и все прежние, даже если их поток закрыт или страница его не читает (видео на паузе).
+struct RemoteWebLine {
+    /// Остальное в очереди ретранслятора для экрана, вкладок и ответов.
+    static let maxFrames = 32
+    /// Сверх предела потоки, у которых в пути ничего нет, шлют по кадру. Иначе несколько видео на паузе заняли бы весь
+    /// канал: их кадры дошли, но подтвердить их некому, пока не подтвердят что-нибудь после них.
+    static let probes = 6
+
+    /// Номер последнего отправленного кадра и последнего, который телефон точно получил.
+    private(set) var last = 0
+    private var got = 0
+
+    var isOpen: Bool { last - got < Self.maxFrames }
+    var canProbe: Bool { last - got < Self.maxFrames + Self.probes }
+
+    /// Кадр n телефон, может быть, еще не получил.
+    func awaits(_ n: Int) -> Bool { n > got }
+
+    /// Отправляем кадр, возвращает его номер.
+    mutating func send() -> Int {
+        last += 1
+        return last
+    }
+
+    mutating func received(through n: Int) { got = max(got, n) }
+}
+
 @MainActor
 final class RemoteWeb: RemoteWebSource {
     static let shared = RemoteWeb()
