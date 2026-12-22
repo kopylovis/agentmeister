@@ -1550,13 +1550,18 @@ private struct HiddenTabsList: View {
     let pick: (TerminalTab) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let list = VStack(alignment: .leading, spacing: 2) {
             ForEach(tabs) { tab in
                 HiddenTabRow(tab: tab) { pick(tab) }
             }
         }
         .padding(8)
-        .frame(width: 360)
+        // много скрытых вкладок: поповер прокручивается, как список в строке меню, а не уходит за экран
+        if tabs.count > 10 {
+            ScrollView { list }.frame(width: 360, height: 10 * 42 + 16)
+        } else {
+            list.frame(width: 360)
+        }
     }
 }
 
