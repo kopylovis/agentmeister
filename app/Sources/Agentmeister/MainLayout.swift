@@ -144,11 +144,11 @@ struct ResizeHandle: View {
 /// Шапка средней карточки, как в макете: название и подзаголовок, поиск, proxy, новая сессия и панель сессии.
 /// За пустое место шапки окно можно таскать.
 struct MainHeader: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     private var subtitle: String {
         let waiting = workspace.tabs.filter { $0.status == "waiting" }.count
@@ -257,9 +257,9 @@ struct ZoomableWindow: NSViewRepresentable {
 
 /// Кнопка свернуть или развернуть проекты, у светофора.
 struct SidebarToggle: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var ui: UIState
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     var body: some View {
         Button {
@@ -280,6 +280,7 @@ struct SidebarToggle: View {
 /// янтарная, если сессия ждет. Остальные проекты в меню под папкой. Клик открывает экран проекта.
 struct SidebarRail: View {
     @ObservedObject private var icons = ProjectIcons.shared
+    @ObservedObject private var liveSessions = LiveSessions.shared
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState

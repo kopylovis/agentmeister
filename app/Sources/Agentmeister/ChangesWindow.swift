@@ -99,7 +99,7 @@ enum DiffParser {
 /// Все изменения репозитория в одном окне: слева файлы, справа их диффы подряд. Обновляется раз в 5 секунд.
 struct ChangesWindow: View {
     let root: String
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject private var focus = ChangesFocus.shared
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var snapshot: GitChanges.Snapshot?
@@ -116,7 +116,7 @@ struct ChangesWindow: View {
     /// git не дал снимок: папка не репозиторий. Пустой список тогда не "чистая рабочая копия".
     @State private var notGit = false
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
     private var files: [GitChange] { snapshot?.files ?? [] }
 
     var body: some View {

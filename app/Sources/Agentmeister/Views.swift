@@ -390,8 +390,8 @@ struct MainView: View {
             Text(l.t("Она идет в iTerm2, Terminal или другом окне Agentmeister. Второй Claude на той же переписке перемешал бы ответы. Закрой ее там и открой здесь.",
                      "It runs in iTerm2, Terminal or another Agentmeister window. A second Claude on the same transcript would mix up the replies. Close it there and open it here."))
         }
+        .onReceive(LiveSessions.shared.$list) { live in workspace.sync(with: live) }
         .onReceive(backend.$state) { state in
-            workspace.sync(with: state.live)
             if state.hostRun?.running == true { workspace.forgetDismissed("hostrun") }
         }
         // демо: состояние из файла приходит раньше, чем окно начинает следить за ready
@@ -406,7 +406,7 @@ struct MainView: View {
         .onChange(of: backend.ready) {
             guard backend.ready else { return }
             // app-state не ответил совсем: состояние пустое, и списка сессий нет ни у кого
-            workspace.restore(live: backend.state.live, projects: backend.state.projects, sessions: backend.state.sessions,
+            workspace.restore(live: LiveSessions.shared.list, projects: backend.state.projects, sessions: backend.state.sessions,
                               unlisted: backend.lastError == nil ? backend.state.unlistedAgents : [.claude, .codex])
             if Demo.active {
                 showDemoScene()
@@ -508,10 +508,10 @@ struct MainView: View {
 
 /// Поле "Поиск ⌘K" в тулбаре. Открывает палитру команд, где ищутся вкладки, сессии и действия.
 struct SearchCapsule: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var ui: UIState
     @ObservedObject private var shortcuts = ShortcutStore.shared
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     var body: some View {
         Button {
@@ -636,6 +636,7 @@ struct ProxyPopover: View {
 
 struct Sidebar: View {
     @EnvironmentObject var backend: Backend
+    @ObservedObject private var liveSessions = LiveSessions.shared
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     @State private var expanded: Set<String> = []
@@ -695,7 +696,7 @@ struct Sidebar: View {
     /// тоже. Реестр знает и наши вкладки, поэтому вкладка с известной сессией считается один раз.
     /// В раскрытой группе ноль не показываем.
     private var openSummary: String {
-        let (tabs, others) = workspace.openSessions(backend.state)
+        let (tabs, others) = workspace.openSessions()
         let open = tabs.count + others.count
         let waiting = tabs.filter { $0.status == "waiting" }.count + others.filter { $0.status == "waiting" }.count
         if open == 0 && projectsOpen { return "" }
@@ -1004,6 +1005,7 @@ struct FlowLayout: Layout {
 
 struct ProjectRow: View {
     @EnvironmentObject var backend: Backend
+    @ObservedObject private var liveSessions = LiveSessions.shared
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     let project: AppState.Project
@@ -1121,6 +1123,7 @@ struct ProjectRow: View {
 
 struct SessionRow: View {
     @EnvironmentObject var backend: Backend
+    @ObservedObject private var liveSessions = LiveSessions.shared
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     let session: AppState.Session
@@ -1131,7 +1134,7 @@ struct SessionRow: View {
 
     var body: some View {
         let tab = workspace.tabs.first { $0.sessionId == session.id && $0.running }
-        let live = backend.state.live.first { $0.sessionId == session.id }
+        let live = liveSessions.list.first { $0.sessionId == session.id }
         let status = tab?.status ?? live?.status
         // пока открыт экран проекта, выделен он, а не вкладка
         let current = ui.sessionPreview == session.id
@@ -1200,10 +1203,10 @@ struct SessionRow: View {
 // MARK: - Вкладки и терминал
 
 struct DetailView: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var workspace: Workspace
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     @EnvironmentObject var ui: UIState
 
@@ -1841,12 +1844,12 @@ struct DemoSubtasks: View {
 /// Подзадача в ряду: состояние, имя и ветка worktree.
 struct SubtaskChip: View {
     @EnvironmentObject var workspace: Workspace
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject var tab: TerminalTab
     let selected: Bool
     @State private var hover = false
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     /// Ветка из имени вкладки параллельной задачи: "agentmeister · par/drop-files".
     private var branch: String? {
@@ -2569,14 +2572,14 @@ struct TerminalHost: NSViewRepresentable {
 /// Перевод строки ввода по ⌘⇧T: карточка над снимком терминала (под снимком Claude Code или Codex в редакторе стер экран). Пока ждем, по тексту строки пробегают случайные буквы, когда перевод пришел, текст слева
 /// направо складывается в английский. Ввод в это время не идет, Esc отменяет.
 struct InputTranslationOverlay: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject var tab: TerminalTab
     /// Сколько секунд перевод складывается из букв, прежде чем снимок уберут.
     static let reveal = 0.7
 
     var body: some View {
         if let t = tab.inputTranslation {
-            let l = L(backend.state.lang)
+            let l = L(lang)
             // снимок терминала лежит в нем самом (AppTerminalView.freeze), здесь только карточка и защита от кликов
             ZStack {
                 Color.clear.contentShape(Rectangle()).onTapGesture {}
@@ -2690,7 +2693,7 @@ struct InputTranslationOverlay: View {
 /// Кнопка "Перевести" у поля первого запроса: переводит текст на месте, как ⌘⇧T во вкладке, через
 /// agentmeister translate text. ⌘⇧T, пока поле на экране, нажимает ее же.
 struct TranslateFieldButton: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var ui: UIState
     @Binding var text: String
     /// Другой Mac: переводит он и своим ключом.
@@ -2706,7 +2709,7 @@ struct TranslateFieldButton: View {
     }
 
     var body: some View {
-        let l = L(backend.state.lang)
+        let l = L(lang)
         Button { translate(l) } label: {
             HStack(spacing: 5) {
                 if busy {
@@ -2772,7 +2775,7 @@ private extension TranslateFieldButton {
 /// ⌘⇧T без ключа переводчика: карточка во вкладке с полем для ключа. Провайдер определяется по виду ключа,
 /// ключ сохраняет agentmeister translate key, после этого сразу идет перевод. Esc или клик мимо закрывают.
 struct TranslateKeyCard: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject var tab: TerminalTab
     @State private var key = ""
     @State private var saving = false
@@ -2781,7 +2784,7 @@ struct TranslateKeyCard: View {
 
     var body: some View {
         if tab.askingKey {
-            let l = L(backend.state.lang)
+            let l = L(lang)
             ZStack {
                 Rectangle().fill(.black.opacity(0.38))
                     .contentShape(Rectangle())
@@ -2878,11 +2881,11 @@ struct TerminalFindOverlay: View {
 /// Поиск по выводу вкладки: поле, "номер из всего", регистр, слово целиком, регулярное выражение, стрелки и
 /// закрытие. Enter ищет дальше, Shift+Enter назад, Esc закрывает.
 struct TerminalFindBar<Target: FindTarget>: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject var target: Target
     @FocusState private var focused: Bool
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -2966,10 +2969,10 @@ struct TerminalFindBar<Target: FindTarget>: View {
 // MARK: - Панель сессии
 
 struct InspectorView: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var workspace: Workspace
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     var body: some View {
         if let tab = workspace.current {
@@ -4071,12 +4074,12 @@ struct AskRouteCapsule: View {
 /// Через какую подписку proxy идет новая сессия: по очереди по всем (просто -x) или только одна (-x <имя>).
 /// Показывается, только когда подписок больше одной.
 struct SubscriptionPicker: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @Binding var selection: String?
     let subscriptions: [AppState.Proxy.Subscription]
 
     var body: some View {
-        let l = L(backend.state.lang)
+        let l = L(lang)
         let cascade = subscriptions.filter { $0.inCascade != false }.map(\.name)
         Picker(l.t("Подписка", "Subscription"), selection: $selection) {
             Text(l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", ")).tag(String?.none)

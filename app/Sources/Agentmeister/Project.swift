@@ -711,6 +711,7 @@ struct ProjectView: View {
 /// кнопкой или показывает переписку по клику.
 struct ProjectSessionRow: View {
     @EnvironmentObject var backend: Backend
+    @ObservedObject private var liveSessions = LiveSessions.shared
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     let session: AppState.Session
@@ -723,7 +724,7 @@ struct ProjectSessionRow: View {
 
     var body: some View {
         let tab = workspace.tabs.first { $0.sessionId == session.id && $0.running }
-        let live = backend.state.live.first { $0.sessionId == session.id }
+        let live = liveSessions.list.first { $0.sessionId == session.id }
         let status = tab?.status ?? live?.status
         let elsewhere = live != nil && tab == nil
         let meta = tab != nil ? l.t("открыта во вкладке", "open in a tab")

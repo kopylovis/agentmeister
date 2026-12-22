@@ -458,7 +458,7 @@ extension TerminalTab {
 /// Закрепленный запрос над терминалом вкладки агента. Пока окно впереди, раз в 150 мс перечитывает запросы, за
 /// неактивным окном реже, а за скрытым не перечитывает.
 struct StickyPromptBar: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     let tab: TerminalTab
     @ObservedObject private var model: PromptModel
     @State private var listing = false
@@ -468,7 +468,7 @@ struct StickyPromptBar: View {
         _model = ObservedObject(wrappedValue: tab.prompts)
     }
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     var body: some View {
         ZStack(alignment: .top) {

@@ -19,6 +19,7 @@ struct LibraryRow: Identifiable, Hashable {
 /// превью с действиями справа. Замена agentmeister sessions.
 struct LibraryView: View {
     @EnvironmentObject var backend: Backend
+    @ObservedObject private var liveSessions = LiveSessions.shared
     @State private var cleaning = false
     @EnvironmentObject var workspace: Workspace
     @Environment(\.openWindow) private var openWindow
@@ -36,7 +37,7 @@ struct LibraryView: View {
 
     var l: L { L(backend.state.lang) }
 
-    private var liveIds: Set<String> { Set(backend.state.live.compactMap(\.sessionId)) }
+    private var liveIds: Set<String> { Set(liveSessions.list.compactMap(\.sessionId)) }
     private var goneIds: Set<String> { Set(backend.state.sessions.filter { $0.cwdExists == false }.map(\.id)) }
 
     /// Строки списка. Body считает их один раз: раньше это был проход по всем сессиям три раза на каждую букву
@@ -421,12 +422,12 @@ struct SessionDetail: View {
 
 /// Строка списка: значок агента, название, чип "открыта", справа проект, время и размер; ниже совпадение.
 struct LibraryRowView: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     let row: LibraryRow
     let query: String
     let open: Bool
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -485,6 +486,7 @@ func highlight(_ text: String, query: String) -> AttributedString {
 
 struct PreviewView: View {
     @EnvironmentObject var backend: Backend
+    @ObservedObject private var liveSessions = LiveSessions.shared
     let preview: SessionPreview
     let sessionId: String
     let size: Int?
@@ -574,7 +576,7 @@ struct PreviewView: View {
     }
 
     private var claudeBody: some View {
-        let live = backend.state.live.contains { $0.sessionId == sessionId }
+        let live = liveSessions.list.contains { $0.sessionId == sessionId }
         return VStack(alignment: .leading, spacing: 12) {
             header
             messages

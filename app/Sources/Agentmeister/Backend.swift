@@ -645,6 +645,18 @@ struct SessionPreview: Decodable {
     var agent: String? = nil
 }
 
+/// Открытые сессии из реестра Claude Code. Отдельно от Backend.state: статусы меняются раз в несколько секунд, пока
+/// агенты работают, и с ними перерисовывалось бы все, что следит за Backend, а нужны они списку вкладок и сессий.
+@MainActor
+final class LiveSessions: ObservableObject {
+    static let shared = LiveSessions()
+    @Published private(set) var list: [AppState.Live] = []
+
+    func set(_ fresh: [AppState.Live]) {
+        if fresh != list { list = fresh }
+    }
+}
+
 /// Раз в несколько секунд спрашивает agentmeister app-state и раздает результат окнам.
 @MainActor
 final class Backend: ObservableObject {
@@ -730,10 +742,10 @@ final class Backend: ObservableObject {
     private func churnDemo() {
         churnTick += 1
         let tabs = Workspace.main?.tabs.filter { $0.running && $0.spec.claudeSession } ?? []
-        state.live = tabs.enumerated().map { i, tab in
+        LiveSessions.shared.set(tabs.enumerated().map { i, tab in
             AppState.Live(sessionId: "demo-churn-\(i)", pid: tab.shellPid, cwd: tab.spec.projectPath,
                           status: (i + churnTick) % 2 == 0 ? "busy" : "waiting", name: nil, bridgeSessionId: nil)
-        }
+        })
         refreshSoon()
     }
 
@@ -742,12 +754,13 @@ final class Backend: ObservableObject {
             let live = Self.readLive()
             await MainActor.run {
                 // Remote Control тоже: кнопка панели сессии показывает, подключена ли сессия на самом деле
-                let before = Dictionary(self.state.live.compactMap { r in r.sessionId.map { ($0, (r.status ?? "") + " " + (r.bridgeSessionId ?? "")) } },
+                let old = LiveSessions.shared.list
+                let before = Dictionary(old.compactMap { r in r.sessionId.map { ($0, (r.status ?? "") + " " + (r.bridgeSessionId ?? "")) } },
                                         uniquingKeysWith: { a, _ in a })
                 let after = Dictionary(live.compactMap { r in r.sessionId.map { ($0, (r.status ?? "") + " " + (r.bridgeSessionId ?? "")) } },
                                        uniquingKeysWith: { a, _ in a })
-                guard before != after || self.state.live.map(\.pid) != live.map(\.pid) else { return }
-                self.state.live = live
+                guard before != after || old.map(\.pid) != live.map(\.pid) else { return }
+                LiveSessions.shared.set(live)
                 self.refreshSoon()
             }
         }
@@ -804,7 +817,8 @@ final class Backend: ObservableObject {
                 case .success(var state):
                     let previous = self.state.proxy
                     // в демо live нет в app-state.json, его дает churnDemo
-                    if Demo.churn { state.live = self.state.live }
+                    if !Demo.churn { LiveSessions.shared.set(state.live) }
+                    state.live = []
                     // Каждая публикация перерисовывает все, что следит за Backend. Ответ раз в минуту и после каждой
                     // смены статуса чаще всего такой же, как прошлый
                     if state != self.state { self.state = state }

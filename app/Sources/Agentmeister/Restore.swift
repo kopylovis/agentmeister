@@ -103,10 +103,10 @@ struct RestoreSheet: View {
 
 /// Пустое окно: прошлый набор вкладок, который не стали открывать, и кнопка вернуть его.
 struct PreviousTabsRow: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var workspace: Workspace
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     static func count(_ n: Int, _ l: L) -> String { l.count(n, "вкладка", "вкладки", "вкладок", "tab", "tabs") }
 

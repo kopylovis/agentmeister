@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// Тексты интерфейса на двух языках. Язык тот же, что у меню agentmeister: lang из ~/.config/agentmeister/config,
 /// иначе первый язык macOS. Его присылает app-state.
@@ -132,4 +132,10 @@ struct L {
         if s < 172800 { return t("вчера", "yesterday") }
         return t("\(Int(s / 86400)) дн", "\(Int(s / 86400)) d")
     }
+}
+
+extension EnvironmentValues {
+    /// Язык интерфейса. Виду, которому от Backend нужен только он, следить за всем состоянием незачем: оно меняется
+    /// с каждым статусом агента и перерисовывало бы его зря.
+    @Entry var appLang: String = UserDefaults.standard.string(forKey: "lastLang") ?? "en"
 }
