@@ -39,6 +39,19 @@ proxy and launch flags, and a normal exit removes the record. Sessions started w
 one's tab in Terminal or iTerm2. After a reboot, a macOS update or a crash, `agentmeister restore` reopens the sessions
 whose records are left, each in its own window with `--resume`, the same mode, proxy and flags.
 
+## The app window
+
+- The window header shows the open tab: its title, then the folder, branch and route, Heads up notes and the tab's controls.
+- When a session asks you something, an amber "2 waiting" button appears in the header. It lists who is waiting on this Mac,
+  in other windows and on your other Macs, and which tabs have finished since you last looked. A permission request can be
+  answered Yes or No right in the list. A long one opens in its tab first, so that you see all of it.
+- ⌘J goes to the next waiting tab, round and round. When no one is waiting, it goes to the next finished one.
+- On a project's screen the right panel belongs to that project: its backlog, parallel tasks and latest commits. ⌘K acts on
+  the open project too.
+- The modes at the bottom of the sidebar are tiles, a click turns one on or off. The tooltip says what the mode does.
+- Settings have a search field. It finds a single setting by its name in Russian or English, opens its section and
+  scrolls to it. ⌘K finds settings as well.
+
 ## Slimming old sessions
 
 A big session is mostly screenshots and tool outputs. In one 481 MB session about 330 MB were images (each stored
