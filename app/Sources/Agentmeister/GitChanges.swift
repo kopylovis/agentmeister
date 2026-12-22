@@ -32,15 +32,50 @@ enum GitChanges {
         let files: [GitChange]
     }
 
-    private static func git(_ args: [String], in dir: String) -> (Int32, String)? {
+    /// Приложение читает чужой репозиторий вне песочницы, а git сам запускает программы, записанные в его .git/config:
+    /// core.fsmonitor, внешний diff, textconv и фильтры. Записать их туда мог агент из песочницы или распакованный
+    /// архив, поэтому здесь все это выключено. Внешний diff и textconv выключают флаги в diffArgs, вложенные
+    /// репозитории git не обходит (--ignore-submodules): до их настроек эти запреты не доходят.
+    private static func git(_ args: [String], in dir: String, filters: [String] = []) -> (Int32, String)? {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         task.arguments = ["-C", dir] + args
         // список обновляется каждые 5 секунд, и git не должен при этом брать index.lock у агента
         var env = ProcessInfo.processInfo.environment
         env["GIT_OPTIONAL_LOCKS"] = "0"
+        let config = [("core.fsmonitor", "false")] + filters.flatMap { name in
+            [("filter.\(name).clean", ""), ("filter.\(name).smudge", ""), ("filter.\(name).process", ""), ("filter.\(name).required", "false")]
+        }
+        // через окружение, а не -c: в имени фильтра бывает "=", и -c разобрал бы его неверно
+        env["GIT_CONFIG_COUNT"] = String(config.count)
+        for (i, (key, value)) in config.enumerated() {
+            env["GIT_CONFIG_KEY_\(i)"] = key
+            env["GIT_CONFIG_VALUE_\(i)"] = value
+        }
         task.environment = env
         return Subprocess.run(task, timeout: 30).map { ($0.status, $0.text) }
+    }
+
+    private static let diffArgs = ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty"]
+
+    /// Имена фильтров, чьи команды записаны в самом репозитории. Фильтры из настроек пользователя (Git LFS) остаются.
+    private static func repoFilters(in root: String) -> [String] {
+        guard let (code, out) = git(["config", "--null", "--show-scope", "--get-regexp", "^filter\\..*\\.(clean|smudge|process)$"], in: root),
+              code == 0 else { return [] }
+        return filterNames(out)
+    }
+
+    /// Вывод git config --null --show-scope: область, ключ с новой строкой и значением, и так далее.
+    static func filterNames(_ out: String) -> [String] {
+        let parts = out.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+        var names: [String] = []
+        for i in stride(from: 0, to: parts.count - 1, by: 2) where !["system", "global"].contains(parts[i]) {
+            let key = parts[i + 1].split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
+            guard key.hasPrefix("filter."), let dot = key.lastIndex(of: "."), key.distance(from: key.startIndex, to: dot) > 7 else { continue }
+            let name = String(key[key.index(key.startIndex, offsetBy: 7)..<dot])
+            if !names.contains(name) { names.append(name) }
+        }
+        return names
     }
 
     /// Изменения во всем репозитории, где лежит папка. nil, если папка не в git.
@@ -48,7 +83,9 @@ enum GitChanges {
         if Demo.active { return Demo.changes(at: dir) }
         guard let (code, top) = git(["rev-parse", "--show-toplevel"], in: dir), code == 0 else { return nil }
         let root = top.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let (_, status) = git(["status", "--porcelain=v1", "-z", "--untracked-files=all"], in: root) else { return nil }
+        let filters = repoFilters(in: root)
+        guard let (_, status) = git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty"], in: root,
+                                    filters: filters) else { return nil }
         var files: [GitChange] = []
         var entries = status.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)[...]
         while let entry = entries.popFirst(), entry.count > 3 {
@@ -58,7 +95,7 @@ enum GitChanges {
             if code.contains("R") || code.contains("C") { _ = entries.popFirst() }
         }
         // строки по файлам из git diff --numstat HEAD; в репозитории без коммитов HEAD нет, тогда без чисел
-        if let (ok, numstat) = git(["diff", "--numstat", "-z", "HEAD"], in: root), ok == 0 {
+        if let (ok, numstat) = git(diffArgs + ["--numstat", "-z", "HEAD"], in: root, filters: filters), ok == 0 {
             var counts: [String: (Int?, Int?)] = [:]
             var parts = numstat.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)[...]
             while let part = parts.popFirst(), !part.isEmpty {
@@ -129,12 +166,13 @@ enum GitChanges {
 
     private static func text(_ change: GitChange, root: String) -> String {
         let args = change.untracked
-            ? ["diff", "--no-color", "--no-index", "--", "/dev/null", change.path]
-            : ["diff", "--no-color", "HEAD", "--", change.path]
-        let out = git(args, in: root)?.1 ?? ""
+            ? ["--no-color", "--no-index", "--", "/dev/null", change.path]
+            : ["--no-color", "HEAD", "--", change.path]
+        let filters = repoFilters(in: root)
+        let out = git(diffArgs + args, in: root, filters: filters)?.1 ?? ""
         if !out.isEmpty || change.untracked { return out }
         // без коммитов HEAD нет, тогда дифф против индекса
-        return git(["diff", "--no-color", "--cached", "--", change.path], in: root)?.1 ?? ""
+        return git(diffArgs + ["--no-color", "--cached", "--", change.path], in: root, filters: filters)?.1 ?? ""
     }
 }
 
