@@ -1601,6 +1601,14 @@ final class Workspace: ObservableObject {
         if hasClaudeTab { current?.type(text) }
     }
 
+    /// Закрыть вкладку руками (⌘W, крестик, палитра). Если агент в ней может быть посреди ответа, сначала вопрос,
+    /// как при выходе (AppDelegate.confirmQuit). Закрытие с телефона и /exit идут в close без вопроса.
+    func closeAsking(_ id: UUID?) {
+        guard let id, let tab = tabs.first(where: { $0.id == id }) else { return }
+        if !Demo.active, AppDelegate.isBusy(tab), !AppDelegate.confirmClose(tab) { return }
+        close(id)
+    }
+
     func close(_ id: UUID?) {
         guard let id, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         // подзадачи закрытого агента остаются и встают в общую полосу

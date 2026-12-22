@@ -239,7 +239,7 @@ struct PaletteView: View {
             }
             out.append(PaletteItem(id: "a-close", group: .thisSession, title: l.closeTab, detail: tab.title,
                                    shortcut: keys.label(.closeTab)) {
-                workspace.close(tab.id)
+                workspace.closeAsking(tab.id)
             })
         }
         out.append(PaletteItem(id: "a-parallel", group: .thisSession, title: l.t("Параллельная задача", "Parallel task"),
