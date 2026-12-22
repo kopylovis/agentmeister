@@ -1849,3 +1849,17 @@ private final class FakeWeb: RemoteWebSource {
     #expect(data.count <= NoiseCrypto.maxPlaintext)
     #expect(wire.count == 60)
 }
+
+/// Длинный текст иероглифами (3 байта на знак): box короче 2048 знаков, иначе ретранслятор молча выбросил бы push.
+@Test func pushBoxFitsTheRelayLimit() throws {
+    let key = Data(repeating: 9, count: 32).b64u
+    let e = RemotePushEvent(kind: "done", tab: "t1", title: String(repeating: "Заголовок ", count: 20), project: "agentmeister",
+                            text: String(repeating: "長い答え ", count: 200))
+    #expect(try #require(e.sealed(key: key)).count > RemoteHost.pushBoxLimit)
+    let box = try #require(e.sealed(key: key, fitting: RemoteHost.pushBoxLimit))
+    #expect(box.count <= RemoteHost.pushBoxLimit)
+    let got = try #require(RemotePushEvent.open(box, key: key, kind: "done"))
+    #expect((got["text"] as? String)?.hasPrefix("長い答え") == true)
+    let short = RemotePushEvent(kind: "done", tab: "t1", title: "Релиз", text: "готово")
+    #expect(short.sealed(key: key, fitting: RemoteHost.pushBoxLimit).flatMap { RemotePushEvent.open($0, key: key, kind: "done")?["text"] as? String } == "готово")
+}

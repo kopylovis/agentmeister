@@ -954,12 +954,16 @@ final class RemoteHost {
 
     /// Push через ретранслятор телефонам с токеном FCM: с зашифрованным текстом, если у телефона есть ключ push и
     /// ретранслятор понимает PUSH_BOX, иначе только вид события.
+    /// Самый длинный box, который ретранслятор берет в PUSH_BOX (relay.py PUSH_BOX_RE).
+    static let pushBoxLimit = 2048
+
     func pushViaRelay(_ event: RemotePushEvent, to phones: [RemoteStore.Phone]) {
         guard connected, relayCanPush, let code = ["approval": 1, "waiting": 2, "done": 3][event.kind] else { return }
         for p in phones {
             guard let tok = p.fcm, !tok.isEmpty else { continue }
             let token = Data(tok.utf8)
-            if relayCanPushBox, let box = event.sealed(key: p.pushKey), token.count <= 0xFFFF {
+            // box, который ретранслятор не примет (длиннее PUSH_BOX_RE), ушел бы в никуда: тогда обычный PUSH
+            if relayCanPushBox, let box = event.sealed(key: p.pushKey, fitting: Self.pushBoxLimit), token.count <= 0xFFFF {
                 sendFrame(Data([RelayFrame.pushBox, UInt8(code), UInt8(token.count >> 8), UInt8(token.count & 0xFF)]) + token + Data(box.utf8))
             } else {
                 sendFrame(Data([RelayFrame.push, UInt8(code)]) + token)

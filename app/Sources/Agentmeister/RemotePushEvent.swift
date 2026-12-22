@@ -51,6 +51,20 @@ struct RemotePushEvent: Equatable {
         return combined.b64u
     }
 
+    /// box не длиннее [limit] знаков: ретранслятор (relay.py PUSH_BOX_RE) молча выбрасывает PUSH_BOX длиннее 2048.
+    /// Длинный текст и название кириллицей туда не влезали, тогда они короче. nil: не влезает и так, или ключа нет.
+    func sealed(key: String?, fitting limit: Int) -> String? {
+        for (text, title) in [(Self.textLimit, 120), (250, 120), (120, 60), (0, 40)] {
+            var e = self
+            e.text = Self.clip(self.text, max(text, 1))
+            if text == 0 { e.text = "" }
+            e.title = Self.clip(self.title, title)
+            guard let box = e.sealed(key: key) else { return nil }
+            if box.count <= limit { return box }
+        }
+        return nil
+    }
+
     /// Обратное к sealed: так телефон читает box. Здесь для тестов.
     static func open(_ box: String, key: String, kind: String) -> [String: Any]? {
         guard let raw = Data(b64u: key), let data = Data(b64u: box),
