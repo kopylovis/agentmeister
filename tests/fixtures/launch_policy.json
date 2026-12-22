@@ -1,5 +1,5 @@
 {
- "about": "Shared cases for libexec/agentmeister/lib/launch_policy.py and the Swift copy in Tabs.swift. decide: request, launch record and receipt on input, route, strictness and flags or \"refused\" on output. openFlags: claude flags of a request to open a new session, app is the answer of the app when it differs (it takes the prompt and Remote Control in separate fields).",
+ "about": "Shared cases for libexec/agentmeister/lib/launch_policy.py and the Swift copy in OpenFlags.swift. decide: request, launch record and receipt on input, route, strictness and flags or \"refused\" on output. openFlags: claude flags of a request to open a new session, app is the answer of the app when it differs (it takes the prompt and Remote Control in separate fields).",
  "decide": [
   {"name": "vouched direct session restarts as written", "request": {"proxy": false, "strict": false, "flags": ["--dangerously-skip-permissions", "--settings", "/s.json"]}, "record": null, "vouched": true, "expect": {"proxy": false, "strict": false, "flags": ["--dangerously-skip-permissions", "--settings", "/s.json"]}},
   {"name": "no receipt and no record: proxy and strict are forced", "request": {"proxy": false, "strict": false, "flags": ["--model", "opus"]}, "record": null, "expect": {"proxy": true, "strict": true, "flags": ["--model", "opus"]}},

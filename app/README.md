@@ -47,7 +47,7 @@ sessions from the cache in `~/.cache/agentmeister/app-state`, and one run costs 
 The environment and PATH come from `zsh -l -i`, because an app started from the Dock has a PATH without Homebrew, and
 people often add to PATH in `.zshrc`.
 
-`Tabs.swift` holds the tabs. A tab finds its Claude Code session by the process tree. The process from
+`Workspace.swift` holds the tabs, `TerminalTab.swift` is one tab, and `AppTerminalView.swift` is its terminal. A tab finds its Claude Code session by the process tree. The process from
 `~/.claude/sessions/<pid>.json` has to be a descendant of that tab's shell. This gives the tab its "waiting" status and
 the session id for a restart.
 
