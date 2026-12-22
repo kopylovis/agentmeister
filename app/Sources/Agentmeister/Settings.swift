@@ -234,6 +234,8 @@ struct SettingsData: Decodable {
             var push: String? = nil
             /// Это другой Mac, он управляет этим.
             var mac: Bool? = nil
+            /// Приложение на устройстве. Пустая запись: версию оно не назвало, значит, старое.
+            var app: RemoteStore.App? = nil
         }
         var relay: String? = nil
         var page: String? = nil

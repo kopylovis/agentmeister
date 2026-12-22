@@ -59,6 +59,9 @@ final class RemoteHost {
         var device = ""
         /// Сопрягается другой Mac, с его слов.
         var isMac = false
+        /// Версия приложения из hello сопряжения и был ли в этом канале hello после него.
+        var app: RemoteStore.App?
+        var introduced = false
         var sas = ""
         /// Телефон спросил список вкладок: дальше Mac сам присылает его, когда он меняется.
         var watching = false
@@ -415,6 +418,7 @@ final class RemoteHost {
             if ch.pairing {
                 guard let offer, offer.sid == ch.sid else { return drop(ch.sid, tellRelay: true) }
                 ch.isMac = msg["kind"] as? String == "mac"
+                ch.app = msg["app"].map(RemoteStore.App.init(wire:))
                 return onPairing(.confirm(device: ch.device, mac: ch.isMac, attemptsLeft: offer.attempts, expires: offer.expires))
             }
             // после сна того Mac прежний канал еще числится живым и занимает место на ретрансляторе
@@ -422,13 +426,22 @@ final class RemoteHost {
             onLiveChanged(liveCount)
         }
         if ch.pairing && ch.phoneId == nil { return }  // пока код не введен, канал пропускает только ожидание
-        if msg["t"] as? String == "hello", msg["kind"] as? String == "mac",
-           let i = phones.firstIndex(where: { $0.id == ch.phoneId }), phones[i].kind != "mac" {
-            // сопрягли до того, как Mac стал себя называть
-            phones[i].kind = "mac"
-            onPhonesChanged(phones)
-        }
+        if msg["t"] as? String == "hello" { introduced(ch, msg) }
         handle(ch, msg)
+    }
+
+    /// Что устройство сказало о себе в `hello`: другой ли это Mac и какая у него версия приложения.
+    private func introduced(_ ch: Channel, _ msg: [String: Any]) {
+        guard let i = phones.firstIndex(where: { $0.id == ch.phoneId }) else { return }
+        var phone = phones[i]
+        // сопрягли до того, как Mac стал себя называть
+        if msg["kind"] as? String == "mac" { phone.kind = "mac" }
+        // без версии о старом приложении говорит только первый hello канала: дальше им проверяют связь
+        if msg["app"] != nil || !ch.introduced && !ch.alertsOnly { phone.app = RemoteStore.App(wire: msg["app"]) }
+        ch.introduced = true
+        guard phone != phones[i] else { return }
+        phones[i] = phone
+        onPhonesChanged(phones)
     }
 
     /// Метка всего, что в ответе screen, кроме номера запроса.
@@ -1289,7 +1302,7 @@ final class RemoteHost {
         let token = Data.random(32).b64u
         let phone = RemoteStore.Phone(id: Data.random(4).hex, name: name.isEmpty ? nil : String(name.prefix(40)),
                                       device: ch.device, pub: pub.b64u, token_sha256: Self.hash(token).hex,
-                                      added: now().timeIntervalSince1970, kind: ch.isMac ? "mac" : nil)
+                                      added: now().timeIntervalSince1970, kind: ch.isMac ? "mac" : nil, app: ch.app)
         offer = nil
         sendFrame(Data([RelayFrame.tokenDel]) + Self.hash(o.token))
         sendFrame(RelayFrame.tokenAdd(Self.hash(token), once: false, expires: 0))

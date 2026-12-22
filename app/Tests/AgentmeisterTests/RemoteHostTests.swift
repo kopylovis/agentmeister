@@ -125,6 +125,35 @@ private func sha(_ token: String) -> String { Data(SHA256.hash(data: Data(token.
     #expect(rig.saved.last?.first?.kind == "mac")
 }
 
+/// Версия приложения из hello лежит у телефона, старое приложение, которое ее не называет, отмечено пустой записью.
+@MainActor
+@Test func phoneTellsItsAppVersionInHello() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: "")])
+    func enter(_ sid: UInt32, _ hello: [String: Any]) throws {
+        rig.open(sid)
+        rig.data(sid, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+        try phone.finish(try #require(rig.lastData(sid)))
+        rig.data(sid, try phone.seal(hello))
+    }
+    try enter(1, ["t": "hello"])
+    #expect(rig.saved.last?.first?.app == RemoteStore.App())
+    try enter(2, ["t": "hello", "app": ["platform": "ios", "version": "0.1.1", "build": 33]])
+    #expect(rig.saved.last?.first?.app == .init(platform: "ios", version: "0.1.1", build: 33))
+    // тем же hello телефон проверяет связь, версию в нем он может и не повторить; лишний раз файл не пишется
+    let saves = rig.saved.count
+    rig.data(2, try phone.seal(["t": "hello"]))
+    rig.data(2, try phone.seal(["t": "hello", "app": ["platform": "ios", "version": "0.1.1", "build": 33]]))
+    #expect(rig.saved.count == saves)
+    // чужой текст в строку устройства не попадает
+    rig.data(2, try phone.seal(["t": "hello", "app": ["platform": "ios", "version": "1.0\nхитрая строка"]]))
+    #expect(rig.saved.last?.first?.app == RemoteStore.App())
+    // вернулся на старую сборку
+    try enter(3, ["t": "hello", "app": ["platform": "android", "version": "0.1.0", "build": 76]])
+    try enter(4, ["t": "hello"])
+    #expect(rig.saved.last?.first?.app == RemoteStore.App())
+}
+
 @MainActor
 @Test func remoteSessionAcceptsOnlyPairedPhonesWithFreshUniqueHellos() throws {
     var known = Phone()
