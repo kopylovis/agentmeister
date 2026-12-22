@@ -550,13 +550,15 @@ The FCM message has `data: {kind, box?}`. For iPhone the same message has an `ap
 `waiting` (the agent is waiting for an answer) or `done` (the agent finished its turn). `box` is there if the phone sent `key`. It is
 base64url without `=` of `nonce (12 bytes) || AES-256-GCM(key, nonce, text, aad)`, where aad = UTF-8
 `agentmeister-push/1` + a 0 byte + `kind`. The text is the JSON
-`{tab?, title, project, agent, ask?, text, at}`:
+`{tab?, title, project, agent, ask?, rid?, text, at}`:
 
 - `tab` is the tab id, and tapping the push opens it; `title` (up to 120 characters) and `project` (up to 60) are the tab's
   title and the project; `agent` is `claude`, `codex`, `agy` or `ori`; for `waiting` and `done` of an Ori tab, `text` comes from its
   server, the question with its options while it waits for an answer, and the last answer after a turn;
 - `ask` for `approval` is `permission`, `question` or `plan`; `text` (up to 500 characters) is the tool and the command or an explanation
   for a permission, the question itself for a question, and empty otherwise;
+- `rid` (16 hex) for `approval` is the request's id from `approvals`: tapping the push can open that very request, and the
+  phone can remove its own notification once `approval-gone` comes. An older Mac doesn't send it;
 - `at` is the time of the event in Unix seconds.
 
 Google and the relay see the time, the kind of event and the phone's token, but not the text. The push key doesn't require
