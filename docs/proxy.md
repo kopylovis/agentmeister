@@ -335,8 +335,23 @@ lock there. The session launcher records the session under its own pid before th
 Sessions can't read subscription links or the downloaded server lists, and agentmeister passes the link to curl on
 stdin, so it doesn't show up in `ps`.
 
-The sandbox is not a boundary for code. A proxied session can still write `~/.zshrc`, git hooks, Claude settings and
-other files that run later outside it.
+The sandbox is not a boundary for code. A proxied session can still write `~/.zshrc`, git hooks in your projects,
+`~/.claude/settings.json` and other files that run later outside it.
+
+### Shared rules and skills
+
+Every later session reads the shared rules, so a proxied session can't change them: `~/.claude/CLAUDE.md`, `skills`,
+`agents`, `commands`, `rules` and `output-styles` in `~/.claude`, `~/.codex/AGENTS.md` and `~/.agents/skills`.
+
+If these are links, the place they lead to is closed too. The git repository that `CLAUDE.md` or `AGENTS.md` links to
+is closed whole, together with `.git`, also for a session opened in it. Let the agent make the change in a separate
+clone and open a PR, then run `git pull` in the main folder yourself, in a regular terminal. A worktree won't do,
+because it writes to the main folder's `.git`. A skill that links into another project is closed on its own, and
+sessions in that project can edit it.
+
+What Claude Code writes itself stays open: `settings.json` (`/config`, `/model`, theme, auto memory), plugins,
+workflows and the skills it syncs from claude.ai (`skills/synced`). `agentmeister setup` updates the commands only from
+a regular terminal. Links are read when the session starts.
 
 ### Ports
 
