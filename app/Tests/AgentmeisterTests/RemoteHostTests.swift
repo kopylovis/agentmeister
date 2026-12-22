@@ -1682,6 +1682,8 @@ private final class FakeWeb: RemoteWebSource {
     }
     let tab = try #require(source.tabs.first { !$0.readOnly }).id
     source.choice = safe
+    // канал вопроса еще не видел, метки нет: сверять не с чем
+    #expect(try ask(["t": "choice-key", "id": 9, "tab": tab, "key": "1", "question": safe.question])["error"] as? String == "gone")
     let shown = try #require(try ask(["t": "screen", "id": 1, "tab": tab, "x": 1])["choice"] as? [String: Any])
     #expect(shown["mark"] as? String == safe.mark)
     source.choice = other
