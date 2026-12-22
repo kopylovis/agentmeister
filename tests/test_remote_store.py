@@ -137,6 +137,36 @@ class Store(unittest.TestCase):
         self.assertEqual((remote.has_token(), remote.has_access_key()), (True, False))
         self.assertEqual(self.run_cli("token", stdin="ama_" + "k" * 40)[0], 1)
 
+    def test_token_stays_with_its_relay(self):
+        remote.set_relay("https://a.example", "https://phone.example")
+        remote.set_token("t" * 43)
+        self.assertEqual(remote.relay()["key_for"], "https://a.example")
+        remote.set_relay("https://b.example")
+        st = remote.state()
+        self.assertEqual((st["relay"], st["token"]), ("https://b.example", False))
+        self.assertIn("admin token", self.run_cli("keys")[2])  # токен не уходит на новый адрес
+        remote.set_relay("https://a.example")
+        self.assertTrue(remote.state()["token"])
+        remote.set_relay("https://b.example")
+        remote.set_token("amr_" + "k" * 43)
+        self.assertEqual((remote.relay()["key_for"], remote.state()["accessKey"]), ("https://b.example", True))
+
+    def test_token_without_binding_belongs_to_the_old_relay(self):
+        remote.set_relay("https://a.example", "https://phone.example")
+        remote.set_token("t" * 43)
+        r = remote.relay()
+        r["key_for"] = None
+        remote.save_relay(r)  # настройки до привязки ключа к адресу
+        remote.set_relay("https://b.example")
+        self.assertEqual(remote.relay()["key_for"], "https://a.example")
+        self.assertFalse(remote.state()["token"])
+
+    def test_token_before_any_relay_belongs_to_the_first_one(self):
+        remote.set_token("t" * 43)
+        remote.set_relay("https://a.example", "https://phone.example")
+        self.assertEqual(remote.relay()["key_for"], "https://a.example")
+        self.assertTrue(remote.state()["token"])
+
     def test_keys_are_managed_with_the_admin_token(self):
         self.assertIn("admin token", self.run_cli("keys")[2])
         remote.set_relay("https://relay.example", "https://phone.example")

@@ -243,7 +243,14 @@ final class RemoteBridge: ObservableObject {
     }
 
     private static func login() -> [String: String]? {
-        auth(admin: RemoteStore.adminToken(), claim: RemoteStore.claimSecret(), key: RemoteStore.accessKey())
+        login(RemoteStore.relay(), admin: RemoteStore.adminToken(), claim: RemoteStore.claimSecret(), key: RemoteStore.accessKey())
+    }
+
+    /// Токен администратора и ключ доступа идут только тому ретранслятору, для которого их вставили
+    /// (relay.json key_for): после смены адреса новый получает лишь секрет ящика, ящик на нем работает и так.
+    static func login(_ relay: RemoteStore.Relay?, admin: String?, claim: String?, key: String?) -> [String: String]? {
+        let own = relay?.keyMatches ?? false
+        return auth(admin: own ? admin : nil, claim: claim, key: own ? key : nil)
     }
 
     private static func hostURL(_ relay: String, _ mailbox: String) -> URL? {
