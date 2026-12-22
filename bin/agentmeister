@@ -42,7 +42,7 @@ case "${1:-}" in
   --version|-v)   cat "$ROOT/VERSION" ;;
   help|-h|--help) exec /bin/bash "$LIBEXEC/cli.sh" -h ;;
   todo|shot)      cmd="$1"; shift; exec /usr/bin/python3 "$LIBEXEC/$cmd.py" "$@" ;;
-  # deps переехала в mnrh-utils (73dae90): без этой ветки слово ушло бы в cli.sh как имя проекта
-  deps)           echo 'agentmeister deps переехала в mnrh: mnrh deps / moved to mnrh: mnrh deps' >&2; exit 2 ;;
+  # команды deps больше нет: без этой ветки слово ушло бы в cli.sh как имя проекта
+  deps)           echo 'agentmeister deps больше нет, зависимости Gradle проверяет скилл gradle-deps / agentmeister deps is gone, the gradle-deps skill checks Gradle dependencies' >&2; exit 2 ;;
   *)              exec /bin/bash "$LIBEXEC/cli.sh" "$@" ;;
 esac
