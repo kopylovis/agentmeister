@@ -224,6 +224,11 @@ ignore `HTTPS_PROXY` (psql, Gradle without proxy settings), `ping` and `mosh` do
 Addresses in private networks (10/8, 172.16/12, 192.168/16, 169.254/16) leave mihomo directly, so the router and home
 machines stay reachable by IP, but not by `.local` names or through Tailscale.
 
+A strict session may show `Not watching Artifact (could not connect)`. Claude Code looks up the live connection's server
+through the system DNS, which strict mode closes, so new comments on the artifact don't arrive on their own. Creating,
+updating and reading artifacts still works. Ask Claude to read the comments, or open a tab without strict mode. Only
+Claude Code itself can fix this, so report it with `/feedback`.
+
 ### Checking strict mode
 
 `agentmeister proxy test --strict` (the "Check" button next to the strict switch in Settings) runs checks from inside
