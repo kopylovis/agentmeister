@@ -180,17 +180,7 @@ final class ProxyBrowser {
         // путь без пробелов: gh и другие программы делят BROWSER по пробелам
         let dir = URL(fileURLWithPath: AppDirs.cache).appendingPathComponent("app/bin")
         let file = dir.appendingPathComponent("agentmeister-browse")
-        let script = """
-        #!/bin/sh
-        # Открывает ссылку через приложение Agentmeister: во встроенном браузере или в профиле Chrome, оба через mihomo.
-        # Его ставит BROWSER во вкладках через proxy. Файл пишет приложение при запуске.
-        for u in "$@"; do
-          enc=$(/usr/bin/python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$u") || exit 1
-          # вкладка, из которой ссылка: приложение откроет ее через подписку этой вкладки
-          /usr/bin/open "agentmeister://browse?url=$enc&tab=${AGENTMEISTER_TAB:-}&place=auto" || exit 1
-        done
-
-        """
+        let script = helperScript(browse: LoginEnvironment.besideCLI("libexec/agentmeister/lib/browse.py"))
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             if (try? String(contentsOf: file, encoding: .utf8)) != script {
@@ -202,6 +192,40 @@ final class ProxyBrowser {
             return nil
         }
     }()
+
+    /// Текст помощника. Строгой сессии open закрыт, поэтому в ней ссылку передает browse.py файлом-запросом
+    /// (takeOpenRequests). Без него, у CLI старой версии, остается прежний путь.
+    nonisolated static func helperScript(browse: String?) -> String {
+        let quoted = browse.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" } ?? "''"
+        return """
+        #!/bin/sh
+        # Открывает ссылку через приложение Agentmeister: во встроенном браузере или в профиле Chrome, оба через mihomo.
+        # Его ставит BROWSER во вкладках через proxy. Файл пишет приложение при запуске.
+        browse=\(quoted)
+        if [ "${MNRH_PROXY_STRICT:-}" = 1 ] && [ -f "$browse" ]; then
+          exec /usr/bin/python3 "$browse" --agent "$@"
+        fi
+        for u in "$@"; do
+          enc=$(/usr/bin/python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$u") || exit 1
+          # вкладка, из которой ссылка: приложение откроет ее через подписку этой вкладки
+          /usr/bin/open "agentmeister://browse?url=$enc&tab=${AGENTMEISTER_TAB:-}&place=auto" || exit 1
+        done
+
+        """
+    }
+}
+
+extension BrowseRequest {
+    /// Открыть запрос: по ссылке agentmeister://browse или файлом из строгой сессии. tab вкладка, из которой он
+    /// пришел. false: подписки больше нет, мимо нее страница не идет.
+    @MainActor func open(tab spec: LaunchSpec?, proxy: AppState.Proxy?) -> Bool {
+        guard let route = resolve(tabProxied: spec?.proxied == true, tabVia: spec?.subscription, proxy: proxy) else { return false }
+        // открытый диалог входа забирает страницу себе, где бы ни открывались остальные
+        if auto, let url, ProxyBrowser.shared.offer(url) { return true }
+        let chrome = inChrome(linkPlace: BrowserSettings.linkPlace, signIn: spec?.signIn == true || spec?.signInDialog == true)
+        BrowserLauncher.open(url, chrome: chrome, route: route, proxy: proxy)
+        return true
+    }
 }
 
 /// Выход окна в сеть: порт mihomo или другой Mac, хранилище cookie и пояс. Один на все вкладки окна.

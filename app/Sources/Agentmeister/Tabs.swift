@@ -2123,11 +2123,26 @@ final class Workspace: ObservableObject {
             guard id.range(of: Self.sessionPattern, options: .regularExpression) != nil,
                   let data = fm.contents(atPath: path) else { continue }
             try? fm.removeItem(atPath: path)
+            if let reply = browserRequest(data, state: state) {
+                Self.writeOpenReply(id, reply)
+                continue
+            }
             // nil: ответ придет позже, после вопроса пользователю
             if let result = openRequest(data, state: state, later: { Self.writeOpenReply(id, $0) }) {
                 Self.writeOpenReply(id, result)
             }
         }
+    }
+
+    /// Запрос открыть страницу (agent browser) из строгой сессии: agentmeister browse, open_browser и помощник BROWSER.
+    /// Поля те же, что у agentmeister://browse, и проверяются так же: только http и https, мимо proxy никак. Nil: это
+    /// запрос вкладки.
+    private func browserRequest(_ data: Data, state: AppState) -> [String: Any]? {
+        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], o["agent"] as? String == "browser" else { return nil }
+        if let at = o["at"] as? Double, Date().timeIntervalSince1970 - at > 30 { return ["ok": false, "error": "stale request"] }
+        guard let request = BrowseRequest.parse(file: o) else { return ["ok": false, "error": "not an http(s) address or a bad subscription name"] }
+        let opened = request.open(tab: tabs.first { $0.id == request.tab }?.spec, proxy: state.proxy)
+        return opened ? ["ok": true] : ["ok": false, "error": "there's no such subscription"]
     }
 
     private static func writeOpenReply(_ id: String, _ result: Result<TerminalTab, OpenRefusal>) {
@@ -2139,6 +2154,10 @@ final class Workspace: ObservableObject {
                      "route": AskRoute.key(direct: tab.spec.direct, subscription: tab.spec.subscription)]
         case .failure(let error): reply["error"] = error.text
         }
+        writeOpenReply(id, reply)
+    }
+
+    private static func writeOpenReply(_ id: String, _ reply: [String: Any]) {
         if let out = try? JSONSerialization.data(withJSONObject: reply) {
             try? out.write(to: URL(fileURLWithPath: (openDir as NSString).appendingPathComponent(id + ".reply.json")), options: .atomic)
         }

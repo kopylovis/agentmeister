@@ -434,13 +434,7 @@ struct MainView: View {
             // из которой запрос. Подписки этой вкладки больше нет: не открывать
             if url.host() == "browse" {
                 guard let request = BrowseRequest.parse(url) else { return }
-                let spec = workspace.tabs.first { $0.id == request.tab }?.spec
-                let proxy = backend.state.proxy
-                guard let route = request.resolve(tabProxied: spec?.proxied == true, tabVia: spec?.subscription, proxy: proxy) else { return }
-                // открытый диалог входа забирает страницу себе, где бы ни открывались остальные
-                if request.auto, let page = request.url, ProxyBrowser.shared.offer(page) { return }
-                let chrome = request.inChrome(linkPlace: BrowserSettings.linkPlace, signIn: spec?.signIn == true || spec?.signInDialog == true)
-                BrowserLauncher.open(request.url, chrome: chrome, route: route, proxy: proxy)
+                _ = request.open(tab: workspace.tabs.first { $0.id == request.tab }?.spec, proxy: backend.state.proxy)
                 return
             }
             // agentmeister://onboarding?step=N открывает мастер первого запуска на шаге N (с нуля)
