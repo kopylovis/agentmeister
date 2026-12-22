@@ -31,6 +31,8 @@ final class UIState: ObservableObject {
     /// Запуск в один клик, для которого лист ⌘T спрашивает маршрут (режим "спрашивать каждый раз").
     /// Пока он задан, лист открывает его, а не вкладку в проекте текущей.
     @Published var pendingLaunch: LaunchSpec?
+    /// Для pendingLaunch просили выбрать маршрут явно: лист покажет все маршруты, а не только «спрашивать каждый раз».
+    var choosingRoute = false
     /// Лист ⌘⇧B: новое окно браузера через proxy без ссылки.
     @Published var showBrowser = false
     /// Лист параллельной задачи: Claude Code в своей ветке и worktree, проект из newSessionProject.
@@ -1150,6 +1152,13 @@ struct SessionRow: View {
             Button(l.resume) {
                 ui.projectScreen = nil
                 workspace.launch(LaunchSpec.resume(session, project: project, state: backend.state), state: backend.state, ui: ui)
+            }
+            if backend.state.proxy?.configured == true, tab == nil {
+                Button(l.t("Продолжить с другим маршрутом…", "Resume on another route…")) {
+                    ui.projectScreen = nil
+                    workspace.launch(LaunchSpec.resume(session, project: project, state: backend.state), state: backend.state,
+                                     ui: ui, choose: true)
+                }
             }
             Button(l.t("Показать переписку", "Show the conversation")) { ui.sessionPreview = session.id }
         }
@@ -3593,7 +3602,12 @@ struct NewSessionSheet: View {
             if agent != .claude && mode == .parallel { mode = .new }
             resetResumeIfNothingToContinue()
         }
-        .onChange(of: projectPath) { resetResumeIfNothingToContinue() }
+        // у продолжаемой сессии свой маршрут: берем его, когда выбрали продолжение, и отпускаем, когда передумали
+        .onChange(of: mode) { old, new in if old == .resume || new == .resume { defaultRoute() } }
+        .onChange(of: projectPath) {
+            resetResumeIfNothingToContinue()
+            if mode == .resume { defaultRoute() }
+        }
     }
 
     private func placeholder(_ last: AppState.Session?) -> String {
@@ -3618,6 +3632,15 @@ struct NewSessionSheet: View {
     private var needsModel: Bool { !terminal && agent == .ori && mode != .resume && oriFlagModel == nil && oriModel.isEmpty }
 
     private func defaultRoute() {
+        if mode == .resume, let last = lastSession, let project {
+            let spec = LaunchSpec.resume(last, project: project, state: backend.state)
+            if spec.routeRemembered, backend.state.proxy?.configured == true {
+                direct = spec.direct
+                subscription = spec.subscription
+                asked = backend.state.askRoute(routeTarget) ? AskRoute.key(direct: spec.direct, subscription: spec.subscription) : nil
+                return
+            }
+        }
         direct = backend.state.routeDirect(routeTarget)
         subscription = direct ? nil : backend.state.defaultSubscription(routeTarget)
         asked = nil
@@ -3650,8 +3673,10 @@ struct NewSessionSheet: View {
         case .resume:
             if let last {
                 // в папке самой сессии: она могла начаться в подпапке проекта
-                spec.projectPath = LaunchSpec.resume(last, project: project).projectPath
+                let saved = LaunchSpec.resume(last, project: project, state: backend.state)
+                spec.projectPath = saved.projectPath
                 spec.resumeId = last.id
+                spec.strict = saved.strict
             }
         case .parallel:
             // ветку и worktree делает agentmeister parallel --prepare, а вкладку с задачей открываем сами
@@ -3920,10 +3945,12 @@ extension Workspace {
     /// Запуск в один клик с маршрутом по умолчанию: палитра, меню проекта, продолжение сессии. В режиме
     /// "спрашивать каждый раз" вместо вкладки открывается лист ⌘T для этого запуска, маршрут выбирают там.
     /// Сессию, уже открытую во вкладке или в другом окне, open просто покажет, спрашивать там нечего.
-    func launch(_ spec: LaunchSpec, state: AppState, ui: UIState) {
+    /// choose: спросить маршрут в любом режиме, прежний при этом уже выбран.
+    func launch(_ spec: LaunchSpec, state: AppState, ui: UIState, choose: Bool = false) {
         if spec.needsOriModel { return askOriModel(project: spec.projectPath, ui: ui) }
         let alreadyOpen = spec.resumeId.map { sid in liveElsewhere.contains(sid) || tabs.contains { $0.sessionId == sid && $0.running } } ?? false
-        guard state.askRoute(spec.routeTarget), !alreadyOpen else { return open(spec) }
+        guard choose || state.askRoute(spec.routeTarget) || spec.lostProxy(state), !alreadyOpen else { return open(spec) }
+        ui.choosingRoute = choose
         ui.pendingLaunch = spec
         ui.showNewTab = true
     }

@@ -86,6 +86,8 @@ struct LaunchSpec: Hashable {
     var strictSandbox: Bool { strict && !direct && agent == .claude && utility == nil && !terminal }
     /// id сессии Claude Code или треда Codex, который продолжить. nil значит новая сессия.
     var resumeId: String?
+    /// Маршрут взят из записи об этой сессии (SessionRoutes), а не из настроек.
+    var routeRemembered = false
     /// id новой сессии Ori Code. Его задает сама вкладка (ori code --session создает сессию с этим id), поэтому
     /// вкладка знает свою сессию сразу и перезапуск продолжает ее.
     var oriSession: String?
@@ -261,17 +263,20 @@ extension LaunchSpec {
 
     /// Продолжить сессию в ее собственной папке: claude --resume ищет сессию по cwd, а сессия могла начаться
     /// в подпапке проекта.
-    /// state: подписка по умолчанию из Настроек. Если там выбрана одна подписка, продолжение идет только
-    /// через нее, а не по очереди: какой подписка была у сессии раньше, сохраненная переписка не помнит.
+    /// state: маршрут берется тот, с которым сессия шла в последний раз, а если он неизвестен, маршрут агента по
+    /// умолчанию из Настроек. Без state маршрут не выбирается.
+    @MainActor
     static func resume(_ id: String, cwd: String?, project: AppState.Project, agent: Agent = .claude,
                        state: AppState? = nil) -> LaunchSpec {
         var isDir: ObjCBool = false
         let path = cwd.flatMap { FileManager.default.fileExists(atPath: $0, isDirectory: &isDir) && isDir.boolValue ? $0 : nil } ?? project.path
-        return LaunchSpec(projectName: project.name, projectPath: path, agent: agent,
-                          subscription: state?.defaultSubscription(RouteTarget(agent)), resumeId: id)
+        var spec = LaunchSpec(projectName: project.name, projectPath: path, agent: agent, resumeId: id)
+        if let state { spec.applySessionRoute(state) }
+        return spec
     }
 
     /// Продолжить сохраненную сессию любого агента.
+    @MainActor
     static func resume(_ session: AppState.Session, project: AppState.Project, state: AppState? = nil) -> LaunchSpec {
         resume(session.id, cwd: session.cwd, project: project, agent: session.kind, state: state)
     }
@@ -1344,6 +1349,9 @@ final class Workspace: ObservableObject {
 
     func save() {
         guard restored else { return }
+        SessionRoutes.shared.remember(tabs.filter { $0.spec.utility == nil && !$0.spec.terminal }.compactMap { tab in
+            tab.sessionId.map { ($0, tab.spec) }
+        })
         let saved = offline + tabs.filter { $0.spec.utility == nil }.map {
             SavedTab(projectName: $0.spec.projectName, projectPath: $0.spec.projectPath, agent: $0.spec.agent.rawValue,
                      direct: $0.spec.direct, subscription: $0.spec.subscription, sessionId: $0.sessionId,
