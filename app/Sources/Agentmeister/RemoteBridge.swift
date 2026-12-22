@@ -119,6 +119,11 @@ final class RemoteBridge: ObservableObject {
         NetworkWatch.shared.changed.merge(with: NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification).map { _ in })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.networkChanged() } }.store(in: &watch)
+        // блокировка экрана делает QR сопряжения недействительным (PROTOCOL.md, раздел 3): код с экрана мог
+        // увидеть кто-то, пока Mac без хозяина
+        DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsLocked"))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.host?.cancelPairing() } }.store(in: &watch)
         poll()
     }
 
