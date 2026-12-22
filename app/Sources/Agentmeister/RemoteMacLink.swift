@@ -30,6 +30,8 @@ struct RemoteMacHello: Equatable {
     var canNewFiles = false
     /// Переносит контекст Codex в новый Claude Code.
     var canMoveToClaude = false
+    /// Повтор просьбы открыть вкладку с тем же req тот Mac узнает и второй раз ее не открывает.
+    var canRepeatOpen = false
     /// Клавиши, которые тот Mac понимает сверх первых версий.
     var keys: Set<String> = []
     /// Его часы в момент ответа.
@@ -55,6 +57,7 @@ struct RemoteMacHello: Equatable {
         canDirect = o["direct"] as? Bool ?? false
         canNewFiles = o["newFiles"] as? Bool ?? false
         canMoveToClaude = o["moveToClaude"] as? Bool ?? false
+        canRepeatOpen = o["openReq"] as? Bool ?? false
         keys = Set((o["keys"] as? [Any] ?? []).prefix(32).compactMap { $0 as? String })
         at = (o["at"] as? NSNumber)?.doubleValue
         agents = (o["agents"] as? [Any] ?? []).compactMap { $0 as? String }.filter { $0.count <= 16 }
