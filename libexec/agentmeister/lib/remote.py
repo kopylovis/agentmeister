@@ -9,6 +9,8 @@
                  сохранены admin-token или access-key. Другому ретранслятору они не уходят (RemoteBridge.login)
     admin-token  токен администратора ретранслятора или ключ администратора (ama_…)
     access-key   ключ пользователя (amr_…) к чужому ретранслятору, его выдает хозяин ретранслятора
+    mailboxes.json  {"<адрес ретранслятора>": {"mailbox", "secret"}}: на каждом ретрансляторе свой ящик и свой секрет.
+                 Хозяин одного ретранслятора не может занять ящик этого Mac на другом
     phones.json  {"phones": [{"id", "name", "device", "pub", "token_sha256", "added", "kind"}]}: открытые ключи
                  телефонов и хеши их токенов, сами токены только на телефонах
     mac-key      постоянный ключ Mac, его создает приложение (Secure Enclave или программный)
@@ -30,7 +32,8 @@ RELAY = os.path.join(REMOTE_DIR, "relay.json")
 TOKEN = os.path.join(REMOTE_DIR, "admin-token")
 PHONES = os.path.join(REMOTE_DIR, "phones.json")
 MAC_KEY = os.path.join(REMOTE_DIR, "mac-key")
-# секрет, которым Mac занимает свой ящик на открытом ретрансляторе (relay.py --open) без токена администратора
+BOXES = os.path.join(REMOTE_DIR, "mailboxes.json")
+# прежний секрет ящика, один на все ретрансляторы. Переезжает в BOXES
 CLAIM = os.path.join(REMOTE_DIR, "mailbox-secret")
 ACCESS = os.path.join(REMOTE_DIR, "access-key")
 ACCESS_RE = re.compile(r"^am[ar]_[A-Za-z0-9_-]{43}$")
@@ -87,8 +90,10 @@ def origin(url):
 
 
 def set_relay(url, page=None):
-    """Адрес ретранслятора и страницы телефона. Ящик создается один раз: телефоны помнят его id."""
+    """Адрес ретранслятора и страницы телефона. Ящик на каждом адресе свой и создается один раз: телефоны помнят его id
+    вместе с адресом, поэтому возврат на прежний ретранслятор возвращает и их."""
     r = relay()
+    before = dict(r)
     url = origin(url)
     # ключ остается выданным тому ретранслятору, для которого его вставили: на новый адрес он не уйдет,
     # а при возврате на старый снова подойдет
@@ -100,11 +105,7 @@ def set_relay(url, page=None):
     if r["page"] == r["url"]:
         raise RemoteError(tr("Страница телефона должна быть на другом адресе, не на ретрансляторе (PROTOCOL.md, раздел 1)",
                              "The phone page must be on another address than the relay (PROTOCOL.md, section 1)"))
-    ensure_claim()
-    if not r["mailbox"]:
-        with open(CLAIM) as f:
-            r["mailbox"] = mailbox_id(f.read().strip())
-    save_relay(r)
+    use_box(r, before)
     return r
 
 
@@ -114,14 +115,29 @@ def mailbox_id(secret):
     return base64.urlsafe_b64encode(raw).decode()
 
 
-def ensure_claim():
-    """Секрет ящика: создается один раз, рядом с ключом Mac, сессиям в песочнице закрыт."""
-    if os.path.exists(CLAIM):
-        return
+def use_box(r, before):
+    """Записать настройки r с ящиком этого ретранслятора. before: настройки до правки, по ним узнается, чей прежний секрет.
+    Сначала секреты, потом адрес: приложение читает файлы, когда они меняются, и не должно увидеть новый адрес со старым
+    секретом."""
+    boxes = {url: b for url, b in read_json(BOXES, {}).items()
+             if isinstance(b, dict) and isinstance(b.get("mailbox"), str) and isinstance(b.get("secret"), str)}
+    if not boxes:
+        with contextlib.suppress(OSError):
+            with open(CLAIM, encoding="utf-8") as f:
+                old = f.read().strip()
+            if old:
+                boxes[before["url"] or r["url"]] = {"mailbox": before["mailbox"] or mailbox_id(old), "secret": old}
+    if r["url"] not in boxes:
+        secret = secrets.token_urlsafe(32)
+        # ящик, который был у этого адреса до секретов, остается: телефоны знают его id
+        mine = before["mailbox"] if before["url"] == r["url"] else None
+        boxes[r["url"]] = {"mailbox": mine or mailbox_id(secret), "secret": secret}
     ensure_dir()
-    fd = os.open(CLAIM, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(secrets.token_urlsafe(32) + "\n")
+    write_json(BOXES, boxes, mode=0o600, newline=True, indent=1)
+    r["mailbox"] = boxes[r["url"]]["mailbox"]
+    save_relay(r)
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(CLAIM)
 
 
 def set_enabled(on):
@@ -129,10 +145,11 @@ def set_enabled(on):
     if on and not (r["url"] and r["page"]):
         raise RemoteError(tr("Сначала адреса: agentmeister remote relay default (общий ретранслятор) или <url> --page <url>",
                              "Set the addresses first: agentmeister remote relay default (the shared relay) or <url> --page <url>"))
-    if on:
-        ensure_claim()
     r["enabled"] = bool(on)
-    save_relay(r)
+    if on:
+        use_box(r, r)
+    else:
+        save_relay(r)
 
 
 def has_token():

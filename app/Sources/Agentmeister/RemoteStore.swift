@@ -112,8 +112,18 @@ enum RemoteStore {
         return try? JSONDecoder().decode(Relay.self, from: data)
     }
 
-    /// Секрет ящика для открытого ретранслятора (relay.py --open): им Mac входит без токена администратора.
-    static func claimSecret() -> String? {
+    private struct Box: Decodable { var mailbox: String; var secret: String }
+
+    /// Секрет ящика для открытого ретранслятора (relay.py --open): им Mac входит без токена администратора. На каждом
+    /// ретрансляторе он свой (mailboxes.json): чужому адресу секрет прежнего не уходит. mailbox-secret остался у тех, кто
+    /// адрес с тех пор не менял.
+    static func claimSecret(for relay: Relay?, dir: String = RemoteStore.dir) -> String? {
+        func path(_ name: String) -> String { (dir as NSString).appendingPathComponent(name) }
+        if let data = FileManager.default.contents(atPath: path("mailboxes.json")) {
+            guard let url = relay?.url, let box = (try? JSONDecoder().decode([String: Box].self, from: data))?[url],
+                  box.mailbox == relay?.mailbox, box.secret.count == 43 else { return nil }
+            return box.secret
+        }
         guard let data = FileManager.default.contents(atPath: path("mailbox-secret")),
               let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
               s.count == 43 else { return nil }

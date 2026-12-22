@@ -27,6 +27,7 @@ class Store(unittest.TestCase):
                    mock.patch.object(remote, "FCM", os.path.join(d, "fcm.json")),
                    mock.patch.object(remote, "ACCESS", os.path.join(d, "access-key")),
                    mock.patch.object(remote, "CLAIM", os.path.join(d, "mailbox-secret")),
+                   mock.patch.object(remote, "BOXES", os.path.join(d, "mailboxes.json")),
                    mock.patch.object(mnrhlib, "lang", lambda: "en")]
         for p in patches:
             p.start()
@@ -41,6 +42,10 @@ class Store(unittest.TestCase):
                 mock.patch.object(remote, "ensure_approve_hook", lambda: None):
             code = remote.main(list(argv))
         return code, out.getvalue(), err.getvalue()
+
+    def boxes(self):
+        with open(remote.BOXES) as f:
+            return json.load(f)
 
     def test_push_key_is_copied_without_extras_and_closed(self):
         src = os.path.join(self.tmp.name, "sa.json")
@@ -75,26 +80,55 @@ class Store(unittest.TestCase):
         self.assertEqual(code, 0)
         st = remote.state()
         self.assertEqual((st["relay"], st["page"], st["shared"]), (remote.DEFAULT_RELAY, remote.DEFAULT_PAGE, True))
-        secret = os.path.join(self.dir, "mailbox-secret")
-        self.assertEqual(os.stat(secret).st_mode & 0o777, 0o600)
-        with open(secret) as f:
-            first = f.read().strip()
-        self.assertEqual(len(first), 43)
+        self.assertEqual(os.stat(remote.BOXES).st_mode & 0o777, 0o600)
+        first = self.boxes()
+        self.assertEqual(len(first[remote.DEFAULT_RELAY]["secret"]), 43)
         self.assertEqual(self.run_cli("on")[0], 0)  # без токена: Mac войдет секретом ящика
         self.run_cli("relay", "default")
-        with open(secret) as f:
-            self.assertEqual(f.read().strip(), first)  # секрет не меняется: иначе ящик станет чужим
+        self.assertEqual(self.boxes(), first)  # секрет не меняется: иначе ящик станет чужим
 
     def test_relay_and_page_and_mailbox(self):
         r = remote.set_relay("https://Relay.Example/", "https://phone.example")
         self.assertEqual((r["url"], r["page"]), ("https://relay.example", "https://phone.example"))
         self.assertRegex(r["mailbox"], r"^[A-Za-z0-9_-]{32}$")
-        mailbox = r["mailbox"]
-        with open(remote.CLAIM) as f:
-            self.assertEqual(mailbox, remote.mailbox_id(f.read().strip()))
-        self.assertEqual(remote.set_relay("https://other.example")["mailbox"], mailbox)  # телефоны помнят id ящика
+        mine = self.boxes()["https://relay.example"]
+        self.assertEqual(r["mailbox"], remote.mailbox_id(mine["secret"]))
+        self.assertEqual(mine["mailbox"], r["mailbox"])
+        # у другого ретранслятора свой ящик и свой секрет, а на прежнем телефоны находят прежний
+        other = remote.set_relay("https://other.example")["mailbox"]
+        self.assertNotEqual(other, r["mailbox"])
+        self.assertNotEqual(self.boxes()["https://other.example"]["secret"], mine["secret"])
+        self.assertEqual(remote.set_relay("https://relay.example")["mailbox"], r["mailbox"])
+        self.assertEqual(self.boxes()["https://relay.example"], mine)
         self.assertEqual(stat.S_IMODE(os.stat(self.dir).st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(os.stat(remote.RELAY).st_mode), 0o600)
+
+    def test_old_secret_stays_with_its_relay(self):
+        """Настройки до mailboxes.json: телефоны знают ящик этого адреса, а новому адресу старый секрет не уходит."""
+        os.makedirs(self.dir)
+        old = "s" * 43
+        with open(remote.CLAIM, "w") as f:
+            f.write(old + "\n")
+        with open(remote.RELAY, "w") as f:
+            json.dump({"url": "https://relay.example", "page": "https://phone.example", "mailbox": "m" * 32, "enabled": True}, f)
+        # тот же адрес: ящик и секрет прежние
+        self.assertEqual(self.run_cli("off")[0], 0)
+        self.assertEqual(self.run_cli("on")[0], 0)
+        self.assertEqual(remote.relay()["mailbox"], "m" * 32)
+        self.assertEqual(self.boxes(), {"https://relay.example": {"mailbox": "m" * 32, "secret": old}})
+        self.assertFalse(os.path.exists(remote.CLAIM))
+        r = remote.set_relay("https://other.example")
+        self.assertNotEqual(r["mailbox"], "m" * 32)
+        self.assertNotEqual(self.boxes()["https://other.example"]["secret"], old)
+        self.assertEqual(remote.set_relay("https://relay.example")["mailbox"], "m" * 32)
+
+    def test_mailbox_older_than_secrets_keeps_its_id(self):
+        os.makedirs(self.dir)
+        with open(remote.RELAY, "w") as f:
+            json.dump({"url": "https://relay.example", "page": "https://phone.example", "mailbox": "m" * 32}, f)
+        remote.set_enabled(True)
+        self.assertEqual(self.boxes()["https://relay.example"]["mailbox"], "m" * 32)
+        self.assertEqual(remote.relay()["mailbox"], "m" * 32)
 
     def test_bad_addresses(self):
         for url in ("http://relay.example", "https://relay.example/path", "relay.example", "https://a b", ""):
