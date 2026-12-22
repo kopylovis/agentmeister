@@ -1993,6 +1993,37 @@ private final class SlowPhone {
     #expect(try ask(marked)["t"] as? String == "ok")
 }
 
+/// Экран не изменился: телефон получает метку, а не весь экран еще раз.
+@MainActor
+@Test func sameScreenIsNotSentAgain() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let source = FakeTabs()
+    rig.host.source = source
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> (size: Int, reply: [String: Any]) {
+        rig.data(1, try phone.seal(obj))
+        let data = try #require(rig.lastData(1))
+        return (data.count, try phone.open(data))
+    }
+    #expect(try ask(["t": "hello", "id": 1]).reply["screenHash"] as? Bool == true)
+    let first = try ask(["t": "screen", "id": 2, "tab": "a"])
+    let hash = try #require(first.reply["hash"] as? String)
+    #expect(hash.range(of: "^[0-9a-f]{16}$", options: .regularExpression) != nil)
+    let same = try ask(["t": "screen", "id": 3, "tab": "a", "have": hash])
+    #expect(same.reply as NSDictionary == ["t": "screen", "id": 3, "tab": "a", "hash": hash, "same": true] as NSDictionary)
+    #expect(same.size < 600 && first.size > 20_000)
+    // номер запроса в метку не входит, а вопрос, подсказка и все остальное входят
+    source.suggestion = "почини тест"
+    let changed = try ask(["t": "screen", "id": 4, "tab": "a", "have": hash]).reply
+    #expect(changed["same"] == nil && changed["hash"] as? String != hash && changed["suggestion"] as? String == "почини тест")
+    // история берется кусками и метки не имеет
+    let piece = try ask(["t": "screen", "id": 5, "tab": "a", "from": 100, "to": 110, "have": hash]).reply
+    #expect(piece["hash"] == nil && (piece["lines"] as? [String])?.count == 10)
+}
+
 /// Вопрос открылся, пока телефон показывал прежний экран: «2» или Enter ответили бы на то, чего человек не видел.
 @MainActor
 @Test func keyNeedsTheMarkOfTheOpenQuestion() throws {

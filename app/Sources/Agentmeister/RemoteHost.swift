@@ -431,6 +431,12 @@ final class RemoteHost {
         handle(ch, msg)
     }
 
+    /// Метка всего, что в ответе screen, кроме номера запроса.
+    static func screenHash(_ screen: [String: Any]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: screen, options: [.sortedKeys])) ?? Data()
+        return Data(NoiseCrypto.sha256(data).prefix(8)).hex
+    }
+
     /// Номер запроса, который уходит обратно в ответе: число или строка. JSON с числом -1e400 разбирается в
     /// бесконечность, и ответ с ней не записать, поэтому такой запрос остается без номера.
     static func requestId(_ raw: Any?) -> Any? {
@@ -541,6 +547,8 @@ final class RemoteHost {
             if source != nil { out["keys"] = RemoteInput.extraKeys }
             // key сверяет mark с вопросом на экране
             if source != nil { out["keyMark"] = true }
+            // hash экрана и короткий ответ на have
+            if source != nil { out["screenHash"] = true }
             // прочитанные заметки (notes-read)
             if source != nil { out["notesRead"] = true }
             // остановка подзадач (subtask-stop)
@@ -595,6 +603,12 @@ final class RemoteHost {
             if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }
             if let model = screen.model { out["model"] = model.json }
             if let s = screen.subtasks { out["subtasks"] = s.json }
+            // живой экран опрашивают каждые секунды, а меняется он редко: у кого такой же, тому хватит короткого ответа
+            if from == nil, to == nil {
+                let hash = Self.screenHash(out)
+                if msg["have"] as? String == hash { return answer(["t": "screen", "tab": tab, "hash": hash, "same": true]) }
+                out["hash"] = hash
+            }
             answer(out)
         case "preview":
             guard let source, let info = source.previewSession(tab),

@@ -58,6 +58,8 @@ final class RemoteMacSession: ObservableObject {
     /// Просьбы без ответа: что просили -> номер и когда. Дольше десяти минут не помним: это уже новая просьба.
     private var unanswered: [String: (req: String, at: Date)] = [:]
     static let unansweredFor: TimeInterval = 600
+    /// Последний полученный экран и его метка.
+    private var lastScreen: (tab: String, hash: String, screen: RemoteScreen)?
     /// Канал и вкладка, о которой просили сообщать. У нового канала просить надо заново.
     private var watching: (link: ObjectIdentifier, tab: String)?
     private let keys: RemoteMacKeys
@@ -333,8 +335,16 @@ final class RemoteMacSession: ObservableObject {
         }
     }
 
-    /// Видимый экран вкладки.
-    func screen(_ tab: String) async throws -> RemoteScreen { RemoteScreen(wire: try await ask("screen", ["tab": tab])) }
+    /// Видимый экран вкладки. Не изменился с прошлого раза, и тот Mac присылает только метку.
+    func screen(_ tab: String) async throws -> RemoteScreen {
+        let had = lastScreen?.tab == tab ? lastScreen : nil
+        let reply = try await ask("screen", had.map { ["tab": tab, "have": $0.hash] } ?? ["tab": tab])
+        let hash = reply["hash"] as? String
+        if reply["same"] as? Bool == true, let had, had.hash == hash { return had.screen }
+        let screen = RemoteScreen(wire: reply)
+        lastScreen = hash.map { (tab, $0, screen) }
+        return screen
+    }
 
     /// Строки истории [from, to) над экраном, в счете терминала того Mac.
     func history(_ tab: String, from: Int, to: Int) async throws -> RemoteScreen {
