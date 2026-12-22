@@ -180,17 +180,7 @@ final class ProxyBrowser {
         // путь без пробелов: gh и другие программы делят BROWSER по пробелам
         let dir = URL(fileURLWithPath: AppDirs.cache).appendingPathComponent("app/bin")
         let file = dir.appendingPathComponent("agentmeister-browse")
-        let script = """
-        #!/bin/sh
-        # Открывает ссылку через приложение Agentmeister: во встроенном браузере или в профиле Chrome, оба через mihomo.
-        # Его ставит BROWSER во вкладках через proxy. Файл пишет приложение при запуске.
-        for u in "$@"; do
-          enc=$(/usr/bin/python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$u") || exit 1
-          # вкладка, из которой ссылка: приложение откроет ее через подписку этой вкладки
-          /usr/bin/open "agentmeister://browse?url=$enc&tab=${AGENTMEISTER_TAB:-}&place=auto" || exit 1
-        done
-
-        """
+        let script = helperScript(browse: LoginEnvironment.besideCLI("libexec/agentmeister/lib/browse.py"))
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             if (try? String(contentsOf: file, encoding: .utf8)) != script {
@@ -202,6 +192,40 @@ final class ProxyBrowser {
             return nil
         }
     }()
+
+    /// Текст помощника. Строгой сессии open закрыт, поэтому в ней ссылку передает browse.py файлом-запросом
+    /// (takeOpenRequests). Без него, у CLI старой версии, остается прежний путь.
+    nonisolated static func helperScript(browse: String?) -> String {
+        let quoted = browse.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" } ?? "''"
+        return """
+        #!/bin/sh
+        # Открывает ссылку через приложение Agentmeister: во встроенном браузере или в профиле Chrome, оба через mihomo.
+        # Его ставит BROWSER во вкладках через proxy. Файл пишет приложение при запуске.
+        browse=\(quoted)
+        if [ "${MNRH_PROXY_STRICT:-}" = 1 ] && [ -f "$browse" ]; then
+          exec /usr/bin/python3 "$browse" --agent "$@"
+        fi
+        for u in "$@"; do
+          enc=$(/usr/bin/python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$u") || exit 1
+          # вкладка, из которой ссылка: приложение откроет ее через подписку этой вкладки
+          /usr/bin/open "agentmeister://browse?url=$enc&tab=${AGENTMEISTER_TAB:-}&place=auto" || exit 1
+        done
+
+        """
+    }
+}
+
+extension BrowseRequest {
+    /// Открыть запрос: по ссылке agentmeister://browse или файлом из строгой сессии. tab вкладка, из которой он
+    /// пришел. false: подписки больше нет, мимо нее страница не идет.
+    @MainActor func open(tab spec: LaunchSpec?, proxy: AppState.Proxy?) -> Bool {
+        guard let route = resolve(tabProxied: spec?.proxied == true, tabVia: spec?.subscription, proxy: proxy) else { return false }
+        // открытый диалог входа забирает страницу себе, где бы ни открывались остальные
+        if auto, let url, ProxyBrowser.shared.offer(url) { return true }
+        let chrome = inChrome(linkPlace: BrowserSettings.linkPlace, signIn: spec?.signIn == true || spec?.signInDialog == true)
+        BrowserLauncher.open(url, chrome: chrome, route: route, proxy: proxy)
+        return true
+    }
 }
 
 /// Выход окна в сеть: порт mihomo или другой Mac, хранилище cookie и пояс. Один на все вкладки окна.
@@ -228,6 +252,8 @@ final class BrowserExit: ObservableObject {
     /// Пояс страны выхода, который видят страницы. Язык WebKit остается системным, см. BrowserIdentity.install.
     private(set) var identity: BrowserIdentity
     private(set) var holding = false
+    /// Правила для окна другого Mac: страницы из интернета не видят его домашнюю сеть (RemoteLan).
+    private var lan: WKContentRuleList?
     private var ticket: ProxyHold.Ticket?
     private let pages = NSHashTable<BrowserModel>.weakObjects()
 
@@ -254,6 +280,7 @@ final class BrowserExit: ObservableObject {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store
         identity.install(in: config)
+        if let lan { config.userContentController.add(lan) }
         // proxy WebKit касается только HTTP, а WebRTC шлет UDP напрямую и выдает сайту настоящий IP. Через proxy
         // RTCPeerConnection выключен. Публичного ключа нет, скрытый сеттер _setPeerConnectionEnabled: ищет KVC
         if proxied && config.preferences.responds(to: NSSelectorFromString("_setPeerConnectionEnabled:")) {
@@ -275,6 +302,7 @@ final class BrowserExit: ObservableObject {
         guard let p = NWEndpoint.Port(rawValue: UInt16(clamping: port)) else { return }
         var proxy = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: p))
         proxy.allowFailover = false
+        if let remote { proxy.applyCredential(username: remote.user, password: remote.password) }
         proxy.excludedDomains = ["localhost", "127.0.0.1", "::1"]
         store.proxyConfigurations = [proxy]
     }
@@ -314,9 +342,13 @@ final class BrowserExit: ObservableObject {
     private func hold(_ remote: RemoteMacTunnel) {
         Task { [weak self] in
             do {
-                let port = try await remote.start()
+                let port = try await remote.start(), rules = try await RemoteLan.ruleList()
                 // окно закрыли, пока тот Mac отвечал
                 guard let self, self.holding else { return remote.stop() }
+                if self.lan == nil {
+                    self.lan = rules
+                    self.pages.allObjects.forEach { $0.webView.configuration.userContentController.add(rules) }
+                }
                 self.port = port
                 self.up(BrowserIdentity(zone: remote.route?.zone, language: nil))
             } catch {
@@ -484,6 +516,22 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
         return true
     }
 
+    /// Адрес, который открывает человек или окно, а не страница.
+    private var asked: URL?
+
+    /// Страница из интернета зовет на адрес домашней сети того Mac.
+    private func refusesLan(_ url: URL, _ action: WKNavigationAction) -> Bool {
+        let main = action.targetFrame?.isMainFrame ?? true
+        defer { if main { asked = nil } }
+        guard let remote, RemoteLan.isPrivate(url), ![.reload, .backForward].contains(action.navigationType), asked?.host != url.host,
+              !RemoteLan.isPrivate(webView.url ?? opener?.webView.url) else { return false }
+        if main {
+            error = L(ProxyBrowser.shared.lang).t("Страница хотела открыть \(url.host ?? ""), это домашняя сеть \(remote.macName). Если он тебе нужен, набери адрес сам",
+                                                  "The page tried to open \(url.host ?? ""), which is \(remote.macName)'s home network. If you need it, type the address yourself")
+        }
+        return true
+    }
+
     /// restoring: вернуть странице место и историю из прошлого раза, если они есть.
     func load(_ url: URL, restoring: Bool = false) {
         asleep = nil
@@ -502,6 +550,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
             pending = url
             return
         }
+        asked = url
         if let restored {
             self.restored = nil
             webView.interactionState = restored
@@ -523,7 +572,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
         }
         guard exit.check() else { return }
         if let failed { return load(failed) }
-        if webView.url == nil, let url = URL(string: address) { webView.load(URLRequest(url: url)) } else { webView.reload() }
+        if webView.url == nil, let url = URL(string: address) { load(url) } else { webView.reload() }
     }
 
     /// WebKit сообщает адрес, как только страница начала переход, а на экране еще прежняя. Переход на чужой сайт, который
@@ -653,6 +702,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
             if action.targetFrame?.isMainFrame ?? true { _ = refusesLoopback(url) }
             return .cancel
         }
+        if refusesLan(url, action) { return .cancel }
         // ⌘-клик по ссылке открывает ее в новой вкладке, эта остается на экране
         if let tabs, action.navigationType == .linkActivated, action.modifierFlags.contains(.command), ["http", "https"].contains(scheme) {
             tabs.add(from: self, select: false).load(url)

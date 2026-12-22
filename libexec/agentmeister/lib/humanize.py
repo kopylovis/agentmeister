@@ -2,10 +2,9 @@ import json
 import os
 import re
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CACHE, CLAUDE_HOME, HOME, UUID_RE, badge, lang, read_config, tilde, tr, write_config
+from mnrhlib import CACHE, CLAUDE_HOME, HOME, UUID_RE, add_log, badge, lang, read_config, tilde, tr, write_config
 import claude_settings
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
@@ -264,9 +263,12 @@ def install_hooks():
                  f"✓ added hooks {', '.join(added)} to {tilde(SETTINGS)}"))
     if not os.path.exists(SLASH_FILE):
         from slash import EXTRA_SLASH
-        os.makedirs(os.path.dirname(SLASH_FILE), exist_ok=True)
-        with open(SLASH_FILE, "w") as f:
-            f.write(EXTRA_SLASH["humanize"])
+        try:
+            os.makedirs(os.path.dirname(SLASH_FILE), exist_ok=True)
+            with open(SLASH_FILE, "w") as f:
+                f.write(EXTRA_SLASH["humanize"])
+        except PermissionError:
+            return True  # из сессии через proxy папка команд закрыта (shared_rules.py), команду поставит setup
         print(f"✓ /humanize → {tilde(SLASH_FILE)}")
     return True
 
@@ -312,11 +314,7 @@ def rules_text():
 
 
 def log(line):
-    try:
-        with open(LOG, "a") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
-    except OSError:
-        pass
+    add_log(LOG, line)
 
 
 def mark(sid, name, value=None):

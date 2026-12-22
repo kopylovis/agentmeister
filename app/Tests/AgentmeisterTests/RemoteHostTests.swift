@@ -125,6 +125,35 @@ private func sha(_ token: String) -> String { Data(SHA256.hash(data: Data(token.
     #expect(rig.saved.last?.first?.kind == "mac")
 }
 
+/// Версия приложения из hello лежит у телефона, старое приложение, которое ее не называет, отмечено пустой записью.
+@MainActor
+@Test func phoneTellsItsAppVersionInHello() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: "")])
+    func enter(_ sid: UInt32, _ hello: [String: Any]) throws {
+        rig.open(sid)
+        rig.data(sid, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+        try phone.finish(try #require(rig.lastData(sid)))
+        rig.data(sid, try phone.seal(hello))
+    }
+    try enter(1, ["t": "hello"])
+    #expect(rig.saved.last?.first?.app == RemoteStore.App())
+    try enter(2, ["t": "hello", "app": ["platform": "ios", "version": "0.1.1", "build": 33]])
+    #expect(rig.saved.last?.first?.app == .init(platform: "ios", version: "0.1.1", build: 33))
+    // тем же hello телефон проверяет связь, версию в нем он может и не повторить; лишний раз файл не пишется
+    let saves = rig.saved.count
+    rig.data(2, try phone.seal(["t": "hello"]))
+    rig.data(2, try phone.seal(["t": "hello", "app": ["platform": "ios", "version": "0.1.1", "build": 33]]))
+    #expect(rig.saved.count == saves)
+    // чужой текст в строку устройства не попадает
+    rig.data(2, try phone.seal(["t": "hello", "app": ["platform": "ios", "version": "1.0\nхитрая строка"]]))
+    #expect(rig.saved.last?.first?.app == RemoteStore.App())
+    // вернулся на старую сборку
+    try enter(3, ["t": "hello", "app": ["platform": "android", "version": "0.1.0", "build": 76]])
+    try enter(4, ["t": "hello"])
+    #expect(rig.saved.last?.first?.app == RemoteStore.App())
+}
+
 @MainActor
 @Test func remoteSessionAcceptsOnlyPairedPhonesWithFreshUniqueHellos() throws {
     var known = Phone()
@@ -436,11 +465,13 @@ final class FakeTabs: RemoteTabSource {
         }
     }
     var parallel: [RemoteParallelTask] = []
+    var slowParallel = false
     var finished: [String] = []
     var runs: [RemoteParallelRun] = []
     func remoteParallelNew(_ task: RemoteParallelTask) async -> Result<RemoteOpened, RemoteRefusal> {
         guard task.project == RemoteProject.id("/Users/x/ledger") else { return .failure(.noProject) }
         if task.text == "без git" { return .success(.reason("not a git repository")) }
+        if slowParallel { try? await Task.sleep(for: .milliseconds(100)) }
         parallel.append(task)
         tabs.append(RemoteTab(id: "par", title: task.text, project: "ledger · par/x", agent: "claude", status: "busy", direct: false,
                               subscription: task.via, exit: "KZ", strict: false, readOnly: false, parent: task.from))
@@ -1114,6 +1145,7 @@ final class FakeApprovals: RemoteApprovalSource {
     let box = try #require(e.sealed(key: key))
     let got = try #require(RemotePushEvent.open(box, key: key, kind: "approval"))
     #expect(got["tab"] as? String == "t1" && got["project"] as? String == "agentmeister" && got["ask"] as? String == "permission")
+    #expect(got["rid"] as? String == "r1")
     // другой вид в aad или чужой ключ не открывают
     #expect(RemotePushEvent.open(box, key: key, kind: "done") == nil)
     #expect(RemotePushEvent.open(box, key: Data(repeating: 8, count: 32).b64u, kind: "approval") == nil)
@@ -1742,9 +1774,213 @@ private final class FakeWeb: RemoteWebSource {
     rig.data(1, try phone.seal(["t": "web-data", "sid": 2, "data": chunk.base64EncodedString().prefix(4000).description]))
     let afterOld = rig.frames.count
     #expect(afterOld == before)
-    rig.data(1, try phone.seal(["t": "web-data", "sid": 1, "data": Data("abc".utf8).base64EncodedString()]))
+    // и не по кадру, а набрав 64 КБ: мелкие куски https иначе забивали бы очередь телефона подтверждениями
+    let part = Data(count: 24 * 1024)
+    for _ in 0..<2 { rig.data(1, try phone.seal(["t": "web-data", "sid": 1, "data": part.base64EncodedString()])) }
+    let early = rig.frames.count
+    #expect(early == before)
+    rig.data(1, try phone.seal(["t": "web-data", "sid": 1, "data": part.base64EncodedString()]))
     let afterNew = rig.frames.count
     #expect(afterNew == before + 1)
+}
+
+/// Телефон на медленной связи: кадры ждут в очереди, как у ретранслятора, пока он их не прочтет.
+@MainActor
+private final class SlowPhone {
+    let rig: Rig
+    var phone = Phone()
+    let web = FakeWeb()
+    private var seen = 0
+    /// Не прочитанное телефоном: на 65-м ретранслятор закрыл бы канал.
+    private(set) var waiting: [[String: Any]] = []
+    var got: [Int: Int] = [:]
+    var closed: Set<Int> = []
+
+    init() throws {
+        rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+        rig.host.web = web
+        rig.open(1)
+        rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+        try phone.finish(try #require(rig.lastData(1)))
+        seen = rig.frames.count
+    }
+
+    func say(_ obj: [String: Any]) throws {
+        rig.data(1, try phone.seal(obj))
+        try pull()
+    }
+
+    func pull() throws {
+        while seen < rig.frames.count {
+            waiting.append(try phone.open(Data(rig.frames[seen].dropFirst(5))))
+            seen += 1
+        }
+    }
+
+    func open(_ id: Int) throws {
+        try say(["t": "web-open", "id": id, "window": 512 * 1024])
+    }
+
+    /// Прочесть n кадров. Потоки из [stuck] страница не читает: байты дошли, но подтверждения нет.
+    func read(_ n: Int, stuck: Set<Int> = []) throws {
+        for _ in 0..<min(n, waiting.count) {
+            let m = waiting.removeFirst(), sid = m["sid"] as? Int ?? 0
+            switch m["t"] as? String {
+            case "web": try say(["t": "web-data", "sid": sid, "data": Data("GET /".utf8).base64EncodedString()])
+            case "web-data":
+                let bytes = Data(base64Encoded: m["data"] as! String)!.count
+                got[sid, default: 0] += bytes
+                if !stuck.contains(sid), !closed.contains(sid) { try say(["t": "web-ack", "sid": sid, "bytes": bytes]) }
+            case "web-closed": closed.insert(sid)
+            default: break
+            }
+        }
+    }
+
+    /// mihomo отдает потокам все, что они готовы прочесть.
+    func serve(_ streams: some Sequence<FakeWebStream>, _ bytes: Int = 24 * 1024) throws {
+        var more = true
+        while more {
+            more = false
+            for s in streams where !s.paused && !s.closed {
+                s.onData(Data(count: bytes))
+                more = true
+            }
+        }
+        try pull()
+    }
+}
+
+/// Шесть загрузок сразу на медленной связи: в пути меньше 40 кадров на весь канал, и ретранслятор его не закрывает.
+@MainActor
+@Test func heavyPageDoesNotOverfillThePhoneQueue() throws {
+    let p = try SlowPhone()
+    for id in 1...6 { try p.open(id) }
+    try p.read(6)
+    #expect(p.waiting.isEmpty)
+    var most = 0
+    for _ in 0..<60 {
+        try p.serve(p.web.streams)
+        most = max(most, p.waiting.count)
+        #expect(p.waiting.count < 40)  // при 24 КБ в кадре это меньше мегабайта
+        try p.read(7)
+    }
+    #expect(most > 30)
+    // места хватает всем поровну
+    #expect(p.got.count == 6 && p.got.values.min() ?? 0 > (p.got.values.max() ?? 0) / 2)
+    // много соединений с мелкими ответами упираются в тот же предел
+    let q = try SlowPhone()
+    for id in 1...48 { try q.open(id) }
+    try q.read(48)
+    try q.serve(q.web.streams, 100)
+    #expect(q.waiting.count == RemoteWebLine.maxFrames + RemoteWebLine.probes)
+}
+
+/// Поток, который страница не читает, и закрытые потоки место в канале навсегда не занимают.
+@MainActor
+@Test func stuckAndClosedStreamsDoNotBlockTheOthers() throws {
+    let p = try SlowPhone()
+    for id in 1...4 { try p.open(id) }
+    try p.read(4)
+    // два видео на паузе заняли весь канал: дальше их кадры дошли, а подтвердить их некому
+    let stuck: Set<Int> = [1, 2]
+    for _ in 0..<20 {
+        try p.serve(p.web.streams.prefix(2))
+        try p.read(100, stuck: stuck)
+        try p.serve(p.web.streams.dropFirst(2))
+        try p.read(100, stuck: stuck)
+    }
+    #expect(p.got[3, default: 0] > 2 << 20 && p.got[4, default: 0] > 2 << 20)
+
+    // телефон закрыл потоки, байты которых еще в пути: подтверждений о них не будет
+    let q = try SlowPhone()
+    for id in 1...3 { try q.open(id) }
+    try q.read(3)
+    try q.serve(q.web.streams.prefix(2))
+    #expect(q.waiting.count > 30)
+    for sid in 1...2 {
+        q.closed.insert(sid)
+        try q.say(["t": "web-close", "sid": sid])
+    }
+    try q.serve(q.web.streams.dropFirst(2))
+    #expect(q.waiting.count < 40)
+    try q.read(1000)
+    for _ in 0..<10 {
+        try q.serve(q.web.streams.dropFirst(2))
+        try q.read(1000)
+    }
+    #expect(q.got[3, default: 0] > 1 << 20)
+}
+
+/// mihomo закрыл соединение, пока конец страницы ждал места: закрытие приходит после последних байт.
+@MainActor
+@Test func closingWaitsForTheRestOfTheStream() throws {
+    let p = try SlowPhone()
+    for id in 1...2 { try p.open(id) }
+    try p.read(2)
+    try p.serve(p.web.streams.prefix(1))
+    let sent = p.web.streams[1]
+    var pushed = 0
+    while !sent.paused {
+        sent.onData(Data(count: 24 * 1024))
+        pushed += 24 * 1024
+    }
+    sent.onClose()
+    try p.pull()
+    #expect(!p.waiting.contains { $0["t"] as? String == "web-closed" })
+    try p.read(1000)
+    try p.pull()
+    try p.read(1000)
+    #expect(p.got[2] == pushed && p.closed == [2])
+}
+
+/// Ответ на просьбу открыть вкладку потерялся вместе со связью: повтор с тем же req получает ту же вкладку.
+@MainActor
+@Test func repeatedOpenGetsTheSameTab() async throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let source = FakeTabs()
+    rig.host.source = source
+    func connect(_ sid: UInt32) throws {
+        rig.t = rig.t.addingTimeInterval(1)
+        rig.open(sid)
+        rig.data(sid, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+        try phone.finish(try #require(rig.lastData(sid)))
+    }
+    func ask(_ sid: UInt32, _ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(sid, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(sid)))
+    }
+    try connect(1)
+    #expect(try ask(1, ["t": "hello", "id": 1])["openReq"] as? Bool == true)
+    let start = source.tabs.count
+    let new: [String: Any] = ["t": "new", "id": 2, "project": RemoteProject.id("/Users/x/ledger"), "agent": "claude", "text": "тесты", "req": "n1"]
+    #expect(try ask(1, new)["tab"] as? String == "new")
+    try connect(2)
+    let again = try ask(2, new.merging(["id": 3]) { $1 })
+    #expect(again["t"] as? String == "opened" && again["tab"] as? String == "new" && again["repeat"] as? Bool == true && again["id"] as? Int == 3)
+    #expect(source.tabs.count == start + 1)
+    // другой req и старый телефон без него открывают новую
+    _ = try ask(2, new.merging(["req": "n2"]) { $1 })
+    _ = try ask(2, new.filter { $0.key != "req" })
+    _ = try ask(2, new.filter { $0.key != "req" })
+    #expect(source.tabs.count == start + 4)
+    // отказ не запоминается: причину могли исправить
+    source.directDefault = true
+    #expect(try ask(2, new.merging(["req": "n3"]) { $1 })["error"] as? String == "route")
+    source.directDefault = false
+    #expect(try ask(2, new.merging(["req": "n3"]) { $1 })["tab"] as? String == "new")
+
+    // параллельная задача создается не сразу: связь оборвалась раньше, повтор ждет ту же
+    source.slowParallel = true
+    let task: [String: Any] = ["t": "parallel-new", "id": 5, "project": RemoteProject.id("/Users/x/ledger"), "text": "почини", "req": "p1"]
+    rig.data(2, try phone.seal(task))
+    try connect(3)
+    let before = rig.frames.count
+    rig.data(3, try phone.seal(task))
+    for _ in 0..<200 where rig.frames.count == before { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(try phone.open(try #require(rig.lastData(3)))["tab"] as? String == "par" && source.parallel.count == 1)
+    #expect(try ask(3, task)["repeat"] as? Bool == true && source.parallel.count == 1)
 }
 
 /// Тот же вопрос "Do you want to proceed?", но уже о другой команде: нажатие с телефона туда не попадает.
@@ -1785,6 +2021,78 @@ private final class FakeWeb: RemoteWebSource {
     source.choice = safe
     #expect(try ask(press)["t"] as? String == "ok")
     #expect(try ask(marked)["t"] as? String == "ok")
+}
+
+/// Экран не изменился: телефон получает метку, а не весь экран еще раз.
+@MainActor
+@Test func sameScreenIsNotSentAgain() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let source = FakeTabs()
+    rig.host.source = source
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> (size: Int, reply: [String: Any]) {
+        rig.data(1, try phone.seal(obj))
+        let data = try #require(rig.lastData(1))
+        return (data.count, try phone.open(data))
+    }
+    #expect(try ask(["t": "hello", "id": 1]).reply["screenHash"] as? Bool == true)
+    let first = try ask(["t": "screen", "id": 2, "tab": "a"])
+    let hash = try #require(first.reply["hash"] as? String)
+    #expect(hash.range(of: "^[0-9a-f]{16}$", options: .regularExpression) != nil)
+    let same = try ask(["t": "screen", "id": 3, "tab": "a", "have": hash])
+    #expect(same.reply as NSDictionary == ["t": "screen", "id": 3, "tab": "a", "hash": hash, "same": true] as NSDictionary)
+    #expect(same.size < 600 && first.size > 20_000)
+    // номер запроса в метку не входит, а вопрос, подсказка и все остальное входят
+    source.suggestion = "почини тест"
+    let changed = try ask(["t": "screen", "id": 4, "tab": "a", "have": hash]).reply
+    #expect(changed["same"] == nil && changed["hash"] as? String != hash && changed["suggestion"] as? String == "почини тест")
+    // история берется кусками и метки не имеет
+    let piece = try ask(["t": "screen", "id": 5, "tab": "a", "from": 100, "to": 110, "have": hash]).reply
+    #expect(piece["hash"] == nil && (piece["lines"] as? [String])?.count == 10)
+}
+
+/// Вопрос открылся, пока телефон показывал прежний экран: «2» или Enter ответили бы на то, чего человек не видел.
+@MainActor
+@Test func keyNeedsTheMarkOfTheOpenQuestion() throws {
+    let rule = String(repeating: "─", count: 40)
+    func dialog(_ command: String) -> [String] { [rule, " Bash command", "", command, " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"] }
+    let shown = try #require(RemoteInput.dialogChoice(dialog("git status"))), other = try #require(RemoteInput.dialogChoice(dialog("rm -rf build")))
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let source = FakeTabs()
+    rig.host.source = source
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func press(_ key: String, _ mark: String? = nil) throws -> String? {
+        rig.data(1, try phone.seal(["t": "key", "id": 1, "tab": "a", "key": key].merging(mark.map { ["mark": $0] } ?? [:]) { $1 }))
+        let got = try phone.open(try #require(rig.lastData(1)))
+        return got["error"] as? String ?? got["t"] as? String
+    }
+    rig.data(1, try phone.seal(["t": "hello", "id": 1]))
+    #expect(try phone.open(try #require(rig.lastData(1)))["keyMark"] as? Bool == true)
+    #expect(try press("2") == "ok" && press("enter", shown.mark) == "ok")  // вопроса нет
+    source.choice = shown
+    let before = source.typed.count
+    #expect(try press("2") == "waiting" && press("enter") == "waiting" && press("y", other.mark) == "waiting")
+    #expect(source.typed.count == before)
+    #expect(try press("2", shown.mark) == "ok" && press("enter", shown.mark) == "ok")
+    for key in ["esc", "ctrl-c", "up", "down", "ctrl-o", "ctrl-e"] { #expect(try press(key) == "ok") }
+    // оценка сессии над полем ввода берет только цифры
+    source.choice = RemoteChoice(kind: "survey", title: nil, question: "How is Claude doing this session?", options: [.init(key: "1", label: "Bad"), .init(key: "0", label: "Dismiss")])
+    #expect(try press("1") == "waiting" && press("enter") == "ok" && press("1", source.choice?.mark) == "ok")
+
+    // разрешение, которое телефон показывает своим листом или еще не показал: метки нет, клавишей не ответить
+    let lines = ["⏺ Запускаю"] + dialog("rm -rf build")
+    #expect(RemoteInput.question(lines, agent: "claude", choice: nil, sheet: true) == RemoteKeyQuestion(mark: nil))
+    #expect(RemoteInput.question(lines, agent: "claude", choice: nil, sheet: false) == RemoteKeyQuestion(mark: nil))
+    #expect(RemoteInput.question(lines, agent: "claude", choice: other, sheet: false)?.mark == other.mark)
+    // меню без известных пунктов и поле ввода
+    #expect(RemoteInput.question(["⏺ Готово", rule, " Select model", "   Opus"], agent: "claude", choice: nil, sheet: false) == nil)
+    #expect(RemoteInput.question(["⏺ Готово", rule, "❯ ", rule, "  opus"], agent: "claude", choice: nil, sheet: true) == nil)
 }
 
 /// Телефон уснул, а канал еще числится открытым: событие приходит через push, когда канал закрылся.

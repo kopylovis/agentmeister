@@ -103,7 +103,10 @@ until `x`. A new QR code, closing the window with the QR code or locking the Mac
 5. The phone's first transport message is `{"t": "hello"}`. Only after it does the Mac ask for the code. Another Mac
    adds `"kind": "mac"` to every `hello`, here and in sessions, and the Mac stores that in `phones.json`. The
    computer's name alone doesn't tell a Mac from a phone. A Mac that doesn't send `kind` is recognized by its
-   notification key (`alertPub`).
+   notification key (`alertPub`). A phone adds its app to `hello` the same way, `"app": {"platform": "android" | "ios",
+   "version": "0.1.1", "build": 76}`, and another Mac sends `"platform": "mac"`. The Mac keeps it in `phones.json` and shows
+   the version on the device's row. `version` is up to 32 characters of letters, digits, `.`, `+` and `-`. If the first
+   `hello` of a session has no `app`, the app is older than this field, and the Mac asks to update it.
 6. After confirmation the Mac saves the phone's key, the model and the date, and removes the one-time token from
    the relay. Over the channel it gives the phone a permanent relay token,
    `{"t": "paired", "id", "token", "relay", "mailbox", "name"}`, where `name` is the Mac's name. Only the token's hash stays on the relay (section 7).
@@ -276,16 +279,16 @@ without `id`. A refusal is `{"t": "error", "id": ..., "error": code}`. The codes
 
 | Request | Answer | What it does |
 |---|---|---|
-| `hello` | `hello {v, name?, translate?, restart?, status?, queueEdit?, notesRead?, subtaskStop?, changes?, parallel?, search?, screenEvents?, alerts?, at?, keys?, agents?, oriModel?, direct?, newFiles?, moveToClaude?, models?}` | checks the channel; `name` is the Mac's name, which the phone uses in place of the default one; `translate: true` if the Mac has a translation key (below); `restart: true` if the Mac understands `app-restart`; `status: true` if it understands `status`, `mode-set` and `update`; `queueEdit: true` if the Mac understands `queue-edit`; `notesRead: true` if it understands `notes-read`; `subtaskStop: true` if it understands `subtask-stop`; `changes: true` if it understands `project`, `changes` and `diff`; `parallel: true` if it understands `parallel-…`; `search: true` if it understands `search` and `read`; `screenEvents: true` if it understands `screen-watch`; `alerts: true` if it understands `alerts`, and then `at` is the Mac's time in Unix seconds; `keys` are the keys it understands beyond the first versions; `agents` are the agents installed on the Mac (`claude`, `codex`, `agy`, `ori`), and the phone offers a new session only with them, while a missing field means a Mac older than Ori Code; `oriModel` is the default Ori Code model on the Mac; `direct: true` if it opens sessions with `direct: true`; `newFiles: true` if `file` takes `project`; `moveToClaude: true` if it understands `move-to-claude`; `models: true` if it understands `models` and `model-set` |
+| `hello {app?, kind?}` | `hello {v, name?, translate?, restart?, status?, queueEdit?, notesRead?, subtaskStop?, changes?, parallel?, search?, screenEvents?, alerts?, at?, keys?, agents?, oriModel?, direct?, newFiles?, moveToClaude?, models?, openReq?, keyMark?, screenHash?}` | checks the channel; `name` is the Mac's name, which the phone uses in place of the default one; `translate: true` if the Mac has a translation key (below); `restart: true` if the Mac understands `app-restart`; `status: true` if it understands `status`, `mode-set` and `update`; `queueEdit: true` if the Mac understands `queue-edit`; `notesRead: true` if it understands `notes-read`; `subtaskStop: true` if it understands `subtask-stop`; `changes: true` if it understands `project`, `changes` and `diff`; `parallel: true` if it understands `parallel-…`; `search: true` if it understands `search` and `read`; `screenEvents: true` if it understands `screen-watch`; `alerts: true` if it understands `alerts`, and then `at` is the Mac's time in Unix seconds; `keys` are the keys it understands beyond the first versions; `agents` are the agents installed on the Mac (`claude`, `codex`, `agy`, `ori`), and the phone offers a new session only with them, while a missing field means a Mac older than Ori Code; `oriModel` is the default Ori Code model on the Mac; `direct: true` if it opens sessions with `direct: true`; `newFiles: true` if `file` takes `project`; `moveToClaude: true` if it understands `move-to-claude`; `models: true` if it understands `models` and `model-set`; `openReq: true` if it recognizes a repeated `req` when opening tabs (below); `keyMark: true` if `key` compares `mark` with the question on the screen; `screenHash: true` if `screen` answers `have` with `same` |
 | `tabs` | `tabs {tabs}` | the list of tabs; after it the Mac sends `tabs` without `id` on its own when the list changes |
-| `screen {tab, from?, to?}` | `screen {tab, lines, runs, suggestion?, draft?, meter?, first?, oldest?, rows?, cols?, card?, fills?, prompts?, choice?, subtasks?, model?}` | the tab's visible screen as lines, cut at the top if it doesn't fit into 48,000 bytes; with `from` and `to`, a piece of the history above the screen |
+| `screen {tab, from?, to?, have?}` | `screen {tab, hash?, same?, lines, runs, suggestion?, draft?, meter?, first?, oldest?, rows?, cols?, card?, fills?, prompts?, choice?, subtasks?, model?}` | the tab's visible screen as lines, cut at the top if it doesn't fit into 48,000 bytes; with `from` and `to`, a piece of the history above the screen |
 | `send {tab, text, req, now?, answerMark?}` | `sent {req, repeat?}` | a prompt to an agent tab, with Enter as a separate write after 0.25–1 s, otherwise Claude Code takes it for a line break in the paste. With `now: true` Claude Code gets "send now" instead of Enter (Ctrl+Enter, the chord Ctrl+X Ctrl+S), so a busy agent gets the prompt now and not in the queue. While a permission request, question or plan is open in place of the input, the Mac refuses with `waiting`: the text would answer it |
 | `card-key {tab, key, headline}` | `ok` | a button of a note card, only while the card is on the screen (`gone`) |
-| `key {tab, key}` | `ok` | a key, one of `esc`, `ctrl-c`, `up`, `down`, `enter`, `tab`, `y`, `n`, `0`–`5`, and those the Mac lists in `keys` of its `hello`: `ctrl-o` opens and closes Claude Code's full transcript, `ctrl-e` shows all of it, `send-now` sends what is already in the Claude Code prompt without waiting for the turn to end (`bad-key` for other agents) |
+| `key {tab, key, mark?}` | `ok` | a key, one of `esc`, `ctrl-c`, `up`, `down`, `enter`, `tab`, `y`, `n`, `0`–`5`, and those the Mac lists in `keys` of its `hello`: `ctrl-o` opens and closes Claude Code's full transcript, `ctrl-e` shows all of it, `send-now` sends what is already in the Claude Code prompt without waiting for the turn to end (`bad-key` for other agents). With a question on the screen the key goes through only with its `mark`, otherwise `waiting` (below) |
 | `projects` | `projects {projects, routes?}` | projects for a new session, with `id` (a hash of the path), `name` and `icon?` (the icon id, as for tabs), without the path; `routes` are the routes to choose from (below) |
-| `new {project, agent, text?, via?, direct?, model?}` | `opened {tab}` | a new `claude`, `codex`, `agy` or `ori` tab, over the default route without `via`, over the cascade with `via: ""`, otherwise through this subscription; `model` is the Ori Code model (an OpenRouter id), without it the default model on the Mac |
+| `new {project, agent, text?, via?, direct?, model?, req?}` | `opened {tab}` | a new `claude`, `codex`, `agy` or `ori` tab, over the default route without `via`, over the cascade with `via: ""`, otherwise through this subscription; `model` is the Ori Code model (an OpenRouter id), without it the default model on the Mac |
 | `sessions {project, agent?}` | `sessions {project, items}` | the project's latest saved sessions for "Resume" in the new session sheet, as in the Mac's sidebar (below) |
-| `new {project, agent, resume, via?, direct?}` | `opened {tab}` | resume a saved session from `sessions`; the route is as for a new one, and a session already open in a tab answers with that tab without a second launch |
+| `new {project, agent, resume, via?, direct?, req?}` | `opened {tab}` | resume a saved session from `sessions`; the route is as for a new one, and a session already open in a tab answers with that tab without a second launch |
 | `app-restart` | `ok` | restart Agentmeister, like "Restart…" in the app menu; tabs and sessions come back, agents in the middle of an answer stop (the phone asks before this). The answer arrives before the restart, then the channel closes, and the phone reconnects when the Mac is back |
 | `status` | `status {modes, update?}` | the agentmeister modes on the Mac (`humanize`, `translate`, `guard`, `notify`, `buildlog`, `lid`) as `{name: on}`, and the app update: `version` installed, `state` (`idle`, `checking`, `current`, `found`, `failed`), `found` the new version, `ready` the one downloaded and waiting for a restart, `auto: false` if it has to be installed on the Mac itself. Without `update` this build doesn't update itself. After the first request the Mac sends the event `status` whenever any of it changes |
 | `mode-set {mode, on}` | `ok` | switch a mode; the answer comes when it is switched. `bad-request` for a mode the Mac doesn't have, `failed` if it didn't switch |
@@ -303,8 +306,8 @@ without `id`. A refusal is `{"t": "error", "id": ..., "error": code}`. The codes
 | `project {project}` | `project {project, name, icon?, git, branch?, dirty, commits, todos, parallel}` | the project screen with the latest commits `{sha, at, subject}`, the backlog `{text, done}` and parallel tasks `{branch, task, ahead, dirty, running, tab?}`. `git: false` if the folder isn't in git. It takes seconds to collect; if that fails, `failed` |
 | `changes {project}` or `changes {tab}` | `changes {branch?, files, total}` | uncommitted changes of the project or of the tab's folder (below) |
 | `diff {project or tab, path, from?}` | `diff {key, text, next?, cut?}` | the diff of a file from these changes (below) |
-| `parallel-new {project, text, via?, tab?, fork?}` | `opened {tab}` or `opened {reason}` | a parallel task, Claude Code in a new branch and worktree (below) |
-| `parallel-open {project, branch, agent, text?, via?, direct?, model?}` | `opened {tab}` or `opened {reason}` | an agent in the task's worktree, the fields are as for `new`; a tab already open answers with itself. If the branch doesn't exist, `gone`; if the agent is running in another window, `live` |
+| `parallel-new {project, text, via?, tab?, fork?, req?}` | `opened {tab}` or `opened {reason}` | a parallel task, Claude Code in a new branch and worktree (below) |
+| `parallel-open {project, branch, agent, text?, via?, direct?, model?, req?}` | `opened {tab}` or `opened {reason}` | an agent in the task's worktree, the fields are as for `new`; a tab already open answers with itself. If the branch doesn't exist, `gone`; if the agent is running in another window, `live` |
 | `parallel-finish {project, branch, action, force?}` | `ok` | finish the task with `pr` (push, wait for CI, merge), `merge` (merge locally) or `drop` (throw away). The answer comes right away, the progress is in `parallel-runs` |
 | `parallel-runs {project}` | `parallel-runs {items}` | the project's task finishes as `{branch, action, phase, text}`, where `phase` is `running`, `done` or `failed` |
 | `search {text}` | `found {items, exact}` | search across all Claude Code and Codex conversations (below) |
@@ -314,7 +317,7 @@ without `id`. A refusal is `{"t": "error", "id": ..., "error": code}`. The codes
 | `preview {tab, link, offset}` | `preview {name, offset, size, data}` | Base64 chunk of a Codex file preview. Byte offsets start at zero and advance by 32768. |
 | `file {tab, req, name, size, part, parts, data}` | `file-part {req, part}`, for the last part `file {req, path}` | a file for the agent in parts, the phone inserts the path into the prompt |
 | `file {project, req, …}` | as above | the same for the first prompt of a new session, which has no tab yet; with both `tab` and `project`, `bad-request` |
-| `move-to-claude {tab, direct}` | `opened {tab}` | a new Claude Code tab with this Codex tab's context, in the same folder and over the same route. `direct` is the route the person saw when confirming. If the tab runs over another one by now, has no saved session or isn't Codex, `gone` |
+| `move-to-claude {tab, direct, req?}` | `opened {tab}` | a new Claude Code tab with this Codex tab's context, in the same folder and over the same route. `direct` is the route the person saw when confirming. If the tab runs over another one by now, has no saved session or isn't Codex, `gone` |
 
 A tab in `tabs` has `id`, `title`, `project` (the name, without the path), `agent` (`claude`, `codex`, `agy`, `ori`, `terminal`),
 `status` (`waiting`, `busy`, `idle`, `exited`, `unknown`; Codex and Antigravity have no status, and Ori Code's comes from its server), `direct`, `sub`
@@ -331,6 +334,10 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
   `preview`. The Mac checks it against Markdown links in the current session's Codex replies. Only regular project
   files of supported types qualify. Hidden paths and symlinks are excluded. The response holds a JPEG up to 2048 px
   on the long side or a 32 KiB text excerpt. The total limit is 2 MiB.
+- `hash` (16 hex) covers everything in the answer except `id` and `hash` itself. It is there only for the live screen, without
+  `from` and `to`. The phone keeps the last screen and sends its `hash` as `have`. If the screen is still the same, the
+  answer is `{"t": "screen", "tab": …, "hash": …, "same": true}` without the rest, and the phone keeps showing what it has.
+  The phone doesn't compute the hash itself, it only returns it. An older Mac ignores `have` and sends the screen whole.
 - `suggestion` is Claude Code's hint in the empty input field (dim text that the agent offers to send
   next). The phone shows it as a placeholder in its input line and as an insert button. No hint, no field.
 - `draft` is text already in the Claude Code input field on the Mac, typed there or put there by Chat in main session
@@ -377,6 +384,13 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
   A Claude Code dialog whose options have no numbers (the folder trust question: "❯ No, exit", "Yes, I trust this
   folder", "Enter to confirm") still arrives as `kind: "dialog"` with keys `1`, `2`, … in screen order. For such a dialog
   the Mac doesn't type the digit: it moves the selection with arrow keys from where it is now and presses Enter.
+- `mark` in `key` is the `mark` of the `choice` the phone is showing now, if there is one. The question could have opened while
+  the phone was still showing the earlier screen, and `enter`, `y` or a digit would answer something the person hasn't
+  seen. So with a question on the screen the Mac takes these keys only with its `mark`. With another one or without it the
+  answer is `waiting`, and the phone fetches the screen. A permission the phone shows as a sheet has no `mark`, so it isn't
+  answered with keys at all. `esc`, `ctrl-c`, `up`, `down`, `ctrl-o` and `ctrl-e` always go through, `survey` guards only
+  digits, and menus the Mac doesn't recognize as a question (`/model`, `/config`) take every key. Antigravity's dialogs
+  aren't recognized. The Mac's `hello` has `keyMark: true`.
 - `card-key {tab, key, headline}`, answered with `ok`, presses a card button. The Mac presses it only if the card with this
   headline and this button is still on the screen, otherwise `gone`, because a bare digit would land in the input field or in a permission dialog.
 - `meter` is the session's context and the subscription limits, for Claude Code and Codex. `context {used, size?}` gives the tokens in the
@@ -405,8 +419,9 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
   `asked: true`. The agent ends when the session gets to that request, and a repeat within two minutes doesn't write it a second time. The refusals are `gone`
   (no longer running), and for an agent also `waiting` (the session is waiting for an answer to a question or a permission) and `draft` (there is text in its field).
   A parallel task is closed by a regular `close` of its tab.
-- `file` is a file of up to 100 MB (video from the phone; a Mac on an earlier version accepts up to 20 MB and answers `bad-file`) in parts of 32 KB (`data` in base64, the last part is shorter), in order, the next one after
-  `file-part`. `parts` = size / 32 KB rounded up, and `req` is made up by the phone (up to 64 characters from
+- `file` is a file of up to 100 MB (video from the phone; a Mac on an earlier version accepts up to 20 MB and answers `bad-file`) in parts of 32 KB (`data` in base64, the last part is shorter), in order. The next part doesn't have to wait
+  for `file-part`. Up to 8 parts go ahead without an answer, and the answers come in the same order. After a dropped connection the
+  sender goes on with the first unconfirmed part, with the same `req`. `parts` = size / 32 KB rounded up, and `req` is made up by the phone (up to 64 characters from
   `[A-Za-z0-9_-]`). A repeat of a part already accepted is confirmed again. The Mac forgets an incomplete file after 2 minutes
   without new parts. A completed one stays in `~/.cache/agentmeister/remote/uploads/<time>-<req>/<name>` for a week (the folder name takes the first 8 characters of `req`), and
   the path arrives in the last answer. The errors are `bad-file` (size, order, name), `no-tab`, `read-only`, `exited`.
@@ -441,6 +456,13 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
   one subscription, since then there is only the cascade), `cascadeExit`, the cascade's exit country, and `defaults`, the default routes
   on the Mac for `claude`, `codex`, `agy`, `ori` and `browser`, `{mode, via?}`, where `mode` is `proxy` (`via` is the subscription, without it
   the cascade), `direct` or `ask`. The phone puts this default in the picker and lets the user change it.
+- `req` in `new`, `parallel-new`, `parallel-open` and `move-to-claude` is the phone's own number for the action, up to 64
+  characters, as in `send`. A repeat with the same `req` gets the earlier answer with `repeat: true` and doesn't open a
+  second tab; while a parallel task is still being created, the repeat waits for the same one. A refusal and `opened {reason}`
+  aren't remembered, so the action can be tried again. The Mac keeps the last 64 answers until it quits. The
+  phone keeps `req` together with the draft until an answer arrives, for `send` too, so pressing the button again after a
+  lost connection repeats the same action. It repeats on its own only if the Mac has `openReq: true`. An older one ignores
+  the field and would open a second tab.
 - `new` never weakens the route on its own. A direct session opens only with `direct: true`, which the client sends after the person picked
   it; `direct` with `via`, or any value but `true`, gives `bad-request`. Without `via` the session takes the agent's
   default route through proxy, and if the agent's default is "direct" or "ask", or proxy isn't configured, the Mac
@@ -486,7 +508,15 @@ The browser in the phone app goes online through the Mac's proxy, like proxy bro
 phone (`127.0.0.1`), which carries each of its connections as a stream over the channel to the mihomo HTTP port on the Mac. mihomo itself
 parses CONNECT and regular requests, the Mac only moves bytes. It is off until "Browser through this Mac's proxy" is turned on
 on the Mac (Settings › Remote access). Another Mac opens links from tabs or a browser without a tab the same way, through
-its own port on `127.0.0.1` and a window with its own cookies. `localhost` doesn't open from there, because WebKit reaches it bypassing the proxy.
+its own port on `127.0.0.1` and a window with its own cookies. The local proxy asks for a random password that only its own
+browser window has and answers the rest with 407. It removes `Proxy-Authorization` from the first request of a connection
+and passes the bytes after it as they are. The window opens every connection with `CONNECT`, plain `http` too, so what
+follows already belongs to the site. `localhost` doesn't open from there, because WebKit reaches it bypassing the proxy.
+
+mihomo sends private IPv4 addresses (10/8, 172.16/12, 192.168/16, 169.254/16) straight to the Mac's home network. The Mac can't tell from the bytes
+which page asks for them, so the side with the browser guards them. Such an address opens only if the person typed it, or from a page that
+is on a private address itself. On a page from the internet, images, requests, frames and WebSocket to these addresses are blocked, and so
+are navigations and redirects there. Only addresses matter. A name goes to the proxy server, where it can't reach the home network.
 
 - `web-open {via?, window?}`, answered with `web {sid, zone?, language?, exit?, window?}`, opens a new stream to the route's port. `via` is the subscription (of the tab
   it was opened from, or the choice in the "New" sheet), `""` or an unknown one is the cascade, and without it the browser's default route. `zone` and `language` are those of the exit country, and the phone
@@ -532,13 +562,15 @@ The FCM message has `data: {kind, box?}`. For iPhone the same message has an `ap
 `waiting` (the agent is waiting for an answer) or `done` (the agent finished its turn). `box` is there if the phone sent `key`. It is
 base64url without `=` of `nonce (12 bytes) || AES-256-GCM(key, nonce, text, aad)`, where aad = UTF-8
 `agentmeister-push/1` + a 0 byte + `kind`. The text is the JSON
-`{tab?, title, project, agent, ask?, text, at}`:
+`{tab?, title, project, agent, ask?, rid?, text, at}`:
 
 - `tab` is the tab id, and tapping the push opens it; `title` (up to 120 characters) and `project` (up to 60) are the tab's
   title and the project; `agent` is `claude`, `codex`, `agy` or `ori`; for `waiting` and `done` of an Ori tab, `text` comes from its
   server, the question with its options while it waits for an answer, and the last answer after a turn;
 - `ask` for `approval` is `permission`, `question` or `plan`; `text` (up to 500 characters) is the tool and the command or an explanation
   for a permission, the question itself for a question, and empty otherwise;
+- `rid` (16 hex) for `approval` is the request's id from `approvals`: tapping the push can open that very request, and the
+  phone can remove its own notification once `approval-gone` comes. An older Mac doesn't send it;
 - `at` is the time of the event in Unix seconds.
 
 Google and the relay see the time, the kind of event and the phone's token, but not the text. The push key doesn't require

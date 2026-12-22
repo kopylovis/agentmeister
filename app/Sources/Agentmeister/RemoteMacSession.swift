@@ -55,6 +55,11 @@ final class RemoteMacSession: ObservableObject {
     private var webEarly: [Int: [RemoteWebEvent]] = [:]
     /// Отправленное в поток, которое тот Mac еще не подтвердил, и кто ждет места. Только у Mac, который подтверждает.
     private var webOut: [Int: (window: Int, unacked: Int, next: (() -> Void)?)] = [:]
+    /// Просьбы без ответа: что просили -> номер и когда. Дольше десяти минут не помним: это уже новая просьба.
+    private var unanswered: [String: (req: String, at: Date)] = [:]
+    static let unansweredFor: TimeInterval = 600
+    /// Последний полученный экран и его метка.
+    private var lastScreen: (tab: String, hash: String, screen: RemoteScreen)?
     /// Канал и вкладка, о которой просили сообщать. У нового канала просить надо заново.
     private var watching: (link: ObjectIdentifier, tab: String)?
     private let keys: RemoteMacKeys
@@ -223,7 +228,7 @@ final class RemoteMacSession: ObservableObject {
             // байты могут прийти раньше, чем поток начнут слушать
             if let sid = message["sid"] as? Int, web[sid] == nil { webEarly[sid] = [] }
         case "web-data":
-            if let sid = message["sid"] as? Int, let data = (message["data"] as? String).flatMap({ Data(base64Encoded: $0) }) { webEvent(sid, .data(data)) }
+            if let sid = message["sid"] as? Int, let data = message["data"] as? Data { webEvent(sid, .data(data)) }
         case "web-ack":
             guard let sid = message["sid"] as? Int, let bytes = message["bytes"] as? Int, var out = webOut[sid] else { break }
             out.unacked = max(0, out.unacked - bytes)
@@ -282,13 +287,36 @@ final class RemoteMacSession: ObservableObject {
     }
 
     /// Запрос с номером req: связь оборвалась посередине, он уходит еще раз, и тот Mac узнает повтор.
-    private func repeating(_ type: String, _ fields: [String: Any], tries: Int) async throws -> [String: Any] {
+    private func repeating(_ type: String, _ fields: [String: Any], tries: Int, extra: TimeInterval = 0) async throws -> [String: Any] {
         for _ in 1..<tries {
             do {
-                return try await ask(type, fields)
+                return try await ask(type, fields, extra: extra)
             } catch RemoteMacError.closed, RemoteMacError.timeout {}
         }
-        return try await ask(type, fields)
+        return try await ask(type, fields, extra: extra)
+    }
+
+    /// То, что второй раз делать нельзя: запрос агенту, новая вкладка. Ответа не было, и человек нажимает еще раз:
+    /// просьба уходит с прежним req, и тот Mac узнает повтор, даже если связь за это время пересоздали.
+    private func once(_ type: String, _ fields: [String: Any], tries: Int = 1, extra: TimeInterval = 0) async throws -> [String: Any] {
+        let same = Self.requestKey(type, fields)
+        unanswered = unanswered.filter { now().timeIntervalSince($0.value.at) < Self.unansweredFor }
+        let req = unanswered[same]?.req ?? UUID().uuidString
+        unanswered[same] = (req, now())
+        do {
+            let reply = try await repeating(type, fields.merging(["req": req]) { a, _ in a }, tries: tries, extra: extra)
+            unanswered[same] = nil
+            return reply
+        } catch {
+            // отказ это тоже ответ: следующая такая же просьба уже новая
+            if case .refused = error as? RemoteMacError { unanswered[same] = nil }
+            throw error
+        }
+    }
+
+    private static func requestKey(_ type: String, _ fields: [String: Any]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
+        return type + " " + String(decoding: data, as: UTF8.self)
     }
 
     /// Просить тот Mac сообщать об изменениях экрана. false: не умеет или такой вкладки нет, остается опрос.
@@ -307,8 +335,16 @@ final class RemoteMacSession: ObservableObject {
         }
     }
 
-    /// Видимый экран вкладки.
-    func screen(_ tab: String) async throws -> RemoteScreen { RemoteScreen(wire: try await ask("screen", ["tab": tab])) }
+    /// Видимый экран вкладки. Не изменился с прошлого раза, и тот Mac присылает только метку.
+    func screen(_ tab: String) async throws -> RemoteScreen {
+        let had = lastScreen?.tab == tab ? lastScreen : nil
+        let reply = try await ask("screen", had.map { ["tab": tab, "have": $0.hash] } ?? ["tab": tab])
+        let hash = reply["hash"] as? String
+        if reply["same"] as? Bool == true, let had, had.hash == hash { return had.screen }
+        let screen = RemoteScreen(wire: reply)
+        lastScreen = hash.map { (tab, $0, screen) }
+        return screen
+    }
 
     /// Строки истории [from, to) над экраном, в счете терминала того Mac.
     func history(_ tab: String, from: Int, to: Int) async throws -> RemoteScreen {
@@ -318,25 +354,50 @@ final class RemoteMacSession: ObservableObject {
     /// Запрос агенту. now: отправить сразу, а не в очередь. Связь оборвалась посередине, запрос уходит еще раз с тем же
     /// номером: тот Mac узнает повтор и второй раз агенту его не отправит.
     func send(_ tab: String, text: String, now: Bool = false, answerMark: String? = nil) async throws {
-        var fields: [String: Any] = ["tab": tab, "text": text, "req": UUID().uuidString]
+        var fields: [String: Any] = ["tab": tab, "text": text]
         if now { fields["now"] = true }
         if let answerMark { fields["answerMark"] = answerMark }
-        _ = try await repeating("send", fields, tries: 2)
+        _ = try await once("send", fields, tries: 2)
     }
+
+    /// Столько частей файла уходит, не дожидаясь подтверждения. По одной 100 МБ это 3200 ожиданий: больше пяти минут
+    /// при задержке 100 мс на любой скорости.
+    static let partsAhead = 8
 
     /// Файл для агента частями по порядку. Возвращает путь на том Mac, он встает в запрос.
     func upload(_ place: RemoteAttachments.Place, name: String, data: Data, progress: (Double) -> Void = { _ in }) async throws -> String {
         let target = switch place { case .tab(let id): ["tab": id]; case .project(let id): ["project": id] }
         let size = RemoteUploads.partSize, parts = (data.count + size - 1) / size, req = UUID().uuidString
-        for part in 0..<parts {
-            let from = data.startIndex + part * size
-            let chunk = data[from..<min(from + size, data.endIndex)]
-            let fields: [String: Any] = ["req": req, "name": name, "size": data.count, "part": part, "parts": parts, "data": chunk.base64EncodedString()]
-            let reply = try await repeating("file", fields.merging(target) { $1 }, tries: 4)
-            progress(Double(part + 1) / Double(parts))
-            if part == parts - 1, let path = reply["path"] as? String, !path.isEmpty { return path }
+        // сколько частей тот Mac уже подтвердил. После обрыва отправка идет с этого места: лишнее он просто подтвердит еще раз.
+        var accepted = 0, tries = 4
+        while true {
+            let before = accepted
+            do {
+                let link = try await online()
+                var next = accepted, flying: [RemoteMacLink.Reply] = []
+                while accepted < parts {
+                    while next < parts, flying.count < Self.partsAhead {
+                        let from = data.startIndex + next * size
+                        let chunk = data[from..<min(from + size, data.endIndex)]
+                        let fields: [String: Any] = ["req": req, "name": name, "size": data.count, "part": next, "parts": parts, "data": chunk.base64EncodedString()]
+                        // на медленной сети часть ждет и тех, что ушли перед ней
+                        flying.append(try link.begin("file", fields.merging(target) { $1 }, timeout: timing.request * Double(flying.count + 1)))
+                        next += 1
+                    }
+                    let reply = try await link.answer(flying.removeFirst())
+                    accepted += 1
+                    progress(Double(accepted) / Double(parts))
+                    if accepted == parts, let path = reply["path"] as? String, !path.isEmpty { return path }
+                }
+                throw RemoteMacError.broken("no path")
+            } catch let error as RemoteMacError {
+                switch error {
+                case .closed, .timeout: tries = accepted > before ? 4 : tries - 1
+                default: throw error
+                }
+                if tries <= 0 { throw error }
+            }
         }
-        throw RemoteMacError.broken("no path")
     }
 
     /// Перевод запроса на английский ключом того Mac. Без text в reason причина для человека.
@@ -383,8 +444,12 @@ final class RemoteMacSession: ObservableObject {
         }
     }
 
-    /// Клавиша из списка RemoteInput.keys.
-    func key(_ tab: String, _ key: String) async throws { _ = try await ask("key", ["tab": tab, "key": key]) }
+    /// Клавиша из списка RemoteInput.keys. mark: вопрос, который здесь видно. Там уже другой, отказ waiting.
+    func key(_ tab: String, _ key: String, mark: String? = nil) async throws {
+        var fields = ["tab": tab, "key": key]
+        if let mark { fields["mark"] = mark }
+        _ = try await ask("key", fields)
+    }
 
     /// Ответ на вопрос с экрана. Вопроса там уже нет, отказ gone.
     func choose(_ tab: String, _ choice: RemoteChoice, key: String) async throws {
@@ -449,14 +514,17 @@ final class RemoteMacSession: ObservableObject {
     /// Контекст вкладки Codex в новый Claude Code на том Mac, возвращает id его вкладки. direct: маршрут, который
     /// человек видел в вопросе.
     func moveToClaude(_ tab: String, direct: Bool) async throws -> String {
-        guard let opened = try await ask("move-to-claude", ["tab": tab, "direct": direct])["tab"] as? String else { throw RemoteMacError.broken("no tab") }
+        guard let opened = try await once("move-to-claude", ["tab": tab, "direct": direct], tries: openTries)["tab"] as? String else { throw RemoteMacError.broken("no tab") }
         return opened
     }
 
     private func opened(_ fields: [String: Any]) async throws -> String {
-        guard let tab = try await ask("new", fields)["tab"] as? String else { throw RemoteMacError.broken("no tab") }
+        guard let tab = try await once("new", fields, tries: openTries)["tab"] as? String else { throw RemoteMacError.broken("no tab") }
         return tab
     }
+
+    /// Сам повторяет только с тем Mac, который узнает повтор: прежний открыл бы вторую вкладку.
+    private var openTries: Int { hello.canRepeatOpen ? 2 : 1 }
 
     /// «Не спать» и строгий режим вкладки. Строгий перезапускает ту же сессию.
     func set(_ tab: String, awake: Bool? = nil, strict: Bool? = nil) async throws {
@@ -493,7 +561,7 @@ final class RemoteMacSession: ObservableObject {
         if let via = task.via { fields["via"] = via }
         if let from = task.from { fields["tab"] = from }
         if task.fork { fields["fork"] = true }
-        return try Self.openedOrWhy(await ask("parallel-new", fields, extra: 90))
+        return try Self.openedOrWhy(await once("parallel-new", fields, tries: openTries, extra: 90))
     }
 
     /// Агент в ветке параллельной задачи.
@@ -504,7 +572,7 @@ final class RemoteMacSession: ObservableObject {
         fields["agent"] = agent
         if let text, !text.isEmpty { fields["text"] = text }
         if let model { fields["model"] = model }
-        return try Self.openedOrWhy(await ask("parallel-open", fields, extra: 15))
+        return try Self.openedOrWhy(await once("parallel-open", fields, tries: openTries, extra: 15))
     }
 
     private static func openedOrWhy(_ reply: [String: Any]) throws -> RemoteOpened {

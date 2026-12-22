@@ -112,6 +112,7 @@ struct PhoneChannels: View {
         GlassSection {
             HStack(spacing: 12) {
                 Text(l.t("На телефон", "To your phone")).font(.system(size: 17, weight: .semibold))
+                    .settingsAnchor(l.t("На телефон", "To your phone"))
                 Spacer()
                 Button { adding = true } label: { Label(l.t("Добавить канал", "Add channel"), systemImage: "plus") }
                     .buttonStyle(PillStyle(prominent: connected.isEmpty))

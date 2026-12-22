@@ -253,9 +253,11 @@ def build(out):
         "errors": {},
         "remote": {"relay": "https://relay.example.com", "page": "https://phone.example.com", "enabled": True, "token": True,
                    "key": "enclave", "phones": [{"id": "a1b2c3d4", "name": t("Work phone", "Рабочий телефон"), "device": "Pixel 10 Pro",
-                                                 "added": NOW - 9 * 86400},
+                                                 "added": NOW - 9 * 86400, "push": "text",
+                                                 "app": {"platform": "android", "version": "0.1.0", "build": 76}},
                                                 {"id": "b2c3d4e5", "name": t("Office MacBook", "MacBook на работе"), "device": "mbp-14-7c21",
-                                                 "added": NOW - 3 * 86400, "mac": True}]},
+                                                 "added": NOW - 3 * 86400, "mac": True,
+                                                 "app": {"platform": "mac", "version": "1.84.0"}}]},
         "notify": {"on": True, "after": 30, "sound": True, "soundName": "Prompt", "soundChoices": ["Prompt", "Basso", "Glass", "Ping", "Tink"], "away": 300,
                    "telegram": {"connected": True, "bot": "demo_agents_bot", "when": "away", "away": 300, "approve": True},
                    "phone": {"mode": "off", "configured": True},
@@ -385,6 +387,25 @@ def build(out):
             ("modes", "ok", t("modes: humanize on, translate off, guard off, notify on, buildlog on, lid on",
                               "режимы: humanize вкл, translate выкл, guard выкл, notify вкл, buildlog вкл, lid вкл"))]
     doctor = {"rows": [{"check": c, "level": lv, "text": text} for c, lv, text in rows]}
+    # раздел "Правила и скиллы": одна папка на двоих, разошедшиеся копии, сломанная ссылка и скиллы одного агента
+    def skill(name, state, agents, description, problems=(), **more):
+        homes = {"claude": H + "/.claude/skills/", "codex": H + "/.agents/skills/"}
+        return {"name": name, "state": state, "description": description, "problems": list(problems), "weight": 0,
+                "agents": {a: {"path": homes[a] + name, "real": homes[a] + name, "link": state == "ok", "broken": state == "broken"}
+                           for a in agents}, **more}
+    both = ("claude", "codex")
+    skills = {"skills": [
+        skill("code-review", "ok", both, t("Review the diff before a commit", "Проверить изменения перед коммитом")),
+        skill("deploy-checklist", "differs", both, t("Steps before a deploy", "Шаги перед выкладкой"),
+              differs=["SKILL.md", "check.sh"], newer="claude"),
+        skill("figma-tokens", "single", ("codex",), t("Colors and type from Figma", "Цвета и шрифты из Figma")),
+        skill("git-pr", "ok", both, t("Branch, PR and merge", "Ветка, PR и слияние")),
+        skill("old-lint", "broken", ("codex",), "", [t("the link leads nowhere", "ссылка никуда не ведет")]),
+        skill("release-notes", "ok", both, t("What's new for a release", "Что нового в выпуске")),
+        skill("sql-migrations", "copies", both, t("Safe Postgres migrations", "Безопасные миграции Postgres"))],
+        "rules": {"claude": {"path": H + "/.claude/CLAUDE.md", "real": H + "/rules/RULES.md", "bytes": 3480},
+                  "codex": {"path": H + "/.codex/AGENTS.md", "real": H + "/rules/RULES.md", "bytes": 3480}},
+        "load": {"claude": 4210, "codex": 5120}, "shared": True}
     # sessions clean --json для листа "Очистить лишние"
     clean = {"empty": [{"id": f"{i:08x}-0000-4000-8000-000000000000", "title": t(f"api · {i + 2} Nov, 1 prompt", f"api · {i + 2} нояб, 1 запрос"),
                         "size": 150_000} for i in range(14)],
@@ -412,7 +433,7 @@ def build(out):
                        ("app-state-search.json", search), ("app-state-usage.json", usage),
                        ("app-state-traffic.json", traffic), ("app-state-claude-limits.json", limits),
                        ("app-state-project.json", project), ("app-state-headsup.json", headsup),
-                       ("app-state-doctor.json", doctor), ("sessions-clean.json", clean)):
+                       ("app-state-doctor.json", doctor), ("app-state-skills.json", skills), ("sessions-clean.json", clean)):
         with open(os.path.join(out, name), "w") as f:
             json.dump(data, f, indent=1, ensure_ascii=False)
     for theme in PALETTES:

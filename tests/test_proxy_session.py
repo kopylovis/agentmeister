@@ -14,7 +14,22 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libexec/agentmeister/lib"))
 import proxy
+import proxy_sandbox
 import host_run
+
+# proxy.run переносит выключатели защиты в закрытый файл рядом с config: настоящие настройки тесты не трогают
+_CONFIG_DIR = tempfile.TemporaryDirectory()
+_CONFIG = patch.object(proxy.mnrhlib, "CONFIG", os.path.join(_CONFIG_DIR.name, "config"))
+
+
+def setUpModule():
+    _CONFIG.start()
+
+
+def tearDownModule():
+    _CONFIG.stop()
+    _CONFIG_DIR.cleanup()
+
 
 
 class ProxySetup(unittest.TestCase):
@@ -125,7 +140,7 @@ class StateGuard(unittest.TestCase):
                         self.assertIn('(subpath (param "MIHOMO_SUBS0")))', profile)
                         self.assertIn(f'(literal (param "MIHOMO_UP{len(ups) - 1}"))', profile)
                         # запреты последними: в профиле побеждает последнее подходящее правило
-                        self.assertTrue(profile.rstrip().endswith(proxy.sandbox_profile_lines()[-1]))
+                        self.assertTrue(profile.rstrip().endswith(proxy_sandbox.sandbox_profile_lines(proxy.guarded_paths())[-1]))
 
     def test_symlinked_state_is_closed_in_both_forms(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -752,7 +767,7 @@ assert subprocess.run(["/usr/bin/open", "-g", "-u", "about:blank"], capture_outp
             unix.listen()
             cmd = [sys.executable, "-c", client, str(Path(tmp) / "engine" / "run" / "docker.sock"),
                    str(Path(tmp) / "fixture")]
-            with patch.object(proxy, "CONTAINER_SOCKETS", (str(Path(tmp) / "engine"),)):
+            with patch.object(proxy_sandbox, "CONTAINER_SOCKETS", (str(Path(tmp) / "engine"),)):
                 subprocess.run(proxy.session_command(17890, cmd, claude=True, strict=True), check=True, timeout=10)
 
     def test_preflight_passes_in_the_real_strict_sandbox(self):

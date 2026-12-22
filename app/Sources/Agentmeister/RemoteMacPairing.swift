@@ -97,7 +97,8 @@ final class RemoteMacPairing: ObservableObject {
         channel.send(msg1)
         try await RemoteMacHandshake.read(hs, channel.receive(timeout: timeout))
         let ciphers = try hs.split()
-        channel.send(try NoiseCrypto.seal(ciphers.send, Data(#"{"t":"hello","kind":"mac"}"#.utf8)))
+        let hello: [String: Any] = ["t": "hello", "kind": "mac", "app": RemoteStore.App.current.json]
+        channel.send(try NoiseCrypto.seal(ciphers.send, JSONSerialization.data(withJSONObject: hello)))
         try Task.checkCancellation()
         if gen == generation { step = .confirm(sas: NoiseCrypto.sas(try hs.handshakeHash), expires: code.expires) }
 

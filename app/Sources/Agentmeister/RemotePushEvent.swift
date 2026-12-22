@@ -27,6 +27,8 @@ struct RemotePushEvent: Equatable {
                                   "text": Self.clip(text, Self.textLimit), "at": Int(at)]
         if let tab { out["tab"] = tab }
         if let ask { out["ask"] = ask }
+        // по нему телефон открывает сам запрос и убирает уведомление, когда на него ответили в другом месте
+        if kind == "approval", let rid { out["rid"] = rid }
         return out
     }
 

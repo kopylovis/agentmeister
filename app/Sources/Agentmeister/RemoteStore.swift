@@ -69,6 +69,39 @@ enum RemoteStore {
         var alertPub: String?
         /// "mac" у другого Mac: он называет себя так в `hello`. По имени компьютера его от телефона не отличить.
         var kind: String?
+        /// Приложение на этом устройстве, с его слов в `hello`. Пустая запись: вошло и версию не назвало, приложение
+        /// старое. nil: с тех пор, как Mac это спрашивает, устройство не входило.
+        var app: App?
+    }
+
+    struct App: Codable, Equatable {
+        /// android, ios или mac.
+        var platform: String?
+        var version: String?
+        var build: Int?
+
+        init(platform: String? = nil, version: String? = nil, build: Int? = nil) {
+            (self.platform, self.version, self.build) = (platform, version, build)
+        }
+
+        init(wire raw: Any?) {
+            guard let o = raw as? [String: Any], let platform = o["platform"] as? String, ["android", "ios", "mac"].contains(platform),
+                  let version = o["version"] as? String, version.range(of: "^[0-9A-Za-z.+-]{1,32}$", options: .regularExpression) != nil else { return }
+            (self.platform, self.version) = (platform, version)
+            build = (o["build"] as? NSNumber).flatMap { Int(exactly: $0.doubleValue) }
+        }
+
+        /// Этот Mac, когда он сам управляет другим.
+        static let current = App(platform: "mac", version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
+                                 build: (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init))
+
+        var json: [String: Any] {
+            var out: [String: Any] = [:]
+            if let platform { out["platform"] = platform }
+            if let version { out["version"] = version }
+            if let build { out["build"] = build }
+            return out
+        }
     }
 
     private struct PhonesFile: Codable { var phones: [Phone] }

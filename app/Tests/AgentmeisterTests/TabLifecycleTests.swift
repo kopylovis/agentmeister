@@ -21,6 +21,33 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
     #expect(workspace.selected == tabs[2].id)
 }
 
+@MainActor
+@Test func nextWaitingGoesRoundTheWaitingTabs() {
+    _ = NSApplication.shared
+    let workspace = Workspace()
+    let tabs = (0..<5).map { _ in TerminalTab(spec: spec()) }
+    defer { tabs.forEach { $0.terminate() } }
+    workspace.tabs = tabs
+    workspace.selected = tabs[0].id
+    #expect(workspace.nextWaiting() == nil)
+    #expect(workspace.attention.isEmpty)
+    // никто не ждет: к закончившей
+    tabs[2].rang = true
+    #expect(workspace.nextWaiting()?.id == tabs[2].id)
+    // ждущие важнее закончивших и идут по кругу
+    tabs[1].status = "waiting"
+    tabs[4].status = "waiting"
+    #expect(workspace.attention.map(\.id) == [tabs[1].id, tabs[4].id, tabs[2].id])
+    for expected in [1, 4, 1] {
+        let next = workspace.nextWaiting()
+        #expect(next?.id == tabs[expected].id)
+        workspace.selected = next?.id
+    }
+    // ждет только открытая: идти некуда
+    tabs[4].status = nil
+    #expect(workspace.nextWaiting() == nil)
+}
+
 @Test func tabShellReturnsTheExitCodeOfTheAgent() throws {
     for (job, code) in [("", 7), ("/usr/bin/true", 7), ("", 0)] {
         let task = Process()
@@ -80,9 +107,11 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
     defer { tab.terminate() }
     let old = try #require(tab.sessionId)
     tab.fresh()
-    let end = Date().addingTimeInterval(5)
+    // остановка и новый запуск идут через главный поток, а его занимает весь набор: на загруженном Mac это секунды
+    let end = Date().addingTimeInterval(30)
     while tab.sessionId == old, Date() < end { try await Task.sleep(for: .milliseconds(20)) }
-    #expect(tab.sessionId != old && tab.sessionId == tab.spec.oriSession && tab.spec.resumeId == nil)
+    try #require(tab.sessionId != old, "вкладка не запустилась заново")
+    #expect(tab.sessionId == tab.spec.oriSession && tab.spec.resumeId == nil)
 }
 
 @MainActor

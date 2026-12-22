@@ -423,7 +423,9 @@ final class RemoteMacMode: ObservableObject {
     }
 
     func selectWaiting() {
-        if let t = known.first(where: { $0.status == "waiting" }) { select(t.id) }
+        // следующая после выбранной, по кругу
+        let start = known.firstIndex { $0.id == selected }.map { $0 + 1 } ?? 0
+        if let t = (known[start...] + known[..<start]).first(where: { $0.status == "waiting" && $0.id != selected }) { select(t.id) }
     }
 
     /// Вписать текст в поле запроса вкладки, не отправляя. first: перед тем, что там уже набрано. Поля в этот момент
@@ -777,13 +779,14 @@ final class RemoteMacFeed: ObservableObject {
         return false
     }
 
-    private var keys: [String] = []
+    private var keys: [(key: String, mark: String?)] = []
     private var pressing = false
 
     /// Клавиша агенту. Стрелки нажимают быстрее, чем отвечает тот Mac, поэтому они уходят по очереди и не теряются.
     func press(_ key: String) {
         guard let session, keys.count < 30 else { return }
-        keys.append(key)
+        // вопрос, который видел человек, когда нажимал: пока клавиша ждет очереди, там может открыться другой
+        keys.append((key, screen?.choice?.mark))
         guard !pressing else { return }
         pressing = true
         Task {
@@ -792,7 +795,7 @@ final class RemoteMacFeed: ObservableObject {
                 // еще идет другое действие, например запрос
                 if sending { try? await Task.sleep(for: .milliseconds(30)); continue }
                 let key = keys.removeFirst()
-                guard self.session === session, await act({ try await $0.key(self.tab, key) }) else { return keys = [] }
+                guard self.session === session, await act({ try await $0.key(self.tab, key.key, mark: key.mark) }) else { return keys = [] }
             }
         }
     }

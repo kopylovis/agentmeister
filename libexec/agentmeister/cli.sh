@@ -121,6 +121,7 @@ Install
   agentmeister --harness claude install   install Claude Code from claude.ai
   agentmeister setup               commands, hooks, MCP server, zsh hook, proxy, promptsill (setup -h)
   agentmeister doctor              check the install
+  agentmeister skills              skills of Claude Code and Codex: copies that differ, broken links; link, unlink
   agentmeister app-state           state for the Agentmeister desktop app as JSON
   agentmeister lang [ru|en|auto]   interface language, auto follows the macOS language
   agentmeister defaults            mode and Remote Control for new sessions, update on /restart, /ask model
@@ -201,6 +202,7 @@ EOF
   agentmeister --harness claude install   установить Claude Code с claude.ai
   agentmeister setup               команды, хуки, MCP-сервер, хук zsh, прокси, promptsill (setup -h)
   agentmeister doctor              проверить установку
+  agentmeister skills              скиллы Claude Code и Codex: что разошлось, сломанные ссылки; link, unlink
   agentmeister app-state           состояние для десктопного Agentmeister в JSON
   agentmeister lang [ru|en|auto]   язык интерфейса, auto берет язык macOS
   agentmeister defaults            режим и Remote Control новых сессий, обновление при /restart, модель /ask
@@ -217,7 +219,64 @@ agentmeister lid setup разрешит не засыпать и с закрыт
 EOF
 }
 
+# conf_value <файл> <ключ>: значение как у mnrhlib.read_keys (последняя строка главная), без запуска процессов
+conf_value() {
+  local k v found=""
+  if [ -r "$1" ]; then
+    while IFS='=' read -r k v || [ -n "$k" ]; do
+      [ "${k//[[:space:]]/}" = "$2" ] && found="${v//[[:space:]]/}"
+    done < "$1"
+  fi
+  CONF_VALUE="$found"
+}
+
+# Хук идет на каждом шаге агента, а запуск Python стоит около 80 мс процессора. Здесь хук выходит сам, если Python
+# точно ничего бы не сделал. Когда не уверены, запускаем Python: он читает те же настройки.
+HOOK_INPUT=""
+badge_on() { [ -e "${XDG_STATE_HOME:-$HOME/.local/state}/promptsill/badges/$1.json" ]; }
+hook_idle() {
+  local file app sid
+  case "$1" in
+    guard-hook)
+      # выключатели защиты: свой файл, а пока его нет, config (mnrhlib.read_switches)
+      file="$(dirname "$CONF")/proxy/switches"
+      [ -e "$file" ] || file="$CONF"
+      conf_value "$file" guard
+      # guard выключили правкой файла, а метка в строке состояния осталась: ее уберет Python
+      [ "$CONF_VALUE" = off ] && ! badge_on mnrh-guard ;;
+    humanize-hook)
+      conf_value "$CONF" humanize
+      [ "$CONF_VALUE" != on ] && ! badge_on mnrh-humanize || return 1
+      # режим выключили посреди сессии: ее отметки снимает Python и говорит агенту, что правил больше нет
+      app="${CONF%/config}"
+      file="$HOME/.cache/${app##*/}/humanize"
+      compgen -G "$file/*.primed" >/dev/null || compgen -G "$file/*.hits" >/dev/null || return 0
+      HOOK_INPUT=$(cat)
+      [[ "$HOOK_INPUT" =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([0-9a-f-]+)\" ]] || return 1
+      sid="${BASH_REMATCH[1]}"
+      [ ! -e "$file/$sid.primed" ] && [ ! -e "$file/$sid.hits" ] ;;
+    buildlog-hook)
+      conf_value "$CONF" buildlog
+      [ "$CONF_VALUE" = off ] && return 0
+      # без имени сборщика (claude_buildlog.find_build) хуку делать нечего
+      HOOK_INPUT=$(cat)
+      case "$HOOK_INPUT" in
+        *gradle*|*xcodebuild*|*swift*|*npm*|*yarn*|*bun*|*pytest*|*py.test*|*make*) return 1 ;;
+      esac ;;
+  esac
+}
+run_hook() { # <файл в lib> <хук> [аргументы]
+  local script="$LIB/$1"; shift
+  hook_idle "$1" && exit 0
+  [ -n "$HOOK_INPUT" ] || exec /usr/bin/python3 "$script" "$@"
+  printf '%s' "$HOOK_INPUT" | /usr/bin/python3 "$script" "$@"
+  exit
+}
+
 case "${1:-}" in
+  guard-hook) run_hook claude_guard.py "$@" ;;
+  humanize-hook) run_hook humanize.py "$@" ;;
+  buildlog-hook) run_hook claude_buildlog.py "$@" ;;
   open) shift ;;
   proxy) shift; exec /usr/bin/python3 "$(dirname "$MENU")/proxy.py" "$@" ;;
   host-run) shift; exec /usr/bin/python3 "$LIB/host_run.py" "$@" ;;
@@ -236,6 +295,7 @@ case "${1:-}" in
   projects-dir) shift; exec /usr/bin/python3 "$LIB/app_state.py" projects-dir "$@" ;;
   restore) exec /usr/bin/python3 "$(dirname "$MENU")/claude_live.py" "$@" ;;
   doctor) shift; exec /usr/bin/python3 "$(dirname "$MENU")/doctor.py" "$@" ;;
+  skills) shift; exec /usr/bin/python3 "$LIB/skills_check.py" "$@" ;;
   lid) shift; exec /usr/bin/python3 "$(dirname "$MENU")/claude_lid.py" "$@" ;;
   alias) shift; exec /usr/bin/python3 "$(dirname "$MENU")/alias.py" "$@" ;;
   parallel) exec /usr/bin/python3 "$(dirname "$MENU")/claude_parallel.py" "$@" ;;
@@ -244,9 +304,9 @@ case "${1:-}" in
   statusline) shift; exec /usr/bin/python3 "$(dirname "$MENU")/claude_status.py" "$@" ;;
   translate-hook) grep -qsx "translate=on" "$CONF" || exit 0; exec /usr/bin/python3 "$(dirname "$MENU")/translate.py" "$@" ;;
   translate) exec /usr/bin/python3 "$(dirname "$MENU")/translate.py" "$@" ;;
-  humanize|humanize-hook) exec /usr/bin/python3 "$(dirname "$MENU")/humanize.py" "$@" ;;
-  buildlog|buildlog-hook) exec /usr/bin/python3 "$(dirname "$MENU")/claude_buildlog.py" "$@" ;;
-  guard|guard-hook) exec /usr/bin/python3 "$(dirname "$MENU")/claude_guard.py" "$@" ;;
+  humanize) exec /usr/bin/python3 "$(dirname "$MENU")/humanize.py" "$@" ;;
+  buildlog) exec /usr/bin/python3 "$(dirname "$MENU")/claude_buildlog.py" "$@" ;;
+  guard) exec /usr/bin/python3 "$(dirname "$MENU")/claude_guard.py" "$@" ;;
   # кнопки в Telegram или мост к телефону (приложение пишет remote-answers/state.json, пока он включен)
   approve-hook) grep -qsx "telegram_approve=on" "$CONF" || grep -qs '"on":true' "$(dirname "$CONF")/remote-answers/state.json" || exit 0
     exec /usr/bin/python3 "$(dirname "$MENU")/telegram_approve.py" "$@" ;;

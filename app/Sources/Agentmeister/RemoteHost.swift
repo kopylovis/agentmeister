@@ -59,6 +59,9 @@ final class RemoteHost {
         var device = ""
         /// Сопрягается другой Mac, с его слов.
         var isMac = false
+        /// Версия приложения из hello сопряжения и был ли в этом канале hello после него.
+        var app: RemoteStore.App?
+        var introduced = false
         var sas = ""
         /// Телефон спросил список вкладок: дальше Mac сам присылает его, когда он меняется.
         var watching = false
@@ -71,6 +74,9 @@ final class RemoteHost {
         var wantsStatus = false
         /// Потоки, которые ждут mihomo.
         var webWaiting = 0
+        /// Куски страниц, которым пока нет места в канале, по порядку прихода, и сколько таких уже в пути.
+        var webQueue: [(stream: Int, data: Data)] = []
+        var webLine = RemoteWebLine()
         /// Ответы, которые еще готовятся: git и agentmeister работают не мгновенно.
         var pending = 0
         /// Поиск по перепискам: новый запрос снимает прошлый, иначе по мере набора они шли бы все разом.
@@ -87,17 +93,30 @@ final class RemoteHost {
     }
 
     /// Поток браузера и сколько байт в нем еще в пути. Чтение у mihomo стоит, пока телефон не принял прежнее (window из
-    /// web-open) или пока сам Mac не успевает отправлять: иначе большая загрузка копилась бы в памяти.
+    /// web-open), пока кусок этого потока ждет места в канале или пока сам Mac не успевает отправлять: иначе большая
+    /// загрузка копилась бы в памяти.
     @MainActor
     private final class WebFlow {
         let window: Int?
         var stream: RemoteWebStream?
-        var unacked = 0
+        /// Байты, которые ушли телефону, и которые он подтвердил.
+        var sent = 0
+        var acked = 0
+        /// Неподтвержденные кадры: номер в канале и с какого байта потока начинается.
+        var frames: [(n: Int, start: Int)] = []
+        /// Последний кадр канала перед ответом `web`. Первое сообщение телефона об этом потоке значит, что ответ дошел,
+        /// а с ним и все, что ушло раньше.
+        var born: Int?
+        /// Куски в webQueue, и закрыл ли mihomo соединение: телефон узнает об этом после них.
+        var queued = 0
+        var ended = false
+        /// Байты телефона, принятые, но еще не подтвержденные ему.
+        var owed = 0
         private var paused = false
         init(window: Int?) { self.window = window }
 
         func update(held: Bool) {
-            let stop = held || window.map { unacked >= $0 } ?? false
+            let stop = held || queued > 0 || window.map { sent - acked >= $0 } ?? false
             guard stop != paused else { return }
             paused = stop
             stream?.pause(stop)
@@ -143,6 +162,9 @@ final class RemoteHost {
     var onUnheard: (String, [RemotePushEvent]) -> Void = { _, _ in }
     /// Окно потока браузера: столько байт в пути без подтверждения.
     static let webWindow = 512 * 1024
+    /// Принятое от телефона подтверждаем не по кадру, а набрав столько: у https много мелких кусков, и подтверждение на
+    /// каждый занимало бы место в очереди ретранслятора. Остаток меньше окна, поэтому телефон на нем не встанет.
+    static let webAckStep = 64 * 1024
     private var webHeld = false
     /// Вкладки для телефона. Без источника Mac отвечает на запросы о вкладках отказом.
     weak var source: RemoteTabSource?
@@ -157,6 +179,11 @@ final class RemoteHost {
     private var lastStatus: RemoteStatus?
     /// Номера недавних запросов send: повтор после обрыва связи не отправит запрос агенту второй раз.
     private var seenRequests: [String] = []
+    /// Открытые по просьбе телефона вкладки: «телефон req» -> ответ. Связь оборвалась до ответа, телефон просит еще
+    /// раз с тем же req и получает ту же вкладку, а не вторую.
+    private var opened: [(req: String, reply: [String: Any])] = []
+    /// То же, пока вкладка еще открывается: worktree параллельной задачи создается не сразу.
+    private var opening: [String: Task<Result<RemoteOpened, RemoteRefusal>, Never>] = [:]
     /// Последние события для других Mac: после сна и обрыва связи досылаем те, что еще в силе.
     private var recentAlerts: [RemotePushEvent] = []
     static let alertsKept = 50
@@ -391,6 +418,7 @@ final class RemoteHost {
             if ch.pairing {
                 guard let offer, offer.sid == ch.sid else { return drop(ch.sid, tellRelay: true) }
                 ch.isMac = msg["kind"] as? String == "mac"
+                ch.app = msg["app"].map(RemoteStore.App.init(wire:))
                 return onPairing(.confirm(device: ch.device, mac: ch.isMac, attemptsLeft: offer.attempts, expires: offer.expires))
             }
             // после сна того Mac прежний канал еще числится живым и занимает место на ретрансляторе
@@ -398,13 +426,28 @@ final class RemoteHost {
             onLiveChanged(liveCount)
         }
         if ch.pairing && ch.phoneId == nil { return }  // пока код не введен, канал пропускает только ожидание
-        if msg["t"] as? String == "hello", msg["kind"] as? String == "mac",
-           let i = phones.firstIndex(where: { $0.id == ch.phoneId }), phones[i].kind != "mac" {
-            // сопрягли до того, как Mac стал себя называть
-            phones[i].kind = "mac"
-            onPhonesChanged(phones)
-        }
+        if msg["t"] as? String == "hello" { introduced(ch, msg) }
         handle(ch, msg)
+    }
+
+    /// Что устройство сказало о себе в `hello`: другой ли это Mac и какая у него версия приложения.
+    private func introduced(_ ch: Channel, _ msg: [String: Any]) {
+        guard let i = phones.firstIndex(where: { $0.id == ch.phoneId }) else { return }
+        var phone = phones[i]
+        // сопрягли до того, как Mac стал себя называть
+        if msg["kind"] as? String == "mac" { phone.kind = "mac" }
+        // без версии о старом приложении говорит только первый hello канала: дальше им проверяют связь
+        if msg["app"] != nil || !ch.introduced && !ch.alertsOnly { phone.app = RemoteStore.App(wire: msg["app"]) }
+        ch.introduced = true
+        guard phone != phones[i] else { return }
+        phones[i] = phone
+        onPhonesChanged(phones)
+    }
+
+    /// Метка всего, что в ответе screen, кроме номера запроса.
+    static func screenHash(_ screen: [String: Any]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: screen, options: [.sortedKeys])) ?? Data()
+        return Data(NoiseCrypto.sha256(data).prefix(8)).hex
     }
 
     /// Номер запроса, который уходит обратно в ответе: число или строка. JSON с числом -1e400 разбирается в
@@ -457,6 +500,38 @@ final class RemoteHost {
                 }
             }
         }
+        /// Просьба открыть вкладку с номером req. nil: номера нет, старый телефон.
+        let openReq = (msg["req"] as? String).flatMap { $0.isEmpty || $0.count > 64 ? nil : (ch.phoneId ?? "") + " " + $0 }
+        /// Повтор просьбы, на которую вкладка уже открылась: прежний ответ.
+        func repeated() -> Bool {
+            guard let openReq, let old = opened.first(where: { $0.req == openReq })?.reply else { return false }
+            answer(old.merging(["repeat": true]) { a, _ in a })
+            return true
+        }
+        func remember(_ reply: [String: Any]) {
+            guard let openReq, reply["tab"] != nil else { return }
+            opened.append((openReq, reply))
+            if opened.count > 64 { opened.removeFirst(opened.count - 64) }
+        }
+        func answerOpened(_ tab: String) {
+            let reply = ["t": "opened", "tab": tab]
+            remember(reply)
+            answer(reply)
+        }
+        /// Открыть вкладку в фоне. Повтор, пока она открывается, ждет ее же.
+        func openLater(_ work: @escaping @MainActor () async -> Result<RemoteOpened, RemoteRefusal>) {
+            if repeated() { return }
+            guard ch.pending < Self.pendingLimit else { return refuse("busy") }
+            let task = openReq.flatMap { opening[$0] } ?? Task { [weak self] in
+                let result = await work()
+                if case .success(let opened) = result { remember(opened.json) }
+                if let openReq { self?.opening[openReq] = nil }
+                self?.refreshTabs()
+                return result
+            }
+            if let openReq { opening[openReq] = task }
+            later { await task.value.map(\.json) }
+        }
         if ch.alertsOnly {
             guard msg["t"] as? String == "hello" else { return refuse("not-allowed") }
             answer(["t": "hello", "v": 1, "name": Self.macName, "alerts": true, "at": now().timeIntervalSince1970])
@@ -483,6 +558,10 @@ final class RemoteHost {
             if source != nil { out["models"] = true }
             // клавиши сверх старого списка
             if source != nil { out["keys"] = RemoteInput.extraKeys }
+            // key сверяет mark с вопросом на экране
+            if source != nil { out["keyMark"] = true }
+            // hash экрана и короткий ответ на have
+            if source != nil { out["screenHash"] = true }
             // прочитанные заметки (notes-read)
             if source != nil { out["notesRead"] = true }
             // остановка подзадач (subtask-stop)
@@ -504,6 +583,8 @@ final class RemoteHost {
             if source != nil { out["newFiles"] = true }
             // контекст вкладки Codex в новый Claude Code (move-to-claude)
             if source != nil { out["moveToClaude"] = true }
+            // повтор new, parallel-new, parallel-open и move-to-claude с тем же req второй вкладки не открывает
+            if source != nil { out["openReq"] = true }
             answer(out)
         case "tabs":
             guard let source else { return refuse("unsupported") }
@@ -535,6 +616,12 @@ final class RemoteHost {
             if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }
             if let model = screen.model { out["model"] = model.json }
             if let s = screen.subtasks { out["subtasks"] = s.json }
+            // живой экран опрашивают каждые секунды, а меняется он редко: у кого такой же, тому хватит короткого ответа
+            if from == nil, to == nil {
+                let hash = Self.screenHash(out)
+                if msg["have"] as? String == hash { return answer(["t": "screen", "tab": tab, "hash": hash, "same": true]) }
+                out["hash"] = hash
+            }
             answer(out)
         case "preview":
             guard let source, let info = source.previewSession(tab),
@@ -698,6 +785,7 @@ final class RemoteHost {
             }
         case "new" where msg["resume"] != nil:
             guard let source else { return refuse("unsupported") }
+            if repeated() { return }
             // продолжение без запроса: у codex resume его не передать, а открытая вкладка его бы потеряла
             guard let session = msg["resume"] as? String, !session.isEmpty, session.count <= 64, msg["text"] == nil,
                   let route = RemoteRoute(wire: msg) else {
@@ -705,16 +793,17 @@ final class RemoteHost {
             }
             switch source.remoteResume(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
                                        session: session, route: route) {
-            case .success(let id): answer(["t": "opened", "tab": id])
+            case .success(let id): answerOpened(id)
             case .failure(let r): refuse(r.rawValue)
             }
         case "new":
             guard let source else { return refuse("unsupported") }
+            if repeated() { return }
             guard let route = RemoteRoute(wire: msg) else { return refuse("bad-request") }
             switch source.remoteOpen(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
                                      prompt: msg["text"] as? String, route: route,
                                      model: msg["model"] as? String) {
-            case .success(let id): answer(["t": "opened", "tab": id])
+            case .success(let id): answerOpened(id)
             case .failure(let r): refuse(r.rawValue)
             }
         case "history":
@@ -732,11 +821,12 @@ final class RemoteHost {
             }
         case "move-to-claude":
             guard let source else { return refuse("unsupported") }
+            if repeated() { return }
             guard let direct = msg["direct"] as? Bool else { return refuse("bad-request") }
             switch source.remoteMoveToClaude(tab, direct: direct) {
             case .failure(let r): refuse(r.rawValue)
             case .success(let id):
-                answer(["t": "opened", "tab": id])
+                answerOpened(id)
                 refreshTabs()
             }
         case "notes":
@@ -800,21 +890,13 @@ final class RemoteHost {
             guard let source else { return refuse("unsupported") }
             let task = RemoteParallelTask(project: msg["project"] as? String ?? "", text: msg["text"] as? String ?? "", via: msg["via"] as? String,
                                           from: msg["tab"] as? String, fork: msg["fork"] as? Bool ?? false)
-            later { [weak self] in
-                let opened = await source.remoteParallelNew(task)
-                self?.refreshTabs()
-                return opened.map(\.json)
-            }
+            openLater { await source.remoteParallelNew(task) }
         case "parallel-open":
             guard let source else { return refuse("unsupported") }
             guard let branch = msg["branch"] as? String, !branch.isEmpty, let route = RemoteRoute(wire: msg) else { return refuse("bad-request") }
             let project = msg["project"] as? String ?? "", agent = msg["agent"] as? String ?? "", text = msg["text"] as? String
             let model = msg["model"] as? String
-            later { [weak self] in
-                let opened = await source.remoteParallelOpen(project: project, branch: branch, agent: agent, prompt: text, route: route, model: model)
-                self?.refreshTabs()
-                return opened.map(\.json)
-            }
+            openLater { await source.remoteParallelOpen(project: project, branch: branch, agent: agent, prompt: text, route: route, model: model) }
         case "parallel-finish":
             guard let source else { return refuse("unsupported") }
             if let r = source.remoteParallelFinish(project: msg["project"] as? String ?? "", branch: msg["branch"] as? String ?? "",
@@ -907,10 +989,14 @@ final class RemoteHost {
                     let flow = WebFlow(window: window)
                     ch.web[stream] = flow
                     flow.stream = web.connect(port: route.port, onData: { [weak self, weak flow] data in
-                        guard let self, let flow else { return }
-                        flow.unacked += data.count
-                        self.webEvent(sid, ["t": "web-data", "sid": stream, "data": data.base64EncodedString()])
-                        flow.update(held: self.webHeld)
+                        guard let self, let flow, let ch = self.channels[sid] else { return }
+                        guard flow.window != nil else {
+                            // старый телефон ничего не подтверждает, места в канале у него не узнать
+                            return self.webEvent(sid, ["t": "web-data", "sid": stream, "data": data.base64EncodedString()])
+                        }
+                        ch.webQueue.append((stream, data))
+                        flow.queued += 1
+                        self.pumpWeb(ch)
                     }, onClose: { [weak self] in
                         self?.webClosed(sid, stream)
                     })
@@ -919,6 +1005,7 @@ final class RemoteHost {
                     if window != nil { out["window"] = Self.webWindow }
                     out["t"] = "web"
                     out["sid"] = stream
+                    if window != nil { flow.born = ch.webLine.last }
                     answer(out)
                 }
             }
@@ -927,18 +1014,30 @@ final class RemoteHost {
             guard let stream = (msg["sid"] as? NSNumber)?.intValue, let raw = msg["data"] as? String,
                   let data = Data(base64Encoded: raw), let flow = ch.web[stream] else { return }
             let sid = ch.sid
+            heardWeb(ch, flow)
             flow.stream?.send(data) { [weak self, weak flow] in
-                guard flow?.window != nil else { return }
-                self?.webEvent(sid, ["t": "web-ack", "sid": stream, "bytes": data.count])
+                guard let flow, flow.window != nil else { return }
+                flow.owed += data.count
+                guard flow.owed >= Self.webAckStep else { return }
+                self?.webEvent(sid, ["t": "web-ack", "sid": stream, "bytes": flow.owed])
+                flow.owed = 0
             }
         case "web-ack":
             guard let stream = (msg["sid"] as? NSNumber)?.intValue, let bytes = (msg["bytes"] as? NSNumber)?.intValue, bytes > 0,
                   let flow = ch.web[stream] else { return }
-            flow.unacked = max(0, flow.unacked - bytes)
-            flow.update(held: webHeld)
+            flow.acked = min(flow.sent, flow.acked + bytes)
+            let got = flow.frames.prefix { $0.start < flow.acked }
+            flow.frames.removeFirst(got.count)
+            if let last = got.last { ch.webLine.received(through: last.n) }
+            heardWeb(ch, flow)
+            pumpWeb(ch)
         case "web-close":
             guard let stream = (msg["sid"] as? NSNumber)?.intValue else { return }
-            ch.web.removeValue(forKey: stream)?.stream?.close()
+            guard let flow = ch.web.removeValue(forKey: stream) else { return }
+            flow.stream?.close()
+            ch.webQueue.removeAll { $0.stream == stream }
+            heardWeb(ch, flow)
+            pumpWeb(ch)
         case "card-key":
             // ответ на карточку заметки: клавиша уходит, только если та же карточка с этой кнопкой еще на экране,
             // иначе цифра попала бы в поле ввода или в диалог разрешения
@@ -962,7 +1061,12 @@ final class RemoteHost {
             answer(["t": "ok"])
         case "key":
             guard let source else { return refuse("unsupported") }
-            if let r = source.remoteKey(tab, key: msg["key"] as? String ?? "") { return refuse(r.rawValue) }
+            let key = msg["key"] as? String ?? ""
+            // вопрос открылся, пока телефон показывал прежний экран: клавиша ответила бы на то, чего человек не видел
+            if let question = source.remoteQuestion(tab), question.takes(key), question.mark == nil || question.mark != msg["mark"] as? String {
+                return refuse(RemoteRefusal.waiting.rawValue)
+            }
+            if let r = source.remoteKey(tab, key: key) { return refuse(r.rawValue) }
             answer(["t": "ok"])
         default:
             refuse("unsupported")
@@ -1045,12 +1149,42 @@ final class RemoteHost {
     /// Mac не успевает отправлять (мост видит очередь в сокете): страницы ждут, пока она не разойдется.
     func holdWeb(_ on: Bool) {
         webHeld = on
-        for ch in channels.values { ch.web.values.forEach { $0.update(held: on) } }
+        channels.values.forEach(pumpWeb)
     }
 
-    /// mihomo закрыл соединение: телефон закрывает свое.
+    /// Отправить столько ждущих кусков, сколько вмещает канал. Место освобождает телефон (RemoteWebLine).
+    private func pumpWeb(_ ch: Channel) {
+        func next() -> Int? {
+            if ch.webLine.isOpen { return ch.webQueue.indices.first }
+            guard ch.webLine.canProbe else { return nil }
+            return ch.webQueue.firstIndex { ch.web[$0.stream]?.frames.last.map { ch.webLine.awaits($0.n) } != true }
+        }
+        while !webHeld, let i = next() {
+            let next = ch.webQueue.remove(at: i)
+            guard let flow = ch.web[next.stream] else { continue }
+            flow.queued -= 1
+            flow.frames.append((ch.webLine.send(), flow.sent))
+            flow.sent += next.data.count
+            webEvent(ch.sid, ["t": "web-data", "sid": next.stream, "data": next.data.base64EncodedString()])
+            if flow.ended, flow.queued == 0 { webClosed(ch.sid, next.stream) }
+        }
+        ch.web.values.forEach { $0.update(held: webHeld) }
+    }
+
+    /// Телефон впервые заговорил о потоке: ответ `web` и все кадры до него он получил.
+    private func heardWeb(_ ch: Channel, _ flow: WebFlow) {
+        guard let born = flow.born else { return }
+        flow.born = nil
+        ch.webLine.received(through: born)
+        pumpWeb(ch)
+    }
+
+    /// mihomo закрыл соединение: телефон закрывает свое, когда получит все, что пришло раньше.
     private func webClosed(_ sid: UInt32, _ stream: Int) {
-        guard let ch = channels[sid], ch.web.removeValue(forKey: stream) != nil, ch.phase == .live else { return }
+        guard let ch = channels[sid], let flow = ch.web[stream], ch.phase == .live else { return }
+        flow.ended = true
+        guard flow.queued == 0 else { return }
+        ch.web[stream] = nil
         reply(ch, ["t": "web-closed", "sid": stream])
     }
 
@@ -1168,7 +1302,7 @@ final class RemoteHost {
         let token = Data.random(32).b64u
         let phone = RemoteStore.Phone(id: Data.random(4).hex, name: name.isEmpty ? nil : String(name.prefix(40)),
                                       device: ch.device, pub: pub.b64u, token_sha256: Self.hash(token).hex,
-                                      added: now().timeIntervalSince1970, kind: ch.isMac ? "mac" : nil)
+                                      added: now().timeIntervalSince1970, kind: ch.isMac ? "mac" : nil, app: ch.app)
         offer = nil
         sendFrame(Data([RelayFrame.tokenDel]) + Self.hash(o.token))
         sendFrame(RelayFrame.tokenAdd(Self.hash(token), once: false, expires: 0))

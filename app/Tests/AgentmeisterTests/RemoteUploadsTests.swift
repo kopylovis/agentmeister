@@ -40,6 +40,35 @@ import Testing
     #expect(RemoteUploads.safeName(String(repeating: "я", count: 150) + ".png").count == 100)
 }
 
+/// Уборка удаляет только свои старые папки, а подмененную ссылкой папку не трогает вовсе.
+@Test func remoteUploadCleansOnlyItsOwnFolders() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("am-up-\(UUID().uuidString)").path
+    defer { try? fm.removeItem(atPath: root) }
+    let old = Date(timeIntervalSinceNow: -30 * 86400)
+    func make(_ path: String) throws {
+        try fm.createDirectory(atPath: path, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: URL(fileURLWithPath: path + "/file.txt"))
+        try fm.setAttributes([.modificationDate: old], ofItemAtPath: path)
+    }
+    let u = RemoteUploads()
+    u.dir = root + "/remote/uploads"
+    let ours = u.dir + "/20260101-101010-abcdef12", other = u.dir + "/projects", documents = root + "/documents"
+    try make(ours)
+    try make(other)
+    try make(documents + "/20260101-101010-abcdef12")
+    try fm.createSymbolicLink(atPath: u.dir + "/20260102-101010-abcdef12", withDestinationPath: documents)
+    guard case .done = u.receive(req: "r1", name: "a.txt", size: 1, part: 0, parts: 1, data: Data("a".utf8)) else { Issue.record("not saved"); return }
+    #expect(!fm.fileExists(atPath: ours) && fm.fileExists(atPath: other + "/file.txt"))
+    #expect(fm.fileExists(atPath: documents + "/20260101-101010-abcdef12/file.txt"))
+
+    // uploads целиком подменили ссылкой: не удаляем там ничего и ничего туда не кладем
+    try fm.removeItem(atPath: u.dir)
+    try fm.createSymbolicLink(atPath: u.dir, withDestinationPath: documents)
+    #expect(u.receive(req: "r2", name: "a.txt", size: 1, part: 0, parts: 1, data: Data("a".utf8)) == .refused("bad-file"))
+    #expect(try fm.contentsOfDirectory(atPath: documents) == ["20260101-101010-abcdef12"])
+}
+
 /// Недособранных файлов не больше maxOpen: каждый держит свои части в памяти до конца.
 @Test func remoteUploadLimitsOpenUploads() {
     let u = RemoteUploads()

@@ -1250,6 +1250,7 @@ def main(argv):
                          "agentmeister app-state usage [дней]    статистика, 0 значит за все время\n"
                          "agentmeister app-state settings        что показывает окно настроек\n"
                          "agentmeister app-state doctor          проверки agentmeister doctor\n"
+                         "agentmeister app-state skills          скиллы Claude Code и Codex, как agentmeister skills --json\n"
                          "agentmeister app-state headsup         история заметок Heads up от Claude Code\n"
                          "agentmeister app-state lang [ru|en|auto]  язык интерфейса\n"
                          "agentmeister app-state projects-dir [add|remove] <папка>|default  папки с проектами",
@@ -1259,6 +1260,7 @@ def main(argv):
                          "agentmeister app-state usage [days]    usage stats, 0 means all time\n"
                          "agentmeister app-state settings        what the settings window shows\n"
                          "agentmeister app-state doctor          agentmeister doctor checks\n"
+                         "agentmeister app-state skills          skills of Claude Code and Codex, same as agentmeister skills --json\n"
                          "agentmeister app-state headsup         history of Claude Code Heads up notes\n"
                          "agentmeister app-state lang [ru|en|auto]  interface language\n"
                          "agentmeister app-state projects-dir [add|remove] <folder>|default  folders that hold projects"))
@@ -1309,6 +1311,9 @@ def main(argv):
         out = settings()
     elif argv and argv[0] == "doctor":
         out = doctor()
+    elif argv and argv[0] == "skills":
+        import skills_check
+        out = skills_check.report()
     elif argv and argv[0] == "headsup":
         out = headsup()
     elif argv and argv[0] == "usage":
