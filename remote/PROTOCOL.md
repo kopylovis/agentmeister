@@ -193,7 +193,7 @@ The Mac uses `GET /v1/mailbox/{id}/host`, a WebSocket without an `Origin` header
 
 The relay knows only the hashes of tokens, while the tokens themselves live on the Mac and the phones. For pairing the Mac
 adds a one-time token that expires in 2 minutes and puts it in the pairing code. After confirmation the Mac gives the
-phone a permanent token over the channel. A mailbox has no more than 64 tokens.
+phone a permanent token over the channel. A mailbox has no more than 64 tokens: past that, expired ones are dropped, and a TOKEN_ADD that still does not fit is ignored, the mailbox stays open.
 
 The one-time token is removed on entry to the mailbox. If the channel closed before the handshake and the window with the
 QR code is still open on the Mac, the Mac adds the same token again with the same expiry. Otherwise the QR code on the

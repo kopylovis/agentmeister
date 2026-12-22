@@ -40,6 +40,7 @@ import time
 import urllib.parse
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_TOKENS = 64  # токенов в ящике; TOKEN_ADD сверх предела не добавляет токен
 MAX_NOISE = 65535
 MAX_FRAME = MAX_NOISE + 64
 AUTH_LIMIT = 512
@@ -885,9 +886,12 @@ class Relay:
             if len(body) != 41:
                 raise Closed(1002)
             exp = struct.unpack("!Q", body[33:41])[0]
-            if len(box.tokens) >= 64 and body[:32] not in box.tokens:
-                raise Closed(1008)
-            box.tokens[body[:32]] = (exp, bool(body[32] & 1))
+            if len(box.tokens) >= MAX_TOKENS and body[:32] not in box.tokens:
+                now = time.time()
+                box.tokens = {k: v for k, v in box.tokens.items() if not v[0] or v[0] >= now}
+            # сверх предела токен не добавляется, а ящик остается: телефоны в нем ни при чем
+            if len(box.tokens) < MAX_TOKENS or body[:32] in box.tokens:
+                box.tokens[body[:32]] = (exp, bool(body[32] & 1))
         elif kind == TOKEN_DEL:
             if len(body) != 32:
                 raise Closed(1002)
