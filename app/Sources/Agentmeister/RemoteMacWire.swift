@@ -130,6 +130,7 @@ extension RemoteScreen {
             guard let a = p as? [Any], a.count >= 2, let row = int(a[0]), let text = filled(a[1]) else { return nil }
             return PromptMark(row: row, text: text)
         }
+        model = (o["model"] as? [String: Any]).flatMap(RemoteModel.init(wire:))
         subtasks = (o["subtasks"] as? [String: Any]).flatMap(RemoteSubtasks.init(wire:))
     }
 }

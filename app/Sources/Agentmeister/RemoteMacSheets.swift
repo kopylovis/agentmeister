@@ -26,6 +26,56 @@ struct TranslateFailure: View {
     }
 }
 
+/// Модель вкладки в поле запроса. Меню переводит вкладку на другую.
+struct RemoteModelMenu: View {
+    @ObservedObject var session: RemoteMacSession
+    let tab: RemoteTab
+    @ObservedObject var feed: RemoteMacFeed
+    let l: L
+    @State private var items: [RemoteModelItem] = []
+
+    private var online: Bool { session.connection == .online }
+
+    var body: some View {
+        let model = feed.screen?.model
+        Menu {
+            Section(tab.agent == "claude" ? l.t("Останется и для новых сессий на том Mac", "Also kept for new sessions on that Mac")
+                    : l.t("Только для этой сессии", "For this session only")) {
+                ForEach(items) { item in
+                    Toggle(item.name, isOn: Binding(get: { item.on }, set: { _ in pick(item) }))
+                }
+            }
+        } label: {
+            Label([model?.name ?? l.t("Модель", "Model"), model?.effort].compactMap { $0 }.joined(separator: " "), systemImage: "cpu")
+        }
+        .menuStyle(.button)
+        .buttonStyle(ChipStyle())
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!online || items.isEmpty || feed.sending || tab.status == "exited")
+        .help(l.t("Модель агента. Нажмите, чтобы сменить", "The agent's model. Click to change it"))
+        .accessibilityLabel(l.t("Модель", "Model") + (model.map { ": " + $0.name } ?? ""))
+        // отметка в меню стоит у текущей модели, поэтому список берем заново, когда она сменилась
+        .task(id: [tab.id, model?.name ?? "", online ? "online" : ""]) {
+            if Demo.active { return items = RemoteModels.items(agent: "claude", now: model, codex: []) }
+            guard online, let found = try? await session.models(tab.id), !Task.isCancelled else { return }
+            items = found
+        }
+    }
+
+    private func pick(_ item: RemoteModelItem) {
+        guard !item.on else { return }
+        Task {
+            guard await feed.act({ try await $0.setModel(tab.id, item.id) }) else { return }
+            // агент примет команду не сразу
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .seconds(1))
+                feed.poke()
+            }
+        }
+    }
+}
+
 /// Запрос агенту на другом Mac. Текст остается в поле, пока тот Mac не подтвердил, что принял его.
 struct RemoteComposer: View {
     @ObservedObject var session: RemoteMacSession
@@ -104,6 +154,9 @@ struct RemoteComposer: View {
                     }
                 }
             HStack(spacing: 6) {
+                if session.hello.canModels, !tab.readOnly, ["claude", "codex"].contains(tab.agent) {
+                    RemoteModelMenu(session: session, tab: tab, feed: feed, l: l)
+                }
                 Spacer(minLength: 8)
                 Button { files.pick(l) } label: { Label(l.t("Приложить файлы", "Attach files"), systemImage: "paperclip") }
                     .buttonStyle(ChipStyle(iconOnly: true))

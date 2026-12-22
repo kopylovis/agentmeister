@@ -1078,7 +1078,7 @@ private final class AlertRig {
     net.approvals.list = [approval("0123456789abcdef")]
     let typed = net.tabs.typed.count, phone = net.phones
     for type in ["tabs", "screen", "send", "key", "file", "approvals", "approval", "new", "close", "projects", "sessions", "history", "commands",
-                 "notes", "notes-read", "subtask-stop", "translate", "queue-edit", "restart", "push", "alerts", "rekey", "web-open", "choice-key", "card-key"] {
+                 "notes", "notes-read", "subtask-stop", "translate", "queue-edit", "models", "model-set", "restart", "push", "alerts", "rekey", "web-open", "choice-key", "card-key"] {
         await #expect(throws: RemoteMacError.refused("not-allowed"), "\(type)") {
             try await link.request(type, ["tab": tabA, "text": "ls", "key": "enter", "rid": "0123456789abcdef", "decision": "allow", "pub": "", "token": ""])
         }
@@ -1620,6 +1620,14 @@ private func uploadsDir(_ net: Net) -> String {
     #expect(m.disabled(.translateInput) && m.run(.translateInput) && m.translateRequests == 1)
     net.tabs.translateKey = false
     await #expect(throws: RemoteMacError.refused("no-key")) { _ = try await s.translate("проверь") }
+
+    #expect(m.session?.hello.canModels == true)
+    #expect(try await s.models("a").first(where: \.on)?.id == "opus")
+    try await s.setModel("a", "sonnet")
+    #expect(try await s.models("a").first(where: \.on)?.id == "sonnet")
+    await #expect(throws: RemoteMacError.refused("no-model")) { try await s.setModel("a", "gpt") }
+    await #expect(throws: RemoteMacError.refused("no-tab")) { _ = try await s.models("zz") }
+    #expect(RemoteScreen(wire: ["lines": ["a"], "model": ["name": "Opus 5.6", "effort": "high"]]).model == RemoteModel(name: "Opus 5.6", effort: "high"))
 
     // текст из очереди встает в черновик своей вкладки, даже если открыта уже другая
     m.drafts["a"] = "и еще"

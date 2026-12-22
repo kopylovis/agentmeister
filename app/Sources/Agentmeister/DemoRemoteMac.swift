@@ -54,6 +54,7 @@ extension RemoteMacMode {
         hello.canNewFiles = true
         hello.canMoveToClaude = true
         hello.canQueueEdit = true
+        hello.canModels = true
         hello.keys = Set(RemoteInput.extraKeys)
         hello.canStopSubtasks = true
         hello.canReview = true
@@ -264,6 +265,7 @@ extension RemoteMacMode {
         let now = Int(Date().timeIntervalSince1970)
         meter.limits = [.init(kind: "five_hour", used: 41, resets: now + 7_200), .init(kind: "seven_day", used: 78, resets: now + 86_400 * 3)]
         s.meter = meter
+        s.model = RemoteModel(name: "Opus 5.6", effort: "high")
         return s
     }
 }

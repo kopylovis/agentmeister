@@ -358,6 +358,16 @@ final class FakeTabs: RemoteTabSource {
         done(.success(text))
         return nil
     }
+    var model = "Opus"
+    func remoteModels(_ id: String) -> Result<[RemoteModelItem], RemoteRefusal> {
+        id == "a" ? .success(RemoteModels.items(agent: "claude", now: RemoteModel(name: model), codex: [])) : .failure(.noTab)
+    }
+    func remoteModelSet(_ id: String, model: String) -> RemoteRefusal? {
+        guard id == "a" else { return .noTab }
+        guard let item = RemoteModels.claude.first(where: { $0.id == model }) else { return .noModel }
+        self.model = item.name
+        return nil
+    }
     var restarts = 0
     func remoteRestart() { restarts += 1 }
     var status = RemoteStatus(modes: ["humanize": false, "guard": true], update: .init(version: "1.75.0"))
@@ -971,6 +981,52 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(taken["t"] as? String == "queue-text" && taken["text"] as? String == "fix the flaky test")
     #expect(try ask(["t": "queue-edit", "id": 3, "tab": "a"])["error"] as? String == "gone")
     #expect(try ask(["t": "queue-edit", "id": 4, "tab": "zz"])["error"] as? String == "no-tab")
+}
+
+@Test func remoteModelReadsClaudeTranscript() {
+    #expect(RemoteModels.claudeName("claude-opus-5-6") == "Opus 5.6")
+    #expect(RemoteModels.claudeName("claude-haiku-4-5-20251001") == "Haiku 4.5")
+    #expect(RemoteModels.claudeName("claude-fable-6[1m]") == "Fable 6")
+    #expect(RemoteModels.claudeName("vendor/some-model") == "vendor/some-model")
+    func line(_ s: String) -> RemoteModel? { RemoteModels.claudeLine(Data(s.utf8)) }
+    #expect(line(#"{"type":"assistant","effort":"high","message":{"model":"claude-opus-5-6","content":[]}}"#) == RemoteModel(name: "Opus 5.6", effort: "high"))
+    #expect(line(#"{"type":"assistant","message":{"model":"<synthetic>"}}"#) == nil)
+    #expect(line(#"{"type":"assistant","isSidechain":true,"message":{"model":"claude-haiku-5-5"}}"#) == nil)
+    let set = "<local-command-stdout>Set model to `Opus 5.6 (default)` and saved as your default for new sessions</local-command-stdout>"
+    #expect(line(#"{"type":"user","message":{"role":"user","content":"\#(set)"}}"#) == RemoteModel(name: "Opus 5.6"))
+    #expect(line(#"{"type":"system","subtype":"local_command","content":"\#(set)"}"#) == RemoteModel(name: "Opus 5.6"))
+    // та же фраза в запросе или в выводе инструмента о модели не говорит
+    #expect(line(#"{"type":"user","message":{"content":"почему \#(set)"}}"#) == nil)
+    #expect(line(#"{"type":"user","message":{"content":[{"type":"tool_result","content":"\#(set)"}]}}"#) == nil)
+}
+
+@Test func remoteModelReadsCodexAndKeepsItsSpeed() {
+    let models = RemoteModels.codexCatalog(Data(#"""
+    {"models":[{"slug":"gpt-6-sol","display_name":"GPT-6-Sol","visibility":"list","priority":2,"supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]},
+     {"slug":"gpt-6-sol-max","display_name":"GPT-6-Sol Max","visibility":"list","priority":1,"supported_reasoning_levels":[{"effort":"max"}]},
+     {"slug":"hidden","display_name":"Hidden","visibility":"hide","priority":0},
+     {"slug":"bad slug; rm","display_name":"Bad","visibility":"list","priority":3}]}
+    """#.utf8))
+    #expect(models.map(\.slug) == ["gpt-6-sol-max", "gpt-6-sol"])
+    let sol = RemoteModels.codexFooter(["› ", "────", "  GPT-6-Sol high fast · ~/ledger", "  ← for agents · ? for shortcuts"], models)
+    #expect(sol == .init(model: RemoteModel(name: "GPT-6-Sol", effort: "high"), fast: true))
+    #expect(RemoteModels.codexFooter(["  GPT-6-Sol Max max · ~/ledger"], models) == .init(model: RemoteModel(name: "GPT-6-Sol Max", effort: "max"), fast: false))
+    #expect(RemoteModels.codexFooter(["• Model changed to gpt-6-sol", "› "], models) == nil)
+    let applied = #"{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model":"gpt-6-sol","service_tier":"default","reasoning_effort":"low"}}}"#
+    #expect(RemoteModels.codexLine(Data(applied.utf8), models) == .init(model: RemoteModel(name: "GPT-6-Sol", effort: "low"), fast: false))
+    let turn = #"{"type":"turn_context","payload":{"model":"gpt-9","effort":"high"}}"#
+    #expect(RemoteModels.codexLine(Data(turn.utf8), models) == .init(model: RemoteModel(name: "gpt-9", effort: "high"), fast: false))
+
+    func command(_ id: String, _ now: RemoteModels.CodexNow?) -> String? { RemoteModels.command(agent: "codex", id: id, now: now, codex: models) }
+    #expect(command("gpt-6-sol", sol) == "/model gpt-6-sol --reasoning=high --speed=priority")
+    // такого усилия у модели нет, скорость неизвестна
+    #expect(command("gpt-6-sol-max", sol) == "/model gpt-6-sol-max --speed=priority")
+    #expect(command("gpt-6-sol", nil) == "/model gpt-6-sol --speed=standard")
+    #expect(command("hidden", nil) == nil)
+    #expect(RemoteModels.command(agent: "claude", id: "opus", now: nil, codex: []) == "/model opus")
+    #expect(RemoteModels.command(agent: "claude", id: "opus\n/exit", now: nil, codex: []) == nil)
+    #expect(RemoteModels.items(agent: "claude", now: RemoteModel(name: "Opus 5.6"), codex: []).filter(\.on).map(\.id) == ["opus"])
+    #expect(RemoteModels.items(agent: "codex", now: sol?.model, codex: models).filter(\.on).map(\.id) == ["gpt-6-sol"])
 }
 
 @Test func remoteQueueSeenOnClaudeScreen() {
