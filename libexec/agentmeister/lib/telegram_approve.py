@@ -522,14 +522,13 @@ def install_hook():
     """Поставить хук PermissionRequest, если его нет; остальное в settings.json не трогает."""
     import claude_settings
     try:
-        data = claude_settings.load()
-        added = claude_settings.add_missing_hooks(data, claude_settings.rows("approve-hook"))
+        added = claude_settings.update(
+            lambda data: claude_settings.add_missing_hooks(data, claude_settings.rows("approve-hook")))
     except (OSError, ValueError) as e:
         print(tr(f"✗ {tilde(claude_settings.PATH)} не читается ({e}), хук не поставил: agentmeister setup",
                  f"✗ can't read {tilde(claude_settings.PATH)} ({e}), hook not installed: agentmeister setup"))
         return False
     if added:
-        claude_settings.save_atomic(data)
         print(tr("✓ хук PermissionRequest → ", "✓ PermissionRequest hook → ") + tilde(claude_settings.PATH))
     return True
 

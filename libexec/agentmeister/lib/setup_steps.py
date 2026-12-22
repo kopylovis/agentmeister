@@ -241,17 +241,18 @@ def promptsill_step(yes=False):
 
 def promptsill_statusline():
     """promptsill поставлен вне полного setup: прописать его в statusLine, если там пусто или наша заглушка."""
+    promptsill = promptsill_path()
+    if not promptsill:
+        return
     try:
-        settings = claude_settings.load()
-    except ValueError:
+        changed = claude_settings.update(lambda settings: claude_settings.ensure_statusline(settings, promptsill))
+    except (OSError, ValueError):
         print(f"{WARN} " + tr(f"{tilde(claude_settings.PATH)} не читается как JSON, statusLine не трогаю. "
                               "Поставь сам: promptsill install",
                               f"{tilde(claude_settings.PATH)} isn't valid JSON, leaving statusLine alone. "
                               "Install it yourself: promptsill install"))
         return
-    promptsill = promptsill_path()
-    if promptsill and claude_settings.ensure_statusline(settings, promptsill):
-        claude_settings.save_atomic(settings)
+    if changed:
         print(f"{OK} " + tr("строка состояния → statusLine (promptsill)", "status line → statusLine (promptsill)"))
 
 

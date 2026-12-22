@@ -22,6 +22,33 @@ class Files(unittest.TestCase):
         self.dir = tempfile.mkdtemp(prefix="cm-settings-")
         self.addCleanup(shutil.rmtree, self.dir, True)
 
+    def test_update_redoes_the_change_when_the_file_moved_under_it(self):
+        path = os.path.join(self.dir, "settings.json")
+        with open(path, "w") as f:
+            json.dump({"model": "opus"}, f)
+        calls = []
+
+        def change(data):
+            calls.append(dict(data))
+            if len(calls) == 1:
+                # живой Claude Code переписал файл, пока мы правили свою копию
+                with open(path, "w") as f:
+                    json.dump({"model": "opus", "theme": "dark"}, f)
+            data["hooks"] = {"Stop": []}
+            return True
+
+        self.assertTrue(cs.update(change, path))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(cs.load(path), {"model": "opus", "theme": "dark", "hooks": {"Stop": []}})
+        self.assertEqual([n for n in os.listdir(self.dir) if "tmp" in n], [])
+
+    def test_update_without_change_does_not_write(self):
+        path = os.path.join(self.dir, "settings.json")
+        self.assertFalse(cs.update(lambda data: False, path))
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(cs.update(lambda data: data.setdefault("a", 1), path), 1)
+        self.assertEqual(cs.load(path), {"a": 1})
+
     def test_load(self):
         path = os.path.join(self.dir, "settings.json")
         self.assertEqual(cs.load(path), {})

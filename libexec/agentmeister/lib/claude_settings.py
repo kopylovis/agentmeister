@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mnrhlib import CLAUDE_HOME, HOOK_TIMEOUTS, HOOKS, STATUS_CMD, hook_command, is_hook, tr  # noqa: E402
@@ -45,8 +46,21 @@ def setting(key, cwd=None, user=PATH, legacy=LEGACY, managed=MANAGED):
     return None
 
 
-def save_atomic(data, path=PATH):
-    """Записать через временный файл и os.replace. settings.json из dotfiles остается ссылкой."""
+class Changed(OSError):
+    """settings.json поменяли, пока мы его правили."""
+
+
+def file_state(path):
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def save_atomic(data, path=PATH, expect=False):
+    """Записать через временный файл и os.replace. settings.json из dotfiles остается ссылкой.
+    expect (file_state до чтения): если файл с тех пор поменялся, не записывать и бросить Changed."""
     path = os.path.realpath(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.mnrh-tmp"
@@ -56,10 +70,32 @@ def save_atomic(data, path=PATH):
             f.write("\n")
         if os.path.exists(path):
             os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+        if expect is not False and file_state(path) != expect:
+            raise Changed(tr(f"{path} поменялся во время правки", f"{path} changed while being edited"))
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
+
+
+def update(change, path=PATH, attempts=5):
+    """Прочитать, поправить и записать settings.json, не затерев чужую правку: settings.json пишут и живые
+    Claude Code, и другие команды agentmeister. change(data) правит data на месте и возвращает результат; если
+    он ложный, файл не пишется. Файл поменялся между чтением и записью: читаем и правим заново, как
+    claude_open.trust для ~/.claude.json. ValueError, если файл не JSON-объект."""
+    real = os.path.realpath(path)
+    for _ in range(attempts):
+        before = file_state(real)
+        data = load(path)
+        result = change(data)
+        if not result:
+            return result
+        try:
+            save_atomic(data, path, expect=before)
+            return result
+        except Changed:
+            time.sleep(0.05)
+    raise OSError(tr(f"{path} все время меняется, попробуй еще раз", f"{path} keeps changing, try again"))
 
 
 def hook_entries(settings):
