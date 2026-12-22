@@ -344,7 +344,12 @@ struct ModesPane: View {
         guard !masks.isEmpty else { return }
         newSecret = ""
         Task {
-            for mask in masks { _ = await backend.perform(["guard", "secret", "add", mask]) }
+            var failed: [String] = []
+            for mask in masks {
+                if !(await backend.perform(["guard", "secret", "add", mask])) { failed.append(mask) }
+            }
+            // маски, которые не добавились, возвращаются в поле: иначе их пришлось бы набирать заново
+            if !failed.isEmpty, newSecret.isEmpty { newSecret = failed.joined(separator: ", ") }
             await reload()
         }
     }
