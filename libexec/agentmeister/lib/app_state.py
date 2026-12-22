@@ -42,15 +42,17 @@ META_CACHE = os.path.join(mnrhlib.CACHE, "app-state", "sessions.json")
 
 
 def session_meta(s, cache, fresh):
-    """Заголовок, ветка, папка и answered сессии. Переписку читаем, только если файл изменился с прошлого раза:
-    приложение спрашивает app-state часто, а разбор всех строк всех переписок стоит больше полсекунды."""
+    """Заголовок, ветка, папка и answered сессии. Переписку читаем, только если файл изменился с прошлого раза, и
+    только новые строки: приложение спрашивает app-state часто, а живая переписка бывает в сотни мегабайт."""
     import session_store
     version = list(s["transcript_version"] or [])
     old = cache.get(s["path"])
     if old and old.get("v") == version:
         fresh[s["path"]] = old
         return old
-    m = session_store.read_meta(s["path"])
+    m, place = session_store.continue_meta(s["path"], (old or {}).get("place"))
+    if place and (place["meta"]["custom"] or place["meta"]["ai"]):
+        place["meta"]["prompt"] = None  # заголовок уже есть, а длинный запрос раздул бы кэш
     custom = m["custom"]
     try:
         with open(os.path.join(s["extra"], "custom-title.json")) as fh:
@@ -58,7 +60,7 @@ def session_meta(s, cache, fresh):
     except (OSError, ValueError, AttributeError):
         pass
     item = {"v": version, "cwd": m["cwd"], "branch": m["branch"] or "", "answered": bool(m["answered"]),
-            "title": custom or m["ai"] or m["prompt"] or ""}
+            "title": custom or m["ai"] or m["prompt"] or "", "place": place}
     fresh[s["path"]] = item
     return item
 
