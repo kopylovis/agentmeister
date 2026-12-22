@@ -78,8 +78,8 @@ test:
 	@./bin/agentmeister headsup -h | grep -q 'Heads up'
 	@./bin/agentmeister skills -h | grep -q 'agentmeister skills link'
 	@./bin/agentmeister ps -h | grep -q restore
-	@HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent-cm /usr/bin/python3 libexec/agentmeister/lib/setup_steps.py pending | grep -q '^fresh commands .*proxy promptsill$$'
-	@HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent-cm /usr/bin/python3 libexec/agentmeister/lib/setup_steps.py check </dev/null | wc -c | grep -q '^ *0$$'
+	@HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent-cm /usr/bin/python3 -B libexec/agentmeister/lib/setup_steps.py pending | grep -q '^fresh commands .*proxy promptsill$$'
+	@HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent-cm /usr/bin/python3 -B libexec/agentmeister/lib/setup_steps.py check </dev/null | wc -c | grep -q '^ *0$$'
 	@./bin/agentmeister buildlog -h | grep -q PostToolUse
 	@echo junk | ./bin/agentmeister buildlog-hook | wc -c | grep -q '^ *0$$'
 	@echo '{"tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"x"}}' | ./bin/agentmeister buildlog-hook | wc -c | grep -q '^ *0$$'
