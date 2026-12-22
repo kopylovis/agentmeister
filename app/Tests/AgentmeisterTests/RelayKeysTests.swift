@@ -11,6 +11,19 @@ import Testing
     #expect(RemoteBridge.auth(admin: nil, claim: nil, key: "amr_k") == nil)
 }
 
+@MainActor
+@Test func relayKeysStayWithTheRelayTheyWereIssuedFor() {
+    let own = RemoteStore.Relay(url: "https://a.example", page: "https://p.example", mailbox: "m", enabled: true, key_for: "https://a.example")
+    var moved = own
+    moved.url = "https://b.example"
+    var legacy = own
+    legacy.key_for = nil
+    #expect(RemoteBridge.login(own, admin: "t", claim: "c", key: nil) == ["admin": "t", "claim": "c"])
+    #expect(RemoteBridge.login(moved, admin: "t", claim: "c", key: nil) == ["claim": "c"])
+    #expect(RemoteBridge.login(moved, admin: nil, claim: "c", key: "amr_k") == ["claim": "c"])
+    #expect(RemoteBridge.login(legacy, admin: nil, claim: "c", key: "amr_k") == ["claim": "c", "key": "amr_k"])
+}
+
 @Test func relayKeysAreReadFromTheCommand() throws {
     let list = try #require(RelayKeyList.parse(#"""
         {"required":true,"defaults":{"macs":3,"phones":4,"rate":2000000},"keys":[

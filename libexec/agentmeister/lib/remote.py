@@ -5,7 +5,8 @@
 папка закрыта и на чтение, и на запись (proxy.sandbox_profile_lines): иначе агент украл бы токен
 ретранслятора или ключ Mac или дописал бы в список свой «телефон».
 
-    relay.json   {"url", "page", "mailbox", "enabled"}
+    relay.json   {"url", "page", "mailbox", "enabled", "key_for"}: key_for это адрес ретранслятора, для которого
+                 сохранены admin-token или access-key. Другому ретранслятору они не уходят (RemoteBridge.login)
     admin-token  токен администратора ретранслятора или ключ администратора (ama_…)
     access-key   ключ пользователя (amr_…) к чужому ретранслятору, его выдает хозяин ретранслятора
     phones.json  {"phones": [{"id", "name", "device", "pub", "token_sha256", "added", "kind"}]}: открытые ключи
@@ -62,7 +63,14 @@ def relay():
     return {"url": r.get("url") if isinstance(r.get("url"), str) else None,
             "page": r.get("page") if isinstance(r.get("page"), str) else None,
             "mailbox": r.get("mailbox") if isinstance(r.get("mailbox"), str) else None,
-            "enabled": r.get("enabled") is True}
+            "enabled": r.get("enabled") is True,
+            "key_for": r.get("key_for") if isinstance(r.get("key_for"), str) else None}
+
+
+def key_matches(r):
+    """Токен или ключ доступа выданы для текущего адреса ретранслятора. Без key_for (настройки до привязки) ключ
+    считается своим для текущего адреса: set_relay привязывает его к старому адресу перед сменой."""
+    return r["key_for"] is None or r["key_for"] == r["url"]
 
 
 def save_relay(r):
@@ -81,7 +89,12 @@ def origin(url):
 def set_relay(url, page=None):
     """Адрес ретранслятора и страницы телефона. Ящик создается один раз: телефоны помнят его id."""
     r = relay()
-    r["url"] = origin(url)
+    url = origin(url)
+    # ключ остается выданным тому ретранслятору, для которого его вставили: на новый адрес он не уйдет,
+    # а при возврате на старый снова подойдет
+    if (has_token() or has_access_key()) and r["key_for"] is None:
+        r["key_for"] = r["url"] or url
+    r["url"] = url
     if page:
         r["page"] = origin(page)
     if r["page"] == r["url"]:
@@ -152,6 +165,9 @@ def set_token(text):
     os.replace(tmp, path)
     with contextlib.suppress(FileNotFoundError):
         os.remove(other)
+    r = relay()
+    r["key_for"] = r["url"]
+    save_relay(r)
     return "user" if key else "admin"
 
 
@@ -159,10 +175,11 @@ def admin(**msg):
     """Запрос администратора к своему ретранслятору. Токен только в заголовке: ни в адресе, ни в аргументах."""
     import urllib.error
     import urllib.request
-    url = relay()["url"]
+    r = relay()
+    url = r["url"]
     try:
         with open(TOKEN, encoding="utf-8") as f:
-            token = f.read().strip()
+            token = f.read().strip() if key_matches(r) else ""
     except FileNotFoundError:
         token = ""
     if not url or not token:
@@ -369,7 +386,7 @@ def state():
     """Для окна настроек: без секретов, только есть ли они."""
     r = relay()
     return {"relay": r["url"], "page": r["page"], "enabled": r["enabled"], "mailbox": bool(r["mailbox"]),
-            "token": has_token(), "accessKey": has_access_key(), "key": mac_key_kind(), "shared": r["url"] == DEFAULT_RELAY, "push": push_project(),
+            "token": has_token() and key_matches(r), "accessKey": has_access_key() and key_matches(r), "key": mac_key_kind(), "shared": r["url"] == DEFAULT_RELAY, "push": push_project(),
             "phones": [{"id": p["id"], "name": p.get("name") or "", "device": p.get("device") or "",
                         "added": p.get("added") or 0,
                         # другой Mac: назвал себя сам или прислал ключ уведомлений, у телефона его не бывает

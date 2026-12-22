@@ -38,6 +38,12 @@ enum RemoteStore {
         var page: String?
         var mailbox: String?
         var enabled: Bool?
+        /// Адрес ретранслятора, для которого сохранены admin-token или access-key (remote.py set_token).
+        /// Без него (настройки до привязки) ключ считается выданным текущему адресу.
+        var key_for: String?
+
+        /// Токен администратора и ключ доступа можно отдать этому ретранслятору: другому адресу они не уходят.
+        var keyMatches: Bool { key_for == nil || key_for == url }
 
         /// Все, без чего к ретранслятору не подключиться.
         var ready: Bool { enabled == true && url != nil && page != nil && mailbox != nil }
