@@ -178,6 +178,14 @@ struct RemoteComposer: View {
             .buttonStyle(PillStyle(small: true))
             .disabled(feed.sending)
             .help(l.t("Забрать сообщения из очереди в поле запроса", "Take the queued messages back into the prompt"))
+            // То же, что Ctrl+Enter в Claude Code на том Mac. Старая версия там этой клавиши не знает; открытая переписка ее не примет
+            if session.hello.keys.contains(RemoteInput.sendNowKey), !transcript {
+                Button(l.t("Сразу", "Now")) { feed.press(RemoteInput.sendNowKey) }
+                    .buttonStyle(PillStyle(small: true))
+                    .disabled(feed.sending)
+                    .help(l.t("Отправить очередь сейчас, не дожидаясь конца хода (⌃↩ на том Mac)",
+                              "Send the queue now without waiting for the turn to end (⌃↩ on that Mac)"))
+            }
         }
     }
 
