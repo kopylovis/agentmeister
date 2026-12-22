@@ -1833,3 +1833,19 @@ private final class FakeWeb: RemoteWebSource {
     ragged[13] = "     Yes, I trust this folder"
     #expect(RemoteInput.dialogChoice(ragged) == nil)
 }
+
+/// Много вкладок с кольцом подзадач и длинными названиями: список все равно одним сообщением Noise.
+@Test func tabsListFitsOneNoiseMessage() throws {
+    let ring = (0..<40).map { RemoteTab.RingItem(id: "agent-" + String(repeating: "f", count: 32) + "\($0)", state: "running") }
+    let tabs = (0..<60).map { i in
+        RemoteTab(id: UUID().uuidString, title: String(repeating: "Заголовок ", count: 40), project: "project-\(i)", agent: "claude",
+                  status: "busy", direct: false, strict: false, readOnly: false, ring: ring)
+    }
+    let small = Array(tabs.prefix(2))
+    #expect(RemoteTab.wire(small).count == 2)
+    #expect((RemoteTab.wire(small)[0]["ring"] as? [Any])?.count == 40)  // влезает и так: ничего не урезано
+    let wire = RemoteTab.wire(tabs)
+    let data = try JSONSerialization.data(withJSONObject: ["t": "tabs", "id": 1, "tabs": wire])
+    #expect(data.count <= NoiseCrypto.maxPlaintext)
+    #expect(wire.count == 60)
+}

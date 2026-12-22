@@ -36,6 +36,30 @@ struct RemoteTab: Equatable {
     /// Пачку и ее задержку после конца телефон собирает сам по тем же правилам.
     var ring: [RingItem] = []
 
+    /// Список вкладок для сообщения `tabs`, который влезает в одно сообщение Noise ([limit] байт JSON). Много
+    /// вкладок с длинным кольцом подзадач и длинными названиями туда не влезали: ответ получал too-big, а событие
+    /// рвало канал. Сначала короче кольцо, потом названия и проекты, в крайнем случае вкладки с конца не уходят.
+    static func wire(_ tabs: [RemoteTab], limit: Int = NoiseCrypto.maxPlaintext - 1024) -> [[String: Any]] {
+        func size(_ list: [[String: Any]]) -> Int {
+            (try? JSONSerialization.data(withJSONObject: ["t": "tabs", "tabs": list]))?.count ?? .max
+        }
+        func cut(_ text: String, _ n: Int) -> String { text.count > n ? String(text.prefix(n - 1)) + "…" : text }
+        var list = tabs.map(\.json)
+        if size(list) <= limit { return list }
+        for (ring, text) in [(8, 200), (0, 80), (0, 32)] {
+            list = tabs.map { tab in
+                var t = tab
+                t.ring = Array(t.ring.prefix(ring))
+                t.title = cut(t.title, text)
+                t.project = cut(t.project, text)
+                return t.json
+            }
+            if size(list) <= limit { return list }
+        }
+        while !list.isEmpty, size(list) > limit { list.removeLast() }
+        return list
+    }
+
     /// Подписка, через которую пойдет браузер вкладки (`via` в web-open), "" каскад.
     var browserVia: String { cascade ? "" : subscription ?? "" }
 
