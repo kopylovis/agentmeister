@@ -161,7 +161,8 @@ row that brings the window back. The icon shows when an agent waits on either Ma
 The globe in the header, ⇧⌘B and the menu bar open a browser through that Mac's proxy, without an agent tab. Pick the
 cascade or one of its subscriptions, and sites see that Mac's exit. Browser through this Mac's proxy has to be on there,
 in Settings › Remote access. If no proxied session is running there, that Mac starts its proxy first, which takes a few
-seconds.
+seconds. The home network of that Mac opens only by an address you type. Pages from the internet can't reach its router
+or NAS.
 
 The bulb in the header opens that Mac's Claude Code notes, and a note can go straight into the prompt of its tab. ⌘F
 searches the tab's screen and its history, ⌘K opens that Mac's tabs, projects and slash commands. The magnifier in the

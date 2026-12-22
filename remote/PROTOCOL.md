@@ -513,6 +513,11 @@ browser window has and answers the rest with 407. It removes `Proxy-Authorizatio
 and passes the bytes after it as they are. The window opens every connection with `CONNECT`, plain `http` too, so what
 follows already belongs to the site. `localhost` doesn't open from there, because WebKit reaches it bypassing the proxy.
 
+mihomo sends private IPv4 addresses (10/8, 172.16/12, 192.168/16, 169.254/16) straight to the Mac's home network. The Mac can't tell from the bytes
+which page asks for them, so the side with the browser guards them. Such an address opens only if the person typed it, or from a page that
+is on a private address itself. On a page from the internet, images, requests, frames and WebSocket to these addresses are blocked, and so
+are navigations and redirects there. Only addresses matter. A name goes to the proxy server, where it can't reach the home network.
+
 - `web-open {via?, window?}`, answered with `web {sid, zone?, language?, exit?, window?}`, opens a new stream to the route's port. `via` is the subscription (of the tab
   it was opened from, or the choice in the "New" sheet), `""` or an unknown one is the cascade, and without it the browser's default route. `zone` and `language` are those of the exit country, and the phone
   substitutes the time zone in pages, like the built-in browser window on the Mac. The refusals are `web-off`, `no-proxy`, `busy` (more
