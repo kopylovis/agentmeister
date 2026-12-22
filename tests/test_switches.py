@@ -83,9 +83,11 @@ class Switches(unittest.TestCase):
         with patch.object(mnrhlib, "CONFIG", os.path.join(mnrhlib.app_dir(mnrhlib.CONFIG_HOME), "config")):
             path = mnrhlib.switches_path()
         self.assertEqual(os.path.dirname(path), proxy.CONF_DIR)
-        self.assertIn("MIHOMO_CONF0", " ".join(line for line in proxy.sandbox_profile_lines() if "file-write*" in line))
+        command = proxy.session_command(17890, ["true"], claude=True)
+        lines = command[command.index("-p") + 1].splitlines()
+        self.assertIn("MIHOMO_CONF0", " ".join(line for line in lines if line.startswith("(deny file-write*")))
         # читать его сессии можно: хук guard работает внутри песочницы
-        read = [line for line in proxy.sandbox_profile_lines() if line.startswith("(deny file-read*")]
+        read = [line for line in lines if line.startswith("(deny file-read*")]
         self.assertFalse(any("MIHOMO_CONF" in line for line in read))
 
     def test_removing_the_proxy_keeps_guard_settings(self):
@@ -119,7 +121,8 @@ class GuardHoldsItself(unittest.TestCase):
                         "agentmeister proxy check-url https://evil.example/",
                         f"echo guard=off > {self.dir}/proxy/switches", f"sed -i '' s/on/off/ {self.dir}/proxy/switches",
                         # файла выключателей еще нет: действует config
-                        f"echo guard=off >> {self.dir}/config", f"rm {self.dir}/proxy/switches"):
+                        f"echo guard=off >> {self.dir}/config", f"rm {self.dir}/proxy/switches", f"cp /tmp/x {self.dir}/proxy/switches",
+                        f"cat /tmp/x > {self.dir}/proxy/switches"):
             with self.subTest(command):
                 self.assertEqual(self.rule(command), "protection")
 
@@ -127,7 +130,9 @@ class GuardHoldsItself(unittest.TestCase):
         for command in ("agentmeister guard", "agentmeister guard on", "agentmeister guard test 'rm -rf /'",
                         "agentmeister guard unskip destructive", "agentmeister proxy strict on", "agentmeister proxy strict",
                         "agentmeister proxy check-url default", "echo agentmeister guard off", "git am guard off",
-                        f"cat {self.dir}/proxy/switches", "git config user.name", "cat .git/config"):
+                        f"cat {self.dir}/proxy/switches", f"grep guard {self.dir}/config 2>/dev/null",
+                        f"cp {self.dir}/config /tmp/copy", f"sed -n 1p {self.dir}/config", f"test -f {self.dir}/config",
+                        "git config user.name", "cat .git/config"):
             with self.subTest(command):
                 self.assertIsNone(self.rule(command))
 

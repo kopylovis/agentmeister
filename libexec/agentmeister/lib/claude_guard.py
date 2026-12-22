@@ -579,10 +579,13 @@ def check_protection(ws, seg, cwd, env):
             what = " ".join(args[:3])
             return tr(f"agentmeister {what} ослабит защиту всех следующих сессий",
                       f"agentmeister {what} loosens protection for every later session")
-    if names[0] in ("cat", "grep", "head", "tail", "less", "more", "ls", "stat", "wc", "diff") and ">" not in seg:
-        return None
-    targets = ws[1:] + re.findall(r">[>|]?\s*([^\s<>|;&]+)", seg)
-    for t in targets:
+    # чтение не в счет: у таких команд опасна только цель >, у cp последний аргумент, у sed ключ -i
+    if names[0] in ("cat", "grep", "rg", "head", "tail", "less", "more", "ls", "stat", "wc", "diff", "test", "[", "[[", "shasum") \
+            or names[0] == "sed" and not any(w.startswith(("-i", "--in-place")) for w in ws[1:]):
+        targets = []
+    else:
+        targets = ws[-1:] if names[0] == "cp" else ws[1:]
+    for t in targets + re.findall(r">[>|]?\s*([^\s<>|;&]+)", seg):
         p = resolve(t.strip("'\""), cwd, env)
         if p and switch_file(p):
             return tr(f"{names[0]} {tilde(p)}: тут лежат выключатели защиты", f"{names[0]} {tilde(p)}: protection settings live here")
