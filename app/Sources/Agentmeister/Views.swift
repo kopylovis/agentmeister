@@ -511,20 +511,27 @@ struct SearchCapsule: View {
     @Environment(\.appLang) private var lang
     @EnvironmentObject var ui: UIState
     @ObservedObject private var shortcuts = ShortcutStore.shared
+    /// Только сочетание клавиш: место в заголовке занято названием вкладки.
+    var compact = false
     var l: L { L(lang) }
 
     var body: some View {
+        let key = shortcuts.label(.palette)
         Button {
             ui.showPalette = true
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: compact ? 6 : 8) {
                 Image(systemName: "magnifyingglass").font(.system(size: 13))
-                Text(shortcuts.label(.palette).isEmpty ? l.t("Поиск", "Search") : l.t("Поиск", "Search") + "   " + shortcuts.label(.palette))
-                Spacer(minLength: 0)
+                if compact {
+                    if !key.isEmpty { Text(key).fixedSize() }
+                } else {
+                    Text(key.isEmpty ? l.t("Поиск", "Search") : l.t("Поиск", "Search") + "   " + key)
+                    Spacer(minLength: 0)
+                }
             }
             .foregroundStyle(Ink.muted)
-            .padding(.horizontal, 14)
-            .frame(minWidth: 120, idealWidth: 240, maxWidth: 240, minHeight: 34, maxHeight: 34)
+            .padding(.horizontal, compact ? 11 : 14)
+            .frame(minWidth: compact ? nil : 120, idealWidth: compact ? nil : 240, maxWidth: compact ? nil : 240, minHeight: 34, maxHeight: 34)
             .contentShape(Capsule())
         }
         .buttonStyle(.hoverCapsule())
@@ -1230,7 +1237,6 @@ struct DetailView: View {
                     let root = workspace.root(of: tab)
                     let subtasks = workspace.subtasks(of: root)
                     SubtaskRowHost(root: root, subtasks: subtasks)
-                    InfoBar(tab: tab)
                     TabAlert(tab: tab)
                         .id(tab.id)
                 }
@@ -1677,6 +1683,15 @@ struct TabChip: View {
         }
     }
 
+    /// Полное имя сессии, если в вкладку оно не влезло, под ним проект и маршрут.
+    private var tooltip: String {
+        var lines = [tab.title, tab.spec.projectName]
+        if tab.spec.utility == nil || tab.spec.terminal || tab.spec.proxied {
+            lines.append(tab.spec.routeLabel(l, proxy: backend.state.proxy))
+        }
+        return lines.joined(separator: "\n")
+    }
+
     var body: some View {
         // смена статуса дочерней вкладки пересчитывает кольцо
         let _ = childTick
@@ -1724,11 +1739,10 @@ struct TabChip: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .layoutPriority(-1)
-                        if tab.spec.proxied || tab.spec.utility == nil || tab.spec.terminal {
+                        // маршрут через proxy виден в заголовке окна и в подсказке, а прямой остается на глазах у всех вкладок
+                        if !tab.spec.proxied && (tab.spec.utility == nil || tab.spec.terminal) {
                             Text("·").foregroundStyle(Ink.faint)
-                            Text(tab.spec.routeLabel(l, proxy: backend.state.proxy))
-                                .foregroundStyle(tab.spec.proxied ? Ink.teal : Ink.direct)
-                                .fixedSize()
+                            Text(l.direct).foregroundStyle(Ink.direct).fixedSize()
                         }
                     }
                     .font(.system(size: 10.5))
@@ -1802,8 +1816,7 @@ struct TabChip: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hover = inside } }
-        // полное имя сессии, если в вкладку оно не влезло, и под ним проект
-        .help(tab.title + "\n" + tab.spec.projectName)
+        .help(tooltip)
         .contextMenu { TabMenu(tab: tab) }
         .onChange(of: live, initial: true) { _, now in batch.update(now) }
         .onReceive(Publishers.MergeMany(children.map(\.objectWillChange))) { _ in childTick &+= 1 }
@@ -2097,6 +2110,18 @@ struct RemoteControlQR: View {
     }
 }
 
+/// Значок и текст в мелкой строке под названием вкладки.
+private struct HeaderLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon.font(.system(size: 9, weight: .medium))
+            configuration.title.lineLimit(1)
+        }
+    }
+}
+
+/// Активная вкладка в заголовке окна: название, папка, ветка и маршрут, справа ее кнопки. Раньше это был отдельный ряд
+/// чипов под вкладками.
 struct InfoBar: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
@@ -2117,9 +2142,8 @@ struct InfoBar: View {
     @Environment(\.appearsActive) private var appearsActive
     @State private var qrOpen = Demo.active && Demo.scene == "remote-qr"
     @State private var phoneOpen = Demo.active && Demo.scene == "remote-choice"
+    @State private var proxyOpen = false
     @ObservedObject private var remote = RemoteBridge.shared
-    /// Прокрутка левой части: где затухает край и нужен ли разделитель перед кнопками.
-    @State private var scroll = TabStrip.StripScroll()
 
     private func revealFolder() {
         NSWorkspace.shared.open(URL(fileURLWithPath: tab.spec.projectPath, isDirectory: true))
@@ -2164,113 +2188,112 @@ struct InfoBar: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
     }
 
-    /// Настройки на разделе proxy и host-run.
-    private func openProxySettings() {
-        UserDefaults.standard.set("proxy", forKey: "settingsSection")
-        openSettings()
-        NSApp.activate()
-    }
-
     var l: L { L(backend.state.lang) }
 
-    var body: some View {
-        // ветка из истории сессии осталась бы той, на которой она началась, поэтому сначала .git/HEAD
-        let branch = head ?? backend.state.session(id: tab.sessionId)?.branch ?? ""
+    /// Маршрут вкладки словами: чем закрыта и через какой порт и сервер выходит. В заголовке только короткая подпись.
+    private var routeHelp: String {
         // порт этой вкладки: у вкладки только через одну подписку он свой
         let port = backend.state.proxy?.port(for: tab.spec.subscription) ?? backend.state.proxy?.port ?? 17890
         // куда вкладка выходит в конце маршрута: " → GE, vless 185.163.203.91", пусто, если выход неизвестен
         let exitHop = backend.state.proxy?.exitHop(for: tab.spec.subscription)
         let exit = exitHop.map { " → " + ([$0.title, $0.ip].compactMap { $0 }.joined(separator: " ")) } ?? ""
-        // слева сведения о сессии, они прокручиваются вбок под затухающими краями. Справа кнопки одной группой
-        // значков: в узком окне они не сокращаются и при любой ширине стоят на тех же местах
-        HStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+        if tab.spec.utility != nil {
+            return tab.spec.proxied ? l.t("proxy run, сеть через 127.0.0.1:\(port)", "proxy run, network via 127.0.0.1:\(port)") + exit
+                : l.t("команда agentmeister", "agentmeister command")
+        }
+        guard tab.spec.proxied else { return l.t("напрямую, без sandbox-exec", "direct, no sandbox-exec") }
+        if tab.spec.agent == .agy {
+            return l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)") + exit
+        }
+        if tab.spec.agent != .claude {
+            return l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo") + exit
+        }
+        return (tab.spec.strictSandbox
+            ? l.t("строгий режим: без прямой сети и DNS, кроме localhost, сеть через 127.0.0.1:\(port)",
+                  "strict mode: no direct network or DNS except localhost, network via 127.0.0.1:\(port)")
+            : l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)")) + exit
+    }
+
+    /// Маршрут под названием: "proxy KZ", у строгой вкладки с замком. Клик открывает состояние proxy.
+    private var route: some View {
+        let strict = tab.spec.proxied && tab.spec.utility == nil && (tab.spec.agent != .claude || tab.spec.strictSandbox)
+        let command = tab.spec.utility != nil && !tab.spec.proxied
+        return Button { proxyOpen.toggle() } label: {
+            if command {
+                Text(l.t("команда", "command"))
+            } else {
+                Label(tab.spec.routeLabel(l, proxy: backend.state.proxy), systemImage: !tab.spec.proxied ? "shield.slash" : strict ? "lock.shield" : "shield")
+                    .labelStyle(HeaderLabelStyle())
+            }
+        }
+        .buttonStyle(.textLink(command ? Ink.muted : tab.spec.proxied ? Ink.teal : Ink.direct))
+        .fixedSize()
+        .help(routeHelp)
+        .accessibilityValue(routeHelp)
+        .popover(isPresented: $proxyOpen, arrowEdge: .bottom) { ProxyPopover() }
+    }
+
+    var body: some View {
+        // ветка из истории сессии осталась бы той, на которой она началась, поэтому сначала .git/HEAD
+        let branch = head ?? backend.state.session(id: tab.sessionId)?.branch ?? ""
+        // слева название вкладки и под ним мелко папка, ветка и маршрут, справа кнопки одной группой значков. В узком
+        // окне сокращается текст, а кнопки стоят на своих местах
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tab.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                HStack(spacing: 5) {
                     if let parent = tab.spec.parent, workspace.tabs.contains(where: { $0.id == parent }) {
-                        Chip(action: { workspace.selected = parent }) {
-                            Image(systemName: "arrow.up").font(.system(size: 10, weight: .semibold))
-                            Text(l.t("к агенту", "to the agent"))
+                        Button { workspace.selected = parent } label: {
+                            Label(l.t("к агенту", "to the agent"), systemImage: "arrow.up").labelStyle(HeaderLabelStyle())
                         }
+                        .buttonStyle(.textLink(Ink.text2))
                         .help(l.t("Вернуться к вкладке агента", "Back to the agent's tab"))
+                        .fixedSize()
+                        Text("·").foregroundStyle(Ink.faint)
                     }
-                    Chip(mono: true, action: { revealFolder() }) {
-                        Text(tilde(tab.spec.projectPath)).lineLimit(1)
-                    }
-                    .help(l.t("Открыть папку в Finder", "Open the folder in Finder"))
-                    .contextMenu {
-                        Button(l.t("Открыть в Finder", "Open in Finder")) { revealFolder() }
-                        Button(l.t("Скопировать путь", "Copy path")) { copy(tab.spec.projectPath) }
+                    // имя проекта уже стоит на самой вкладке: папка здесь, только если она называется иначе (worktree)
+                    let folder = (tab.spec.projectPath as NSString).lastPathComponent
+                    if folder != tab.spec.projectName || branch.isEmpty {
+                        Button { revealFolder() } label: {
+                            Text(folder).lineLimit(1).truncationMode(.middle)
+                        }
+                        .buttonStyle(.textLink(Ink.muted))
+                        .help(tilde(tab.spec.projectPath) + "\n" + l.t("Открыть папку в Finder", "Open the folder in Finder"))
+                        if !branch.isEmpty { Text("·").foregroundStyle(Ink.faint) }
                     }
                     if !branch.isEmpty {
-                        Chip(mono: true, action: { copyBranch(branch) }) {
-                            Text(l.t("ветка", "branch")).font(.system(size: 12)).foregroundStyle(Ink.faint)
-                            Text(copied ? l.t("скопировано", "copied") : branch).lineLimit(1)
+                        Button { copyBranch(branch) } label: {
+                            Label(copied ? l.t("скопировано", "copied") : branch, systemImage: "arrow.triangle.branch")
+                                .labelStyle(HeaderLabelStyle())
+                                .truncationMode(.middle)
                         }
-                        .help(l.t("Скопировать имя ветки", "Copy the branch name"))
+                        .buttonStyle(.textLink(Ink.muted))
+                        .help(l.t("Ветка \(branch). Клик копирует имя", "Branch \(branch). Click to copy the name"))
                     }
-                    // до чипа proxy: его длинная строка увела бы заметки за край ряда
-                    SessionHeadsUpChip(tab: tab)
-                    // в чипе песочница и выход ("sandbox · GE 185.163.203.91"), полный маршрут с портом в подсказке
-                    let short = backend.state.proxy?.exitShort(for: tab.spec.subscription)
-                    if tab.spec.utility != nil {
-                        let full = tab.spec.proxied ? l.t("proxy run, сеть через 127.0.0.1:\(port)", "proxy run, network via 127.0.0.1:\(port)") + exit
-                                                    : l.t("команда agentmeister", "agentmeister command")
-                        Chip(foreground: Ink.muted, action: { openProxySettings() }) {
-                            Text(tab.spec.proxied ? short.map { "proxy run · " + $0 } ?? full : full)
-                        }
-                        .help(full)
-                    } else if tab.spec.proxied {
-                        let (kind, full) = tab.spec.agent == .agy
-                            ? (l.t("песочница agy", "agy sandbox"), l.t("песочница agy, proxy 127.0.0.1:\(port)", "agy sandbox, proxy 127.0.0.1:\(port)") + exit)
-                            : tab.spec.agent != .claude
-                            ? (l.t("строгий профиль", "strict profile"), l.t("строгий профиль, сеть только через mihomo", "strict profile, network only through mihomo") + exit)
-                            : tab.spec.strictSandbox
-                            ? (l.t("строго", "strict"), l.t("строгий режим: без прямой сети и DNS, кроме localhost, сеть через 127.0.0.1:\(port)",
-                                                           "strict mode: no direct network or DNS except localhost, network via 127.0.0.1:\(port)") + exit)
-                            : ("sandbox", l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)") + exit)
-                        Chip(background: Ink.tealChip, foreground: Ink.teal, action: { openProxySettings() }) {
-                            Text(short.map { kind + " · " + $0 } ?? full)
-                        }
-                        .help(full + "\n" + l.t("Клик открывает настройки proxy и host-run", "Click to open proxy and host-run settings"))
-                    } else {
-                        Chip(foreground: Ink.direct, action: { openProxySettings() }) {
-                            Text(l.t("напрямую, без sandbox-exec", "direct, no sandbox-exec"))
-                        }
-                        .help(l.t("Настройки proxy и host-run", "Proxy and host-run settings"))
-                    }
+                    Text("·").foregroundStyle(Ink.faint)
+                    route
                     if !tab.running {
-                        Text(l.exited + (tab.exitCode.map { ", \($0)" } ?? ""))
-                            .font(.system(size: 12))
-                            .foregroundStyle(Ink.faint)
+                        Text("·").foregroundStyle(Ink.faint)
+                        Text(l.exited + (tab.exitCode.map { ", \($0)" } ?? "")).foregroundStyle(Ink.faint).fixedSize()
                     }
                 }
+                .font(.system(size: 11))
             }
-            .frame(height: 26)
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .onScrollGeometryChange(for: TabStrip.StripScroll.self) { geo in
-                TabStrip.StripScroll(offset: geo.contentOffset.x, content: geo.contentSize.width, width: geo.containerSize.width)
-            } action: { _, now in
-                scroll = now
+            .padding(.horizontal, 6)
+            .contextMenu {
+                Button(l.t("Открыть папку в Finder", "Open the folder in Finder")) { revealFolder() }
+                Button(l.t("Скопировать путь", "Copy path")) { copy(tab.spec.projectPath) }
             }
-            // край затухает, только когда за ним что-то есть
-            .mask {
-                HStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: scroll.left ? 28 : 0)
-                    Rectangle()
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: scroll.right ? 28 : 0)
-                }
-            }
-            .animation(.easeOut(duration: 0.15), value: scroll.left)
-            .animation(.easeOut(duration: 0.15), value: scroll.right)
-            if scroll.overflows {
-                Rectangle().fill(Ink.hairline).frame(width: 1, height: 18)
-            }
+            .layoutPriority(1)
+            Spacer(minLength: 0)
+            SessionHeadsUpChip(tab: tab)
+                .fixedSize()
             controls
                 .fixedSize()
         }
-        .padding(.horizontal, 4)
         .task(id: "\(tab.sessionId ?? "")|\(appearsActive)") {
             if contextSession != tab.sessionId {
                 context = nil

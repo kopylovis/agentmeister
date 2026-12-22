@@ -141,7 +141,8 @@ struct ResizeHandle: View {
     private func clamped(_ value: Double) -> Double { min(max(value, range.lowerBound), range.upperBound) }
 }
 
-/// Шапка средней карточки, как в макете: название и подзаголовок, поиск, proxy, новая сессия и панель сессии.
+/// Шапка средней карточки: активная вкладка с ее кнопками, поиск, новая сессия и панель сессии. Пока вкладки на экране
+/// нет (пустое окно, экран проекта, просмотр сессии), вместо нее название приложения и состояние proxy.
 /// За пустое место шапки окно можно таскать.
 struct MainHeader: View {
     @Environment(\.appLang) private var lang
@@ -161,16 +162,21 @@ struct MainHeader: View {
             SidebarToggle()
                 .padding(3)
                 .glassEffect(.regular, in: .capsule)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Agentmeister").font(.system(size: 15, weight: .semibold))
-                Text(subtitle).font(.system(size: 11)).foregroundStyle(Ink.muted)
+            let tab = ui.projectScreen == nil && ui.sessionPreview == nil ? workspace.current : nil
+            if let tab {
+                InfoBar(tab: tab)
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Agentmeister").font(.system(size: 15, weight: .semibold))
+                    Text(subtitle).font(.system(size: 11)).foregroundStyle(Ink.muted)
+                }
+                .fixedSize()
+                .padding(.horizontal, 6)
+                Spacer(minLength: 12)
             }
-            .fixedSize()
-            .padding(.horizontal, 6)
-            Spacer(minLength: 12)
-            SearchCapsule()
+            SearchCapsule(compact: tab != nil)
             AgentUpdateBadge().fixedSize()
-            ProxyBadge().fixedSize()
+            if tab == nil { ProxyBadge().fixedSize() }
             HStack(spacing: 0) {
                 Button {
                     // на экране проекта новая сессия сразу в этом проекте
