@@ -11,14 +11,24 @@
     "id": "a1b2c3d4",
     "name": "Work phone",
     "device": "Pixel 10 Pro",
-    "added": 1797152444.287275
+    "added": 1797152444.287275,
+    "push": "text",
+    "app": {
+     "platform": "android",
+     "version": "0.1.0",
+     "build": 76
+    }
    },
    {
     "id": "b2c3d4e5",
     "name": "Office MacBook",
     "device": "mbp-14-7c21",
     "added": 1797670844.287275,
-    "mac": true
+    "mac": true,
+    "app": {
+     "platform": "mac",
+     "version": "1.84.0"
+    }
    }
   ]
  },

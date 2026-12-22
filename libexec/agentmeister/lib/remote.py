@@ -413,6 +413,8 @@ def state():
                         "added": p.get("added") or 0,
                         # другой Mac: назвал себя сам или прислал ключ уведомлений, у телефона его не бывает
                         "mac": p.get("kind") == "mac" or bool(p.get("alertPub")),
+                        # версия приложения с его слов; {} значит, что вошло и не назвало ее, то есть старое
+                        "app": p["app"] if isinstance(p.get("app"), dict) else None,
                         # push: none, plain (без текста) или text (телефон прислал ключ push)
                         "push": "text" if p.get("pushKey") and p.get("fcm") else "plain" if p.get("fcm") else "none"}
                        for p in phones()]}
@@ -433,7 +435,8 @@ def show():
     for p in s["phones"]:
         when = time.strftime("%Y-%m-%d", time.localtime(p["added"])) if p["added"] else ""
         push = {"text": tr("push с текстом", "push with text"), "plain": tr("push без текста", "push without text")}.get(p["push"], "")
-        print(f"  {p['id']}  {p['name'] or p['device']}  {when}  {push}".rstrip())
+        app = (p["app"] or {}).get("version") or ""
+        print("  ".join(["", p["id"], p["name"] or p["device"], when, push, app]).rstrip())
 
 
 USAGE = tr("""agentmeister remote                       состояние

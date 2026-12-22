@@ -274,7 +274,7 @@ private func approval(_ rid: String) -> RemoteApproval {
     #expect(p.step == .paired(mac))
     #expect(mac.relay == "https://relay.example" && mac.mailbox == box && mac.macKey == net.macKey.publicKey.b64u)
     let phone = try #require(net.phones.first)
-    #expect(phone.kind == "mac")
+    #expect(phone.kind == "mac" && phone.app == .current && phone.app?.platform == "mac")
     #expect(mac.phoneId == phone.id && NoiseCrypto.sha256(Data(mac.token.utf8)).hex == phone.token_sha256)
     #expect(try keys.open(mac.key).publicKey.b64u == phone.pub)
     #expect(!"\(mac)".contains(mac.token))

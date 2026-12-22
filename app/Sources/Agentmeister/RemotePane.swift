@@ -153,7 +153,8 @@ struct RemotePane: View {
                     .font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
             ForEach(r.phones) { p in
-                DeviceRow(icon: p.isMac ? "laptopcomputer" : "iphone", title: p.title(l), detail: p.subtitle(l, online: bridge.livePhones.contains(p.id))) {
+                DeviceRow(icon: p.isMac ? "laptopcomputer" : "iphone", title: p.title(l), detail: p.subtitle(l, online: bridge.livePhones.contains(p.id)),
+                          warning: p.isOutdated ? l.t("Обнови приложение на этом телефоне: часть кнопок на нем может не работать", "Update the app on this phone, some of its buttons may not work") : nil) {
                     Button { renaming = p } label: { Label(l.t("Переименовать \(p.title(l))", "Rename \(p.title(l))"), systemImage: "pencil") }
                         .buttonStyle(ChipStyle(iconOnly: true)).help(l.rename)
                     Button(l.t("Отозвать", "Revoke")) { revoking = p }.buttonStyle(PillStyle(small: true))
@@ -413,6 +414,7 @@ struct DeviceRow<Title: View, Actions: View>: View {
     let icon: String
     var tint = Ink.muted
     let detail: String
+    var warning: String?
     @ViewBuilder let title: () -> Title
     @ViewBuilder let actions: () -> Actions
 
@@ -422,6 +424,7 @@ struct DeviceRow<Title: View, Actions: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 title()
                 Text(verbatim: detail).font(.system(size: 11)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                if let warning { Text(verbatim: warning).font(.system(size: 11)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 12)
             HStack(spacing: 8, content: actions)
@@ -430,8 +433,8 @@ struct DeviceRow<Title: View, Actions: View>: View {
 }
 
 extension DeviceRow where Title == AnyView {
-    init(icon: String, tint: Color = Ink.muted, title: String, detail: String, @ViewBuilder actions: @escaping () -> Actions) {
-        self.init(icon: icon, tint: tint, detail: detail, title: {
+    init(icon: String, tint: Color = Ink.muted, title: String, detail: String, warning: String? = nil, @ViewBuilder actions: @escaping () -> Actions) {
+        self.init(icon: icon, tint: tint, detail: detail, warning: warning, title: {
             AnyView(Text(verbatim: title).font(.system(size: 13, weight: .medium)).lineLimit(1).textSelection(.enabled))
         }, actions: actions)
     }
@@ -538,6 +541,17 @@ extension SettingsData.Remote.Phone {
     /// Mac прежней версии себя не называл, у него остается имя компьютера.
     var isMac: Bool { mac == true || device?.contains("Mac") == true }
 
+    /// Первые сборки приложения, которым этот Mac доверяет все свои возможности. Поднимать вместе с изменением
+    /// протокола, которое старое приложение не поймет.
+    static let oldestBuild = ["android": 76, "ios": 33]
+
+    /// Приложение старое: вошло и версию не назвало или сборка ниже нужной. Другого Mac это не касается, он обновляется сам.
+    var isOutdated: Bool {
+        guard !isMac, let app else { return false }
+        guard let platform = app.platform, let oldest = Self.oldestBuild[platform] else { return true }
+        return app.build.map { $0 < oldest } ?? false
+    }
+
     func subtitle(_ l: L, online: Bool) -> String {
         var parts: [String] = []
         if let device, !device.isEmpty, name?.isEmpty == false { parts.append(device) }
@@ -552,6 +566,7 @@ extension SettingsData.Remote.Phone {
         case "plain": parts.append(l.t("push без текста", "push without text"))
         default: break
         }
+        if let version = app?.version { parts.append(l.t("версия ", "version ") + version + (app?.build.map { isMac ? "" : " (\($0))" } ?? "")) }
         return parts.joined(separator: " · ")
     }
 }

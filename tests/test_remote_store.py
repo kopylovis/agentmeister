@@ -255,7 +255,8 @@ class Store(unittest.TestCase):
         os.makedirs(self.dir, exist_ok=True)
         with open(remote.PHONES, "w") as f:
             json.dump({"phones": [{"id": "p1", "name": "", "device": "iPhone", "pub": "AAAA", "token_sha256": "ab",
-                                   "added": 1765500000}, {"id": "p2", "name": "iPad", "pub": "BBBB"}]}, f)
+                                   "added": 1765500000}, {"id": "p2", "name": "iPad", "pub": "BBBB",
+                                                         "app": {"platform": "ios", "version": "0.1.1", "build": 33}}]}, f)
         with open(remote.MAC_KEY, "w") as f:
             json.dump({"kind": "enclave", "data": "blob"}, f)
         s = remote.state()
@@ -265,6 +266,8 @@ class Store(unittest.TestCase):
         self.assertEqual(s["key"], "enclave")
         self.assertEqual([p["id"] for p in s["phones"]], ["p1", "p2"])
         self.assertEqual([p["mac"] for p in s["phones"]], [False, False])
+        self.assertEqual([p["app"] for p in s["phones"]], [None, {"platform": "ios", "version": "0.1.1", "build": 33}])
+        self.assertIn("p2  iPad      0.1.1", self.run_cli()[1])
         self.assertEqual(self.run_cli("rename", "p1", "Рабочий", "телефон\n")[0], 0)
         self.assertEqual(remote.phones()[0], {"id": "p1", "name": "Рабочий телефон", "device": "iPhone", "pub": "AAAA",
                                               "token_sha256": "ab", "added": 1765500000})

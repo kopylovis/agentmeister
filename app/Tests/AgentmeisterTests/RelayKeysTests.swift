@@ -101,6 +101,21 @@ import Testing
     #expect(try !phone(#"{"id":"a","device":"iPhone","mac":false}"#).isMac)
 }
 
+@Test func oldPhoneAppIsAskedToUpdate() throws {
+    func phone(_ app: String, mac: Bool = false) throws -> SettingsData.Remote.Phone {
+        try JSONDecoder().decode(SettingsData.Remote.Phone.self, from: Data(#"{"id":"a","device":"Pixel","mac":\#(mac),"app":\#(app)}"#.utf8))
+    }
+    // еще не входил с тех пор, как Mac спрашивает версию
+    #expect(try !phone("null").isOutdated)
+    // вошел и версию не назвал
+    #expect(try phone("{}").isOutdated)
+    #expect(try !phone("{}", mac: true).isOutdated)
+    let fresh = try phone(#"{"platform":"android","version":"0.1.0","build":76}"#)
+    #expect(!fresh.isOutdated && fresh.subtitle(L("en"), online: true) == "online · version 0.1.0 (76)")
+    #expect(try phone(#"{"platform":"android","version":"0.1.0","build":70}"#).isOutdated)
+    #expect(try !phone(#"{"platform":"ios","version":"0.1.1","build":33}"#).isOutdated)
+}
+
 @Test func schemeShowsWhereTheConnectionBreaks() {
     #expect(RemoteScheme.relayTone(.online) == .on)
     #expect(RemoteScheme.relayTone(.offline(code: 4403)) == .trouble)
