@@ -113,6 +113,8 @@ struct ChangesWindow: View {
     @State private var scrollTarget: String?
     /// Файлы дальше первых 60, до которых докрутили.
     @State private var shownLate: Set<String> = []
+    /// git не дал снимок: папка не репозиторий. Пустой список тогда не "чистая рабочая копия".
+    @State private var notGit = false
 
     var l: L { L(backend.state.lang) }
     private var files: [GitChange] { snapshot?.files ?? [] }
@@ -173,6 +175,10 @@ struct ChangesWindow: View {
     private var detail: some View {
         if snapshot == nil {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if files.isEmpty, notGit {
+            ContentUnavailableView(l.t("Это не репозиторий git", "Not a git repository"), systemImage: "questionmark.folder",
+                                   description: Text(l.t("Изменения видны в папке под git. Если это репозиторий, git не ответил.",
+                                                         "Changes show for a folder under git. If this is a repository, git didn't answer.")))
         } else if files.isEmpty {
             ContentUnavailableView(l.t("Рабочая копия чистая", "The working tree is clean"), systemImage: "checkmark.circle",
                                    description: Text(l.t("Незакоммиченных изменений нет", "No uncommitted changes")))
@@ -303,10 +309,16 @@ struct ChangesWindow: View {
             } else {
                 // ленивый: у большого файла до 4000 строк, и каждая с AttributedString и выделением текста
                 LazyVStack(spacing: 0) {
-                    ForEach(lines.prefix(4000)) { line in DiffRow(line: line) }
+                    ForEach(lines.prefix(Self.diffLimit)) { line in DiffRow(line: line) }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Ink.hairline))
+                if lines.count > Self.diffLimit {
+                    Text(l.t("Показаны первые \(Self.diffLimit) строк из \(lines.count). Весь дифф: git diff -- \(file.path)",
+                             "Showing the first \(Self.diffLimit) of \(lines.count) lines. The whole diff: git diff -- \(file.path)"))
+                        .font(.system(size: 11)).foregroundStyle(Ink.amber).padding(.horizontal, 4)
+                        .textSelection(.enabled)
+                }
                 if file.letter == "D" {
                     Text(l.t("Файл удален. Вернуть его можно командой git restore \(file.path)",
                              "The file was deleted. git restore \(file.path) brings it back"))
@@ -318,6 +330,9 @@ struct ChangesWindow: View {
                 .onAppear { if shownLate.insert(file.path).inserted { Task { await reload() } } }
         }
     }
+
+    /// Сколько строк диффа одного файла показывается. Дальше пометка, что дифф обрезан.
+    static let diffLimit = 4000
 
     // MARK: Данные
 
@@ -348,8 +363,10 @@ struct ChangesWindow: View {
         guard let now else {
             let empty = GitChanges.Snapshot(root: root, files: [])
             if snapshot != empty { snapshot = empty }
+            if !notGit { notGit = true }
             return
         }
+        if notGit { notGit = false }
         let files = Self.toRead(now.files, late: shownLate)
         let known = diffKeys, previous = diffs
         // git diff только у файлов, которые изменились с прошлого раза, остальные берем готовыми
