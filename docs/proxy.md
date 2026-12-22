@@ -135,6 +135,12 @@ before a tab restarts takes that tab's route. `agentmeister agent-update` in a t
 `/restart` inside a proxied Claude session updates from its sandbox, so it always uses the session's route. ⌘R in the
 app follows the setting.
 
+The app remembers the route each session last ran on. Resuming it from the sidebar, the library, ⌘K, usage or a
+notification keeps that route, its subscription and strict mode, whatever the defaults are now. "Resume on another
+route…" in a session's menu picks a different one. If the session ran through the proxy and the proxy is no longer set
+up, the app asks instead of going direct on its own. A session the app has no record of takes its agent's default
+route.
+
 ### Keeping one server
 
 mihomo's fallback takes the first live server of a subscription, so the exit IP can change between sessions.

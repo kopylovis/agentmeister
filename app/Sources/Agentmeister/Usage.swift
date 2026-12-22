@@ -481,9 +481,8 @@ private struct UsageSessions: View {
         // сначала папка: проектов с одним именем бывает несколько. Сессия вне списка проектов открывается в своей папке
         let project = home.isEmpty ? backend.state.projects.first { $0.name == h.project } : backend.state.project(containing: home)
         guard project != nil || !home.isEmpty else { return }
-        let spec = project.map { LaunchSpec.resume(h.id, cwd: home, project: $0, agent: agent, state: backend.state) }
-            ?? LaunchSpec(projectName: (home as NSString).lastPathComponent, projectPath: home, agent: agent,
-                          subscription: backend.state.defaultSubscription(RouteTarget(agent)), resumeId: h.id)
+        let spec = LaunchSpec.resume(h.id, cwd: home, project: project ?? AppState.Project(name: (home as NSString).lastPathComponent, path: home),
+                                     agent: agent, state: backend.state)
         workspace.launch(spec, state: backend.state, ui: ui)
         openWindow(id: "main")
     }

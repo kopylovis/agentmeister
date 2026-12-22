@@ -20,6 +20,8 @@ struct NewTabSheet: View {
     @State private var ready = false
     /// Запуск, для которого спрашиваем маршрут. Запоминаем при открытии: ui.pendingLaunch сбрасывается при закрытии.
     @State private var pending: LaunchSpec?
+    /// Маршрут попросили выбрать явно («Продолжить с другим маршрутом»): показать все, что бы ни стояло в настройках.
+    @State private var choosing = false
 
     var l: L { L(backend.state.lang) }
 
@@ -29,7 +31,7 @@ struct NewTabSheet: View {
     private var baseRepeatable: Bool { base.map { $0.utility == nil || $0.terminal } ?? false }
     /// Чей маршрут по умолчанию: выбранного агента или терминала.
     private var target: RouteTarget { agent.map(RouteTarget.init) ?? .terminal }
-    private var asking: Bool { backend.state.askRoute(target) }
+    private var asking: Bool { choosing && proxyReady || backend.state.askRoute(target) }
     /// Выбран тот же агент, что у вкладки, от которой открываем: тогда и маршрут ее.
     private var repeatsBase: Bool { pending == nil && baseRepeatable && baseAgent == agent }
     /// Продолжение сессии или запуск с готовым запросом (перенос треда Codex, запрос с экрана проекта): агент
@@ -64,7 +66,7 @@ struct NewTabSheet: View {
                         (true, l.directly, Ink.direct),
                     ])
                 }
-                Text(routeNote)
+                Text((rememberedRoute ? l.t("Как в прошлый раз. ", "Same as last time. ") : "") + routeNote)
                     .font(.system(size: 12))
                     .foregroundStyle(routeDirect || asking && asked == nil ? Ink.amber : Ink.teal)
                     .padding(.horizontal, 4)
@@ -169,6 +171,12 @@ struct NewTabSheet: View {
 
     private func name(_ agent: LaunchSpec.Agent) -> String { agent.name }
 
+    /// Выбран тот маршрут, с которым продолжаемая сессия шла раньше.
+    private var rememberedRoute: Bool {
+        guard let pending, pending.routeRemembered, routeDirect == pending.direct else { return false }
+        return routeDirect || routeSubscription == pending.subscription
+    }
+
     private var routeNote: String {
         if asking && asked == nil {
             return pending?.resumeId != nil ? l.t("Выбери маршрут, чтобы продолжить сессию", "Pick a route to resume the session")
@@ -201,6 +209,7 @@ struct NewTabSheet: View {
     /// Подписка текущей вкладки, если она шла через proxy и агент тот же, иначе подписка агента по умолчанию.
     private var subscription: String? {
         if repeatsBase, let base, base.proxied, let sub = base.subscription { return sub }
+        if let pending, pending.routeRemembered, pending.proxied { return pending.subscription }
         return backend.state.defaultSubscription(target)
     }
 
@@ -219,9 +228,14 @@ struct NewTabSheet: View {
         guard !ready else { return }
         ready = true
         pending = ui.pendingLaunch
+        choosing = pending != nil && ui.choosingRoute
         if let pending {
             agent = pending.terminal ? nil : pending.agent
             if !asking { direct = !pending.proxied }
+            // прежний маршрут сессии уже выбран: ↩ продолжает ее так же, другой выбирают явно
+            if asking, pending.routeRemembered {
+                asked = AskRoute.key(direct: pending.direct, subscription: pending.subscription)
+            }
             if !proxyReady { direct = true; asked = "direct" }
             return
         }
