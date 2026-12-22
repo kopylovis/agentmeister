@@ -26,6 +26,7 @@ import shutil
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -531,11 +532,25 @@ def alive(pid):
         return True
 
 
-def read_pid():
+def written_pid():
     try:
         with open(PIDFILE) as f:
-            pid = int(f.read().strip())
+            return int(f.read().strip())
     except (OSError, ValueError):
+        return None
+
+
+def current_pid(known):
+    """read_pid для сторожа, который спрашивает каждые две секунды: известный pid, пока он в файле и процесс жив,
+    ps не запускает."""
+    if known and written_pid() == known and alive(known):
+        return known
+    return read_pid()
+
+
+def read_pid():
+    pid = written_pid()
+    if pid is None:
         return None
     try:
         cmd = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
@@ -613,8 +628,32 @@ class locked:
         self.f.close()
 
 
+def kernel_route():
+    """Интерфейс маршрута по умолчанию из ядра, тем же сообщением RTM_GET, что шлет route -n get default. "", если
+    маршрута нет. Сторож спрашивает каждые две секунды, и отдельный процесс на это не нужен."""
+    seq = os.getpid() & 0x7fffffff
+    anywhere = struct.pack("=BB14x", 16, socket.AF_INET)  # sockaddr_in с нулевым адресом: и сеть, и маска
+    # rt_msghdr: длина, версия 5, тип 4 (RTM_GET), флаги UP|GATEWAY|STATIC, адреса DST|NETMASK, номер запроса
+    head = struct.pack("=HBBHxxiiii68x", 92 + 2 * len(anywhere), 5, 4, 0, 0x803, 0x5, 0, seq)
+    with socket.socket(socket.AF_ROUTE, socket.SOCK_RAW, 0) as s:
+        s.settimeout(1)
+        try:
+            s.send(head + anywhere * 2)
+        except ProcessLookupError:
+            return ""  # ESRCH: маршрута по умолчанию нет
+        while True:
+            answer = s.recv(4096)
+            _, _, kind, index, _, _, pid, number, error = struct.unpack_from("=HBBHxxiiiii", answer)
+            if (kind, pid, number) == (4, os.getpid(), seq):
+                return socket.if_indextoname(index) if index and not error else ""
+
+
 def default_route():
     """Интерфейс маршрута по умолчанию или None, если сети нет."""
+    try:
+        return kernel_route() or None
+    except (OSError, struct.error):
+        pass  # ядро ответило не так, как ждем: спросим команду
     out = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True).stdout
     m = re.search(r"interface:\s*(\S+)", out)
     return m.group(1) if m else None
@@ -761,14 +800,21 @@ def pin_hosts():
 
 
 def mihomo_api(path, method="GET", body=None, timeout=2):
-    cmd = ["curl", "-s", "--noproxy", "*", "--max-time", str(timeout), "--unix-socket", SOCK, "-X", method]
-    if body is not None:
-        cmd += ["-H", "Content-Type: application/json", "--data", json.dumps(body)]
-    r = subprocess.run(cmd + ["http://mihomo" + path], capture_output=True, text=True)
+    """Ответ mihomo через сокет управления. {}, если он не ответил или ответил не словарем."""
+    from http.client import HTTPException
+
+    from mihomo_traffic import UnixHTTP
+    conn = UnixHTTP(SOCK, timeout)
     try:
-        data = json.loads(r.stdout)
-    except ValueError:
+        if body is None:
+            conn.request(method, path)
+        else:
+            conn.request(method, path, json.dumps(body), {"Content-Type": "application/json"})
+        data = json.loads(conn.getresponse().read())
+    except (OSError, HTTPException, ValueError):
         return {}
+    finally:
+        conn.close()
     return data if isinstance(data, dict) else {}
 
 
@@ -1560,6 +1606,7 @@ class Guard:
         self.clock = clock
         self.log = log or watch_log
         self.seen = {}      # подписка -> сервер, который выбрал fallback при прошлом взгляде
+        self.now = {}       # подписка -> кого mihomo назвал в группе на этом шаге, сторожу для REJECT
         self.cache = {}     # сервер -> (страна или None, когда проверен)
         self.searched = {}  # подписка с закрытыми воротами -> когда искали сервер нужной страны
         self.unsure = {}    # подписка, закрытая из-за серверов с неизвестной страной -> через сколько искать снова
@@ -1716,7 +1763,7 @@ class Guard:
 
     def step(self, key):
         fallback, gate = sub_group(key), gate_group(key)
-        chosen = self.api(f"/proxies/{fallback}").get("now")
+        chosen = self.now[key] = self.api(f"/proxies/{fallback}").get("now")
         current = self.api(f"/proxies/{gate}").get("now")
         if not current or not chosen:
             return  # mihomo не ответил или конфиг без ворот
@@ -1796,11 +1843,13 @@ def watch():
         f.write(str(os.getpid()))
     state = {}
     guard = Guard()
+    pid = None
     watch_log("сторож запущен")
     try:
         while True:
             time.sleep(WATCH_POLL)
-            if not (read_pid() and listening(port())):
+            pid = current_pid(pid)
+            if not (pid and listening(port())):
                 with locked():
                     if not revive(state, time.time()):
                         break  # mihomo остановлен после последней сессии
@@ -1814,16 +1863,16 @@ def watch():
                 continue
             route = default_route()
             used = held_subs() or {None}
-            pid = read_pid()
             if pid != guard.pid:
                 guard.reset(pid)
+            guard.now.clear()
             if route:
                 for key in {port_key(sub) for sub in used}:
                     try:
                         guard.step(key)
                     except (ProxyError, OSError) as e:
                         watch_log(f"проверка страны: {e}")
-            nows = {sub: mihomo_api(f"/proxies/{sub_group(sub)}").get("now") for sub in used} if route else {}
+            nows = {sub: guard.now.get(port_key(sub)) for sub in used} if route else {}
             dead = {sub for sub, now in nows.items() if now == "REJECT"}
             # подписка только что осталась без живых серверов: перепроверить ее серверы сразу, а не через 5 минут
             for sub in dead - state.get("dead", set()):
