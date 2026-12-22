@@ -1,7 +1,12 @@
+import http.server
+import json
 import os
+import re
+import socketserver
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -172,6 +177,131 @@ class WatcherPid(unittest.TestCase):
             self.assertTrue(self.alive(str(os.getpid())))
         with patch.object(p.subprocess, "run", side_effect=PermissionError):
             self.assertTrue(self.alive(str(os.getpid())))  # ps не дали: как раньше, верим живому pid
+
+
+class Mihomo(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    """Сокет управления mihomo: GET отдает answers[путь], PUT запоминает тело и отвечает 204 без тела."""
+    daemon_threads = True
+
+    def __init__(self, path, answers):
+        self.asked, self.puts = [], []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(handler):
+                self.asked.append(handler.path)
+                body = json.dumps(answers.get(handler.path, {"message": "not found"})).encode()
+                handler.send_response(200 if handler.path in answers else 404)
+                handler.send_header("Content-Length", str(len(body)))
+                handler.end_headers()
+                handler.wfile.write(body)
+
+            def do_PUT(handler):
+                body = handler.rfile.read(int(handler.headers["Content-Length"]))
+                self.puts.append((handler.path, handler.headers["Content-Type"], json.loads(body)))
+                handler.send_response(204)
+                handler.end_headers()
+
+        super().__init__(path, Handler)
+
+
+class Controller(unittest.TestCase):
+    def setUp(self):
+        # короткий путь: у сокета он не длиннее 104 байт
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.sock = os.path.join(tmp.name, "m.sock")
+        patcher = patch.object(p, "SOCK", self.sock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def serve(self, answers):
+        server = Mihomo(self.sock, answers)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def test_answers_come_without_curl(self):
+        server = self.serve({"/proxies/GATE": {"now": "VPS"}, "/list": ["a"]})
+        with patch.object(p.subprocess, "run", side_effect=AssertionError("процесс")):
+            self.assertEqual(p.mihomo_api("/proxies/GATE"), {"now": "VPS"})
+            self.assertEqual(p.mihomo_api("/list"), {})  # не словарь
+            self.assertEqual(p.mihomo_api("/nope"), {"message": "not found"})
+            self.assertEqual(p.mihomo_api("/proxies/GATE", "PUT", {"name": "\U0001f1f0\U0001f1ff kz"}), {})
+        self.assertEqual(server.puts, [("/proxies/GATE", "application/json", {"name": "\U0001f1f0\U0001f1ff kz"})])
+
+    def test_no_mihomo_is_an_empty_answer(self):
+        self.assertEqual(p.mihomo_api("/version"), {})
+        with open(self.sock, "w"):
+            pass
+        self.assertEqual(p.mihomo_api("/version"), {})
+        self.assertEqual(p.mihomo_api("/плохой путь"), {})
+
+    def test_a_quiet_watcher_starts_no_processes(self):
+        """Сторож смотрит на mihomo каждые две секунды: процесс (ps) нужен только новому pid."""
+        server = self.serve({"/proxies/VPS": {"now": "kz-1"}, "/proxies/GATE": {"now": "VPS"},
+                             "/providers/proxies/vps": {"proxies": [{"name": "kz-1", "alive": True}]}})
+        with open(os.path.join(self.dir, "pid"), "w") as f:
+            f.write(str(os.getpid()))
+        steps = []
+
+        class Enough(Exception):
+            pass
+
+        def sleep(_seconds):
+            steps.append(1)
+            if len(steps) > 5:
+                raise Enough
+
+        ps = MagicMock(return_value=subprocess.CompletedProcess([], 0, "/opt/bin/mihomo\n", ""))
+        files = {name: os.path.join(self.dir, name.lower()) for name in ("WATCH_PID", "WATCH_LOG", "EXIT", "PAGE")}
+        with patch.multiple(p, PIDFILE=os.path.join(self.dir, "pid"), STATE=self.dir, CONF_DIR=self.dir, **files), \
+                patch.object(p, "listening", return_value=True), patch.object(p, "holders", return_value=[1]), \
+                patch.object(p, "held_subs", return_value={None}), patch.object(p, "kernel_route", return_value="en0"), \
+                patch.object(p, "pinned_interface", return_value="en0"), patch.object(p, "sub_country", return_value=None), \
+                patch.object(p.Guard, "probe_exit", return_value="KZ"), patch.object(p.time, "sleep", sleep), \
+                patch.object(p.subprocess, "run", ps), patch.object(p.subprocess, "Popen", side_effect=AssertionError):
+            with self.assertRaises(Enough):
+                p.watch()
+        self.assertEqual(ps.call_count, 1)
+        self.assertEqual(ps.call_args[0][0][0], "ps")
+        # один ответ про группу на шаг: и проверке страны, и поиску мертвых подписок
+        self.assertEqual(server.asked.count("/proxies/VPS"), 5)
+
+
+class Pid(unittest.TestCase):
+    def test_known_pid_is_checked_without_ps(self):
+        gone = subprocess.Popen(["/usr/bin/true"])
+        gone.wait()
+        with tempfile.TemporaryDirectory() as d, patch.object(p, "PIDFILE", os.path.join(d, "pid")), \
+                patch.object(p, "read_pid", return_value=77) as ps:
+            for text, known, answer, asked in ((os.getpid(), os.getpid(), os.getpid(), 0), (os.getpid(), None, 77, 1),
+                                               (os.getpid(), 5, 77, 1), (gone.pid, gone.pid, 77, 1)):
+                with open(p.PIDFILE, "w") as f:
+                    f.write(str(text))
+                ps.reset_mock()
+                self.assertEqual(p.current_pid(known), answer)
+                self.assertEqual(ps.call_count, asked)
+
+
+class Route(unittest.TestCase):
+    def test_kernel_answers_like_the_route_command(self):
+        out = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True).stdout
+        found = re.search(r"interface:\s*(\S+)", out)
+        self.assertEqual(p.kernel_route(), found.group(1) if found else "")
+
+    def test_the_command_is_the_fallback(self):
+        answer = subprocess.CompletedProcess([], 0, "   route to: default\n  interface: en7\n", "")
+        with patch.object(p.subprocess, "run", return_value=answer) as run:
+            with patch.object(p, "kernel_route", side_effect=OSError(22, "")):
+                self.assertEqual(p.default_route(), "en7")
+            with patch.object(p, "kernel_route", return_value=""):
+                self.assertIsNone(p.default_route())
+        self.assertEqual(run.call_count, 1)
 
 
 if __name__ == "__main__":
