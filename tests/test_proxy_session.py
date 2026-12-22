@@ -732,6 +732,29 @@ assert {a[4][0] for a in socket.getaddrinfo("localhost", 80, type=socket.SOCK_ST
             cmd = [sys.executable, "-c", client, str(local.getsockname()[1]), path]
             subprocess.run(proxy.session_command(17890, cmd, claude=True, strict=True), check=True, timeout=10)
 
+    def test_strict_claude_has_no_container_engine_socket_and_no_lsopen(self):
+        client = """\
+import errno, socket, subprocess, sys
+
+with socket.socket(socket.AF_UNIX) as docker:
+    assert docker.connect_ex(sys.argv[1]) == errno.EPERM, "docker socket"
+with socket.socket(socket.AF_UNIX) as other:
+    other.connect(sys.argv[2])
+# LaunchServices закрыт: open не отдает ссылку браузеру вне песочницы
+assert subprocess.run(["/usr/bin/open", "-g", "-u", "about:blank"], capture_output=True).returncode != 0
+"""
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp, socket.socket(socket.AF_UNIX) as engine, \
+                socket.socket(socket.AF_UNIX) as unix:
+            os.makedirs(Path(tmp) / "engine" / "run")
+            engine.bind(str(Path(tmp) / "engine" / "run" / "docker.sock"))
+            engine.listen()
+            unix.bind(str(Path(tmp) / "fixture"))
+            unix.listen()
+            cmd = [sys.executable, "-c", client, str(Path(tmp) / "engine" / "run" / "docker.sock"),
+                   str(Path(tmp) / "fixture")]
+            with patch.object(proxy, "CONTAINER_SOCKETS", (str(Path(tmp) / "engine"),)):
+                subprocess.run(proxy.session_command(17890, cmd, claude=True, strict=True), check=True, timeout=10)
+
     def test_preflight_passes_in_the_real_strict_sandbox(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(proxy, "STRICT_CHECK", f"{tmp}/check.json"):
             self.assertIsNone(proxy.strict_preflight(17890, dict(os.environ)))

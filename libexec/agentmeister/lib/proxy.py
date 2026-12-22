@@ -124,6 +124,36 @@ CLAUDE_STRICT_PROFILE = """(version 1)
 (deny network-outbound (literal "/private/var/run/mDNSResponder") (literal "/var/run/mDNSResponder"))
 """
 
+# Что еще выводит строгую сессию в сеть мимо mihomo. Unix-сокеты строгий профиль не закрывает целиком (их берут
+# host-run, ssh-agent, gpg-agent, tmux, базы и dev-серверы в /tmp), закрыты только сокеты движков контейнеров:
+# docker run из сессии дал бы контейнер с прямой сетью. lsopen: open https://... и open -a уводят ссылку или
+# программу в LaunchServices, а браузер и другие программы запускаются вне песочницы с прямой сетью.
+CONTAINER_SOCKETS = ("~/.docker", "~/.colima", "~/.orbstack", "~/.rd", "~/.lima",
+                     "~/.local/share/containers", "~/Library/Containers/com.docker.docker",
+                     "~/Library/Group Containers/group.com.docker", "/var/run/docker.sock")
+
+
+def container_socket_paths():
+    out = []
+    for path in CONTAINER_SOCKETS:
+        for form in both_forms(os.path.expanduser(path)):
+            if form not in out:
+                out.append(form)
+    return out
+
+
+def strict_escape_lines():
+    refs = " ".join(f'(subpath (param "STRICT_SOCK{i}"))' for i in range(len(container_socket_paths())))
+    return [f"(deny network-outbound {refs})",
+            "(deny network-outbound " + " ".join(f'(remote unix-socket (subpath (param "STRICT_SOCK{i}")))'
+                                                for i in range(len(container_socket_paths()))) + ")",
+            "(deny lsopen)"]
+
+
+def strict_escape_params():
+    return [a for i, path in enumerate(container_socket_paths()) for a in ("-D", f"STRICT_SOCK{i}={path}")]
+
+
 # localhost строгой сессии. Стоит после запретов сокета mihomo (иначе sandbox-exec закрывает и localhost, проверено),
 # но до запретов чужих портов mihomo, чтобы они побеждали
 STRICT_LOCALHOST = '(allow network-outbound (remote ip "localhost:*"))\n'
@@ -1989,13 +2019,15 @@ def session_command(p, cmd, *, claude=False, strict=False, unix_dirs=()):
         # не может, свой в том числе: пока mihomo перезапускается, на порту оказалась бы ее программа
         ports = "".join(f'(deny network-outbound (remote ip "*:{q}"))\n' for q in guarded_ports(p)) + \
             "".join(f'(deny network-bind (local ip "*:{q}"))\n' for q in guarded_ports(None))
+        escapes = []
         if strict:
             profile = CLAUDE_STRICT_PROFILE + "\n".join(host_run.sandbox_profile_lines()) + "\n" + guard + \
-                STRICT_LOCALHOST + ports
+                STRICT_LOCALHOST + ports + "".join(line + "\n" for line in strict_escape_lines())
+            escapes = strict_escape_params()
         else:
             profile = CLAUDE_PROFILE + "\n".join(host_run.sandbox_profile_lines()) + "\n" + ports + guard
-        return ["/usr/bin/sandbox-exec", *host_run.sandbox_params(), *sandbox_params(), *ori_params, "-p", profile, "--",
-                *cmd]
+        return ["/usr/bin/sandbox-exec", *host_run.sandbox_params(), *sandbox_params(), *ori_params, *escapes,
+                "-p", profile, "--", *cmd]
     # список команд host-run исполнитель выполняет вне песочницы с прямой сетью: менять его нельзя и здесь
     profile = SESSION_PROFILE.format(port=p) + "\n".join(host_run.sandbox_profile_lines()) + "\n" + \
         "".join(line + "\n" for line in unix_socket_lines(unix_dirs)) + \
