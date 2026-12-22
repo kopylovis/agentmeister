@@ -12,6 +12,7 @@
     phones.json  {"phones": [{"id", "name", "device", "pub", "token_sha256", "added", "kind"}]}: открытые ключи
                  телефонов и хеши их токенов, сами токены только на телефонах
     mac-key      постоянный ключ Mac, его создает приложение (Secure Enclave или программный)
+    journal.json  что делали с этого Mac устройства (RemoteJournal в приложении), без текста запросов
 """
 import base64
 import contextlib
@@ -367,6 +368,30 @@ def rename(phone_id, name):
     return name or p.get("device") or phone_id
 
 
+# что устройству разрешено, как RemoteAccess в приложении
+ACCESS_LEVELS = ("all", "answer", "alerts")
+
+
+def access_of(p):
+    """Уровень, которого эта версия не знает, записала новее: до обновления только уведомления."""
+    level = p.get("access")
+    return "all" if level is None else level if level in ACCESS_LEVELS else "alerts"
+
+
+def set_access(phone_id, level):
+    if level not in ACCESS_LEVELS:
+        raise RemoteError(USAGE)
+    all_ = phones()
+    p = next((p for p in all_ if p["id"] == phone_id), None)
+    if p is None:
+        raise RemoteError(tr(f"Устройства {phone_id} нет", f"No device {phone_id}"))
+    if level == "all":
+        p.pop("access", None)
+    else:
+        p["access"] = level
+    write_json(PHONES, {"phones": all_}, mode=0o600, newline=True, indent=1)
+
+
 FCM = os.path.join(REMOTE_DIR, "fcm.json")
 FCM_FIELDS = ("project_id", "client_email", "private_key", "token_uri")
 
@@ -415,6 +440,7 @@ def state():
                         "mac": p.get("kind") == "mac" or bool(p.get("alertPub")),
                         # версия приложения с его слов; {} значит, что вошло и не назвало ее, то есть старое
                         "app": p["app"] if isinstance(p.get("app"), dict) else None,
+                        "access": access_of(p), "seen": p.get("seen") or 0,
                         # push: none, plain (без текста) или text (телефон прислал ключ push)
                         "push": "text" if p.get("pushKey") and p.get("fcm") else "plain" if p.get("fcm") else "none"}
                        for p in phones()]}
@@ -436,7 +462,8 @@ def show():
         when = time.strftime("%Y-%m-%d", time.localtime(p["added"])) if p["added"] else ""
         push = {"text": tr("push с текстом", "push with text"), "plain": tr("push без текста", "push without text")}.get(p["push"], "")
         app = (p["app"] or {}).get("version") or ""
-        print("  ".join(["", p["id"], p["name"] or p["device"], when, push, app]).rstrip())
+        may = {"answer": tr("смотреть и отвечать", "view and answer"), "alerts": tr("только уведомления", "notifications only")}.get(p["access"], "")
+        print("  ".join(["", p["id"], p["name"] or p["device"], when, push, app, may]).rstrip())
 
 
 USAGE = tr("""agentmeister remote                       состояние
@@ -452,6 +479,7 @@ agentmeister remote keys approve <id> [--no-mail]  выдать ключ по з
 agentmeister remote keys dismiss <id>     удалить заявку
 agentmeister remote on|off                включить или выключить
 agentmeister remote rename <id> <имя>     назвать телефон или другой Mac, "" вернет его собственное имя
+agentmeister remote access <id> all|answer|alerts  что устройству разрешено: все, смотреть и отвечать, только уведомления
 agentmeister remote forget <id>           отозвать телефон или другой Mac
 agentmeister remote push <файл>|off       ключ сервисного аккаунта Firebase для push без содержимого
 agentmeister remote state                 JSON для приложения""", """agentmeister remote                       status
@@ -467,6 +495,7 @@ agentmeister remote keys approve <id> [--no-mail]  issue a key for a request fro
 agentmeister remote keys dismiss <id>     remove a request
 agentmeister remote on|off                turn on or off
 agentmeister remote rename <id> <name>    name a phone or another Mac, "" brings its own name back
+agentmeister remote access <id> all|answer|alerts  what a device may do: everything, view and answer, notifications only
 agentmeister remote forget <id>           revoke a phone or another Mac
 agentmeister remote push <file>|off       Firebase service account key for content-free push
 agentmeister remote state                 JSON for the app""")
@@ -505,6 +534,9 @@ def main(argv):
         elif cmd == "forget" and len(args) == 1:
             forget(args[0])
             print(tr("✓ устройство отозвано", "✓ device revoked"))
+        elif cmd == "access" and len(args) == 2:
+            set_access(*args)
+            print(tr("✓ доступ изменен", "✓ access changed"))
         elif cmd == "rename" and len(args) >= 2:
             print(tr("✓ теперь это ", "✓ now it's ") + rename(args[0], " ".join(args[1:])))
         elif cmd == "push" and len(args) == 1:

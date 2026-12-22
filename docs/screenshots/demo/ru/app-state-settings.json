@@ -17,7 +17,22 @@
      "platform": "android",
      "version": "0.1.0",
      "build": 76
-    }
+    },
+    "seen": 1797929864.287275
+   },
+   {
+    "id": "c3d4e5f6",
+    "name": "iPad на кухне",
+    "device": "iPad Air",
+    "added": 1797498044.287275,
+    "push": "text",
+    "app": {
+     "platform": "ios",
+     "version": "0.1.1",
+     "build": 33
+    },
+    "seen": 1797836444.287275,
+    "access": "answer"
    },
    {
     "id": "b2c3d4e5",
@@ -28,7 +43,8 @@
     "app": {
      "platform": "mac",
      "version": "1.84.0"
-    }
+    },
+    "seen": 1797922844.287275
    }
   ]
  },

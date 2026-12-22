@@ -2095,6 +2095,115 @@ private final class SlowPhone {
     #expect(RemoteInput.question(["⏺ Готово", rule, "❯ ", rule, "  opus"], agent: "claude", choice: nil, sheet: true) == nil)
 }
 
+/// Планшету на кухне можно смотреть и отвечать, старому телефону только слушать push. Остальное Mac не делает, что бы
+/// ни прислало приложение.
+@MainActor
+@Test func deviceDoesOnlyWhatItsLevelAllows() throws {
+    var phone = Phone()
+    let record = RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"), access: "answer")
+    let rig = Rig(phones: [record])
+    let source = FakeTabs(), approvals = FakeApprovals()
+    approvals.list = [RemoteApproval(rid: "r1", sid: "s", tool: "Bash", text: "npm test\n--all", note: "", cut: false, warning: "", project: "orbit-ios",
+                                     title: "", agent: "", at: 1, tab: "a")]
+    rig.host.source = source
+    rig.host.approvals = approvals
+    var journal: [RemoteJournal.Entry] = []
+    rig.host.onAction = { journal.append($0) }
+    func enter(_ sid: UInt32) throws {
+        rig.open(sid)
+        rig.data(sid, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+        try phone.finish(try #require(rig.lastData(sid)))
+    }
+    func ask(_ sid: UInt32, _ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(sid, try phone.seal(obj.merging(["id": 1]) { $1 }))
+        return try phone.open(try #require(rig.lastData(sid)))
+    }
+    func result(_ sid: UInt32, _ obj: [String: Any]) throws -> String {
+        let got = try ask(sid, obj)
+        return got["error"] as? String ?? got["t"] as? String ?? ""
+    }
+    let project = RemoteProject.id("/Users/x/ledger")
+    try enter(1)
+    var hello = try ask(1, ["t": "hello"])
+    #expect(hello["access"] as? String == "answer" && hello["screenHash"] as? Bool == true)
+    // старое приложение про access не знает, но прячет кнопки без этих полей
+    #expect(["restart", "parallel", "direct", "newFiles", "moveToClaude", "queueEdit", "models"].allSatisfy { hello[$0] == nil })
+    #expect(try result(1, ["t": "tabs"]) == "tabs" && result(1, ["t": "screen", "tab": "a"]) == "screen" && result(1, ["t": "projects"]) == "projects")
+    #expect(try result(1, ["t": "send", "tab": "a", "text": "дальше", "req": "q1"]) == "sent")
+    #expect(try result(1, ["t": "approval", "rid": "r1", "decision": "allow"]) == "ok" && approvals.answered.count == 1)
+    let typed = source.typed.count, tabs = source.tabs.count
+    for op: [String: Any] in [["t": "new", "project": project, "agent": "claude", "text": "x", "direct": true], ["t": "close", "tab": "a"], ["t": "mode-set", "mode": "humanize", "on": true],
+                              ["t": "app-restart"], ["t": "update", "install": true], ["t": "tab-set", "tab": "a", "awake": true], ["t": "model-set", "tab": "a", "model": "sonnet"],
+                              ["t": "parallel-new", "project": project, "text": "x"], ["t": "web-open"], ["t": "queue-edit", "tab": "a"], ["t": "subtask-stop", "tab": "a", "kind": "agent", "item": "1"],
+                              ["t": "file", "project": project, "req": "f", "name": "a", "size": 1, "part": 0, "parts": 1, "data": "AA=="],
+                              ["t": "key", "tab": "a", "key": "ctrl-c"], ["t": "key", "tab": "a", "key": "enter", "mark": "старая"], ["t": "будущее"]] {
+        #expect(try result(1, op) == "not-allowed", "\(op["t"] ?? "")")
+    }
+    #expect(source.typed.count == typed && source.tabs.count == tabs && source.restarts == 0 && source.status.modes["humanize"] == false && source.setCalls.isEmpty)
+    // клавишей можно ответить на вопрос, который сейчас на экране
+    let rule = String(repeating: "─", count: 40)
+    source.choice = RemoteInput.dialogChoice([rule, " Bash command", "", "ls", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"])
+    #expect(try result(1, ["t": "key", "tab": "a", "key": "1", "mark": try #require(source.choice?.mark)]) == "ok")
+    #expect(journal.map(\.what) == [.wrote, .allowed, .answered] && journal.allSatisfy { $0.phone == "p1" })
+    #expect(journal[0].place == "ledger" && journal[0].text == nil && journal[1].text == "npm test")
+
+    // уровень поменяли на Mac: канал закрывается, новый hello называет новый
+    var less = try #require(rig.saved.last?.first)
+    #expect(less.seen == rig.t.timeIntervalSince1970)
+    less.access = "alerts"
+    rig.host.update(phones: [less])
+    #expect(rig.closed(1))
+    try enter(2)
+    hello = try ask(2, ["t": "hello"])
+    #expect(hello["access"] as? String == "alerts" && hello["keyMark"] == nil)
+    #expect(try result(2, ["t": "tabs"]) == "not-allowed" && result(2, ["t": "approvals"]) == "not-allowed" && result(2, ["t": "send", "tab": "a", "text": "x", "req": "q2"]) == "not-allowed")
+    #expect(try result(2, ["t": "push", "token": "abc"]) == "ok")
+    // отозвали: уходящий канал не возвращает телефон в список
+    rig.t = rig.t.addingTimeInterval(60)
+    let saves = rig.saved.count
+    rig.host.update(phones: [])
+    #expect(rig.closed(2) && rig.saved.count == saves)
+
+    // полный доступ, как раньше
+    var all = Phone()
+    rig.host.update(phones: [RemoteStore.Phone(id: "p2", pub: all.key.publicKey.b64u, token_sha256: sha("tok2"))])
+    rig.open(3)
+    rig.data(3, try all.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try all.finish(try #require(rig.lastData(3)))
+    rig.data(3, try all.seal(["t": "hello"]))
+    let full = try all.open(try #require(rig.lastData(3)))
+    #expect(full["access"] as? String == "all" && full["direct"] as? Bool == true)
+    rig.data(3, try all.seal(["t": "new", "project": project, "agent": "claude", "text": "тесты", "direct": true]))
+    #expect(journal.last == .init(at: rig.t.timeIntervalSince1970, phone: "p2", what: .opened, place: "ledger", direct: true))
+    rig.t = rig.t.addingTimeInterval(300)
+    rig.host.receive(RelayFrame.sid(RelayFrame.close, 3))
+    #expect(rig.saved.last?.first?.seen == rig.t.timeIntervalSince1970)
+
+    // Mac, который управляет этим, узнает уровень из hello; старый Mac его не называет
+    #expect(RemoteMacHello(hello).access == .alerts && RemoteMacHello(full).access == .all && RemoteMacHello(["t": "hello"]).access == .all)
+}
+
+@Test func deviceLevelFromANewerVersionIsNotFullAccess() {
+    #expect(RemoteAccess(stored: nil) == .all && RemoteAccess(stored: "answer") == .answer && RemoteAccess(stored: "read-only") == .alerts)
+}
+
+@Test func journalKeepsTheLastActionsOfEveryDevice() throws {
+    let dir = NSTemporaryDirectory() + "remote-journal-" + UUID().uuidString
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let journal = RemoteJournal(dir: dir)
+    journal.add(.init(at: 1, phone: "old", what: .opened, place: "ledger", direct: true))
+    // переписка в одной вкладке занимает одну строку
+    for at in 2...4 { journal.add(.init(at: Double(at), phone: "p", what: .wrote, place: "orbit-ios")) }
+    #expect(journal.entries(of: "p") == [.init(at: 4, phone: "p", what: .wrote, place: "orbit-ios")])
+    for i in 0..<60 { journal.add(.init(at: Double(10 + i), phone: "p", what: .allowed, text: "cmd \(i)")) }
+    #expect(journal.entries(of: "p").count == RemoteJournal.kept && journal.entries(of: "p").first?.text == "cmd 59")
+    #expect(journal.entries(of: "old").count == 1)
+    let mode = try FileManager.default.attributesOfItem(atPath: dir + "/journal.json")[.posixPermissions] as? Int
+    #expect(mode == 0o600)
+    #expect(journal.entries(of: "old")[0].line(L("ru")) == "открыл прямую сессию в ledger")
+    #expect(RemoteJournal.Entry(at: 1, phone: "p", what: .allowed, text: "npm test").line(L("en")) == "allowed npm test")
+}
+
 /// Телефон уснул, а канал еще числится открытым: событие приходит через push, когда канал закрылся.
 @MainActor
 @Test func eventOfASilentPhoneGoesToPush() throws {

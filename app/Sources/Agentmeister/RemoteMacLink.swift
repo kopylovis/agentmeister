@@ -32,6 +32,8 @@ struct RemoteMacHello: Equatable {
     var canMoveToClaude = false
     /// Повтор просьбы открыть вкладку с тем же req тот Mac узнает и второй раз ее не открывает.
     var canRepeatOpen = false
+    /// Что тот Mac разрешил этому.
+    var access = RemoteAccess.all
     /// Клавиши, которые тот Mac понимает сверх первых версий.
     var keys: Set<String> = []
     /// Его часы в момент ответа.
@@ -43,6 +45,7 @@ struct RemoteMacHello: Equatable {
     init(_ o: [String: Any] = [:]) {
         name = Self.clean(o["name"] as? String)
         canTranslate = o["translate"] as? Bool ?? false
+        access = RemoteAccess(stored: o["access"] as? String)
         canRestart = o["restart"] as? Bool ?? false
         canQueueEdit = o["queueEdit"] as? Bool ?? false
         canModels = o["models"] as? Bool ?? false

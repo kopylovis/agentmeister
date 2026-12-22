@@ -236,6 +236,10 @@ struct SettingsData: Decodable {
             var mac: Bool? = nil
             /// Приложение на устройстве. Пустая запись: версию оно не назвало, значит, старое.
             var app: RemoteStore.App? = nil
+            /// Что устройству разрешено, nil все.
+            var access: RemoteAccess? = nil
+            /// Когда оно последний раз было на связи.
+            var seen: Double? = nil
         }
         var relay: String? = nil
         var page: String? = nil

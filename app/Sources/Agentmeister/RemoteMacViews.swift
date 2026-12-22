@@ -38,6 +38,8 @@ enum RemoteMacText {
         case "folder": l.t("Это папка, а передать можно только файлы", "That's a folder, only files can be sent")
         case "cut-off": l.t("Связь с тем Mac прервалась, файл не дошел", "The link to the other Mac dropped, the file didn't get there")
         case "unreadable": l.t("Файл не читается", "The file can't be read")
+        case "not-allowed": l.t("Тот Mac этому компьютеру такого не разрешает. Права меняют там: Настройки → Удаленный доступ",
+                                "The other Mac doesn't allow this computer to do that. Change it there: Settings → Remote access")
         case "link": l.t("Нет связи с тем Mac, запрос не подтвержден", "No link to the other Mac, the request isn't confirmed")
         case "unsupported": l.t("На том Mac старая версия Agentmeister, она этого не умеет",
                                 "The other Mac runs an older Agentmeister that can't do this")

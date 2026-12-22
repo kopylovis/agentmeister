@@ -283,6 +283,21 @@ class Store(unittest.TestCase):
         code, out, _ = self.run_cli("state")
         self.assertEqual(json.loads(out)["phones"][0]["name"], "iPad")
 
+    def test_device_access(self):
+        os.makedirs(self.dir, exist_ok=True)
+        with open(remote.PHONES, "w") as f:
+            json.dump({"phones": [{"id": "p1", "name": "iPad", "pub": "AAAA", "seen": 1765500000}, {"id": "p2", "pub": "BBBB", "access": "future"}]}, f)
+        # уровень из новой версии: эта дает только уведомления, а не все
+        self.assertEqual([p["access"] for p in remote.state()["phones"]], ["all", "alerts"])
+        self.assertEqual(self.run_cli("access", "p1", "answer")[0], 0)
+        self.assertEqual(remote.phones()[0], {"id": "p1", "name": "iPad", "pub": "AAAA", "seen": 1765500000, "access": "answer"})
+        self.assertEqual(remote.state()["phones"][0]["seen"], 1765500000)
+        self.assertIn("view and answer", self.run_cli()[1])
+        self.assertEqual(self.run_cli("access", "p1", "all")[0], 0)
+        self.assertNotIn("access", remote.phones()[0])
+        self.assertEqual(self.run_cli("access", "p1", "everything")[0], 1)
+        self.assertEqual(self.run_cli("access", "nope", "all")[0], 1)
+
     def test_another_mac_is_not_a_phone(self):
         os.makedirs(self.dir, exist_ok=True)
         with open(remote.PHONES, "w") as f:
