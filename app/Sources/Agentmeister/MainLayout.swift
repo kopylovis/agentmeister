@@ -94,6 +94,8 @@ struct ResizeHandle: View {
     let resize: (_ width: Double, _ done: Bool) -> Void
     @State private var start: Double?
     @State private var hovering = false
+    /// Курсор-стрелки положен в стек NSCursor и ждет pop.
+    @State private var pushed = false
 
     var body: some View {
         Color.clear
@@ -101,23 +103,39 @@ struct ResizeHandle: View {
             .contentShape(Rectangle())
             .onHover { inside in
                 hovering = inside
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                // пока тянут, курсор остается стрелками, даже если мышь ушла с полосы (ширина уперлась в предел)
+                if inside { push() } else if start == nil { pop() }
             }
             // полоса пропала под курсором (карточка спряталась): без этого курсор остался бы стрелками
-            .onDisappear { if hovering { NSCursor.pop(); hovering = false } }
+            .onDisappear { hovering = false; pop() }
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { value in
                         let base = start ?? width
                         if start == nil { start = width }
+                        // терминал под мышью ставит свой курсор: стрелки возвращаются на каждом шаге
+                        NSCursor.resizeLeftRight.set()
                         resize(clamped(base + sign * value.translation.width), false)
                     }
                     .onEnded { value in
                         let base = start ?? width
                         start = nil
+                        if !hovering { pop() }
                         resize(clamped(base + sign * value.translation.width), true)
                     }
             )
+    }
+
+    private func push() {
+        guard !pushed else { return }
+        NSCursor.resizeLeftRight.push()
+        pushed = true
+    }
+
+    private func pop() {
+        guard pushed else { return }
+        NSCursor.pop()
+        pushed = false
     }
 
     private func clamped(_ value: Double) -> Double { min(max(value, range.lowerBound), range.upperBound) }
