@@ -34,7 +34,8 @@ permissions to the signature, so keeping one signature between builds keeps them
 For debugging, `cd app && swift run Agentmeister` is enough. From a proxied session an agent builds the debug version
 with `agentmeister host-run agentmeister-app-build`.
 
-`Views.swift` and `MainLayout.swift` draw the window. `Strings.swift` has the shared texts in Russian and English, and
+`MainView.swift` and `MainLayout.swift` draw the window, its parts are in `Sidebar.swift`, `TabStrip.swift`, `InfoBar.swift`,
+`TerminalHost.swift`, `Inspector.swift` and `NewSessionSheet.swift`. `Strings.swift` has the shared texts in Russian and English, and
 the rest sit next to the code in `l.t` calls.
 
 ## Session data
