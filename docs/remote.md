@@ -29,6 +29,12 @@ Each phone gets its own key. The relay decides how many devices can be online at
 and revokes devices, in the terminal it is `agentmeister remote rename <id> <name>` and `agentmeister remote forget <id>`.
 Next to a device is the version of its app. If the app is too old for this Mac, the pane asks you to update it.
 
+The menu on a device's row sets what it may do. "Everything" is the default. "View and answer" shows tabs, answers
+requests and writes to open tabs, but doesn't open sessions, close tabs, switch modes or use the browser. "Notifications
+only" leaves just push. In the terminal it is `agentmeister remote access <id> all|answer|alerts`. The list button opens
+the last actions made from that device. The journal keeps where a prompt went, not its text, and stays on the Mac in
+`~/.config/agentmeister/remote/journal.json`.
+
 <p>
   <img src="screenshots/settings-remote-dark.png#gh-dark-mode-only" width="720" alt="Remote access settings with the Mac, the relay and a phone online"><img src="screenshots/settings-remote-light.png#gh-light-mode-only" width="720" alt="Remote access settings with the Mac, the relay and a phone online">
 </p>

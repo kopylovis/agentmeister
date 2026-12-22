@@ -198,6 +198,8 @@ final class RemoteHost {
     /// Перечитать phones.json, если файл изменился. Мост опрашивает его раз в 2 секунды, а отозванный за это время
     /// телефон мог бы прислать push или rekey, и список отсюда вернул бы его в файл.
     var refreshPhones: () -> Void = {}
+    /// Устройство что-то сделало с этим Mac: в журнал.
+    var onAction: (RemoteJournal.Entry) -> Void = { _ in }
     var onLiveChanged: (Int) -> Void = { _ in }
 
     /// Имя этого Mac из «Основные → Общий доступ» (до 64 символов): телефон показывает его вместо «My Mac».
@@ -283,7 +285,9 @@ final class RemoteHost {
             ch.phase = .closed
             ch.web.values.forEach { $0.stream?.close() }
         }
+        let gone = Array(channels.values)
         channels.removeAll()
+        left(gone)
         onLiveChanged(0)
         if offer?.sid != nil { failPairing(.relayDropped) }
     }
@@ -315,6 +319,7 @@ final class RemoteHost {
         ch.web.values.forEach { $0.stream?.close() }
         ch.web.removeAll()
         if tellRelay { sendFrame(RelayFrame.sid(RelayFrame.close, sid)) }
+        left([ch])
         if let phone = ch.phoneId, unheard.contains(where: { $0.phone == phone }) { pushUnheard(phone) }
         if ch.pairing, offer?.sid == sid {
             failPairing(.phoneLeft)
@@ -324,6 +329,17 @@ final class RemoteHost {
             sendFrame(RelayFrame.tokenAdd(Self.hash(offer.token), once: true, expires: UInt64(offer.expires.timeIntervalSince1970)))
         }
         onLiveChanged(liveCount)
+    }
+
+    /// Каналы кончились: до этой минуты их устройства и были на связи.
+    private func left(_ gone: [Channel]) {
+        let ids = Set(gone.filter { $0.introduced && !$0.alertsOnly }.compactMap(\.phoneId))
+        guard !ids.isEmpty else { return }
+        refreshPhones()
+        let known = phones.indices.filter { ids.contains(phones[$0].id) }
+        guard !known.isEmpty else { return }
+        for i in known { phones[i].seen = now().timeIntervalSince1970 }
+        onPhonesChanged(phones)
     }
 
     // MARK: рукопожатие
@@ -438,6 +454,7 @@ final class RemoteHost {
         if msg["kind"] as? String == "mac" { phone.kind = "mac" }
         // без версии о старом приложении говорит только первый hello канала: дальше им проверяют связь
         if msg["app"] != nil || !ch.introduced && !ch.alertsOnly { phone.app = RemoteStore.App(wire: msg["app"]) }
+        if !ch.introduced, !ch.alertsOnly { phone.seen = now().timeIntervalSince1970 }
         ch.introduced = true
         guard phone != phones[i] else { return }
         phones[i] = phone
@@ -539,6 +556,15 @@ final class RemoteHost {
             return
         }
         let tab = msg["tab"] as? String ?? ""
+        let access = phones.first { $0.id == ch.phoneId }?.allowed ?? .all
+        guard access.allows(msg) else { return refuse("not-allowed") }
+        /// Записать в журнал, что устройство сделало. place: вкладка запроса, если проект не назван.
+        func log(_ what: RemoteJournal.What, project: String? = nil, place named: String? = nil, text: String? = nil, direct: Bool? = nil) {
+            guard let phone = ch.phoneId else { return }
+            let place = named ?? project.map { id in source?.remoteProjects().first { $0.id == id }?.name ?? "" } ?? source?.remoteTabs().first { $0.id == tab }?.project
+            onAction(.init(at: now().timeIntervalSince1970, phone: phone, what: what, place: place?.isEmpty == false ? place : nil,
+                           text: text.map { RemotePushEvent.clip($0, 80) }, direct: direct == true ? true : nil))
+        }
         switch msg["t"] as? String {
         case "hello":
             // имя Mac: телефон ставит его вместо имени по умолчанию, если свое ему не давали
@@ -585,7 +611,7 @@ final class RemoteHost {
             if source != nil { out["moveToClaude"] = true }
             // повтор new, parallel-new, parallel-open и move-to-claude с тем же req второй вкладки не открывает
             if source != nil { out["openReq"] = true }
-            answer(out)
+            answer(access.hello(out))
         case "tabs":
             guard let source else { return refuse("unsupported") }
             ch.watching = true
@@ -691,6 +717,7 @@ final class RemoteHost {
             } else if let r = source.remoteSend(tab, text: text, now: msg["now"] as? Bool == true) { return refuse(r.rawValue) }
             seenRequests.append(req)
             if seenRequests.count > 256 { seenRequests.removeFirst(seenRequests.count - 256) }
+            log(.wrote)
             answer(["t": "sent", "req": req])
         case "file":
             // файл с телефона частями по 32 КБ; собранный ложится в uploads, телефон вставит путь в запрос
@@ -728,7 +755,15 @@ final class RemoteHost {
                 answers = dict.compactMapValues { $0 as? String }
             }
             let note = (msg["message"] as? String).map { String($0.prefix(2000)) }
+            let asked = approvals.remoteApprovals().first { $0.rid == rid }.map { RemotePushEvent.approval($0, tab: nil) }
             guard approvals.remoteAnswer(rid, allow: decision == "allow", answers: answers, message: note) else { return refuse("gone") }
+            if let asked, asked.ask != "permission", decision == "allow" {
+                log(.answered, place: asked.project)
+            } else {
+                // "Bash: npm test" читается и без Bash
+                let text = asked.map { $0.text.isEmpty ? $0.ask ?? "" : $0.text } ?? ""
+                log(decision == "allow" ? .allowed : .denied, place: asked?.project, text: text.hasPrefix("Bash: ") ? String(text.dropFirst(6)) : text)
+            }
             answer(["t": "ok"])
         case "projects":
             guard let source else { return refuse("unsupported") }
@@ -739,6 +774,7 @@ final class RemoteHost {
             // перезапуск Agentmeister с телефона: ответ уходит раньше, чем приложение закроется, иначе телефон ждал бы
             // его до таймаута. После запуска Mac сам вернется к ретранслятору, телефон переподключится
             guard let source else { return refuse("unsupported") }
+            log(.restarted)
             answer(["t": "ok"])
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { source.remoteRestart() }
         case "translate":
@@ -793,7 +829,9 @@ final class RemoteHost {
             }
             switch source.remoteResume(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
                                        session: session, route: route) {
-            case .success(let id): answerOpened(id)
+            case .success(let id):
+                log(.opened, project: msg["project"] as? String ?? "", direct: msg["direct"] as? Bool)
+                answerOpened(id)
             case .failure(let r): refuse(r.rawValue)
             }
         case "new":
@@ -803,7 +841,9 @@ final class RemoteHost {
             switch source.remoteOpen(project: msg["project"] as? String ?? "", agent: msg["agent"] as? String ?? "",
                                      prompt: msg["text"] as? String, route: route,
                                      model: msg["model"] as? String) {
-            case .success(let id): answerOpened(id)
+            case .success(let id):
+                log(.opened, project: msg["project"] as? String ?? "", direct: msg["direct"] as? Bool)
+                answerOpened(id)
             case .failure(let r): refuse(r.rawValue)
             }
         case "history":
@@ -826,6 +866,7 @@ final class RemoteHost {
             switch source.remoteMoveToClaude(tab, direct: direct) {
             case .failure(let r): refuse(r.rawValue)
             case .success(let id):
+                log(.opened, direct: direct)
                 answerOpened(id)
                 refreshTabs()
             }
@@ -848,6 +889,7 @@ final class RemoteHost {
             guard let name = msg["mode"] as? String, let on = msg["on"] as? Bool else { return refuse("bad-request") }
             later { [weak self] in
                 if let r = await source.remoteMode(name, on: on) { return .failure(r) }
+                log(.mode, text: name + (on ? " on" : " off"))
                 self?.refreshTabs()
                 return .success(["t": "ok"])
             }
@@ -857,6 +899,7 @@ final class RemoteHost {
             if install {
                 guard source.remoteStatus().update?.ready != nil else { return refuse("gone") }
                 // ответ должен уйти раньше, чем приложение закроется
+                log(.updated)
                 answer(["t": "ok"])
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { _ = source.remoteUpdate(install: true) } }
             } else if let r = source.remoteUpdate(install: false) {
@@ -890,13 +933,22 @@ final class RemoteHost {
             guard let source else { return refuse("unsupported") }
             let task = RemoteParallelTask(project: msg["project"] as? String ?? "", text: msg["text"] as? String ?? "", via: msg["via"] as? String,
                                           from: msg["tab"] as? String, fork: msg["fork"] as? Bool ?? false)
-            openLater { await source.remoteParallelNew(task) }
+            openLater {
+                let result = await source.remoteParallelNew(task)
+                if case .success = result { log(.opened, project: task.project) }
+                return result
+            }
         case "parallel-open":
             guard let source else { return refuse("unsupported") }
             guard let branch = msg["branch"] as? String, !branch.isEmpty, let route = RemoteRoute(wire: msg) else { return refuse("bad-request") }
             let project = msg["project"] as? String ?? "", agent = msg["agent"] as? String ?? "", text = msg["text"] as? String
             let model = msg["model"] as? String
-            openLater { await source.remoteParallelOpen(project: project, branch: branch, agent: agent, prompt: text, route: route, model: model) }
+            let direct = msg["direct"] as? Bool
+            openLater {
+                let result = await source.remoteParallelOpen(project: project, branch: branch, agent: agent, prompt: text, route: route, model: model)
+                if case .success = result { log(.opened, project: project, direct: direct) }
+                return result
+            }
         case "parallel-finish":
             guard let source else { return refuse("unsupported") }
             if let r = source.remoteParallelFinish(project: msg["project"] as? String ?? "", branch: msg["branch"] as? String ?? "",
@@ -927,7 +979,9 @@ final class RemoteHost {
             answer(["t": "icon", "icon": icon, "png": png.base64EncodedString()])
         case "close":
             guard let source else { return refuse("unsupported") }
+            let title = source.remoteTabs().first { $0.id == tab }?.title
             if let r = source.remoteClose(tab) { return refuse(r.rawValue) }
+            log(.closed, text: title)
             answer(["t": "ok"])
         case "push":
             // токен FCM и ключ push (32 байта base64url); пустой токен выключает push на этот телефон
@@ -1006,6 +1060,7 @@ final class RemoteHost {
                     out["t"] = "web"
                     out["sid"] = stream
                     if window != nil { flow.born = ch.webLine.last }
+                    if stream == 1 { log(.browser) }
                     answer(out)
                 }
             }
@@ -1058,15 +1113,20 @@ final class RemoteHost {
                   // без метки и без вопроса, который этот канал видел, сверять не с чем: отказ, а не сравнение с самим собой
                   let mark = msg["mark"] as? String ?? ch.choices[tab], choice.mark == mark else { return refuse("gone") }
             if let r = source.remoteChoiceAnswer(tab, key: key) { return refuse(r.rawValue) }
+            log(.answered)
             answer(["t": "ok"])
         case "key":
             guard let source else { return refuse("unsupported") }
             let key = msg["key"] as? String ?? ""
             // вопрос открылся, пока телефон показывал прежний экран: клавиша ответила бы на то, чего человек не видел
-            if let question = source.remoteQuestion(tab), question.takes(key), question.mark == nil || question.mark != msg["mark"] as? String {
+            let question = source.remoteQuestion(tab), answers = question?.takes(key) == true
+            if let question, answers, question.mark == nil || question.mark != msg["mark"] as? String {
                 return refuse(RemoteRefusal.waiting.rawValue)
             }
+            // смотреть и отвечать: метка есть, а вопроса, на который она отвечает, уже нет
+            guard answers || access == .all else { return refuse("not-allowed") }
             if let r = source.remoteKey(tab, key: key) { return refuse(r.rawValue) }
+            if answers { log(.answered) }
             answer(["t": "ok"])
         default:
             refuse("unsupported")
@@ -1320,16 +1380,22 @@ final class RemoteHost {
     /// Список из phones.json (agentmeister remote forget или кнопка в настройках): отозванным телефонам токен
     /// снимается на ретрансляторе, а их каналы закрываются.
     func update(phones new: [RemoteStore.Phone]) {
-        let keep = Set(new.map(\.id))
-        for gone in phones where !keep.contains(gone.id) {
+        // сначала список: закрытие канала записывает в него, когда устройство ушло, и прежний вернул бы отозванное
+        let old = phones, keep = Set(new.map(\.id)), known = Dictionary(old.map { ($0.id, $0.allowed) }) { $1 }
+        phones = new
+        for gone in old where !keep.contains(gone.id) {
             if connected, let h = Data(hexString: gone.token_sha256) { sendFrame(Data([RelayFrame.tokenDel]) + h) }
             for ch in channels.values where ch.phoneId == gone.id { drop(ch.sid, tellRelay: true) }
         }
-        let known = Set(phones.map(\.id))
-        for added in new where !known.contains(added.id) {
-            if connected, let h = Data(hexString: added.token_sha256) { sendFrame(RelayFrame.tokenAdd(h, once: false, expires: 0)) }
+        for p in new {
+            guard let before = known[p.id] else {
+                if connected, let h = Data(hexString: p.token_sha256) { sendFrame(RelayFrame.tokenAdd(h, once: false, expires: 0)) }
+                continue
+            }
+            // уровень поменяли: приложение узнает о нем из нового hello, а подписки и страницы прежнего закрываются
+            guard before != p.allowed else { continue }
+            for ch in channels.values where ch.phoneId == p.id && !ch.alertsOnly { drop(ch.sid, tellRelay: true) }
         }
-        phones = new
     }
 }
 

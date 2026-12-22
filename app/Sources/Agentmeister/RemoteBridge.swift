@@ -25,6 +25,8 @@ final class RemoteBridge: ObservableObject {
     @Published private(set) var live = 0
     /// id устройств на связи.
     @Published private(set) var livePhones: Set<String> = []
+    /// Когда устройства последний раз что-то сделали: открытый журнал в настройках перечитывается.
+    @Published private(set) var journalChanged = Date.distantPast
     @Published private(set) var phones: [RemoteStore.Phone] = []
     @Published private(set) var keyKind: String?
     /// Отпечаток ключа Mac, как его показывает телефон в настройках: первые 6 байт SHA-256 публичного ключа.
@@ -226,6 +228,10 @@ final class RemoteBridge: ObservableObject {
             try? RemoteStore.savePhones(list)
             self?.phones = list
             self?.stamps["phones.json"] = RemoteStore.modified("phones.json")
+        }
+        host.onAction = { [weak self] in
+            RemoteJournal().add($0)
+            self?.journalChanged = Date()
         }
         host.refreshPhones = { [weak self] in self?.refreshPhones() }
         host.onLiveChanged = { [weak self, weak host] in

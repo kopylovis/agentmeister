@@ -22,6 +22,8 @@ struct RemotePane: View {
     @State private var pushOpen = false
     @State private var revoking: SettingsData.Remote.Phone?
     @State private var renaming: SettingsData.Remote.Phone?
+    /// Устройство, у которого раскрыт журнал.
+    @State private var journal: String?
     @ObservedObject private var macs = RemoteMacMode.shared
     @Environment(\.openWindow) private var openWindow
     @AppStorage(RemoteWeb.enabledKey) private var webOn = false
@@ -155,10 +157,18 @@ struct RemotePane: View {
             ForEach(r.phones) { p in
                 DeviceRow(icon: p.isMac ? "laptopcomputer" : "iphone", title: p.title(l), detail: p.subtitle(l, online: bridge.livePhones.contains(p.id)),
                           warning: p.isOutdated ? l.t("Обнови приложение на этом телефоне: часть кнопок на нем может не работать", "Update the app on this phone, some of its buttons may not work") : nil) {
-                    Button { renaming = p } label: { Label(l.t("Переименовать \(p.title(l))", "Rename \(p.title(l))"), systemImage: "pencil") }
-                        .buttonStyle(ChipStyle(iconOnly: true)).help(l.rename)
-                    Button(l.t("Отозвать", "Revoke")) { revoking = p }.buttonStyle(PillStyle(small: true))
+                    accessMenu(p)
+                    Button { withAnimation(.snappy(duration: 0.2)) { journal = journal == p.id ? nil : p.id } } label: {
+                        Label(l.t("Журнал \(p.title(l))", "Journal of \(p.title(l))"), systemImage: "list.bullet")
+                    }
+                    .buttonStyle(ChipStyle(iconOnly: true)).help(l.t("Что делали с этого устройства", "What was done from this device"))
+                    DotsMenu(help: l.t("Что сделать с \(p.title(l))", "Actions for \(p.title(l))")) {
+                        Button { renaming = p } label: { Label(l.t("Переименовать…", "Rename…"), systemImage: "pencil") }
+                        Divider()
+                        Button(role: .destructive) { revoking = p } label: { Label(l.t("Отозвать доступ…", "Revoke access…"), systemImage: "trash") }
+                    }
                 }
+                if journal == p.id { DeviceJournal(phone: p.id, changed: bridge.journalChanged, l: l) }
             }
             OtherMacRows(l: l)
         }
@@ -194,8 +204,29 @@ struct RemotePane: View {
             relayOpen = !hasKey(r) || Demo.scene == "settings-remote-details"
             pushOpen = Demo.scene == "settings-remote-details"
             if Demo.scene == "settings-remote-rename" { renaming = r.phones.last }
+            if Demo.scene == "settings-remote" { journal = r.phones.first?.id }
             DispatchQueue.main.async { edited = false }
         }
+    }
+
+    /// Что устройству разрешено. Новый уровень действует сразу: мост закрывает его канал, и оно входит заново.
+    private func accessMenu(_ p: SettingsData.Remote.Phone) -> some View {
+        let now = p.access ?? .all
+        return Menu {
+            ForEach(RemoteAccess.allCases, id: \.self) { level in
+                Button { if level != now { run(["remote", "access", p.id, level.rawValue]) } } label: {
+                    if level == now { Label(level.title(l), systemImage: "checkmark") } else { Text(level.title(l)) }
+                    Text(level.detail(l))
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(now.title(l))
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+        }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(PillStyle(small: true)).fixedSize()
+        .help(l.t("Что разрешено этому устройству", "What this device may do"))
     }
 
     private var connectMenu: some View {
@@ -506,6 +537,38 @@ struct DotsMenu<Items: View>: View {
     }
 }
 
+/// Последние действия устройства под его строкой.
+struct DeviceJournal: View {
+    let phone: String
+    let changed: Date
+    let l: L
+    @State private var entries: [RemoteJournal.Entry]?
+    private static let shown = 12
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let entries, entries.isEmpty {
+                Text(l.t("С этого устройства пока ничего не делали.", "Nothing has been done from this device yet.")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+            }
+            ForEach(Array((entries ?? []).prefix(Self.shown).enumerated()), id: \.offset) { _, e in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(verbatim: e.when(l)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.faint)
+                    Text(verbatim: e.line(l)).font(.system(size: 12)).foregroundStyle(e.direct == true ? Ink.direct : Ink.muted)
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                }
+            }
+        }
+        .padding(.leading, 30)
+        .task(id: changed) { entries = Demo.active ? demo : RemoteJournal().entries(of: phone) }
+    }
+
+    private var demo: [RemoteJournal.Entry] {
+        let now = Date().timeIntervalSince1970
+        return [.init(at: now - 180, phone: phone, what: .allowed, text: "npm test"), .init(at: now - 1500, phone: phone, what: .wrote, place: "orbit-ios"),
+                .init(at: now - 5400, phone: phone, what: .opened, place: "ledger-api"), .init(at: now - 5500, phone: phone, what: .answered, place: "orbit-ios")]
+    }
+}
+
 /// Свернутый раздел: название и короткое состояние, по клику раскрываются настройки.
 struct FoldRow<Content: View>: View {
     let title: String
@@ -560,6 +623,8 @@ extension SettingsData.Remote.Phone {
         if isMac { parts.append(l.t("управляет этим Mac", "controls this Mac")) }
         if online {
             parts.append(l.t("на связи", "online"))
+        } else if let seen, seen > 0 {
+            parts.append(l.t("был на связи: ", "last online: ") + l.agoLong(seen))
         } else if let added, added > 0 {
             parts.append(l.t("с ", "since ") + Date(timeIntervalSince1970: added).formatted(.dateTime.day().month().year().locale(l.locale)))
         }

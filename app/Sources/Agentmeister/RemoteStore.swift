@@ -72,6 +72,12 @@ enum RemoteStore {
         /// Приложение на этом устройстве, с его слов в `hello`. Пустая запись: вошло и версию не назвало, приложение
         /// старое. nil: с тех пор, как Mac это спрашивает, устройство не входило.
         var app: App?
+        /// Что устройству разрешено (RemoteAccess), nil все.
+        var access: String?
+        /// Когда устройство последний раз было на связи.
+        var seen: Double?
+
+        var allowed: RemoteAccess { RemoteAccess(stored: access) }
     }
 
     struct App: Codable, Equatable {

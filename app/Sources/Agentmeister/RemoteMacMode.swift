@@ -557,9 +557,11 @@ final class RemoteMacMode: ObservableObject {
         case .off: return true
         case .there:
             guard connected else { return true }
+            let all = session?.hello.access == .all
             return switch action {
             // поверх вкладки экран проекта: ⌘W закрывает его, а не агента под ним
-            case .closeTab: review == nil && tab?.readOnly != false
+            case .closeTab: review == nil && (tab?.readOnly != false || !all)
+            case .newSession, .newTab, .browser: !all
             case .translateInput where showNewSession: session?.hello.canTranslate != true
             case .translateInput: review != nil || tab?.readOnly != false || session?.hello.canTranslate != true
             case .parallel: session?.hello.canParallel != true
