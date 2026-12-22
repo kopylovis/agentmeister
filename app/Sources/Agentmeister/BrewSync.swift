@@ -73,17 +73,11 @@ enum BrewSync {
         env["HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK"] = "1"
         env["HOMEBREW_NO_COLOR"] = "1"
         task.environment = env
-        let out = Pipe()
-        task.standardOutput = out
-        task.standardError = out
-        task.standardInput = FileHandle.nullDevice
         do {
-            try task.run()
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            if logging { log("$ brew \(args.joined(separator: " ")) [\(task.terminationStatus)]\n\(text)") }
-            return (task.terminationStatus == 0, text)
+            let out = try Subprocess.start(task, merge: true).finish()
+            let text = out.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if logging { log("$ brew \(args.joined(separator: " ")) [\(out.status)]\n\(text)") }
+            return (out.status == 0, text)
         } catch {
             if logging { log("$ brew \(args.joined(separator: " ")): \(error.localizedDescription)") }
             return (false, "")

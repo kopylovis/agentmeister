@@ -776,7 +776,7 @@ final class Backend: ObservableObject {
     /// сама команда входа за секунду до страницы, и страны выхода (а с ней пояса и языка) в прошлом опросе еще нет.
     func freshProxy() async -> AppState.Proxy? {
         let result = await Task.detached(priority: .userInitiated) {
-            Self.run(["app-state"]).flatMap { data in Result { try Self.decodeState(data) } }
+            Self.run(["app-state"], timeout: Self.stateTimeout).flatMap { data in Result { try Self.decodeState(data) } }
         }.value
         guard case .success(let state) = result else { return ProxyBrowser.shared.proxy }
         ProxyBrowser.shared.proxy = state.proxy
@@ -797,7 +797,7 @@ final class Backend: ObservableObject {
         }
         loading = true
         Task.detached(priority: .utility) {
-            let result = Self.run(["app-state"]).flatMap { data in Result { try Self.decodeState(data) } }
+            let result = Self.run(["app-state"], timeout: Self.stateTimeout).flatMap { data in Result { try Self.decodeState(data) } }
             await MainActor.run {
                 self.loading = false
                 switch result {
@@ -960,17 +960,14 @@ final class Backend: ObservableObject {
         task.executableURL = URL(fileURLWithPath: LoginEnvironment.agentmeister)
         task.arguments = args
         task.environment = LoginEnvironment.shared
-        let out = Pipe()
-        task.standardOutput = out
-        task.standardError = out
-        task.standardInput = FileHandle.nullDevice
+        return text(of: task)
+    }
+
+    nonisolated private static func text(of task: Process, input: String? = nil) -> (ok: Bool, text: String) {
         do {
-            try task.run()
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            let text = String(decoding: data, as: UTF8.self)
-                .replacingOccurrences(of: "\u{1b}\\[[0-9;]*m", with: "", options: .regularExpression)
-            return (task.terminationStatus == 0, text.trimmingCharacters(in: .whitespacesAndNewlines))
+            let out = try Subprocess.start(task, merge: true, input: input.map { Data(($0 + "\n").utf8) }).finish()
+            let text = out.text.replacingOccurrences(of: "\u{1b}\\[[0-9;]*m", with: "", options: .regularExpression)
+            return (out.status == 0, text.trimmingCharacters(in: .whitespacesAndNewlines))
         } catch {
             return (false, error.localizedDescription)
         }
@@ -984,25 +981,15 @@ final class Backend: ObservableObject {
         task.executableURL = URL(fileURLWithPath: LoginEnvironment.agentmeister)
         task.arguments = args
         task.environment = LoginEnvironment.shared
-        let out = Pipe(), inPipe = Pipe()
-        task.standardOutput = out
-        task.standardError = out
-        task.standardInput = inPipe
-        do {
-            try task.run()
-            inPipe.fileHandleForWriting.write(Data((input + "\n").utf8))
-            try? inPipe.fileHandleForWriting.close()
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            let text = String(decoding: data, as: UTF8.self)
-                .replacingOccurrences(of: "\u{1b}\\[[0-9;]*m", with: "", options: .regularExpression)
-            return (task.terminationStatus == 0, text.trimmingCharacters(in: .whitespacesAndNewlines))
-        } catch {
-            return (false, error.localizedDescription)
-        }
+        return text(of: task, input: input)
     }
 
-    nonisolated static func run(_ args: [String], handle: RunHandle? = nil) -> Result<Data, Error> {
+    /// Сколько ждать app-state. Обычно это секунда-две; дольше минуты он идет, только если на чем-то завис, и тогда
+    /// окно показывает ошибку и спрашивает снова, а не остается без проектов и сессий.
+    nonisolated static let stateTimeout: TimeInterval = 60
+
+    /// timeout nil: команда идет, сколько ей нужно.
+    nonisolated static func run(_ args: [String], handle: RunHandle? = nil, timeout: TimeInterval? = nil) -> Result<Data, Error> {
         if Demo.active { return Demo.response(args) }  // демо для скриншотов: готовые ответы, ничего не запускается
         guard LoginEnvironment.found else {
             return .failure(NSError(domain: "agentmeister", code: 127, userInfo: [NSLocalizedDescriptionKey:
@@ -1012,22 +999,18 @@ final class Backend: ObservableObject {
         task.executableURL = URL(fileURLWithPath: LoginEnvironment.agentmeister)
         task.arguments = args
         task.environment = LoginEnvironment.shared
-        let out = Pipe()
-        task.standardOutput = out
-        task.standardError = FileHandle.nullDevice
-        task.standardInput = FileHandle.nullDevice
         if let handle, !handle.attach(task) { return .failure(CancellationError()) }
         do {
-            try task.run()
-            // отмена могла прийти между attach и run, пока процесс еще не шел
+            let running = try Subprocess.start(task)
+            // отмена могла прийти между attach и start, пока процесс еще не шел
             if handle?.isCancelled == true { task.terminate() }
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            if task.terminationStatus != 0 {
-                return .failure(NSError(domain: "agentmeister", code: Int(task.terminationStatus),
-                                        userInfo: [NSLocalizedDescriptionKey: "agentmeister \(args.joined(separator: " ")) exited with code \(task.terminationStatus)"]))
+            let out = running.finish(timeout: timeout)
+            if out.status != 0 {
+                let why = out.timedOut ? "didn't answer in \(Int(timeout ?? 0)) s" : "exited with code \(out.status)"
+                return .failure(NSError(domain: "agentmeister", code: Int(out.status),
+                                        userInfo: [NSLocalizedDescriptionKey: "agentmeister \(args.joined(separator: " ")) \(why)"]))
             }
-            return .success(data)
+            return .success(out.data)
         } catch {
             return .failure(error)
         }
