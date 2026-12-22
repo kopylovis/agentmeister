@@ -5,7 +5,7 @@ import SwiftUI
 /// Окно правки строки ввода агента (⌘E). Обычный текстовый редактор macOS вместо vim: мышь, ⌘A, ⌘Z, ⌘F, выделение.
 /// Текст приходит из редактора агента (TerminalTab.editInput), в нем раскрыты вставки [Pasted text #N]. Агент окно
 /// не ждет и работает дальше. Готово (⌘↩) отдает текст агенту вторым заходом, Отмена (Esc) и закрытие окна ничего
-/// в агенте не меняют.
+/// в агенте не меняют. Если текст в окне поправили, перед Отменой и закрытием окна вопрос: правка иначе пропала бы молча.
 @MainActor
 enum InputEditorWindow {
     private static var windows: [UUID: NSWindow] = [:]
@@ -64,6 +64,11 @@ enum InputEditorWindow {
     private final class Delegate: NSObject, NSWindowDelegate {
         let id: UUID
         init(id: UUID) { self.id = id }
+
+        /// Крестик окна: поправленный текст без вопроса не выбрасываем.
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            MainActor.assumeIsolated { InputEditorWindow.models[id]?.mayDiscard() ?? true }
+        }
 
         func windowWillClose(_ notification: Notification) {
             MainActor.assumeIsolated {
@@ -267,7 +272,22 @@ final class InputEditorModel: ObservableObject {
         }
     }
 
-    func cancel() { close() }
+    /// Текст в окне поправили: Отмена и крестик выбросили бы правку.
+    var edited: Bool { text != original }
+
+    /// Можно ли закрыть окно без Готово: правки нет или ее согласились выбросить.
+    func mayDiscard() -> Bool {
+        guard edited else { return true }
+        let alert = NSAlert()
+        alert.messageText = l.t("Выбросить правку?", "Discard your edits?")
+        alert.informativeText = l.t("Текст в окне поправлен. Ввод в агенте останется прежним.",
+                                    "The text here was edited. The agent's input stays as it was.")
+        alert.addButton(withTitle: l.t("Править дальше", "Keep editing"))
+        alert.addButton(withTitle: l.t("Выбросить", "Discard"))
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    func cancel() { if mayDiscard() { close() } }
 }
 
 struct InputEditorView: View {
