@@ -56,8 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if quitConfirmed || Self.restarting { return .terminateNow }
-        let busy = Self.busyTabs()
-        if busy == 0 || Self.confirmQuit(busy: busy) { return .terminateNow }
+        let work = Self.runningWork()
+        if work.isEmpty || Self.confirmQuit(work) { return .terminateNow }
         if !NSApp.windows.contains(where: Self.isMain) { stayWithoutWindows = true }
         return .terminateCancel
     }
@@ -82,14 +82,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.isVisible && (window.identifier?.rawValue.hasPrefix("main") == true || ["Agentmeister", "Agentmeister Demo"].contains(window.title))
     }
 
-    /// Вкладки, где агент может быть посреди ответа. У Claude Code это статус busy из реестра. Codex статуса
-    /// не пишет, но пока он отвечает, под выводом стоит "Working (12s • esc to interrupt)". У Ori Code статус с его
-    /// сервера (Workspace.trackOri). Остальные агенты без такого признака считаются занятыми, пока жив их процесс.
-    @MainActor static func busyTabs() -> Int {
-        Workspace.main?.tabs.filter(isBusy).count ?? 0
+    /// Вкладки, где что-то еще идет, и что именно.
+    @MainActor static func runningWork() -> [(title: String, work: RunningWork)] {
+        guard !Demo.active else { return [] }
+        return (Workspace.main?.tabs ?? []).map { ($0.title, RunningWork($0)) }.filter { !$0.work.isEmpty }
     }
 
-    /// Может ли агент во вкладке быть посреди ответа (правила выше).
+    /// Строка на вкладку: «Повторы вебхуков»: запущено npm run dev.
+    @MainActor static func describe(_ work: [(title: String, work: RunningWork)], _ l: L) -> String {
+        let shown = work.prefix(5).map { l.t("«\($0.title)»: ", "“\($0.title)”: ") + $0.work.text(l) }
+        let more = work.count - shown.count
+        return (shown + (more > 0 ? [l.t("И еще вкладок: \(more).", "And \(more) more tab(s).")] : [])).joined(separator: "\n")
+    }
+
+    /// Может ли агент во вкладке быть посреди ответа. У Claude Code это статус busy из реестра. Codex статуса
+    /// не пишет, но пока он отвечает, под выводом стоит "Working (12s • esc to interrupt)". У Ori Code статус с его
+    /// сервера (Workspace.trackOri). Остальные агенты без такого признака считаются занятыми, пока жив их процесс.
     @MainActor static func isBusy(_ tab: TerminalTab) -> Bool {
         guard tab.running, tab.spec.utility == nil else { return false }
         switch tab.spec.agent {
@@ -102,12 +110,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Вопрос перед закрытием вкладки, в которой агент может быть посреди ответа: как confirmQuit при выходе.
-    @MainActor static func confirmClose(_ tab: TerminalTab) -> Bool {
+    @MainActor static func confirmClose(_ tab: TerminalTab, _ work: RunningWork) -> Bool {
         let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
         let alert = NSAlert()
         alert.messageText = l.t("Закрыть вкладку «\(tab.title)»?", "Close the “\(tab.title)” tab?")
-        alert.informativeText = l.t("Агент может быть посреди ответа и остановится. Переписка сохранится.",
-                                    "The agent may be mid-answer and will stop. The transcript is kept.")
+        alert.informativeText = work.text(l) + " " + (tab.spec.terminal ? l.t("Все это остановится.", "All of it stops.")
+                                                      : l.t("Все это остановится, переписка сохранится.", "All of it stops, the transcript is kept."))
         alert.addButton(withTitle: l.t("Отмена", "Cancel"))
         alert.addButton(withTitle: l.t("Закрыть", "Close"))
         return alert.runModal() == .alertSecondButtonReturn
@@ -133,12 +141,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return rows.contains { $0.text.contains(text) }
     }
 
-    @MainActor private static func confirmQuit(busy: Int) -> Bool {
+    @MainActor private static func confirmQuit(_ work: [(title: String, work: RunningWork)]) -> Bool {
         let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
         let alert = NSAlert()
         alert.messageText = l.t("Закрыть Agentmeister?", "Quit Agentmeister?")
-        alert.informativeText = l.t("Агенты во вкладках (\(busy)) могут быть посреди ответа и остановятся. Переписки сохранятся, вкладки вернутся при следующем запуске.",
-                                    "Agents in \(busy) tab(s) may be mid-answer and will stop. Transcripts are kept and tabs come back next launch.")
+        alert.informativeText = describe(work, l) + "\n\n"
+            + l.t("Все это остановится. Переписки сохранятся, вкладки вернутся при следующем запуске.",
+                  "All of it stops. Transcripts are kept and tabs come back next launch.")
         alert.addButton(withTitle: l.t("Отмена", "Cancel"))
         alert.addButton(withTitle: l.t("Закрыть", "Quit"))
         return alert.runModal() == .alertSecondButtonReturn
@@ -165,9 +174,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor @objc private func closeMain(_ sender: NSButton) {
         guard let window = sender.window else { return }
         let others = NSApp.windows.contains { $0 !== window && $0.isVisible && $0.styleMask.contains(.titled) }
-        let busy = MenuBarPrefs.keepsRunning || others ? 0 : Self.busyTabs()
-        guard busy > 0 else { window.close(); return }
-        guard Self.confirmQuit(busy: busy) else { return }
+        let work = MenuBarPrefs.keepsRunning || others ? [] : Self.runningWork()
+        guard !work.isEmpty else { window.close(); return }
+        guard Self.confirmQuit(work) else { return }
         quitConfirmed = true
         NSApp.terminate(nil)
     }

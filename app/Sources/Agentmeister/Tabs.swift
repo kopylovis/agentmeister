@@ -1694,7 +1694,8 @@ final class Workspace: ObservableObject {
     /// как при выходе (AppDelegate.confirmQuit). Закрытие с телефона и /exit идут в close без вопроса.
     func closeAsking(_ id: UUID?) {
         guard let id, let tab = tabs.first(where: { $0.id == id }) else { return }
-        if !Demo.active, AppDelegate.isBusy(tab), !AppDelegate.confirmClose(tab) { return }
+        let work = RunningWork(tab)
+        if !Demo.active, !work.isEmpty, !AppDelegate.confirmClose(tab, work) { return }
         close(id)
     }
 

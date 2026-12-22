@@ -1,0 +1,37 @@
+import Foundation
+import Testing
+@testable import Agentmeister
+
+struct RunningWorkTests {
+    /// Дерево процессов: pid, родитель, путь программы, argv.
+    private func jobs(_ tree: [(pid_t, pid_t, [String])]) -> [String] {
+        RunningWork.jobs(under: 1, shell: "zsh", children: { pid in tree.filter { $0.1 == pid }.map(\.0) },
+                         arguments: { pid in tree.first { $0.0 == pid }?.2 })
+    }
+
+    @Test func idleTerminalHasNothingToLose() {
+        #expect(jobs([(2, 1, ["/bin/zsh", "/bin/zsh", "-l"]), (3, 2, ["/opt/gitstatusd-darwin-arm64", "gitstatusd", "-s"]),
+                      (4, 2, ["/bin/zsh", "-zsh"])]).isEmpty)
+        #expect(jobs([]).isEmpty)
+    }
+
+    @Test func serverBehindTheProxyLauncherIsNamedOnce() {
+        // оболочка под agentmeister proxy run, npm и его node: называем только npm
+        #expect(jobs([(2, 1, ["/usr/bin/python3", "python3", "proxy.py"]), (3, 2, ["/bin/zsh", "/bin/zsh", "-l"]),
+                      (4, 3, ["/opt/homebrew/bin/node", "npm run dev"]), (5, 4, ["/opt/homebrew/bin/node", "node", "server.js"])])
+            == ["npm run dev"])
+    }
+
+    @Test func jobsStartedFromAScriptAreFound() {
+        #expect(jobs([(2, 1, ["/bin/zsh", "zsh", "-l"]), (3, 2, ["/bin/bash", "bash", "run.sh"]),
+                      (4, 3, ["/usr/bin/tail", "tail", "-f", "log"]), (5, 2, ["/usr/bin/vim", "vim", "a.txt"])])
+            == ["vim a.txt", "tail -f log"])
+    }
+
+    @Test func questionNamesWhatStops() {
+        let l = L("ru"), work = RunningWork(answering: true, agents: ["Проверка тестов"], commands: ["a", "b", "c", "d"])
+        #expect(work.text(l) == "Агент может быть посреди ответа. Фоновые агенты: Проверка тестов. Запущено: a, b, c и еще 1.")
+        #expect(RunningWork().isEmpty && RunningWork().text(l).isEmpty && !work.isEmpty)
+        #expect(RunningWork.short(String(repeating: "x", count: 60)).count == 48)
+    }
+}
