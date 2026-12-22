@@ -247,12 +247,34 @@ def key_limits_text(k):
                       part(k["rate"], tr(f"{rate:g} МБ/с", f"{rate:g} MB/s"), tr("скорость без предела", "any speed"))])
 
 
+def relay_status(s):
+    """Строки о самом ретрансляторе. Старый ретранслятор о себе не рассказывает."""
+    if not s:
+        return []
+    up = s["uptime"]
+    days, hours, minutes = up // 86400, up // 3600, up // 60
+    since = tr(f"{days} дн", f"{days} d") if days else tr(f"{hours} ч", f"{hours} h") if hours else tr(f"{minutes} мин", f"{minutes} min")
+    out = [tr(f"Ретранслятор {s['version'] or '?'} ({s['build']}), работает {since}. Подключено Mac: {s['macs']}, телефонов: {s['phones']}",
+              f"Relay {s['version'] or '?'} ({s['build']}), up {since}. Macs connected: {s['macs']}, phones: {s['phones']}")]
+    names = (("push", "Push"), ("mail", tr("Письма", "Emails")), ("notify", tr("Уведомления о заявках", "Request notifications")))
+    for kind, name in names:
+        d = s.get(kind)
+        if d:
+            why = tr(f", последняя ошибка {d['error']} в ", f", last error {d['error']} at ") + \
+                time.strftime("%H:%M", time.localtime(d["at"])) if d["failed"] else ""
+            out.append(tr(f"{name} за сутки: {d['sent']}, не ушло: {d['failed']}{why}",
+                          f"{name} in 24 hours: {d['sent']}, failed: {d['failed']}{why}"))
+    return out
+
+
 def keys_cli(args):
     if not args or args == ["--json"]:
         got = admin(op="keys")
         if args:
             print(json.dumps(got, ensure_ascii=False))
             return
+        for line in relay_status(got.get("status")):
+            print(line)
         if not got["keys"]:
             print(tr("ключей нет", "no keys"))
         for k in got["keys"]:

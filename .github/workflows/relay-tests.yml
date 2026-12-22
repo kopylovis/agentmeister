@@ -1,0 +1,30 @@
+name: Relay tests
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - remote/**
+      - tests/test_remote_relay.py
+      - tests/test_remote_deploy.py
+      - tests/test_remote_noise.py
+      - .github/workflows/relay-tests.yml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest tests.test_remote_relay tests.test_remote_deploy tests.test_remote_noise -v

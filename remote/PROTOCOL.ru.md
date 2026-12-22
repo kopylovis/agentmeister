@@ -240,11 +240,17 @@ Mac добавляет тот же токен снова с прежним ср�
 
 | Тело | Ответ |
 |---|---|
-| `{"op": "keys"}` | `{"required": true, "defaults": {"macs", "phones", "rate"}, "keys": [{"id", "name", "role", "macs", "phones", "rate", "added", "seen", "online", "onlinePhones"}], "requests": [{"id", "email", "about", "lang", "at"}], "mail": true}`, `mail` говорит, умеет ли ретранслятор отправлять ключи письмом (`--mail-file`) |
+| `{"op": "keys"}` | `{"required": true, "defaults": {"macs", "phones", "rate"}, "keys": [{"id", "name", "role", "macs", "phones", "rate", "added", "seen", "online", "onlinePhones"}], "requests": [{"id", "email", "about", "lang", "at"}], "mail": true, "status": {…}}`, `mail` говорит, умеет ли ретранслятор отправлять ключи письмом (`--mail-file`) |
 | `{"op": "add", "name": "…", "role": "user", "macs": 3, "phones": 4, "rate": 2000000, "request": "…"}` | `{"id", "name", "role", "key"}`: сам ключ виден только здесь. Роль `admin` пределов не принимает, у `user` пропущенные берутся из `defaults`. С `request` удаляется заявка, по которой он выдан. Если еще прислать `"mail": true`, ретранслятор отправит ключ `user` письмом на почту из заявки и добавит `"mailed"`: `true`, если почтовый сервер принял письмо, иначе `false`. Ключ выдается в любом случае |
 | `{"op": "dismiss", "id": "…"}` | `{"ok": true}`, заявка удалена без ключа |
 | `{"op": "set", "id": "…", "name": "…", "macs": 1, "phones": 2, "rate": 0}` | `{"ok": true}`, меняются только присланные поля, скорость сразу |
 | `{"op": "revoke", "id": "…"}` | `{"ok": true}`, все Mac с этим ключом сразу отключаются с кодом 4403 |
+
+`status` говорит, как дела у самого ретранслятора. Старый его не присылает. `{"version": "1.84.1", "build": "…",
+"uptime": 518400, "macs": 3, "phones": 5, "waiting": 0, "push": {"sent": 214, "failed": 2, "error": "HTTPError 404",
+"at": 1765500000}, "mail": {…}, "notify": {…}}`. `build` это начало SHA-256 файла `relay.py`, `uptime` в секундах,
+`waiting` считает соединения, которые еще не вошли. `push`, `mail` и `notify` (сообщения о заявках) за последние сутки и
+только если настроены, `error` и его время есть, только если что-то не ушло.
 
 **Заявки.** С `--requests-page https://phone.example` ключ можно попросить формой: `POST /v1/request`, поля
 `email`, `about` (до 500 символов), `lang` и `website` (ловушка для роботов, человек ее не видит). Ответ на форму 303
