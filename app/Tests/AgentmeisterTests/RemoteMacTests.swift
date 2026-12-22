@@ -67,6 +67,8 @@ private final class Net {
     var bytes = 0
     /// Ответы Mac до клиента не доходят, соединение при этом выглядит живым.
     var mute = false
+    /// Ответы Mac пока лежат в сети: дойдут по порядку, когда сеть отпустит.
+    var held: [() -> Void]? = nil
     /// Код, которым ретранслятор закрывает новое подключение.
     var refuse: Int?
 
@@ -119,7 +121,10 @@ private final class Net {
             let sid = body.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
             guard let s = sockets.first(where: { $0.sid == sid && !$0.dead }) else { return }
             bytes += frame.count
-            if frame.first == RelayFrame.close { s.end(1000) } else if !mute { s.deliver(.success(.data(Data(body.dropFirst(4))))) }
+            if frame.first == RelayFrame.close { s.end(1000) } else if !mute {
+                let deliver = { s.deliver(.success(.data(Data(body.dropFirst(4))))) }
+                if held == nil { deliver() } else { held?.append(deliver) }
+            }
         default: break
         }
     }
@@ -1548,13 +1553,43 @@ private func uploadsDir(_ net: Net) -> String {
     var seen: [Double] = []
     let path = try await s.upload(.tab("a"), name: "снимок экрана.png", data: data) { part in
         seen.append(part)
-        // ответ на вторую часть пришел, и связь пропала
+        // ответ на вторую часть пришел, и связь пропала. Остальные ответы к этому времени могли уже дойти: части уходят
+        // вперед, поэтому файл с потерянными ответами проверяет remoteMacSendsPartsAhead
         if seen.count == 2 { net.drop() }
     }
     #expect(path.hasPrefix(dir) && path.hasSuffix("снимок_экрана.png"))
     #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == data)
-    #expect(seen.count == 4 && seen.last == 1 && net.dials == 3)
+    #expect(seen.count == 4 && seen.last == 1)
+    try await until("новая связь") { net.dials == 3 && s.connection == .online }
     await #expect(throws: RemoteMacError.refused("read-only")) { try await s.upload(.tab("t"), name: "a.txt", data: Data([1])) }
+    s.stop()
+}
+
+/// Части уходят вперед, не больше восьми без ответа. Связь пропала посередине, и файл продолжается с неподтвержденной.
+@MainActor
+@Test func remoteMacSendsPartsAhead() async throws {
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys), dir = uploadsDir(net)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    s.start()
+    try await until("связь") { s.connection == .online }
+    let data = Data((0..<(RemoteUploads.partSize * 20 + 7)).map { UInt8(truncatingIfNeeded: $0 / 251) })
+    try await Task.sleep(for: .milliseconds(100))  // сеанс задал свои первые вопросы, дальше в сети только файл
+    net.held = []
+    var steps: [Double] = []
+    let sending = Task { @MainActor in try await s.upload(.tab("a"), name: "видео.mov", data: data) { steps.append($0) } }
+    try await until("части ушли") { net.held?.count == RemoteMacSession.partsAhead }
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(net.held?.count == RemoteMacSession.partsAhead && steps.isEmpty)
+    // три ответа дошли, остальные пропали вместе со связью
+    let late = net.held?.prefix(3) ?? []
+    net.held = []
+    late.forEach { $0() }
+    try await until("подтверждены три") { steps.count == 3 }
+    net.held = nil
+    net.drop()
+    let path = try await sending.value
+    #expect(FileManager.default.contents(atPath: path) == data)
+    #expect(steps.count == 21 && steps == steps.sorted() && steps.last == 1)
 }
 
 @MainActor

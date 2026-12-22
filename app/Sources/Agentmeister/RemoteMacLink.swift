@@ -112,13 +112,24 @@ final class RemoteMacLink {
     /// Состояние обновляется здесь, иначе ответ со старым списком вкладок лег бы поверх более нового события.
     private let onMessage: ([String: Any]) -> Void
     private var lastId = 0
-    private var pending: [Int: (done: CheckedContinuation<[String: Any], Error>, alarm: Task<Void, Error>)] = [:]
+    private var pending: [Int: Reply] = [:]
     private var waiters: [CheckedContinuation<Error, Never>] = []
     private(set) var closed: Error?
     private(set) var hello = RemoteMacHello()
     /// Когда от Mac последний раз что-то пришло.
     private(set) var lastHeard = Date()
     let openedAt = Date()
+
+    /// Ответ на отправленный запрос: он может прийти и раньше, чем его начнут ждать.
+    @MainActor
+    final class Reply {
+        fileprivate let id: Int
+        fileprivate var result: Result<[String: Any], Error>?
+        fileprivate var waiter: CheckedContinuation<[String: Any], Error>?
+        fileprivate var alarm: Task<Void, Error>?
+
+        fileprivate init(_ id: Int) { self.id = id }
+    }
 
     private init(_ channel: RelayChannel, send: NoiseCipher, recv: NoiseCipher, onMessage: @escaping ([String: Any]) -> Void) {
         self.channel = channel
@@ -161,6 +172,11 @@ final class RemoteMacLink {
     /// задержаться, и опоздавший просто пропускается.
     @discardableResult
     func request(_ type: String, _ fields: [String: Any] = [:], timeout: TimeInterval = requestTimeout) async throws -> [String: Any] {
+        try await answer(begin(type, fields, timeout: timeout))
+    }
+
+    /// Отправить запрос и не ждать: несколько подряд уходят в том порядке, в котором их начали.
+    func begin(_ type: String, _ fields: [String: Any], timeout: TimeInterval = requestTimeout) throws -> Reply {
         if let closed { throw closed }
         lastId += 1
         let id = lastId
@@ -169,24 +185,31 @@ final class RemoteMacLink {
         message["id"] = id
         let plain = try JSONSerialization.data(withJSONObject: message)
         guard plain.count <= NoiseCrypto.maxPlaintext else { throw RemoteMacError.tooLong }
-        let reply: [String: Any] = try await withTaskCancellationHandler {
+        let reply = Reply(id)
+        reply.alarm = Task { @MainActor [weak self] in
+            try await Task.sleep(for: .seconds(timeout))
+            self?.finish(id, .failure(RemoteMacError.timeout))
+        }
+        pending[id] = reply
+        do {
+            channel.send(try NoiseCrypto.seal(sendCipher, plain))
+        } catch {
+            shut(error)
+        }
+        return reply
+    }
+
+    func answer(_ reply: Reply) async throws -> [String: Any] {
+        let id = reply.id
+        let message: [String: Any] = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { done in
-                let alarm = Task { @MainActor [weak self] in
-                    try await Task.sleep(for: .seconds(timeout))
-                    self?.finish(id, .failure(RemoteMacError.timeout))
-                }
-                pending[id] = (done, alarm)
-                do {
-                    channel.send(try NoiseCrypto.seal(sendCipher, plain))
-                } catch {
-                    shut(error)
-                }
+                if let result = reply.result { done.resume(with: result) } else { reply.waiter = done }
             }
         } onCancel: {
             Task { @MainActor in self.finish(id, .failure(CancellationError())) }
         }
-        if reply["t"] as? String == "error" { throw RemoteMacError.refused(reply["error"] as? String ?? "unknown") }
-        return reply
+        if message["t"] as? String == "error" { throw RemoteMacError.refused(message["error"] as? String ?? "unknown") }
+        return message
     }
 
     /// Сообщение без ответа (`web-data`, `web-close`): порядок держит канал.
@@ -199,9 +222,11 @@ final class RemoteMacLink {
     }
 
     private func finish(_ id: Int, _ result: Result<[String: Any], Error>) {
-        guard let p = pending.removeValue(forKey: id) else { return }
-        p.alarm.cancel()
-        p.done.resume(with: result)
+        guard let reply = pending.removeValue(forKey: id) else { return }
+        reply.alarm?.cancel()
+        reply.result = result
+        reply.waiter?.resume(with: result)
+        reply.waiter = nil
     }
 
     private func readLoop() async {

@@ -25,13 +25,20 @@ final class RemoteUploads {
     var dir = (AppDirs.cache as NSString).appendingPathComponent("remote/uploads")
     var now: () -> Date = Date.init
 
-    private struct Upload {
+    /// Класс, а не структура: часть дописывается на месте. Копия из словаря на каждой части переписывала весь
+    /// накопленный буфер, на 100 МБ это секунды главного потока.
+    private final class Upload {
         let name: String
         let size: Int
         let parts: Int
         var next = 0
-        var data = Data()
+        var data: Data
         var touched: Date
+
+        init(name: String, size: Int, parts: Int, touched: Date) {
+            (self.name, self.size, self.parts, self.touched) = (name, size, parts, touched)
+            data = Data(capacity: size)
+        }
     }
 
     private var open: [String: Upload] = [:]
@@ -68,7 +75,7 @@ final class RemoteUploads {
         if open[req] == nil, open.count >= Self.maxOpen || open.values.map(\.size).reduce(size, +) > Self.maxBuffered {
             return .refused("bad-file")
         }
-        var u = open[req] ?? Upload(name: Self.safeName(name), size: size, parts: parts, touched: t)
+        let u = open[req] ?? Upload(name: Self.safeName(name), size: size, parts: parts, touched: t)
         guard u.size == size, u.parts == parts else { return .refused("bad-file") }
         if part < u.next { return .part(part) }
         guard part == u.next, u.data.count + data.count <= size,
