@@ -555,14 +555,12 @@ def hook():
 
 def install_hooks():
     try:
-        data = claude_settings.load()
-        added = claude_settings.add_missing_hooks(data, HOOK_ROWS)
-    except ValueError as e:
+        added = claude_settings.update(lambda data: claude_settings.add_missing_hooks(data, HOOK_ROWS))
+    except (OSError, ValueError) as e:
         print(tr(f"✗ {tilde(claude_settings.PATH)} не читается как JSON ({e}), хук не подключил",
                  f"✗ {tilde(claude_settings.PATH)} isn't valid JSON ({e}), the hook wasn't added"))
         return False
     if added:
-        claude_settings.save_atomic(data)
         print(tr(f"✓ подключил хук UserPromptSubmit в {tilde(claude_settings.PATH)}",
                  f"✓ added the UserPromptSubmit hook to {tilde(claude_settings.PATH)}"))
     return True

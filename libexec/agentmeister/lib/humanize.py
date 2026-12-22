@@ -254,14 +254,12 @@ def missing_hooks():
 def install_hooks():
     """Подключает хуки humanize и /humanize, если их нет; остальное в settings.json не трогает."""
     try:
-        data = claude_settings.load()
-        added = claude_settings.add_missing_hooks(data, HOOK_ROWS)
-    except ValueError as e:
+        added = claude_settings.update(lambda data: claude_settings.add_missing_hooks(data, HOOK_ROWS))
+    except (OSError, ValueError) as e:
         print(tr(f"✗ {tilde(SETTINGS)} не читается как JSON ({e}), хуки не подключил",
                  f"✗ {tilde(SETTINGS)} is not valid JSON ({e}), hooks not added"))
         return False
     if added:
-        claude_settings.save_atomic(data)
         print(tr(f"✓ подключил хуки {', '.join(added)} в {tilde(SETTINGS)}",
                  f"✓ added hooks {', '.join(added)} to {tilde(SETTINGS)}"))
     if not os.path.exists(SLASH_FILE):
