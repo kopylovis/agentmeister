@@ -2110,11 +2110,6 @@ final class Workspace: ObservableObject {
     // MARK: Вкладки по просьбе агента
 
     static let openDir = (appDir as NSString).appendingPathComponent("open")
-    /// Флаги claude, которые можно передать в запросе: форк разговора, продолжение, модель, effort и режим
-    /// разрешений без обхода проверок. Остальное отклоняем, запрос может прийти от любой программы этого пользователя.
-    private static let permissionModes: Set<String> = ["default", "acceptEdits", "auto", "plan"]
-    private static let efforts: Set<String> = ["low", "medium", "high", "xhigh", "max"]
-    private static let modelPattern = #"^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$"#
 
     /// Забрать запросы agentmeister open_claude и parallel из вкладок этого окна: open/<id>.json. На каждый
     /// пишем ответ <id>.reply.json, CLI ждет его несколько секунд, а без ответа открывает терминал как раньше.
@@ -2190,17 +2185,7 @@ final class Workspace: ObservableObject {
         if kind == "terminal" {
             return openTerminalRequest(o, name: name, folder: folder, requester: requester, state: state, later: later)
         }
-        var i = 0
-        while i < flags.count {
-            switch flags[i] {
-            case "--fork-session", "--continue": i += 1
-            case "--resume" where i + 1 < flags.count && flags[i + 1].range(of: Self.sessionPattern, options: .regularExpression) != nil: i += 2
-            case "--permission-mode" where i + 1 < flags.count && Self.permissionModes.contains(flags[i + 1]): i += 2
-            case "--effort" where i + 1 < flags.count && Self.efforts.contains(flags[i + 1]): i += 2
-            case "--model" where i + 1 < flags.count && flags[i + 1].range(of: Self.modelPattern, options: .regularExpression) != nil: i += 2
-            default: return .failure(OpenRefusal(text: "flag \(flags[i]) isn't allowed"))
-            }
-        }
+        if let flag = OpenFlags.refused(flags) { return .failure(OpenRefusal(text: "flag \(flag) isn't allowed")) }
         let inherit = o["inherit"] as? Bool == true
         let subtask = o["subtask"] as? Bool == true
         var spec = LaunchSpec(projectName: name, projectPath: folder, agent: kind == "codex" ? .codex : .claude)
