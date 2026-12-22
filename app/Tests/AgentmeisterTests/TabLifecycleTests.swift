@@ -188,3 +188,8 @@ private func wait(_ done: () -> Bool) async throws {
     try await wait { tab.commandFailed != nil }
     #expect(tab.running && tab.commandFailed?.kind == .slim && tab.spec.resumeId == "sid" && tab.spec.firstPrompt.isEmpty)
 }
+
+@Test func sheetDraftDropsImagesThatAreGone() {
+    let draft = SheetDraft(text: "сделай", images: [URL(fileURLWithPath: "/tmp/a.png"), URL(fileURLWithPath: "/tmp/b.png")])
+    #expect(draft.existing { $0 == "/tmp/b.png" } == SheetDraft(text: "сделай", images: [URL(fileURLWithPath: "/tmp/b.png")]))
+}

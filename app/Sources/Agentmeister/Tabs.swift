@@ -1871,9 +1871,29 @@ final class Workspace: ObservableObject {
     }
 
     private var subtaskTimer: Timer?
+    private var tickTimer: Timer?
     private var subtaskPolling = false
     /// Агенты, остановить которых их сессию уже попросили с телефона или другого Mac: второй раз не пишем.
     var agentStopsAsked: [String: Date] = [:]
+
+    /// Раз в секунду: запросы фокуса и открытия вкладок от агентов, уведомлений и телефона, треды Codex и сессии Ori.
+    /// Таймер живет здесь, а не во view: с закрытым окном агенты работают дальше, и их запросы ждать не должны.
+    /// Заводит его приложение (AppRoot): Workspace в тестах чужие запросы разбирать не должен.
+    func startTicking(_ backend: Backend) {
+        guard tickTimer == nil else { return }
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self, weak backend] _ in
+            MainActor.assumeIsolated {
+                guard let self, let backend else { return }
+                self.takeFocusRequest(state: backend.state)
+                self.takeOpenRequests(state: backend.state)
+                self.trackCodexThreads()
+                self.trackOri()
+            }
+        }
+        t.tolerance = 0.2
+        RunLoop.main.add(t, forMode: .common)
+        tickTimer = t
+    }
 
     /// Следить за фоновыми агентами и командами сессий раз в 3 секунды. Свой таймер, а не .task вида: телефон и другой
     /// Mac смотрят на подзадачи и тогда, когда полосы вкладок на экране нет, окно показывает другой Mac или закрыто.
