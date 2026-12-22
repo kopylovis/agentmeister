@@ -228,7 +228,7 @@ final class RemoteMacSession: ObservableObject {
             // байты могут прийти раньше, чем поток начнут слушать
             if let sid = message["sid"] as? Int, web[sid] == nil { webEarly[sid] = [] }
         case "web-data":
-            if let sid = message["sid"] as? Int, let data = (message["data"] as? String).flatMap({ Data(base64Encoded: $0) }) { webEvent(sid, .data(data)) }
+            if let sid = message["sid"] as? Int, let data = message["data"] as? Data { webEvent(sid, .data(data)) }
         case "web-ack":
             guard let sid = message["sid"] as? Int, let bytes = message["bytes"] as? Int, var out = webOut[sid] else { break }
             out.unacked = max(0, out.unacked - bytes)

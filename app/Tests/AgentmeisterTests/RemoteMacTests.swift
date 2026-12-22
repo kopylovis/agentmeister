@@ -2208,6 +2208,21 @@ private final class EchoWeb: RemoteWebSource {
     #expect(!tunnel.running)
 }
 
+/// Расшифровка идет не на главном потоке, порядок сообщений при этом держит читатель.
+@Test func remoteMacReaderKeepsTheOrderAndDecodesPageBytes() async throws {
+    let key = Data.random(32), send = NoiseCipher(key), reader = RemoteMacReader(NoiseCipher(key))
+    for i in 0..<50 {
+        let bytes = Data(repeating: UInt8(i), count: 1000)
+        let frame = try NoiseCrypto.seal(send, JSONSerialization.data(withJSONObject: ["t": "web-data", "sid": i, "data": bytes.base64EncodedString()]))
+        let got = try await reader.read(frame).fields
+        #expect(got["sid"] as? Int == i && got["data"] as? Data == bytes)
+    }
+    let other = try NoiseCrypto.seal(send, Data(#"{"t":"screen","data":"AAAA"}"#.utf8))
+    #expect(try await reader.read(other).fields["data"] as? String == "AAAA")
+    await #expect(throws: (any Error).self) { try await reader.read(other) }  // повтор кадра
+    await #expect(throws: RemoteMacError.broken("not json")) { try await reader.read(NoiseCrypto.seal(send, Data("[]".utf8))) }
+}
+
 /// Связь оборвалась: соединения страницы закрываются, а не висят.
 @MainActor
 @Test func browserStreamsEndWithTheLink() async throws {
