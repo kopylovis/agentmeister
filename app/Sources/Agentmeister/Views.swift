@@ -357,6 +357,7 @@ struct MainView: View {
         .onReceive(backend.$state) { state in workspace.sync(with: state.live) }
         // демо: состояние из файла приходит раньше, чем окно начинает следить за ready
         .onAppear {
+            Workspace.openMainWindow = { [openWindow] in openWindow(id: "main") }
             // заметки Heads up берет команда agentmeister, ей состояние окна не нужно
             HeadsUpStore.shared.start()
             guard Demo.active, backend.ready else { return }

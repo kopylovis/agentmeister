@@ -1896,11 +1896,21 @@ final class Workspace: ObservableObject {
     /// id сессии Claude Code: UUID в нижнем регистре. Что-то другое в ссылку не пускаем.
     static let sessionPattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 
-    /// Главное окно вперед, и свернутое тоже.
+    /// Открыть сцену главного окна (openWindow(id: "main")). Ставят вьюхи с окружением SwiftUI: главное окно и значок
+    /// в строке меню. Горячая клавиша и ссылки зовут bringMainWindowForward без него, а закрытое окно
+    /// makeKeyAndOrderFront не вернет.
+    static var openMainWindow: (() -> Void)?
+
+    /// Главное окно вперед, и свернутое тоже. Закрытое открывается заново, значок в Dock возвращает
+    /// AppDelegate.guardCloseButtons.
     static func bringMainWindowForward() {
         NSApp.activate()
-        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true || $0.title == "Agentmeister" })
-        else { return }
+        guard let window = NSApp.windows.first(where: { ($0.identifier?.rawValue.hasPrefix("main") == true || $0.title == "Agentmeister")
+                                                        && ($0.isVisible || $0.isMiniaturized) })
+        else {
+            openMainWindow?()
+            return
+        }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
     }

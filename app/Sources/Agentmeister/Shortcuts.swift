@@ -388,11 +388,8 @@ final class HotKey {
         handlerInstalled = true
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-            DispatchQueue.main.async {
-                NSApp.activate()
-                NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true || $0.title == "Agentmeister" }?
-                    .makeKeyAndOrderFront(nil)
-            }
+            // и закрытое главное окно: приложение могло остаться в строке меню без окон
+            DispatchQueue.main.async { MainActor.assumeIsolated { Workspace.bringMainWindowForward() } }
             return noErr
         }, 1, &spec, nil, nil)
     }
