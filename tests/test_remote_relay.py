@@ -249,6 +249,20 @@ class RelayTest(unittest.TestCase):
         h.json({"admin": ADMIN})
         self.assertEqual(h.recv(), (8, rl.LIMIT))
 
+    def test_slow_handshakes_are_limited_from_accept(self):
+        self.relay.per_ip = 2
+        slow = [socket.create_connection(("127.0.0.1", self.port), timeout=5) for _ in range(2)]
+        self.socks.extend(slow)
+        time.sleep(0.1)
+        self.assertEqual(self.relay.handshakes, 2)
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as extra:
+            self.assertEqual(extra.recv(10), b"")  # закрыто сразу, без ожидания заголовков
+        for s_ in slow:
+            s_.close()
+        time.sleep(0.2)
+        self.assertEqual((self.relay.handshakes, self.relay.handshakes_by), (0, {}))
+        self.assertIn(b"200 OK", http(self.port, "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n"))
+
     def test_auth_timeout_and_junk(self):
         h = self.ws(f"/v1/mailbox/{MBX}/host")
         self.assertEqual(h.recv(), (8, rl.AUTH_TIMEOUT))
