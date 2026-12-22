@@ -69,7 +69,7 @@ make relay-deploy
 доступ › Ретранслятор › Ключ ретранслятора или передают в `agentmeister remote token` через stdin.
 
 С `--open` Mac без токена администратора занимает ящик секретом, который Agentmeister создает сам
-(`~/.config/agentmeister/remote/mailbox-secret`). Кто пришел к ящику первым, тот его хозяин. Подними `--max-mailboxes`
+(`~/.config/agentmeister/remote/mailboxes.json`, на каждом ретрансляторе свой). Кто пришел к ящику первым, тот его хозяин. Подними `--max-mailboxes`
 (по умолчанию 8) и при необходимости `--max-mailboxes-per-ip` (4).
 
 Общий ретранслятор Agentmeister, `https://relay.monoroh.com`, открыт и требует ключ, как описано в следующем разделе.

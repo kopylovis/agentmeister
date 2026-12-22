@@ -24,6 +24,25 @@ import Testing
     #expect(RemoteBridge.login(legacy, admin: nil, claim: "c", key: "amr_k") == ["claim": "c", "key": "amr_k"])
 }
 
+/// Секрет ящика уходит только своему ретранслятору.
+@Test func mailboxSecretBelongsToOneRelay() throws {
+    let dir = NSTemporaryDirectory() + "remote-boxes-" + UUID().uuidString
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    func relay(_ url: String, _ mailbox: String) -> RemoteStore.Relay { RemoteStore.Relay(url: url, mailbox: mailbox) }
+    let old = String(repeating: "a", count: 43), new = String(repeating: "b", count: 43)
+    #expect(RemoteStore.claimSecret(for: relay("https://a.example", "m1"), dir: dir) == nil)
+    // настройки до mailboxes.json
+    try RemoteStore.write("mailbox-secret", Data((old + "\n").utf8), dir: dir)
+    #expect(RemoteStore.claimSecret(for: relay("https://a.example", "m1"), dir: dir) == old)
+    let boxes = ["https://a.example": ["mailbox": "m1", "secret": old], "https://b.example": ["mailbox": "m2", "secret": new]]
+    try RemoteStore.write("mailboxes.json", JSONEncoder().encode(boxes), dir: dir)
+    #expect(RemoteStore.claimSecret(for: relay("https://a.example", "m1"), dir: dir) == old)
+    #expect(RemoteStore.claimSecret(for: relay("https://b.example", "m2"), dir: dir) == new)
+    // адрес уже новый, а ящик в relay.json еще прежний, или адреса в списке нет
+    #expect(RemoteStore.claimSecret(for: relay("https://b.example", "m1"), dir: dir) == nil)
+    #expect(RemoteStore.claimSecret(for: relay("https://c.example", "m1"), dir: dir) == nil)
+}
+
 @Test func relayKeysAreReadFromTheCommand() throws {
     let list = try #require(RelayKeyList.parse(#"""
         {"required":true,"defaults":{"macs":3,"phones":4,"rate":2000000},"keys":[

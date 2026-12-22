@@ -70,7 +70,7 @@ Without `--open` the relay is only yours. The Mac logs in with the admin token, 
 access › Relay › Relay key, or into `agentmeister remote token` through stdin.
 
 With `--open` a Mac without the admin token takes a mailbox with a secret that Agentmeister creates itself
-(`~/.config/agentmeister/remote/mailbox-secret`). Whoever comes to a mailbox first owns it. Raise `--max-mailboxes`
+(`~/.config/agentmeister/remote/mailboxes.json`, a separate one for each relay). Whoever comes to a mailbox first owns it. Raise `--max-mailboxes`
 (8 by default) and, if needed, `--max-mailboxes-per-ip` (4).
 
 The shared Agentmeister relay, `https://relay.monoroh.com`, is open and requires a key, as the next section describes.

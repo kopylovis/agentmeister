@@ -164,7 +164,7 @@ The Mac uses `GET /v1/mailbox/{id}/host`, a WebSocket without an `Origin` header
 1. In its first message the Mac sends `{"admin": "<admin token>"}` (your own relay) or, if the
    relay is open (`--open`), `{"claim": "<mailbox secret, base64url of 32 bytes>"}`. The admin token
    is in a file on the relay (`--admin-token-file`, permissions 600), and on the Mac in `remote/admin-token`. The Mac creates
-   the mailbox secret itself (`remote/mailbox-secret`). The first `claim` of a mailbox makes the sender its owner, and from
+   the mailbox secret itself, its own for every relay address (`remote/mailboxes.json`, `remote/mailbox-secret` on Macs that haven't changed the address since). The first `claim` of a mailbox makes the sender its owner, and from
    then on the relay lets in only the same secret (or the admin token). Owners are forgotten after 30 days without
    connections. Owners that came with an access key are also in `--keys-file` (SHA-256 of the secret) and survive a relay
    restart, the others live in memory. If the id is made from the secret (above), the mailbox always goes to the Mac with
