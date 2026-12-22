@@ -3,6 +3,7 @@
 Без меню и вывода: это нужно и хукам (уборка пустых сессий, /forget), и командам agentmeister sessions.
 """
 import glob
+import hashlib
 import json
 import os
 import re
@@ -221,34 +222,68 @@ def running_ids():
     return ids
 
 
-def read_meta(path):
-    meta = {"cwd": None, "branch": None, "custom": None, "ai": None, "prompt": None, "answered": False}
-    titles = {"custom-title": ("custom", "customTitle"), "ai-title": ("ai", "aiTitle"),
-              "last-prompt": ("prompt", "lastPrompt")}
+META_TITLES = {"custom-title": ("custom", "customTitle"), "ai-title": ("ai", "aiTitle"),
+               "last-prompt": ("prompt", "lastPrompt")}
+
+
+def add_meta(meta, line):
+    """Учесть в meta одну строку переписки (байты)."""
     try:
-        with open(path, encoding="utf-8") as f:
+        record = json.loads(line.decode("utf-8"))
+    except ValueError:
+        record = None
+    if not isinstance(record, dict):
+        if not meta["answered"]:
+            meta["answered"] = None
+        return
+    kind = record.get("type")
+    if kind == "assistant":
+        meta["answered"] = True
+    if meta["cwd"] is None and record.get("cwd"):
+        meta["cwd"] = record["cwd"]
+        meta["branch"] = record.get("gitBranch")
+    if isinstance(kind, str) and kind in META_TITLES:
+        key, field = META_TITLES[kind]
+        if record.get(field):
+            meta[key] = record[field]
+
+
+def read_meta(path):
+    return continue_meta(path)[0]
+
+
+def continue_meta(path, saved=None):
+    """(meta, место): meta переписки и то, с чего продолжить в следующий раз. saved: место прошлого раза. Claude Code
+    дописывает переписку в конец, поэтому дальше читаются только новые строки. Файл подменили, обрезали или
+    переписали: последние байты перед местом другие, и он читается с начала."""
+    def mark(f, at):
+        f.seek(max(0, at - 256))
+        return hashlib.sha1(f.read(at - max(0, at - 256))).hexdigest()
+
+    meta = {"cwd": None, "branch": None, "custom": None, "ai": None, "prompt": None, "answered": False}
+    try:
+        with open(path, "rb") as f:
+            info = os.fstat(f.fileno())
+            file, at = [info.st_dev, info.st_ino], 0
+            if isinstance(saved, dict) and saved.get("file") == file and isinstance(saved.get("at"), int) \
+                    and 0 < saved["at"] <= info.st_size and mark(f, saved["at"]) == saved.get("mark") \
+                    and isinstance(saved.get("meta"), dict) and meta.keys() == saved["meta"].keys():
+                at, meta = saved["at"], dict(saved["meta"])
+            f.seek(at)
+            rest = b""
             for line in f:
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    record = None
-                if not isinstance(record, dict):
-                    if not meta["answered"]:
-                        meta["answered"] = None
-                    continue
-                kind = record.get("type")
-                if kind == "assistant":
-                    meta["answered"] = True
-                if meta["cwd"] is None and record.get("cwd"):
-                    meta["cwd"] = record["cwd"]
-                    meta["branch"] = record.get("gitBranch")
-                if isinstance(kind, str) and kind in titles:
-                    key, field = titles[kind]
-                    if record.get(field):
-                        meta[key] = record[field]
-    except (OSError, UnicodeError):
+                if not line.endswith(b"\n"):
+                    rest = line  # строку еще дописывают: сейчас ее учесть, а место оставить перед ней
+                    break
+                add_meta(meta, line)
+                at += len(line)
+            place = {"file": file, "at": at, "mark": mark(f, at), "meta": dict(meta)}
+            if rest:
+                add_meta(meta, rest)
+            return meta, place
+    except OSError:
         meta["answered"] = None
-    return meta
+        return meta, None
 
 
 LOCAL_MARKERS = ("<command-name>", "<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>")
