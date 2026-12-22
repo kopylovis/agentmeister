@@ -774,14 +774,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         task.executableURL = URL(fileURLWithPath: "/bin/zsh")
         task.arguments = ["-c", command]
         task.environment = LoginEnvironment.shared
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = pipe
-        task.standardInput = FileHandle.nullDevice
-        guard (try? task.run()) != nil else { return (127, "") }
-        let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        task.waitUntilExit()
-        return (task.terminationStatus, out)
+        return Subprocess.run(task, merge: true).map { ($0.status, $0.text) } ?? (127, "")
     }
 
     /// Вписать текст в строку ввода агента, не отправляя. Палитра так подставляет /ask, /shot и другие команды.

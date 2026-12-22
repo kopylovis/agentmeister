@@ -40,14 +40,7 @@ enum GitChanges {
         var env = ProcessInfo.processInfo.environment
         env["GIT_OPTIONAL_LOCKS"] = "0"
         task.environment = env
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = FileHandle.nullDevice
-        task.standardInput = FileHandle.nullDevice
-        guard (try? task.run()) != nil else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
-        return (task.terminationStatus, String(decoding: data, as: UTF8.self))
+        return Subprocess.run(task, timeout: 30).map { ($0.status, $0.text) }
     }
 
     /// Изменения во всем репозитории, где лежит папка. nil, если папка не в git.

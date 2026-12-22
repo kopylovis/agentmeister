@@ -234,14 +234,9 @@ enum BackgroundShells {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
         task.arguments = ["-F", "pg", "--", file]
-        let out = Pipe()
-        task.standardOutput = out
-        task.standardError = FileHandle.nullDevice
-        guard (try? task.run()) != nil else { return false }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
+        guard let out = Subprocess.run(task, timeout: 10), !out.timedOut else { return false }
         var pids: [pid_t] = [], groups: [pid_t] = []
-        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+        for line in out.text.split(separator: "\n") {
             guard let value = pid_t(line.dropFirst()) else { continue }
             if line.hasPrefix("p") { pids.append(value) } else if line.hasPrefix("g") { groups.append(value) }
         }
