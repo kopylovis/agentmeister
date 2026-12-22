@@ -351,13 +351,16 @@ def app_tab():
 
 
 def via_app(request, answer_wait=0.0):
-    """Попросить десктопный Agentmeister открыть вкладку: запрос файлом в APP_OPEN_DIR, приложение забирает его
-    раз в секунду и пишет ответ <id>.reply.json. -> ответ dict или None, если сессия не во вкладке приложения
-    или оно не ответило (старая версия, приложение закрыто): тогда открываем как раньше, в терминале.
-    answer_wait: сколько еще ждать ответа, когда приложение запрос уже взяло, но спрашивает пользователя."""
+    """Попросить десктопный Agentmeister открыть вкладку. -> ответ dict или None, если сессия не во вкладке
+    приложения или оно не ответило (старая версия, приложение закрыто): тогда открываем как раньше, в терминале."""
     tab = app_tab()
-    if not tab:
-        return None
+    return ask_app(dict(request, **{"from": tab}), answer_wait) if tab else None
+
+
+def ask_app(request, answer_wait=0.0):
+    """Запрос приложению файлом в APP_OPEN_DIR: приложение забирает его раз в секунду и пишет ответ
+    <id>.reply.json. -> ответ dict или None, если его никто не взял.
+    answer_wait: сколько еще ждать ответа, когда приложение запрос уже взяло, но спрашивает пользователя."""
     import uuid
     rid = str(uuid.uuid4())
     req = os.path.join(APP_OPEN_DIR, rid + ".json")
@@ -366,7 +369,7 @@ def via_app(request, answer_wait=0.0):
         os.makedirs(APP_OPEN_DIR, exist_ok=True)
         tmp = req + ".tmp"
         with open(tmp, "w") as f:
-            json.dump(dict(request, at=time.time(), **{"from": tab}), f)
+            json.dump(dict(request, at=time.time()), f)
         os.replace(tmp, req)
     except OSError:
         return None

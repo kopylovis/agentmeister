@@ -92,10 +92,17 @@ struct BrowseRequest: Equatable {
     static func parse(_ link: URL) -> BrowseRequest? {
         guard link.scheme == "agentmeister", link.host() == "browse" else { return nil }
         let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        func value(_ name: String) -> String? {
-            guard let v = items.first(where: { $0.name == name })?.value, !v.isEmpty else { return nil }
-            return v
-        }
+        return parse { name in items.first { $0.name == name }?.value }
+    }
+
+    /// Тот же запрос файлом: строгой сессии open закрыт, и agentmeister browse с помощником BROWSER кладут его в
+    /// папку запросов вкладок. Вкладка в нем называется from, как у остальных запросов.
+    static func parse(file: [String: Any]) -> BrowseRequest? {
+        parse { name in file[name == "tab" ? "from" : name] as? String }
+    }
+
+    private static func parse(_ field: (String) -> String?) -> BrowseRequest? {
+        func value(_ name: String) -> String? { field(name).flatMap { $0.isEmpty ? nil : $0 } }
         var request = BrowseRequest()
         if let raw = value("url") {
             guard let target = URL(string: raw), ["http", "https"].contains(target.scheme?.lowercased() ?? "") else { return nil }

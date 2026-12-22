@@ -1,8 +1,9 @@
 """agentmeister browse и MCP open_browser: окно браузера Agentmeister через proxy, со ссылкой или без нее.
 
-Приложению уходит agentmeister://browse, как от помощника BROWSER, поэтому команда работает и из песочницы
-сессии через proxy. Маршрут без --via берется из MNRH_PROXY или HTTPS_PROXY сессии (порт ее подписки или
-каскада), вне сессии каскад. Мимо proxy ссылка не открывает: напрямую только из листа ⇧⌘B в приложении."""
+Приложению уходит agentmeister://browse, как от помощника BROWSER. Строгой сессии open закрыт (proxy.py, lsopen:
+он выпустил бы любую программу мимо песочницы), поэтому из нее тот же запрос идет файлом, как у open_claude, и
+приложение само проверяет адрес и подписку. Помощник BROWSER в строгой сессии зовет этот файл с --agent. Маршрут без
+--via берется из MNRH_PROXY или HTTPS_PROXY сессии (порт ее подписки или каскада), вне сессии каскад. Мимо proxy ссылка не открывает: напрямую только из листа ⇧⌘B в приложении."""
 import os
 import re
 import subprocess
@@ -103,6 +104,41 @@ def link(url, via, chrome, tab=None):
     return "agentmeister://browse?" + urllib.parse.urlencode(query, quote_via=urllib.parse.quote)
 
 
+def strict(env=None):
+    """Строгая ли это сессия: open в ней закрыт, приложение просим файлом."""
+    return (os.environ if env is None else env).get("MNRH_PROXY_STRICT") == "1"
+
+
+def app_request(url, via, place, env=None):
+    """Тот же запрос, что в link, файлом для строгой сессии. Без via приложение берет маршрут вкладки. Папку и path
+    запрос не несет: приложение, которое еще не знает browser, ответит bad request, а не откроет Claude."""
+    env = os.environ if env is None else env
+    request = {"agent": "browser", "url": url or "", "place": place, "from": env.get("AGENTMEISTER_TAB", "").lower()}
+    if via:
+        request["via"] = via
+    return request
+
+
+def ask_app(request, asker=None):
+    """Отдать запрос приложению. BrowseError, если оно закрыто, старое или отказало."""
+    if asker is None:
+        import claude_open
+        asker = claude_open.ask_app
+    answer = asker(request)
+    if answer is None:
+        raise BrowseError(tr("Приложение Agentmeister не ответило. В строгом режиме открыть его из сессии нельзя: "
+                             "открой главное окно и повтори.",
+                             "The Agentmeister app didn't answer. A strict session can't start it: open its main "
+                             "window and try again."))
+    if not answer.get("ok"):
+        error = answer.get("error") or tr("без причины", "no reason given")
+        if error == "bad request":
+            error = tr("приложение не знает такой запрос, обнови Agentmeister",
+                       "the app doesn't know this request, update Agentmeister")
+        raise BrowseError(tr(f"Приложение Agentmeister не открыло страницу: {error}",
+                             f"The Agentmeister app didn't open the page: {error}"))
+
+
 def exit_of(state, via):
     if via is None:
         return state.get("exit")
@@ -110,7 +146,7 @@ def exit_of(state, via):
     return sub.get("exit") or (sub.get("country") or "").upper() or None
 
 
-def browse(url=None, via=None, chrome=False, state=None, env=None, opener=None):
+def browse(url=None, via=None, chrome=False, state=None, env=None, opener=None, asker=None):
     """Открыть окно и вернуть строку о том, что открыто. BrowseError, если нельзя."""
     env = os.environ if env is None else env
     url = address(url)
@@ -119,12 +155,14 @@ def browse(url=None, via=None, chrome=False, state=None, env=None, opener=None):
         import app_state
         state = app_state.proxy_state()
     sub, port = route(state, via, env)
-    target = link(url, sub, chrome, env.get("AGENTMEISTER_TAB", "").lower())
-    run = opener or (lambda u: subprocess.run(["/usr/bin/open", u], capture_output=True, text=True, timeout=20))
-    r = run(target)
-    if getattr(r, "returncode", 0) != 0:
-        raise BrowseError(tr(f"Приложение Agentmeister не открылось: {(r.stderr or '').strip()}",
-                             f"The Agentmeister app didn't open: {(r.stderr or '').strip()}"))
+    if strict(env):
+        ask_app(app_request(url, sub or CASCADE, "chrome" if chrome else "builtin", env), asker)
+    else:
+        run = opener or (lambda u: subprocess.run(["/usr/bin/open", u], capture_output=True, text=True, timeout=20))
+        r = run(link(url, sub, chrome, env.get("AGENTMEISTER_TAB", "").lower()))
+        if getattr(r, "returncode", 0) != 0:
+            raise BrowseError(tr(f"Приложение Agentmeister не открылось: {(r.stderr or '').strip()}",
+                                 f"The Agentmeister app didn't open: {(r.stderr or '').strip()}"))
     where = tr("профиле Chrome", "the Chrome profile") if chrome else tr("окне Agentmeister", "the Agentmeister window")
     name = sub or tr("каскад", "cascade")
     country = exit_of(state, sub)
@@ -157,7 +195,22 @@ cascade. --chrome opens a separate Chrome profile through the same proxy. It nev
 that's the ⇧⌘B sheet in the app.""")
 
 
+def agent(urls, asker=None):
+    """Помощник BROWSER в строгой сессии: agent <ссылка>... Маршрут и место (окно или Chrome) выбирает приложение."""
+    try:
+        for raw in urls:
+            url = address(raw)
+            if url:
+                ask_app(app_request(url, None, "auto"), asker)
+        return 0
+    except BrowseError as e:
+        print(e, file=sys.stderr)
+        return 1
+
+
 def main(argv):
+    if argv[:1] == ["--agent"]:
+        return agent(argv[1:])
     url, via, chrome = None, None, False
     args = list(argv)
     while args:
