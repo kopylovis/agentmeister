@@ -10,9 +10,9 @@ run строит argv сам и запускает. Модуль берет то
 Задание из песочницы не должно выпустить сессию из нее. Поэтому take верит заданию целиком, только если рядом
 лежит расписка в папке состояния proxy (VOUCHES), куда песочница писать не может: ее кладет write, когда пишет
 не из песочницы (обычная сессия без proxy). Без расписки задание сверяется с записью лаунчера этой вкладки
-(TABS, ее пишет proxy run до песочницы): proxy и строгость не снимаются, а флаги, ослабляющие защиту
-(--dangerously-skip-permissions, --settings, --mcp-config и другие не из SAFE_FLAGS), остаются, только если
-с ними и запускалась последняя proxy-сессия этой вкладки.
+(TABS, ее пишет proxy run до песочницы) по правилу launch_policy: proxy и строгость не снимаются, без записи
+перезапуск идет через proxy и строго, а флаги, ослабляющие защиту (--dangerously-skip-permissions, --settings,
+--mcp-config и другие), остаются, только если с ними и запускалась последняя proxy-сессия этой вкладки.
 """
 import hashlib
 import json
@@ -27,8 +27,12 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CM, LOCAL_CLI, RESTART_QUEUE, STATE_HOME, UUID_RE, app_dir, tr  # noqa: E402
-from claude_proc import CLAUDE_BIN, DROP, FLAG_VALUES  # noqa: E402
+from mnrhlib import CM, CONFIG_HOME, LOCAL_CLI, RESTART_QUEUE, STATE_HOME, UUID_RE, app_dir, tr  # noqa: E402
+from claude_proc import CLAUDE_BIN  # noqa: E402
+from launch_policy import SUB_NAME, Refused, decide, split_flags  # noqa: E402
+
+# настройка mihomo (proxy.CONFIG): есть она, значит, перезапуск через proxy возможен
+PROXY_CONFIG = os.path.join(app_dir(CONFIG_HOME), "proxy", "config.yaml")
 
 # в папке состояния proxy (proxy.STATE): песочница сессии ее не меняет
 PROXY_STATE = os.path.join(app_dir(STATE_HOME), "proxy")
@@ -46,17 +50,6 @@ MODES = ("restart", "forget", "fresh", "slim")
 CLAUDE_KEYS = {"v", "kind", "cwd", "mode", "session", "new_session", "update", "proxy", "caffeinate", "flags", "strict"}
 CODEX_KEYS = {"v", "kind", "cwd", "session", "update", "proxy"}
 CAFFEINATE_FLAG = re.compile(r"^-[dimsu]+$")
-# имя подписки proxy, как SUB_NAME в proxy.py: задание пишет сессия из песочницы, лишнего не пропускаем
-SUB_NAME = re.compile(r"[a-z][a-z0-9-]{0,19}")
-# Флаги сессии задает само задание (--resume, --session-id), а имя (-n, --name) оставляем
-SESSION_FLAGS = DROP - {"-n", "--name"}
-# флаги, которые защиту не ослабляют: их задание переносит и без расписки. Остальные (права, настройки и хуки,
-# MCP, плагины, папки, системный промпт, инструменты) только с распиской или как у последней proxy-сессии вкладки
-SAFE_FLAGS = {"--model", "--effort", "--fallback-model", "-n", "--name", "--autocompact", "--max-budget-usd",
-              "-d", "--debug", "--verbose", "--brief", "--ax-screen-reader", "--no-chrome", "--prompt-suggestions",
-              "--disallowedTools", "--disallowed-tools", "--strict-mcp-config", "--safe-mode", "--restricted",
-              "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections", "--forward-subagent-text",
-              "--include-hook-events", "--include-partial-messages"}
 
 
 class JobError(ValueError):
@@ -67,39 +60,10 @@ def queue_path(tty):
     return os.path.join(RESTART_QUEUE, os.path.basename(tty))
 
 
-def known_flag(name):
-    return name in FLAG_VALUES and name not in SESSION_FLAGS
-
-
 def clean_flags(flags):
     """Для записи: убрать флаги, которых нет в списке, вместе с их значениями. (оставленные, убранные)."""
-    kept, dropped, i = [], [], 0
-    while i < len(flags):
-        a = flags[i]
-        i += 1
-        name, eq, _ = a.partition("=")
-        if a.startswith("-") and known_flag(name):
-            kind = "none" if eq else FLAG_VALUES[name]
-            if eq and FLAG_VALUES[name] == "none":
-                dropped.append(a)
-                continue
-            take = 1 if kind == "one" else 0
-            if kind in ("maybe", "many"):
-                while i + take < len(flags) and not flags[i + take].startswith("-"):
-                    take += 1
-                    if kind == "maybe":
-                        break
-            if i + take > len(flags):
-                dropped.append(a)
-                continue
-            kept += [a] + flags[i:i + take]
-            i += take
-            continue
-        dropped.append(a)
-        while i < len(flags) and not flags[i].startswith("-"):
-            dropped.append(flags[i])
-            i += 1
-    return kept, dropped
+    groups, dropped = split_flags(flags)
+    return [a for g in groups for a in g], dropped
 
 
 def check_flags(flags):
@@ -195,15 +159,7 @@ def codex_job(cwd, session, update=False, proxy=False):
 
 def flag_groups(flags):
     """Флаги по одному с их значениями: [("--model", "opus"), ("--verbose",)]. Незнакомые пропускаются."""
-    kept, _ = clean_flags(list(flags))
-    out, i = [], 0
-    while i < len(kept):
-        j = i + 1
-        while j < len(kept) and not (kept[j].startswith("-") and known_flag(kept[j].partition("=")[0])):
-            j += 1
-        out.append(tuple(kept[i:j]))
-        i = j
-    return out
+    return split_flags(list(flags))[0]
 
 
 def digest(job):
@@ -300,26 +256,14 @@ def confine(tty, job):
     proxy-сессии вкладки и не добавлять флаги, которые ослабляют защиту. -> (задание, что поменяно)."""
     if vouched(tty, job):
         return job, []
-    job, notes = dict(job), []
-    record = launch_record(tty)
-    if record:
-        if job["proxy"] is False:
-            job["proxy"] = record["proxy"]
-            notes.append(tr("сессия этой вкладки шла через proxy, перезапуск тоже через него",
-                            "this tab's session went through the proxy, so the restart does too"))
-        if job["kind"] == "claude" and record["strict"] and not job.get("strict"):
-            job["strict"] = True
-            notes.append(tr("строгий режим сохранен", "strict mode is kept"))
+    try:
+        plan = decide(job, launch_record(tty), proxy_ready=os.path.isfile(PROXY_CONFIG))
+    except Refused as e:
+        raise JobError(str(e))
+    job = dict(job, proxy=plan.proxy)
     if job["kind"] == "claude":
-        allowed = set(flag_groups(record["flags"])) if record else set()
-        kept, dropped = [], []
-        for g in flag_groups(job["flags"]):
-            (kept if g[0].partition("=")[0] in SAFE_FLAGS or g in allowed else dropped).extend(g)
-        if dropped:
-            job["flags"] = kept
-            notes.append(tr(f"флаги не перенесены, с ними сессия не запускалась: {shlex.join(dropped)}",
-                            f"flags not carried over, the session wasn't started with them: {shlex.join(dropped)}"))
-    return validate(job), notes
+        job.update(strict=plan.strict, flags=plan.flags)
+    return validate(job), plan.notes
 
 
 def steps(job):

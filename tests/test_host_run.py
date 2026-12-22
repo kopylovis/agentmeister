@@ -402,9 +402,11 @@ class OpenTab(unittest.TestCase):
         threading.Thread(target=host_run.Server(self.sock, str(Path(self.tmp.name) / "none")).serve_forever,
                          args=(listener,), daemon=True).start()
 
-    def open(self, argv, result=("Открыл новую вкладку iTerm2", False)):
+    def open(self, argv, result=("Открыл новую вкладку iTerm2", False), strict=False):
         out, err = io.BytesIO(), io.StringIO()
-        with patch.object(claude_open, "open_tab", return_value=result) as tab:
+        client = {"proxy": True, "strict": strict, "flags": ["--dangerously-skip-permissions"]}, False
+        with patch.object(claude_open, "open_tab", return_value=result) as tab, \
+                patch.object(host_run, "client_launch", return_value=client):
             code = host_run.send_op({"op": "open", "argv": argv}, self.sock, out, err)
         return code, out.getvalue().decode(), err.getvalue(), tab
 
@@ -416,6 +418,17 @@ class OpenTab(unittest.TestCase):
         cmd = tab.call_args.args[0]
         self.assertEqual(cmd[1:], ["open", "tossling", "-k", "-x", "--new", "--", "--remote-control", "tossling",
                                    prompt])
+
+    def test_strict_session_gets_a_strict_tab_even_if_it_kept_quiet(self):
+        code, _, _, tab = self.open(["tossling"], strict=True)
+        self.assertEqual(code, 0)
+        self.assertIn("--strict", tab.call_args.args[0])
+
+    def test_loosening_flag_is_refused(self):
+        code, _, err, tab = self.open(["tossling", "--", "--dangerously-skip-permissions"])
+        self.assertEqual(code, 2)
+        self.assertIn("--dangerously-skip-permissions", err)
+        tab.assert_not_called()
 
     def test_direct_is_refused(self):
         code, _, err, tab = self.open(["tossling", "-d", "--", "hi"])

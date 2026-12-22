@@ -68,17 +68,26 @@ class Lost(unittest.TestCase):
             from unittest.mock import patch
             sid = "11111111-0000-0000-0000-000000000009"
             vouches = os.path.join(os.environ["HOME"], "open-ok")
-            with patch.object(l, "OPEN_VOUCHES", vouches), patch("claude_proc.argv_of",
+            config = os.path.join(os.environ["HOME"], "config.yaml")
+            open(config, "w").close()
+            def plan(r):
+                p = l.launch_plan(r)
+                return p.proxy, p.strict, p.flags
+            with patch.object(l, "OPEN_VOUCHES", vouches), patch.object(restart_job, "PROXY_CONFIG", config), \
+                    patch.object(restart_job, "TABS", os.path.join(os.environ["HOME"], "tabs")), patch("claude_proc.argv_of",
                     return_value=["claude", "--resume", sid, "--model", "opus", "--remote-control", "app"]), \
                     patch("claude_proc.caffeinate_args", return_value=None):
                 l.remember(sid, "/w/app", 1, "/dev/ttys001", "", False)
                 r = l.records()[0]
                 # запись не из песочницы: как есть
-                assert l.launch_plan(r) == (False, False, ["--model", "opus", "--remote-control", "app"]), l.launch_plan(r)
+                assert plan(r) == (False, False, ["--model", "opus", "--remote-control", "app"]), plan(r)
                 # сессия из песочницы подменила запись: proxy снят, флаг чужой
                 forged = dict(r, flags=["--dangerously-skip-permissions", "--evil", "x"])
-                assert l.launch_plan(forged) == (True, False, ["--dangerously-skip-permissions"]), l.launch_plan(forged)
-                assert l.launch_plan(dict(r, proxy="home", strict=True)) == ("home", True, ["--model", "opus", "--remote-control", "app"])
+                assert plan(forged) == (True, True, []), plan(forged)
+                assert plan(dict(r, proxy="home", strict=True)) == ("home", True, ["--model", "opus", "--remote-control", "app"])
+                # вкладку и запускали с этим флагом через proxy без строгого режима: все остается как было
+                restart_job.note_launch("/dev/ttys001", True, False, ["claude", "--dangerously-skip-permissions"])
+                assert plan(dict(forged, proxy=True)) == (True, False, ["--dangerously-skip-permissions"]), plan(forged)
                 seen = {}
                 def fake_open(args, cm):
                     seen.update(args, env={k: os.environ.get(k) for k in ("MNRH_PROXY", "MNRH_PROXY_SUB", "MNRH_PROXY_STRICT")})

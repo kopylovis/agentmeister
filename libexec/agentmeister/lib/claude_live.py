@@ -7,7 +7,8 @@ caffeinate, прокси, строгость и флаги запуска. Sessi
 
 Хук сессии через proxy идет в ее песочнице, и запись могла написать сама сессия. Поэтому хук вне песочницы кладет
 рядом расписку в папке состояния proxy (OPEN_VOUCHES), куда песочница писать не может. Запись без расписки restore
-открывает только через proxy: напрямую сессия из песочницы выйти не должна.
+проверяет по тому же правилу, что и перезапуск (launch_policy): только через proxy, не слабее строгостью, чем
+запускалась вкладка, и без флагов, ослабляющих защиту, если с ними ее не запускали.
 """
 import json
 import os
@@ -17,6 +18,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mnrhlib import CACHE, CLAUDE_HOME, CM, OK, WARN, confirm, paint, run, tilde, tr, write_json  # noqa: E402
+import launch_policy  # noqa: E402
 import restart_job  # noqa: E402
 
 OPEN = os.path.join(CACHE, "open")
@@ -67,16 +69,14 @@ def vouched(r):
 
 
 def launch_plan(r):
-    """Как открыть запись заново: (proxy, strict, флаги). Флаги только из списка claude_proc, остальное отбрасывается.
-    Запись без расписки могла написать сессия из песочницы, такая открывается только через proxy."""
-    proxy, strict = r.get("proxy") or False, r.get("strict") is True
-    if not (proxy is True or proxy is False or (isinstance(proxy, str) and restart_job.SUB_NAME.fullmatch(proxy))):
-        proxy = True
+    """Как открыть запись заново: launch_policy.Launch или Refused. Запись без расписки могла написать сессия из
+    песочницы, поэтому ее сверяют с записью лаунчера той же вкладки."""
     flags = r.get("flags") if isinstance(r.get("flags"), list) else []
-    flags = restart_job.clean_flags([f for f in flags if isinstance(f, str)])[0]
-    if not vouched(r) and not proxy:
-        proxy = True
-    return proxy, strict and proxy is not False, flags
+    request = {"proxy": r.get("proxy") or False, "strict": r.get("strict") is True, "flags": flags}
+    ok = vouched(r)
+    tty = r.get("tty")
+    record = restart_job.launch_record(tty) if not ok and isinstance(tty, str) and tty else None
+    return launch_policy.decide(request, record, ok, proxy_ready=os.path.isfile(restart_job.PROXY_CONFIG))
 
 
 def alive(pid, sid):
@@ -237,14 +237,17 @@ def reopen(r):
         where = tilde(r["cwd"])
         return tr(f"Открой Claude Code в {where} и подтверди доверие к папке перед восстановлением.",
                   f"Open Claude Code in {where} and trust the folder before restoring."), True
-    proxy, strict, all_flags = launch_plan(r)
-    if proxy:
-        import proxy as proxy_lib
-        if not proxy_lib.configured():
-            return tr(f"Сессия {r['sid'][:8]} шла через proxy, а он не настроен. Открой ее сам: claude --resume {r['sid']}",
-                      f"Session {r['sid'][:8]} went through the proxy, which isn't set up. Open it yourself: "
-                      f"claude --resume {r['sid']}"), True
-    groups = restart_job.flag_groups(all_flags)
+    import proxy as proxy_lib
+    try:
+        plan = launch_plan(r)
+    except launch_policy.Refused:
+        plan = None
+    if plan is None or plan.proxy and not proxy_lib.configured():
+        return tr(f"Сессия {r['sid'][:8]} шла через proxy, а он не настроен. Открой ее сам: claude --resume {r['sid']}",
+                  f"Session {r['sid'][:8]} went through the proxy, which isn't set up. Open it yourself: "
+                  f"claude --resume {r['sid']}"), True
+    proxy, strict = plan.proxy, plan.strict
+    groups = restart_job.flag_groups(plan.flags)
     # имя у --remote-control open_claude дает свое, по папке
     rc = any(g[0] == "--remote-control" for g in groups)
     flags = [a for g in groups if g[0] != "--remote-control" for a in g]
@@ -275,10 +278,15 @@ def restore_cmd(args):
     print(tr(f"Были открыты и закрылись не сами ({len(todo)}):", f"Were open and did not close normally ({len(todo)}):"))
     for r in todo:
         s = (by_id(r["sid"]) or [{}])[0]
-        proxy, strict, _ = launch_plan(r)
+        try:
+            plan = launch_plan(r)
+        except launch_policy.Refused:  # об этом скажет reopen
+            plan = launch_policy.Launch(True, False, [])
         mode = (("caffeinate" if r.get("caffeinate") else tr("обычная", "normal"))
-                + (tr(", через proxy", ", via proxy") if proxy else "") + (", strict" if strict else ""))
+                + (tr(", через proxy", ", via proxy") if plan.proxy else "") + (", strict" if plan.strict else ""))
         print(f"  {r['sid'][:8]}  {tilde(r.get('cwd') or '?'):30} {(s.get('title') or '')[:40]:40} {mode}")
+        for note in plan.notes:
+            print(f"            {paint(note, '2')}")
     if not confirm(tr("Открыть их заново, каждую в своем окне?", "Open them again, each in its own window?"), "-y" in args):
         return 0
     bad = 0
