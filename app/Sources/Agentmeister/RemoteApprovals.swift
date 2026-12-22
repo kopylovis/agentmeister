@@ -20,10 +20,23 @@ struct RemoteApproval: Equatable {
     var tab: String?
 
     var hash: String { Self.digest(rid: rid, sid: sid, tool: tool, text: text, note: note, warning: warning, project: project) }
+    /// Хеш v2: еще cut, title и agent. Хук новее сверяет его (hash2), хук старее берет hash.
+    var hash2: String {
+        Self.digest2(rid: rid, sid: sid, tool: tool, text: text, note: note, warning: warning, project: project,
+                     cut: cut, title: title, agent: agent)
+    }
 
     /// Тот же счет, что remote_approve.digest.
     static func digest(rid: String, sid: String, tool: String, text: String, note: String, warning: String, project: String) -> String {
         let joined = ["agentmeister-approval/1", rid, sid, tool, text, note, warning, project].joined(separator: "\0")
+        return SHA256.hash(data: Data(joined.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Тот же счет, что remote_approve.digest2.
+    static func digest2(rid: String, sid: String, tool: String, text: String, note: String, warning: String, project: String,
+                        cut: Bool, title: String, agent: String) -> String {
+        let joined = ["agentmeister-approval/2", rid, sid, tool, text, note, warning, project, cut ? "1" : "0", title, agent]
+            .joined(separator: "\0")
         return SHA256.hash(data: Data(joined.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -79,6 +92,9 @@ protocol RemoteApprovalSource: AnyObject {
 final class RemoteApprovals: RemoteApprovalSource {
     /// Хук ждет ответа 9,5 минуты (telegram_approve.WAIT), старше этого запрос никто не ждет.
     static let lifetime: TimeInterval = 600
+    /// Сколько запросов держится сразу. Папку requests агент в песочнице может забить файлами: дальше этого
+    /// новые не читаются, пока старые не уйдут. Запросы host-run (их сессии не пишут) читаются первыми.
+    static let maxPending = 64
     var requestsDir = (AppDirs.cache as NSString).appendingPathComponent("remote/requests")
     /// Запросы host-run на новую команду: их кладет исполнитель вне песочницы, сессии эта папка закрыта на запись.
     var hostRunDir = (AppDirs.state as NSString).appendingPathComponent("host-run/phone")
@@ -112,7 +128,12 @@ final class RemoteApprovals: RemoteApprovalSource {
         }
         let names = Set(found.keys)
         var added: [RemoteApproval] = []
-        for rid in names.sorted() where pinned[rid] == nil {
+        let fresh = names.filter { pinned[$0] == nil }.sorted { a, b in
+            let ha = found[a]?.hostRun == true, hb = found[b]?.hostRun == true
+            return ha != hb ? ha : a < b
+        }
+        for rid in fresh {
+            guard pinned.count < Self.maxPending else { break }
             guard let source = found[rid] else { continue }
             let path = (source.dir as NSString).appendingPathComponent(rid + ".json")
             guard let attrs = try? fm.attributesOfItem(atPath: path), (attrs[.size] as? Int ?? 0) <= 64_000,
@@ -137,7 +158,7 @@ final class RemoteApprovals: RemoteApprovalSource {
 
     func remoteAnswer(_ rid: String, allow: Bool, answers: [String: String]? = nil, message: String? = nil) -> Bool {
         guard let a = pinned[rid] else { return false }
-        var obj: [String: Any] = ["decision": allow ? "allow" : "deny", "hash": a.hash]
+        var obj: [String: Any] = ["decision": allow ? "allow" : "deny", "hash": a.hash, "hash2": a.hash2]
         if let answers, a.kind == "question" { obj["answers"] = answers.mapValues { String($0.prefix(2000)) } }
         if let message, !message.isEmpty { obj["message"] = String(message.prefix(2000)) }
         guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return false }
