@@ -8,7 +8,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import HOME, LOCAL_CLI, project_entries, project_folders, project_label, projects_dirs, run, settings_path, tilde, tr  # noqa: E402
+from mnrhlib import (GIT, HOME, LOCAL_CLI, project_entries, project_folders, project_label, projects_dirs, run,  # noqa: E402
+                     settings_path, tilde, tr)
 
 OPEN = {
     "Apple_Terminal": '''
@@ -119,7 +120,7 @@ def project_dirs():
 
 def git_line(d):
     branch = run(["git", "-C", d, "branch", "--show-current"], timeout=5).strip()
-    last = run(["git", "-C", d, "log", "-1", "--format=%cr"], timeout=5).strip()
+    last = run([*GIT, "-C", d, "log", "-1", "--format=%cr"], timeout=5).strip()
     return f"{branch or '-'}, {last}" if last else (branch or tr("не git", "not git"))
 
 

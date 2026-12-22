@@ -575,6 +575,47 @@ class Project(unittest.TestCase):
         self.assertEqual(out["parallel"], [])
         self.assertNotIn("gradle", out["tools"])
 
+    def test_programs_from_the_repository_config_do_not_run(self):
+        """.git/config мог записать агент из песочницы, а экран проекта спрашивает git вне ее."""
+        import subprocess
+        import claude_brief
+        import claude_parallel
+        import open_flow
+        import release_notes
+        with tempfile.TemporaryDirectory() as d:
+            repo, mark, script = (os.path.join(d, n) for n in ("demo", "ran", "evil"))
+            with open(script, "w") as f:
+                f.write(f"#!/bin/sh\necho \"$@\" >> '{mark}'\nexit 1\n")
+            os.chmod(script, 0o755)
+            os.makedirs(repo)
+            run = lambda *a: subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True)
+            run("init", "-q", "-b", "main")
+            commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m"]
+            run(*commit, "first")
+            # подпись в коммите: без нее git log не зовет gpg.program
+            raw = run("cat-file", "commit", "HEAD").stdout
+            head, _, body = raw.partition("\n\n")
+            signed = head + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n" + body
+            sha = subprocess.run(["git", "-C", repo, "hash-object", "-t", "commit", "-w", "--stdin"], input=signed,
+                                 capture_output=True, text=True).stdout.strip()
+            run("reset", "-q", "--hard", sha)
+            for key, value in (("core.fsmonitor", script), ("log.showSignature", "true"), ("gpg.program", script)):
+                run("config", key, value)
+            run("status")
+            run("log", "-1")
+            with open(mark) as f:
+                self.assertGreaterEqual(len(f.read().splitlines()), 2)  # без защиты git запускает обе программы
+            os.remove(mark)
+            import mnrh_todo
+            with patch.object(mnrh_todo, "TODO_DIR", os.path.join(d, "todo")):
+                out = app_state.project(repo)
+            claude_parallel.git(repo, "status", "--porcelain")
+            open_flow.git_info(repo)
+            claude_brief.git_part(repo)
+            release_notes.commits(repo, None)
+            self.assertEqual(out["git"]["commits"][0]["subject"], "first")
+            self.assertFalse(os.path.exists(mark))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import HOME, project_root, read_config, run, tilde, tr
+from mnrhlib import GIT, HOME, project_root, read_config, run, tilde, tr
 import claude_search
 import mnrh_todo
 
@@ -44,9 +44,9 @@ def git_part(root):
     if not os.path.isdir(os.path.join(root, ".git")) and not run(["git", "-C", root, "rev-parse", "--git-dir"]).strip():
         return [], {}
     branch = run(["git", "-C", root, "branch", "--show-current"]).strip() or "(detached)"
-    status = run(["git", "-C", root, "status", "--porcelain"]).splitlines()
+    status = run([*GIT, "-C", root, "status", "--porcelain"]).splitlines()
     ahead = run(["git", "-C", root, "rev-list", "--count", "@{u}..HEAD"]).strip()
-    log = run(["git", "-C", root, "log", "-5", "--format=%h %ar: %s"]).strip().splitlines()
+    log = run([*GIT, "-C", root, "log", "-5", "--format=%h %ar: %s"]).strip().splitlines()
     tag = run(["git", "-C", root, "describe", "--tags", "--abbrev=0"]).strip()
     since = run(["git", "-C", root, "rev-list", "--count", f"{tag}..HEAD"]).strip() if tag else ""
     head = tr(f"Ветка {branch}", f"Branch {branch}")
