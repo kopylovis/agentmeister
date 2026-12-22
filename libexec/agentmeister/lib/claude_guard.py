@@ -36,6 +36,18 @@ RULES_EN = {
 }
 GUARD_STATE = os.path.join(CACHE, "guard")
 YES = re.compile(r"^\W*(да|ага|угу|ок|окей|ok|okay|yes|y|давай|выполняй|можно|разрешаю|разреши|делай|go|sure|yep|yeah|proceed|confirm|approve|approved|allow)\b", re.I)
+# «да нет, не надо», «давай не будем», «ок, но не удаляй», "yes, but don't", «да, только сначала коммит»:
+# отрицание или оговорка в ответе значит, что согласия нет. Повтор вызова после такого ответа снова ждет «да»
+NO = re.compile(r"\b(нет|не|ни|нельзя|отмена|отмени|отменяю|стоп|стой|погоди|подожди|рано|но|только|сначала|кроме|no|"
+                r"nope|not|don'?t|dont|do\s+not|never|stop|cancel|wait|hold|abort|but|only|first|except)\b|n't\b", re.I)
+
+
+def consent(text):
+    """Ответ пользователя — согласие: начинается с «да» или похожего слова и без отрицания."""
+    text = text.strip()
+    return bool(YES.search(text)) and not NO.search(text)
+
+
 SENSITIVE_DIRS = ["~/.ssh", "~/.gnupg", "~/.aws", "~/Library/Keychains", "~/.config/gh"]
 DELETERS = {"rm", "rmdir", "unlink", "shred", "srm", "trash"}
 WALK_LIMIT = 3000
@@ -847,7 +859,9 @@ def decide(payload, codex=False):
     key = call_key(sid, tool, inp)
     pending = load_pending(sid)
     text, ts = last_user(payload.get("transcript_path"))
-    if key in pending and ts > pending[key] and YES.search(text.strip()):
+    # «да» относится к вызову, о котором спросили последним: другие ждущие вызовы ждут своего ответа
+    newest = max(pending, key=pending.get) if pending else None
+    if key in pending and key == newest and ts > pending[key] and consent(text):
         pending.pop(key)
         save_pending(sid, pending)
         log(f"allow {rule:<14} {what}")
@@ -951,7 +965,7 @@ def ori_guard(argv):
         pending = {k: v for k, v in load_pending(state_id).items() if now - v < 3600}
         if sid and key in pending:
             answer, when = ori_answer(sock, sid, thread)
-            if when > pending[key] and YES.search(answer.strip()):
+            if when > pending[key] and consent(answer):
                 del pending[key]
                 save_pending(state_id, pending)
                 log(f"allow {rule:<14} Ori {what}")

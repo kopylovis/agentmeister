@@ -360,6 +360,43 @@ class Decide(unittest.TestCase):
             f.write(json.dumps({"type": "user", "timestamp": stamp, "message": {"content": "да"}}) + "\n")
         self.assertEqual(g.decide(self.payload("auto", transcript))["permissionDecision"], "allow")
 
+    def test_negated_yes_is_not_consent(self):
+        for text in ("да нет, не надо", "давай не будем", "ок, но не удаляй", "yes, but don't", "no", "стоп"):
+            self.assertFalse(g.consent(text), text)
+        for text in ("да", "Да, давай", "ок", "yes", "go ahead"):
+            self.assertTrue(g.consent(text), text)
+
+    def answer(self, text):
+        import json
+        import time
+        transcript = os.path.join(self.tmp, "t.jsonl")
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() + 5))
+        with open(transcript, "w") as f:
+            f.write(json.dumps({"type": "user", "timestamp": stamp, "message": {"content": text}}) + "\n")
+        return transcript
+
+    def test_auto_mode_negated_answer_keeps_holding(self):
+        self.assertEqual(g.decide(self.payload("auto"))["permissionDecision"], "deny")
+        transcript = self.answer("да нет, не надо")
+        self.assertEqual(g.decide(self.payload("auto", transcript))["permissionDecision"], "deny")
+
+    def test_auto_mode_yes_is_for_the_last_held_call(self):
+        other = dict(self.payload("auto"), tool_input={"command": "git clean -fdx"})
+        self.assertEqual(g.decide(self.payload("auto"))["permissionDecision"], "deny")
+        self.assertEqual(g.decide(other)["permissionDecision"], "deny")
+        transcript = self.answer("да")
+        # спросили последним про git clean: «да» относится к нему, а не к git reset --hard
+        self.assertEqual(g.decide(dict(other, transcript_path=transcript))["permissionDecision"], "allow")
+        self.assertEqual(g.decide(self.payload("auto"))["permissionDecision"], "deny")
+        self.assertEqual(g.decide(dict(other))["permissionDecision"], "deny")
+
+    def test_auto_mode_yes_does_not_pass_an_older_held_call(self):
+        other = dict(self.payload("auto"), tool_input={"command": "git clean -fdx"})
+        g.decide(self.payload("auto"))
+        g.decide(other)
+        transcript = self.answer("да")
+        self.assertEqual(g.decide(self.payload("auto", transcript))["permissionDecision"], "deny")
+
     def test_codex_requires_a_new_user_reply_for_the_same_call(self):
         import json
         import time
