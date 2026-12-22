@@ -2261,6 +2261,18 @@ def read_strict_check():
             "failed": [x for x in data.get("failed") or [] if isinstance(x, str)][:8]}
 
 
+def note_tab(cmd, *, claude, sub, strict):
+    """Запись о proxy-сессии этой вкладки для хука перезапуска: задание, которое сессия пишет из песочницы,
+    не снимет с перезапуска proxy, строгость и не добавит флагов (restart_job.confine)."""
+    try:
+        tty = os.ttyname(0) if sys.stdin.isatty() else None
+    except OSError:
+        tty = None
+    if tty:
+        import restart_job
+        restart_job.note_launch(tty, sub or True, strict, cmd, "claude" if claude else "other")
+
+
 def session_strict(claude, sandbox, strict):
     """Строгая ли сессия: только Claude Code в песочнице. Флаг сессии (--strict, --no-strict) сильнее настройки."""
     return claude and sandbox and (strict_setting() if strict is None else strict)
@@ -2307,6 +2319,8 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False, u
         mark = os.path.join(HOLDERS, str(os.getpid()))
         with open(mark, "w") as f:
             f.write((sub or "") + ("\n" + BROWSER_MARK if hold else ""))
+        if sandbox and not hold:
+            note_tab(cmd, claude=claude, sub=sub, strict=strict)
     if hold:
         print("ready", flush=True)
     # Ctrl+C и Ctrl+\ достаются Claude Code, а не нам: мы только ждём и убираем за собой.

@@ -99,6 +99,11 @@ class Read(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.path = os.path.join(self.dir, "ttys001")
+        state = os.path.join(self.dir, "state")
+        for name, sub in (("TABS", "tabs"), ("VOUCHES", "restart-ok")):
+            p = patch.object(rj, name, os.path.join(state, sub))
+            p.start()
+            self.addCleanup(p.stop)
 
     def take(self):
         out, err = io.StringIO(), io.StringIO()
@@ -141,6 +146,55 @@ class Read(unittest.TestCase):
         self.assertTrue(os.path.exists(target))
 
 
+class Confine(Read):
+    """Задание без расписки могла написать сессия из песочницы: proxy, строгость и флаги не ослабляются."""
+
+    def sandboxed(self, **kw):
+        # из песочницы расписку не положить
+        with patch.object(rj, "vouch", return_value=False):
+            rj.write(self.path, rj.claude_job(self.dir, kw.pop("mode", "slim"), SID, **kw))
+        code, out, err = self.take()
+        self.assertEqual(code, 0, err)
+        return json.loads(out.split("\0")[2]), err
+
+    def test_vouched_job_runs_as_written(self):
+        rj.write(self.path, rj.claude_job(self.dir, "slim", SID, flags=["--dangerously-skip-permissions"]))
+        code, out, err = self.take()
+        self.assertEqual(json.loads(out.split("\0")[2])["flags"], ["--dangerously-skip-permissions"])
+        self.assertEqual(err, "")
+        self.assertFalse(os.listdir(rj.VOUCHES))
+
+    def test_unvouched_job_keeps_proxy_and_strict(self):
+        rj.note_launch("/dev/ttys001", "home", True, [rj.CLAUDE_BIN, "--resume", SID, "--model", "opus"])
+        job, err = self.sandboxed(proxy=False, flags=["--model", "opus"])
+        self.assertEqual((job["proxy"], job["strict"], job["flags"]), ("home", True, ["--model", "opus"]))
+        self.assertIn("через proxy", err)
+
+    def test_unvouched_job_drops_loosening_flags(self):
+        rj.note_launch("/dev/ttys001", True, False, ["caffeinate", "-is", "/x/claude", "--add-dir", "/a"])
+        job, err = self.sandboxed(proxy=True, flags=["--add-dir", "/a", "--dangerously-skip-permissions",
+                                                     "--settings", "/tmp/h.json", "--verbose"])
+        self.assertEqual(job["flags"], ["--add-dir", "/a", "--verbose"])
+        self.assertIn("--dangerously-skip-permissions --settings /tmp/h.json", err)
+
+    def test_unvouched_job_without_launch_record(self):
+        job, _ = self.sandboxed(proxy=False, flags=["--mcp-config", "/tmp/m.json", "--model", "opus"])
+        self.assertEqual((job["proxy"], job["flags"]), (False, ["--model", "opus"]))
+
+    def test_foreign_vouch_does_not_count(self):
+        rj.note_launch("/dev/ttys001", True, True, [rj.CLAUDE_BIN])
+        rj.vouch(self.path, rj.claude_job(self.dir, "slim", SID))
+        job, _ = self.sandboxed(proxy=False, flags=["--plugin-dir", "/tmp/p"])
+        self.assertEqual((job["proxy"], job["strict"], job["flags"]), (True, True, []))
+
+    def test_codex_job_keeps_proxy(self):
+        rj.note_launch("/dev/ttys001", "kz", False, ["codex"], "other")
+        with patch.object(rj, "vouch", return_value=False):
+            rj.write(self.path, rj.codex_job(self.dir, SID, proxy=False))
+        code, out, _ = self.take()
+        self.assertEqual(json.loads(out.split("\0")[2])["proxy"], "kz")
+
+
 class ZshHook(unittest.TestCase):
     """Хук целиком в zsh: задание из JSON запускает claude с этими argv, а строка shell не выполняется."""
 
@@ -155,6 +209,11 @@ class ZshHook(unittest.TestCase):
         os.chmod(self.fake, 0o755)
         self.queue = os.path.join(self.home, ".cache", "agentmeister", "restart")
         os.makedirs(self.queue)
+        # хук идет с HOME=self.home: расписку кладем туда же
+        p = patch.object(rj, "VOUCHES", os.path.join(self.home, ".local", "state", "agentmeister", "proxy",
+                                                     "restart-ok"))
+        p.start()
+        self.addCleanup(p.stop)
 
     def hook(self):
         script = (f"source {os.path.join(ROOT, 'share', 'agentmeister', 'restart.zsh')!r}; "

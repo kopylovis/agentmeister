@@ -6,7 +6,15 @@ shell. Хук share/agentmeister/restart.zsh вызывает этот моду�
 поля (только известные флаги, папка существует, id сессии похож на UUID) и печатает папку и строку для истории,
 run строит argv сам и запускает. Модуль берет только stdlib, mnrhlib и claude_proc: хук ждет его перед
 приглашением.
+
+Задание из песочницы не должно выпустить сессию из нее. Поэтому take верит заданию целиком, только если рядом
+лежит расписка в папке состояния proxy (VOUCHES), куда песочница писать не может: ее кладет write, когда пишет
+не из песочницы (обычная сессия без proxy). Без расписки задание сверяется с записью лаунчера этой вкладки
+(TABS, ее пишет proxy run до песочницы): proxy и строгость не снимаются, а флаги, ослабляющие защиту
+(--dangerously-skip-permissions, --settings, --mcp-config и другие не из SAFE_FLAGS), остаются, только если
+с ними и запускалась последняя proxy-сессия этой вкладки.
 """
+import hashlib
 import json
 import os
 import re
@@ -19,8 +27,15 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CM, LOCAL_CLI, RESTART_QUEUE, UUID_RE, tr  # noqa: E402
+from mnrhlib import CM, LOCAL_CLI, RESTART_QUEUE, STATE_HOME, UUID_RE, app_dir, tr  # noqa: E402
 from claude_proc import CLAUDE_BIN, DROP, FLAG_VALUES  # noqa: E402
+
+# в папке состояния proxy (proxy.STATE): песочница сессии ее не меняет
+PROXY_STATE = os.path.join(app_dir(STATE_HOME), "proxy")
+# записи лаунчера proxy run по имени tty: с какой подпиской, строгостью и флагами шла последняя proxy-сессия вкладки
+TABS = os.path.join(PROXY_STATE, "tabs")
+# расписки за задания, написанные не из песочницы: sha256 задания по имени tty
+VOUCHES = os.path.join(PROXY_STATE, "restart-ok")
 
 FORMAT = 2
 # MNRH_RESTART_HOOK из restart.zsh: хук, который понимает эти задания. Хук версии 1 выполнял файл через eval.
@@ -35,6 +50,13 @@ CAFFEINATE_FLAG = re.compile(r"^-[dimsu]+$")
 SUB_NAME = re.compile(r"[a-z][a-z0-9-]{0,19}")
 # Флаги сессии задает само задание (--resume, --session-id), а имя (-n, --name) оставляем
 SESSION_FLAGS = DROP - {"-n", "--name"}
+# флаги, которые защиту не ослабляют: их задание переносит и без расписки. Остальные (права, настройки и хуки,
+# MCP, плагины, папки, системный промпт, инструменты) только с распиской или как у последней proxy-сессии вкладки
+SAFE_FLAGS = {"--model", "--effort", "--fallback-model", "-n", "--name", "--autocompact", "--max-budget-usd",
+              "-d", "--debug", "--verbose", "--brief", "--ax-screen-reader", "--no-chrome", "--prompt-suggestions",
+              "--disallowedTools", "--disallowed-tools", "--strict-mcp-config", "--safe-mode", "--restricted",
+              "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections", "--forward-subagent-text",
+              "--include-hook-events", "--include-partial-messages"}
 
 
 class JobError(ValueError):
@@ -171,6 +193,135 @@ def codex_job(cwd, session, update=False, proxy=False):
                      "proxy": proxy})
 
 
+def flag_groups(flags):
+    """Флаги по одному с их значениями: [("--model", "opus"), ("--verbose",)]. Незнакомые пропускаются."""
+    kept, _ = clean_flags(list(flags))
+    out, i = [], 0
+    while i < len(kept):
+        j = i + 1
+        while j < len(kept) and not (kept[j].startswith("-") and known_flag(kept[j].partition("=")[0])):
+            j += 1
+        out.append(tuple(kept[i:j]))
+        i = j
+    return out
+
+
+def digest(job):
+    return hashlib.sha256(json.dumps(job, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def write_private(path, data):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, sort_keys=True)
+            f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read_private(path):
+    """JSON из папки состояния proxy: обычный файл этого пользователя или None."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > MAX_SIZE:
+            return None
+        data = json.loads(os.read(fd, MAX_SIZE + 1).decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(fd)
+    return data if isinstance(data, dict) else None
+
+
+def vouch(tty, job):
+    """Расписка за задание вкладки tty. Из песочницы proxy папка закрыта, и тогда расписки нет: False."""
+    try:
+        write_private(os.path.join(VOUCHES, os.path.basename(tty)), {"sha": digest(job), "time": time.time()})
+        return True
+    except OSError:
+        return False
+
+
+def note_launch(tty, proxy, strict, argv, kind="claude"):
+    """Запись лаунчера proxy run (до песочницы): с чем идет proxy-сессия во вкладке tty."""
+    flags = []
+    bins = {"claude", os.path.basename(CLAUDE_BIN)}
+    at = next((i for i, a in enumerate(argv) if os.path.basename(a) in bins), None)
+    if kind == "claude" and at is not None:
+        flags = [a for g in flag_groups(argv[at + 1:]) for a in g]
+    try:
+        write_private(os.path.join(TABS, os.path.basename(tty)),
+                      {"proxy": proxy or True, "strict": bool(strict), "kind": kind, "flags": flags,
+                       "time": time.time()})
+    except OSError:
+        pass
+
+
+def launch_record(tty):
+    data = read_private(os.path.join(TABS, os.path.basename(tty)))
+    if not data:
+        return None
+    proxy = data.get("proxy")
+    if not (proxy is True or (isinstance(proxy, str) and SUB_NAME.fullmatch(proxy))):
+        proxy = True
+    flags = data.get("flags")
+    return {"proxy": proxy, "strict": data.get("strict") is True,
+            "flags": [a for a in flags if isinstance(a, str)] if isinstance(flags, list) else []}
+
+
+def vouched(tty, job):
+    path = os.path.join(VOUCHES, os.path.basename(tty))
+    data = read_private(path)
+    if data is None:
+        return False
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    when = data.get("time")
+    return (data.get("sha") == digest(job) and isinstance(when, (int, float))
+            and -5 < time.time() - when <= MAX_AGE)
+
+
+def confine(tty, job):
+    """Задание без расписки (его могла написать сессия из песочницы): не снимать proxy и строгость последней
+    proxy-сессии вкладки и не добавлять флаги, которые ослабляют защиту. -> (задание, что поменяно)."""
+    if vouched(tty, job):
+        return job, []
+    job, notes = dict(job), []
+    record = launch_record(tty)
+    if record:
+        if job["proxy"] is False:
+            job["proxy"] = record["proxy"]
+            notes.append(tr("сессия этой вкладки шла через proxy, перезапуск тоже через него",
+                            "this tab's session went through the proxy, so the restart does too"))
+        if job["kind"] == "claude" and record["strict"] and not job.get("strict"):
+            job["strict"] = True
+            notes.append(tr("строгий режим сохранен", "strict mode is kept"))
+    if job["kind"] == "claude":
+        allowed = set(flag_groups(record["flags"])) if record else set()
+        kept, dropped = [], []
+        for g in flag_groups(job["flags"]):
+            (kept if g[0].partition("=")[0] in SAFE_FLAGS or g in allowed else dropped).extend(g)
+        if dropped:
+            job["flags"] = kept
+            notes.append(tr(f"флаги не перенесены, с ними сессия не запускалась: {shlex.join(dropped)}",
+                            f"flags not carried over, the session wasn't started with them: {shlex.join(dropped)}"))
+    return validate(job), notes
+
+
 def steps(job):
     """Что выполнить по порядку: список (argv, тихо), последний шаг заменяет процесс."""
     via = ["--via", job["proxy"]] if isinstance(job["proxy"], str) else []
@@ -213,22 +364,10 @@ def shell_line(job):
 
 
 def write(path, job):
-    """Положить задание атомарно, права 0600."""
+    """Положить задание атомарно, права 0600, и расписку за него, если пишем не из песочницы."""
     job = validate(job)
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(job, f, ensure_ascii=False, sort_keys=True)
-            f.write("\n")
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
-        raise
+    write_private(path, job)
+    vouch(path, job)
     return job
 
 
@@ -285,6 +424,10 @@ def take(path, out=None, err=None):
     err = err or sys.stderr
     try:
         job = read(path)
+        if job is not None:
+            job, notes = confine(path, job)
+            for note in notes:
+                print(f"agentmeister: {note}", file=err)
     except JobError as e:
         print(tr(f"agentmeister: перезапуск пропущен: {e}", f"agentmeister: restart skipped: {e}"), file=err)
         return 1
