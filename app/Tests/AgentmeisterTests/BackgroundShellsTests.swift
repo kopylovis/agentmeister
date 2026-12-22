@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import Agentmeister
 
@@ -84,6 +84,48 @@ private func line(_ object: [String: Any]) -> String {
     #expect(BackgroundShells.list(path: path).first { $0.id == ids[0] }?.status == "killed")
 }
 
+/// Вывод команды без процессов держат приложение, которое его читает, и вкладка, открытая в этот момент: остановка не
+/// трогает ни вкладку, ни само приложение (иначе здесь закончился бы весь прогон).
+@MainActor
+@Test func stoppingACommandLeavesTheTabThatInheritedItsOutputAlone() async throws {
+    let file = NSTemporaryDirectory() + "inherited-" + UUID().uuidString + ".output"
+    FileManager.default.createFile(atPath: file, contents: Data("working".utf8))
+    defer { try? FileManager.default.removeItem(atPath: file) }
+    let held = open(file, O_RDONLY)
+    let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 400))
+    view.startProcess(executable: "/bin/sh", args: ["-c", "exec sleep 600"])
+    defer { view.terminate(); close(held) }
+    let pid = try #require(view.process?.shellPid)
+    #expect(try Set(holders(of: file)).isSuperset(of: [pid, getpid()]))
+    let command = BackgroundShell(id: "inherited", description: "", command: "", output: file, started: Date(), status: nil, exitCode: nil, finishedAt: nil)
+    #expect(!BackgroundShells.stop(command))
+    #expect(kill(pid, 0) == 0)
+}
+
+/// Файлы, открытые в приложении, вкладка закрывает до запуска агента.
+@MainActor
+@Test func aNewTabKeepsNoFilesOfTheApp() async throws {
+    let file = NSTemporaryDirectory() + "leak-" + UUID().uuidString
+    FileManager.default.createFile(atPath: file, contents: Data())
+    defer { try? FileManager.default.removeItem(atPath: file) }
+    let held = open(file, O_RDONLY)
+    defer { close(held) }
+    let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 400))
+    view.startProcess(executable: "/bin/zsh", args: ["-f", "-c", TerminalTab.closeInherited + "[[ -t 0 ]] && echo tty > \"$0\"; exec sleep 600", file + ".ready"])
+    defer { view.terminate(); try? FileManager.default.removeItem(atPath: file + ".ready") }
+    let pid = try #require(view.process?.shellPid), end = Date().addingTimeInterval(20)
+    while !FileManager.default.fileExists(atPath: file + ".ready"), Date() < end { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(FileManager.default.fileExists(atPath: file + ".ready"))
+    #expect(try !holders(of: file).contains(pid))
+}
+
+private func holders(of file: String) throws -> [pid_t] {
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+    task.arguments = ["-F", "p", "--", file]
+    return try #require(Subprocess.run(task, timeout: 20)).text.split(separator: "\n").compactMap { $0.hasPrefix("p") ? pid_t($0.dropFirst()) : nil }
+}
+
 private extension ISO8601DateFormatter {
     static let withFraction: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
@@ -136,11 +178,15 @@ private extension ISO8601DateFormatter {
     let file = NSTemporaryDirectory() + "stop-" + UUID().uuidString + ".output"
     FileManager.default.createFile(atPath: file, contents: nil)
     defer { try? FileManager.default.removeItem(atPath: file) }
+    // как у Claude Code: команда в своей группе процессов, запустил ее агент, а не приложение, и вывод держит только она
     let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/bin/sleep")
-    p.arguments = ["60"]
-    p.standardOutput = try FileHandle(forWritingTo: URL(fileURLWithPath: file))
+    p.executableURL = URL(fileURLWithPath: "/bin/bash")
+    p.arguments = ["-c", #"set -m; /bin/sleep 60 > "$0" & wait $!"#, file]
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
     try p.run()
+    let end = Date().addingTimeInterval(20)
+    while try holders(of: file).isEmpty, Date() < end { try await Task.sleep(for: .milliseconds(20)) }
     defer { if p.isRunning { p.terminate() } }
     let workspace = Workspace()
     let tab = TerminalTab(spec: LaunchSpec(projectName: "test", projectPath: "/tmp", demoScreen: "/dev/null"))
@@ -152,6 +198,6 @@ private extension ISO8601DateFormatter {
     let stopped = await workspace.remoteSubtaskStop(id, kind: "shell", item: "stop-test")
     #expect(stopped == .success(false))
     p.waitUntilExit()
-    #expect(p.terminationReason == .uncaughtSignal)
+    #expect(p.terminationStatus == 128 + SIGTERM)
     #expect(BackgroundShells.stoppedFromApp("stop-test"))
 }

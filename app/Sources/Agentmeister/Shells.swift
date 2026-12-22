@@ -236,9 +236,13 @@ enum BackgroundShells {
         task.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
         task.arguments = ["-F", "pg", "--", file]
         guard let out = Subprocess.run(task, timeout: 10), !out.timedOut else { return false }
-        var pids: [pid_t] = [], groups: [pid_t] = []
+        var pids: [pid_t] = [], groups: [pid_t] = [], ours = false
         for line in out.text.split(separator: "\n") {
             guard let value = pid_t(line.dropFirst()) else { continue }
+            // само приложение читает этот файл для ряда подзадач, а прямой его потомок это вкладка: файл достался ей при
+            // запуске вместе с остальными открытыми (TerminalTab.closeInherited). Команда агента ни тем, ни другим не бывает
+            if line.hasPrefix("p") { ours = value == getpid() || parentPid(of: value) == getpid() }
+            guard !ours else { continue }
             if line.hasPrefix("p") { pids.append(value) } else if line.hasPrefix("g") { groups.append(value) }
         }
         guard !pids.isEmpty else {
