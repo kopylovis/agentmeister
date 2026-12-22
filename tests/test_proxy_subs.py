@@ -691,6 +691,24 @@ class StrictPreflight(Folder):
         self.assertEqual(cmd, proxy.session_command(17890, [sys.executable, proxy.STRICT_PROBE, "--quick"],
                                                     claude=True, strict=True))
 
+    def test_strict_profile_closes_container_sockets_and_lsopen(self):
+        with patch.object(proxy, "CONTAINER_SOCKETS", ("/tmp/engine-a", "/tmp/engine-b")):
+            cmd = proxy.session_command(17890, ["true"], claude=True, strict=True)
+            plain = proxy.session_command(17890, ["true"], claude=True)
+        profile = cmd[cmd.index("-p") + 1]
+        self.assertIn("(deny lsopen)", profile)
+        self.assertIn('(remote unix-socket (subpath (param "STRICT_SOCK0")))', profile)
+        # запреты после разрешения localhost: в профиле побеждает последнее подходящее правило
+        self.assertGreater(profile.index("(deny lsopen)"), profile.index(proxy.STRICT_LOCALHOST))
+        params = [cmd[i + 1] for i, a in enumerate(cmd[:cmd.index("-p")]) if a == "-D"]
+        # и путь как есть, и после раскрытия ссылок (/tmp ведет в /private/tmp)
+        self.assertEqual([p_ for p_ in params if p_.startswith("STRICT_SOCK")],
+                         ["STRICT_SOCK0=/tmp/engine-a", "STRICT_SOCK1=/private/tmp/engine-a",
+                          "STRICT_SOCK2=/tmp/engine-b", "STRICT_SOCK3=/private/tmp/engine-b"])
+        # обычная сессия без изменений
+        self.assertNotIn("lsopen", plain[plain.index("-p") + 1])
+        self.assertFalse(any(a.startswith("STRICT_SOCK") for a in plain))
+
     def test_crash_without_output_still_counts_as_a_failure(self):
         os.makedirs(proxy.STATE, exist_ok=True)
         crash = subprocess.CompletedProcess([], 65, stdout="", stderr="sandbox-exec: sandbox_apply: Operation not permitted\n")
