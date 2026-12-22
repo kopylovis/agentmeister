@@ -106,3 +106,69 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
     #expect(TerminalTab.splitTitle("A plan") == ("", "A plan"))
     #expect(TerminalTab.splitTitle("Fix") == ("", "Fix"))
 }
+
+/// Сколько раз спросили живые сессии и какие команды запустили: замыкания вкладки зовутся не с главного потока.
+private final class SessionProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked = 0
+    private var ran: [[String]] = []
+    let busyFor: Int
+    init(busyFor: Int) { self.busyFor = busyFor }
+    func live(_ sid: String) -> Set<String> {
+        lock.withLock { asked += 1; return asked <= busyFor ? [sid] : [] }
+    }
+    /// Ответ команды; tooEarly, если ее позвали, пока сессию еще держит прежний процесс.
+    func run(_ args: [String], ok: Bool) -> (ok: Bool, text: String) {
+        lock.withLock { ran.append(args); return asked <= busyFor ? (false, "too early") : (ok, ok ? "" : "отказ") }
+    }
+    var commands: [[String]] { lock.withLock { ran } }
+}
+
+@MainActor
+private func stoppedTab(_ probe: SessionProbe, ok: Bool) -> TerminalTab {
+    _ = NSApplication.shared
+    let tab = TerminalTab(spec: spec())
+    tab.sessionId = "sid"
+    tab.liveSessions = { probe.live("sid") }
+    tab.runCommand = { probe.run($0, ok: ok) }
+    return tab
+}
+
+@MainActor
+private func wait(_ done: () -> Bool) async throws {
+    let end = Date().addingTimeInterval(8)
+    while !done(), Date() < end { try await Task.sleep(for: .milliseconds(20)) }
+}
+
+@MainActor
+@Test func forgetWaitsUntilTheAgentLetsGoOfTheSession() async throws {
+    let probe = SessionProbe(busyFor: 3), tab = stoppedTab(probe, ok: true)
+    defer { tab.terminate() }
+    tab.forget(note: "")
+    try await wait { tab.sessionId != "sid" || tab.commandFailed != nil }
+    #expect(probe.commands == [["sessions", "rm", "sid", "-y"]])
+    #expect(tab.commandFailed == nil && tab.sessionId == nil && tab.running)
+}
+
+@MainActor
+@Test func failedForgetKeepsTheSessionAndSaysSo() async throws {
+    let probe = SessionProbe(busyFor: 0), tab = stoppedTab(probe, ok: false)
+    defer { tab.terminate() }
+    tab.forget(note: "")
+    try await wait { tab.commandFailed != nil }
+    #expect(tab.commandFailed?.kind == .forget && tab.commandFailed?.text == "отказ")
+    #expect(tab.sessionId == "sid" && !tab.running)
+    // вкладка не застряла: продолжить сессию можно
+    tab.restart()
+    try await wait { tab.running }
+    #expect(tab.running && tab.commandFailed == nil && tab.spec.resumeId == "sid")
+}
+
+@MainActor
+@Test func failedSlimOpensTheSameSessionWithoutTheNextPrompt() async throws {
+    let probe = SessionProbe(busyFor: 0), tab = stoppedTab(probe, ok: false)
+    defer { tab.terminate() }
+    tab.slim(note: "", then: "/compact")
+    try await wait { tab.commandFailed != nil }
+    #expect(tab.running && tab.commandFailed?.kind == .slim && tab.spec.resumeId == "sid" && tab.spec.firstPrompt.isEmpty)
+}

@@ -31,6 +31,23 @@ struct TabAlert: View {
     private var item: Item? {
         let proxy = backend.state.proxy
         var items: [Item] = []
+        if let failed = tab.commandFailed {
+            let why = failed.text.isEmpty ? "" : DoctorPane.tail(failed.text, lines: 2)
+            let id = "command-\(failed.at.timeIntervalSince1970)"
+            switch failed.kind {
+            case .forget:
+                items.append(Item(id: id, tone: .red, icon: "exclamationmark.triangle",
+                                  title: l.t("Сессия не удалена", "The session was not deleted"),
+                                  body: l.t("Переписка осталась на диске. ", "The transcript is still on disk. ") + why,
+                                  primary: (l.t("Удалить еще раз", "Delete again"), { tab.forget(note: l.forgetting) }),
+                                  secondary: (l.t("Продолжить сессию", "Resume the session"), { tab.restart() })))
+            case .slim:
+                items.append(Item(id: id, tone: .amber, icon: "exclamationmark.triangle",
+                                  title: l.t("Сессия не сжалась", "The session was not slimmed"),
+                                  body: l.t("Она открыта как была. ", "It is open as it was. ") + why,
+                                  primary: (l.t("Сжать еще раз", "Slim again"), { tab.slim(note: l.slimming) }), secondary: nil))
+            }
+        }
         if !tab.running, let code = tab.exitCode, code != 0, tab.spec.utility == nil {
             items.append(Item(id: "exit-\(code)-\(tab.startedAt.timeIntervalSince1970)", tone: .red, icon: "exclamationmark.triangle",
                               title: l.t("\(agentName) завершился с кодом \(code)", "\(agentName) exited with code \(code)"),
