@@ -298,6 +298,23 @@ class RelayTest(unittest.TestCase):
     def test_mac_offline_looks_like_bad_token(self):
         self.assertEqual(self.client(token()).recv(), (8, rl.OFFLINE))
 
+    def test_token_over_the_limit_is_skipped_and_the_mailbox_stays(self):
+        h = self.host()
+        toks = [token() for _ in range(rl.MAX_TOKENS + 1)]
+        for tok in toks:
+            self.add_token(h, tok)
+        time.sleep(0.2)
+        box = self.relay.mailboxes[MBX]
+        self.assertEqual(len(box.tokens), rl.MAX_TOKENS)
+        self.assertNotIn(rl.digest(toks[-1]), box.tokens)
+        self.assertFalse(box.host.closed)
+        self.connected(h, toks[0])
+        # просроченные место освобождают
+        box.tokens[next(iter(box.tokens))] = (int(time.time()) - 1, False)
+        self.add_token(h, toks[-1])
+        time.sleep(0.2)
+        self.assertIn(rl.digest(toks[-1]), box.tokens)
+
     def test_host_leaving_drops_clients(self):
         h, tok = self.host(), token()
         self.add_token(h, tok)
