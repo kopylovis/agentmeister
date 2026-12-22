@@ -219,11 +219,10 @@ struct PaletteView: View {
                 })
             }
         }
-        if let waiting = workspace.tabs.first(where: { $0.status == "waiting" && $0.id != workspace.selected }) {
+        if let waiting = workspace.nextWaiting() {
             out.append(PaletteItem(id: "a-waiting", group: .thisSession, title: l.t("К вкладке, которая ждет", "Jump to the waiting tab"),
                                    detail: waiting.title, shortcut: keys.label(.waitingTab)) {
-                ui.projectScreen = nil
-                workspace.selected = waiting.id
+                workspace.attend(waiting, ui: ui)
             })
         }
         if let tab {
