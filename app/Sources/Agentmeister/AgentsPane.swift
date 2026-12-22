@@ -415,6 +415,26 @@ struct AgentDetail: View {
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 Spacer(minLength: 0)
             }
+            if agent == .claude, let channel = info.channel {
+                Divider()
+                row(l.t("Канал", "Channel")) {
+                    SegmentedCapsule(selection: Binding(get: { channel }, set: { switchChannel(to: $0, from: channel, info: info) }),
+                                     options: [("stable", "Stable", nil), ("latest", "Latest", nil)], compact: true)
+                        .fixedSize()
+                        .disabled(runner.state(.claude)?.active == true)
+                    Text(channel == "stable" ? l.t("на неделю позже, проверенные", "a week later, vetted")
+                                             : l.t("сразу после выхода", "as soon as they ship"))
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        .lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+                .help(l.t("Stable выходит примерно на неделю позже и пропускает выпуски, в которых нашли серьезные ошибки. Latest получает новые версии сразу. ",
+                          "Stable ships about a week later and skips releases with serious bugs. Latest gets new versions right away. ")
+                      + (info.installedVia == "homebrew"
+                         ? l.t("У Homebrew канал задает пакет: claude-code это Stable, claude-code@latest это Latest.",
+                               "With Homebrew the package is the channel: claude-code is Stable, claude-code@latest is Latest.")
+                         : l.t("Хранится в autoUpdatesChannel в ~/.claude/settings.json.", "Kept in autoUpdatesChannel in ~/.claude/settings.json.")))
+            }
             if settings.state.proxy?.configured == true {
                 Divider()
                 row(l.t("Обновления", "Updates")) {
@@ -483,6 +503,30 @@ struct AgentDetail: View {
             }
         }
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.card))
+    }
+
+    /// Смена канала Claude Code после вопроса: у Homebrew это замена пакета, у установщика и npm настройка и
+    /// claude update. Идет в общей очереди обновлений, ход виден в шапке карточки.
+    private func switchChannel(to value: String, from current: String, info: SettingsData.Agent) {
+        guard value != current, runner.state(.claude)?.active != true else { return }
+        let name = value == "latest" ? "Latest" : "Stable"
+        let alert = NSAlert()
+        alert.messageText = l.t("Перевести Claude Code на канал \(name)?", "Switch Claude Code to the \(name) channel?")
+        if info.installedVia == "homebrew" {
+            let from = value == "latest" ? "claude-code" : "claude-code@latest"
+            let to = value == "latest" ? "claude-code@latest" : "claude-code"
+            alert.informativeText = l.t(
+                "Homebrew заменит пакет \(from) на \(to): сначала скачает новый, потом снимет старый и поставит новый. Настройки, вход, MCP и история останутся. Открытые вкладки работают на прежней версии до перезапуска (⌘R).",
+                "Homebrew replaces the \(from) package with \(to): it downloads the new one first, then removes the old one and installs the new one. Settings, sign-in, MCP servers and history stay. Open tabs keep the old version until they restart (⌘R).")
+        } else {
+            alert.informativeText = l.t(
+                "В ~/.claude/settings.json запишется autoUpdatesChannel: \(value), и Claude Code обновится по новому каналу. Если Stable старше установленной версии, она сменится со следующим выпуском Stable.",
+                "~/.claude/settings.json gets autoUpdatesChannel: \(value), and Claude Code updates on the new channel. If Stable is older than the installed version, it changes with the next Stable release.")
+        }
+        alert.addButton(withTitle: l.t("Сменить", "Switch"))
+        alert.addButton(withTitle: l.t("Отмена", "Cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        runner.enqueue(.claude, route: BrowserRoute.updates(settings.state.proxy), channel: value)
     }
 
     private func via(_ info: SettingsData.Agent) -> String {

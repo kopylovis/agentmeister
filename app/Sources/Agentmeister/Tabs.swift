@@ -720,6 +720,14 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         return "\(am) proxy run --no-sandbox \(via)-- "
     }
 
+    /// Смена канала обновлений Claude Code (agentmeister agent-update --channel claude stable|latest). У Homebrew она
+    /// заменяет пакет claude-code на claude-code@latest или обратно, поэтому тоже без песочницы, как обновление.
+    nonisolated static func channelCommand(route: BrowserRoute, channel: String) -> String {
+        let am = "'" + LoginEnvironment.agentmeister.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let value = channel == "stable" ? "stable" : "latest"
+        return updateProxy(route, am) + "\(am) agent-update --channel claude \(value) 2>&1"
+    }
+
     /// Команда оболочки для проверки новой версии агента (agentmeister agent-update --check), JSON в stdout.
     nonisolated static func checkCommand(route: BrowserRoute, agent: LaunchSpec.Agent) -> String {
         let am = "'" + LoginEnvironment.agentmeister.replacingOccurrences(of: "'", with: "'\\''") + "'"

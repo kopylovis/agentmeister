@@ -728,7 +728,7 @@ def agent_info(binary):
     if binary == "agy" and account.get("plan") == "Google":
         account["email"] = agy_email()
     return {"installed": True, "path": path, "version": version, "installedVia": via, "model": agent_model(binary),
-            **account}
+            "channel": agent_update.channel(binary, path) if binary in agent_update.AGENTS else None, **account}
 
 
 PLANS = {"claude_max": "Max", "claude_pro": "Pro", "claude_team": "Team", "claude_enterprise": "Enterprise"}

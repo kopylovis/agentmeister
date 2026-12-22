@@ -42,7 +42,8 @@ final class AgentUpdateRunner: ObservableObject {
     /// Агенты текущей пачки по порядку очереди: индикатор в шапке пишет "1 из 2". Новая пачка начинается, когда
     /// ставят в очередь при пустой очереди.
     @Published private(set) var batch: [LaunchSpec.Agent] = []
-    private var queue: [(agent: LaunchSpec.Agent, route: BrowserRoute)] = []
+    /// channel: смена канала Claude Code вместо обычного обновления, у нее тот же ход и та же очередь.
+    private var queue: [(agent: LaunchSpec.Agent, route: BrowserRoute, channel: String?)] = []
     private var current: (agent: LaunchSpec.Agent, process: Process, launched: Date)?
     private var stopped: Set<LaunchSpec.Agent> = []
     private var timer: Timer?
@@ -58,13 +59,13 @@ final class AgentUpdateRunner: ObservableObject {
     /// Агент, который обновляется сейчас: его имя видно в строке "ждет, пока обновится".
     var running: LaunchSpec.Agent? { states.first { $0.value == .running }?.key }
 
-    func enqueue(_ agent: LaunchSpec.Agent, route: BrowserRoute) {
+    func enqueue(_ agent: LaunchSpec.Agent, route: BrowserRoute, channel: String? = nil) {
         guard states[agent]?.active != true else { return }
         if !states.values.contains(where: \.active) { batch = [] }
         batch.append(agent)
         states[agent] = .queued
         progress[agent] = nil
-        queue.append((agent, route))
+        queue.append((agent, route, channel))
         next()
     }
 
@@ -98,11 +99,12 @@ final class AgentUpdateRunner: ObservableObject {
 
     private func next() {
         guard current == nil, !queue.isEmpty else { return }
-        let (agent, route) = queue.removeFirst()
+        let (agent, route, channel) = queue.removeFirst()
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/zsh")
         // весь вывод, чтобы код выхода был кодом обновления, а не tail
-        task.arguments = ["-c", TerminalTab.updateCommand(route: route, agent: agent, tail: false)]
+        task.arguments = ["-c", channel.map { TerminalTab.channelCommand(route: route, channel: $0) }
+                                ?? TerminalTab.updateCommand(route: route, agent: agent, tail: false)]
         task.environment = LoginEnvironment.shared
         let pipe = Pipe()
         task.standardOutput = pipe

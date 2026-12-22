@@ -172,3 +172,82 @@ class Progress(unittest.TestCase):
         self.assertEqual(seen, ["running"])
         self.assertEqual((final["phase"], final["code"]), ("done", 0))
         self.assertIn("2.1.10", final["line"])
+
+
+class Channel(unittest.TestCase):
+    def test_homebrew_package_is_the_channel(self):
+        with patch.object(agent_update, "npm_channel", return_value="latest"):
+            self.assertEqual(agent_update.channel("claude", "/opt/homebrew/Caskroom/claude-code/2.1.352/claude"), "stable")
+            self.assertEqual(agent_update.channel("claude", "/opt/homebrew/Caskroom/claude-code@latest/2.1.354/claude"), "latest")
+        with patch.object(agent_update, "npm_channel", return_value="stable"):
+            self.assertEqual(agent_update.channel("claude", "/Users/x/.local/share/claude/versions/2.1.3/claude"), "stable")
+        self.assertIsNone(agent_update.channel("codex", "/opt/homebrew/Caskroom/codex/0.1/codex"))
+
+    def run_switch(self, path, value, codes, nested=True):
+        calls = []
+
+        def fake_run(argv, **kw):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, codes.pop(0) if codes else 0)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(agent_update, "STATUS_DIR", tmp), \
+                patch.object(agent_update, "binary_path", return_value=path), \
+                patch.object(agent_update, "remember_channel") as remember, \
+                patch.object(agent_update, "nested_sandbox_ok", return_value=nested), \
+                patch.object(agent_update, "brew", return_value="brew"), \
+                patch.object(agent_update, "version", return_value="2.1.352"), \
+                patch.object(agent_update, "cask_download", return_value=(None, None)), \
+                patch.object(agent_update.subprocess, "run", side_effect=fake_run), \
+                patch("sys.stdout"), patch("sys.stderr"):
+            code = agent_update.switch_channel("claude", value)
+        remember.assert_called_once_with(value)
+        return code, calls
+
+    def test_homebrew_swaps_the_package_after_the_download(self):
+        code, calls = self.run_switch("/h/Caskroom/claude-code/2.1.352/claude", "latest", [])
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [["brew", "fetch", "--cask", "claude-code@latest"],
+                                 ["brew", "uninstall", "--cask", "claude-code"],
+                                 ["brew", "install", "--cask", "claude-code@latest"]])
+
+    def test_failed_install_puts_the_old_package_back(self):
+        code, calls = self.run_switch("/h/Caskroom/claude-code@latest/2.1.354/claude", "stable", [0, 0, 1, 0])
+        self.assertEqual(code, 1)
+        self.assertEqual(calls[-1], ["brew", "install", "--cask", "claude-code@latest"])
+
+    def test_failed_download_leaves_the_install_alone(self):
+        code, calls = self.run_switch("/h/Caskroom/claude-code/2.1.352/claude", "latest", [1])
+        self.assertEqual(code, 1)
+        self.assertEqual(calls, [["brew", "fetch", "--cask", "claude-code@latest"]])
+
+    def test_same_channel_and_sandbox_do_nothing(self):
+        self.assertEqual(self.run_switch("/h/Caskroom/claude-code/2.1.352/claude", "stable", []), (0, []))
+        self.assertEqual(self.run_switch("/h/Caskroom/claude-code/2.1.352/claude", "latest", [], nested=False), (1, []))
+
+    def test_installer_saves_the_channel_and_updates_itself(self):
+        with patch.object(agent_update, "update", return_value=0) as update:
+            code, calls = self.run_switch("/Users/x/.local/share/claude/versions/2.1.3/claude", "latest", [])
+        self.assertEqual((code, calls), (0, []))
+        update.assert_called_once_with("claude")
+
+    def test_remember_channel_writes_settings(self):
+        import claude_settings
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "settings.json")
+            with open(path, "w") as f:
+                json.dump({"model": "opus"}, f)
+            with patch.object(claude_settings, "PATH", path), \
+                    patch.object(claude_settings.update, "__defaults__", (path, 5)):
+                agent_update.remember_channel("stable")
+            with open(path) as f:
+                self.assertEqual(json.load(f), {"model": "opus", "autoUpdatesChannel": "stable"})
+
+    def test_cli_arguments(self):
+        with patch("sys.stderr"):
+            self.assertEqual(agent_update.main(["--channel", "codex", "latest"]), 2)
+            self.assertEqual(agent_update.main(["--channel", "claude", "beta"]), 2)
+        with patch.object(agent_update, "reroute"), \
+                patch.object(agent_update, "switch_channel", return_value=0) as switch:
+            self.assertEqual(agent_update.main(["--channel", "claude", "latest"]), 0)
+        switch.assert_called_once_with("claude", "latest")

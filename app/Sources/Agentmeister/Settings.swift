@@ -194,6 +194,8 @@ struct SettingsData: Decodable {
         let email: String?
         let model: String?
         let installedVia: String?
+        /// Канал обновлений Claude Code: stable или latest. У других агентов и в старом app-state nil.
+        var channel: String? = nil
     }
 
     struct ModesInfo: Decodable {

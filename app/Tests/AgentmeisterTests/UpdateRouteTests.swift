@@ -29,3 +29,16 @@ private func proxy(_ updates: String?, configured: Bool = true) throws -> AppSta
     #expect(!TerminalTab.updateCommand(route: .direct).contains("proxy run"))
     #expect(!TerminalTab.checkCommand(route: .direct, agent: .agy).contains("proxy run"))
 }
+
+/// Смена канала Claude Code идет тем же маршрутом обновлений и без песочницы, значение только stable или latest.
+@Test func channelCommandCarriesTheRouteAndAKnownChannel() throws {
+    let kz = TerminalTab.channelCommand(route: .subscription("kz"), channel: "latest")
+    #expect(kz.contains("proxy run --no-sandbox --via kz -- "))
+    #expect(kz.hasSuffix("agent-update --channel claude latest 2>&1"))
+    #expect(TerminalTab.channelCommand(route: .direct, channel: "stable").hasSuffix("agent-update --channel claude stable 2>&1"))
+    #expect(TerminalTab.channelCommand(route: .direct, channel: "; rm -rf ~").hasSuffix("--channel claude latest 2>&1"))
+    let agent = try JSONDecoder().decode(SettingsData.Agent.self, from: Data(#"{"installed": true, "channel": "stable"}"#.utf8))
+    #expect(agent.channel == "stable")
+    let old = try JSONDecoder().decode(SettingsData.Agent.self, from: Data(#"{"installed": true}"#.utf8))
+    #expect(old.channel == nil)
+}

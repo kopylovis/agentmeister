@@ -294,7 +294,7 @@ def build(out):
                       "translateLogPath": H + "/Library/Logs/mnrh-translate.log"},
         "proxy": dict(proxy, country="KZ", strictCheck={"time": int(NOW - 25 * 60), "ok": True, "failed": []},
                       shield={"on": True, "ok": True, "problem": None, "time": int(NOW - 40)}), "modes": modes,
-        "claude": {"installed": True, "path": "/opt/homebrew/bin/claude", "version": "2.3.1", "installedVia": "brew",
+        "claude": {"installed": True, "path": "/opt/homebrew/bin/claude", "version": "2.3.1", "installedVia": "brew", "channel": "stable",
                    "model": "opus", "signedIn": True, "email": "dev@example.com", "plan": "Max 5x"},
         "codex": {"installed": True, "path": "/opt/homebrew/bin/codex", "version": "0.98.0", "installedVia": "brew",
                   "model": "gpt-5.5", "signedIn": True, "email": "dev@example.com", "plan": "Pro"},
