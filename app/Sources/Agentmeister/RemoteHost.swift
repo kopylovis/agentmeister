@@ -940,7 +940,8 @@ final class RemoteHost {
             guard let question = msg["question"] as? String, let choice = source.remoteScreen(tab, from: nil, to: nil)?.choice,
                   RemoteCard.same(choice.question, question), choice.options.contains(where: { $0.key == key }),
                   // вопрос разрешения у всех команд один и тот же: сверяем и то, о чем он
-                  choice.mark == msg["mark"] as? String ?? ch.choices[tab] ?? choice.mark else { return refuse("gone") }
+                  // без метки и без вопроса, который этот канал видел, сверять не с чем: отказ, а не сравнение с самим собой
+                  let mark = msg["mark"] as? String ?? ch.choices[tab], choice.mark == mark else { return refuse("gone") }
             if let r = source.remoteChoiceAnswer(tab, key: key) { return refuse(r.rawValue) }
             answer(["t": "ok"])
         case "key":
