@@ -68,3 +68,12 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
     while tab.sessionId == old, Date() < end { try await Task.sleep(for: .milliseconds(20)) }
     #expect(tab.sessionId != old && tab.sessionId == tab.spec.oriSession && tab.spec.resumeId == nil)
 }
+
+@MainActor
+@Test func tabsOnADiskThatIsNotMountedAreKept() {
+    let mounted: (String) -> Bool = { $0 == "/Volumes/Work" }
+    #expect(Workspace.onMissingVolume("/Volumes/Backup/app", exists: mounted))
+    #expect(!Workspace.onMissingVolume("/Volumes/Work/app", exists: mounted))  // диск на месте, папку удалили
+    #expect(!Workspace.onMissingVolume("/Users/me/app", exists: mounted))
+    #expect(!Workspace.onMissingVolume("/Volumes", exists: mounted))
+}

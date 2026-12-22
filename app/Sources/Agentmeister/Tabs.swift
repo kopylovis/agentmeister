@@ -1288,9 +1288,20 @@ final class Workspace: ObservableObject {
     }
 
     /// Записывается при каждом изменении вкладок, поэтому падение приложения тоже не теряет их.
+    /// Вкладки прошлого запуска, чья папка на внешнем диске, который сейчас не подключен. Их не открываем, но и из
+    /// tabs.json не теряем: с подключенным диском они вернутся при следующем запуске.
+    private var offline: [SavedTab] = []
+
+    /// Папка на томе в /Volumes, которого сейчас нет: диск не подключен, а не проект удален.
+    static func onMissingVolume(_ path: String, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Bool {
+        let parts = (path as NSString).pathComponents
+        guard parts.count > 2, parts[0] == "/", parts[1] == "Volumes" else { return false }
+        return !exists("/Volumes/" + parts[2])
+    }
+
     func save() {
         guard restored else { return }
-        let saved = tabs.filter { $0.spec.utility == nil }.map {
+        let saved = offline + tabs.filter { $0.spec.utility == nil }.map {
             SavedTab(projectName: $0.spec.projectName, projectPath: $0.spec.projectPath, agent: $0.spec.agent.rawValue,
                      direct: $0.spec.direct, subscription: $0.spec.subscription, sessionId: $0.sessionId,
                      selected: $0.id == selected,
@@ -1366,7 +1377,14 @@ final class Workspace: ObservableObject {
         let listed = Set(sessions.map(\.id))
         var specs: [(spec: LaunchSpec, selected: Bool, id: UUID?)] = []
         for item in saved {
-            guard known.contains(item.projectPath) || FileManager.default.fileExists(atPath: item.projectPath) else { continue }
+            guard known.contains(item.projectPath) || FileManager.default.fileExists(atPath: item.projectPath) else {
+                if Self.onMissingVolume(item.projectPath) {
+                    var kept = item
+                    kept.selected = false
+                    offline.append(kept)
+                }
+                continue
+            }
             // живую сессию, которую можно продолжить, finishRestore подождет: это может быть Claude прошлого
             // запуска, который еще завершается после выхода или обновления приложения
             let agent = LaunchSpec.Agent(rawValue: item.agent) ?? .claude
