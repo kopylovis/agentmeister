@@ -199,6 +199,50 @@ struct InfoBar: View {
             : l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)")) + exit
     }
 
+    /// Сколько места в строке под названием досталось ветке.
+    private enum BranchRoom { case full, short, hidden }
+
+    /// Строка под названием: откуда вкладка, папка, ветка и маршрут.
+    @ViewBuilder private func line(_ branch: String, _ room: BranchRoom) -> some View {
+        let folder = (tab.spec.projectPath as NSString).lastPathComponent
+        HStack(spacing: 5) {
+            if let parent = tab.spec.parent, workspace.tabs.contains(where: { $0.id == parent }) {
+                Button { workspace.selected = parent } label: {
+                    Label(l.t("к агенту", "to the agent"), systemImage: "arrow.up").labelStyle(HeaderLabelStyle())
+                }
+                .buttonStyle(.textLink(Ink.text2))
+                .help(l.t("Вернуться к вкладке агента", "Back to the agent's tab"))
+                .fixedSize()
+                Text("·").foregroundStyle(Ink.faint)
+            }
+            // имя проекта уже стоит на самой вкладке: папка здесь, только если она называется иначе (worktree)
+            if folder != tab.spec.projectName || branch.isEmpty {
+                Button { revealFolder() } label: {
+                    Text(folder).lineLimit(1).truncationMode(.middle)
+                }
+                .buttonStyle(.textLink(Ink.muted))
+                .help(tilde(tab.spec.projectPath) + "\n" + l.t("Открыть папку в Finder", "Open the folder in Finder"))
+            }
+            if !branch.isEmpty, room != .hidden {
+                if folder != tab.spec.projectName { Text("·").foregroundStyle(Ink.faint) }
+                Button { copyBranch(branch) } label: {
+                    Label(copied ? l.t("скопировано", "copied") : branch, systemImage: "arrow.triangle.branch")
+                        .labelStyle(HeaderLabelStyle())
+                        .truncationMode(.middle)
+                }
+                .buttonStyle(.textLink(Ink.muted))
+                .help(l.t("Ветка \(branch). Клик копирует имя", "Branch \(branch). Click to copy the name"))
+                .frame(idealWidth: room == .short ? 60 : nil, maxWidth: room == .short ? .infinity : nil, alignment: .leading)
+            }
+            if folder != tab.spec.projectName || branch.isEmpty || room != .hidden { Text("·").foregroundStyle(Ink.faint) }
+            route
+            if !tab.running {
+                Text("·").foregroundStyle(Ink.faint)
+                Text(l.exited + (tab.exitCode.map { ", \($0)" } ?? "")).foregroundStyle(Ink.faint).fixedSize()
+            }
+        }
+    }
+
     /// Маршрут под названием: "proxy KZ", у строгой вкладки с замком. Клик открывает состояние proxy.
     private var route: some View {
         let strict = tab.spec.proxied && tab.spec.utility == nil && (tab.spec.agent != .claude || tab.spec.strictSandbox)
@@ -229,41 +273,11 @@ struct InfoBar: View {
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                HStack(spacing: 5) {
-                    if let parent = tab.spec.parent, workspace.tabs.contains(where: { $0.id == parent }) {
-                        Button { workspace.selected = parent } label: {
-                            Label(l.t("к агенту", "to the agent"), systemImage: "arrow.up").labelStyle(HeaderLabelStyle())
-                        }
-                        .buttonStyle(.textLink(Ink.text2))
-                        .help(l.t("Вернуться к вкладке агента", "Back to the agent's tab"))
-                        .fixedSize()
-                        Text("·").foregroundStyle(Ink.faint)
-                    }
-                    // имя проекта уже стоит на самой вкладке: папка здесь, только если она называется иначе (worktree)
-                    let folder = (tab.spec.projectPath as NSString).lastPathComponent
-                    if folder != tab.spec.projectName || branch.isEmpty {
-                        Button { revealFolder() } label: {
-                            Text(folder).lineLimit(1).truncationMode(.middle)
-                        }
-                        .buttonStyle(.textLink(Ink.muted))
-                        .help(tilde(tab.spec.projectPath) + "\n" + l.t("Открыть папку в Finder", "Open the folder in Finder"))
-                        if !branch.isEmpty { Text("·").foregroundStyle(Ink.faint) }
-                    }
-                    if !branch.isEmpty {
-                        Button { copyBranch(branch) } label: {
-                            Label(copied ? l.t("скопировано", "copied") : branch, systemImage: "arrow.triangle.branch")
-                                .labelStyle(HeaderLabelStyle())
-                                .truncationMode(.middle)
-                        }
-                        .buttonStyle(.textLink(Ink.muted))
-                        .help(l.t("Ветка \(branch). Клик копирует имя", "Branch \(branch). Click to copy the name"))
-                    }
-                    Text("·").foregroundStyle(Ink.faint)
-                    route
-                    if !tab.running {
-                        Text("·").foregroundStyle(Ink.faint)
-                        Text(l.exited + (tab.exitCode.map { ", \($0)" } ?? "")).foregroundStyle(Ink.faint).fixedSize()
-                    }
+                // тесно (узкое окно, «Ждет 1» рядом): ветка сначала сокращается, а меньше чем на полслова уходит совсем
+                ViewThatFits(in: .horizontal) {
+                    line(branch, .full)
+                    line(branch, .short)
+                    line(branch, .hidden)
                 }
                 .font(.system(size: 11))
             }
