@@ -144,10 +144,12 @@ class CodexHarness(unittest.TestCase):
         with tempfile.TemporaryDirectory() as queue, \
                 patch.dict(os.environ, {"CODEX_THREAD_ID": sid, "MNRH_RESTART_HOOK": "2", "MNRH_PROXY": "1"}), \
                 patch.object(codex_harness, "RESTART_QUEUE", queue), \
+                patch("restart_job.VOUCHES", os.path.join(queue, "restart-ok")), \
                 patch("notify.codex_terminal", return_value="/dev/ttys123"):
             self.assertEqual(codex_harness.restart("codex", ["--after-exit", "--update"]), 0)
             self.assertEqual(codex_harness.restart("codex", ["--after-exit", "--update"]), 0)
             job = json.loads((Path(queue) / "ttys123").read_text())
+            self.assertTrue((Path(queue) / "restart-ok" / "ttys123").exists())
         self.assertEqual({k: job[k] for k in ("kind", "session", "update", "proxy", "cwd")},
                          {"kind": "codex", "session": sid, "update": True, "proxy": True, "cwd": os.getcwd()})
         import restart_job

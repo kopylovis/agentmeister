@@ -224,6 +224,8 @@ def restart(codex, argv):
                 raise ValueError(tr("Для этой вкладки уже запланирован другой запуск.",
                                     "Another launch is already queued for this tab."))
             os.utime(job_path, follow_symlinks=False)
+        # расписка: задание написано не из песочницы proxy (из нее папка расписок закрыта)
+        restart_job.vouch(job_path.name, job)
         print(tr("Введи /quit в течение двух минут. Codex снова откроет эту сессию в той же вкладке.",
                  "Run /quit within two minutes. Codex will reopen this session in the same tab."))
         return 0
