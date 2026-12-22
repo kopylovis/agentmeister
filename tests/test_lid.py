@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -36,12 +37,30 @@ class Lid(unittest.TestCase):
 
     def test_install_command_uses_sudo_or_macos_password_window(self):
         lid.SUDOERS = "/etc/sudoers.d/mnrh-pmset"
-        self.assertEqual(lid.install_command("/tmp/a b/rule", gui=False)[:2], ["sudo", "install"])
-        cmd = lid.install_command("/tmp/a b/rule", gui=True)
+        rule = "me ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1\n"
+        cmd = lid.install_command(rule, gui=False)
+        self.assertEqual(cmd[:3], ["sudo", "/bin/sh", "-c"])
+        # правило в самом скрипте для root, промежуточного файла пользователя нет
+        self.assertIn("'me ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1'", cmd[3])
+        self.assertIn("mktemp /etc/sudoers.d/.mnrh-pmset.", cmd[3])
+        cmd = lid.install_command(rule, gui=True)
         self.assertEqual(cmd[:2], ["/usr/bin/osascript", "-e"])
-        self.assertIn('quoted form of "/tmp/a b/rule"', cmd[2])
-        self.assertIn('quoted form of "/etc/sudoers.d/mnrh-pmset"', cmd[2])
+        self.assertIn('/bin/mv -f \\"$t\\" /etc/sudoers.d/mnrh-pmset', cmd[2])
         self.assertIn("with administrator privileges", cmd[2])
+
+    def test_install_script_checks_before_moving(self):
+        with tempfile.TemporaryDirectory() as d:
+            lid.SUDOERS = os.path.join(d, "mnrh-pmset")
+            run = lambda rule: subprocess.run(
+                ["/bin/sh", "-c", lid.install_script(rule).replace("/usr/sbin/chown root:wheel", "/usr/bin/true")])
+            self.assertEqual(run("garbage ALL ALL(\n").returncode, 3)
+            self.assertEqual(os.listdir(d), [])
+            rule = "me ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1\n"
+            self.assertEqual(run(rule).returncode, 0)
+            self.assertEqual(os.listdir(d), ["mnrh-pmset"])
+            with open(lid.SUDOERS) as f:
+                self.assertEqual(f.read(), rule)
+            self.assertEqual(os.stat(lid.SUDOERS).st_mode & 0o777, 0o440)
 
     def test_not_ready_without_rule(self):
         lid.SUDOERS = "/nonexistent-cm/sudoers.d/mnrh-pmset"
