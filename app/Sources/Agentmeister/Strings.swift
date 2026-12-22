@@ -100,7 +100,6 @@ struct L {
         t("После подтверждения Claude получит контекст Codex и откроется в той же папке с тем же маршрутом.",
           "After confirmation, Claude will receive the Codex context and use the same folder and network route.")
     }
-    var updating: String { t("Обновляю Claude Code…", "Updating Claude Code…") }
     var slim: String { t("Сжать", "Slim") }
     var rename: String { t("Переименовать", "Rename") }
     var forget: String { t("Забыть", "Forget") }

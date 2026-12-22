@@ -49,6 +49,27 @@ final class AgentUpdateRunner: ObservableObject {
     private var timer: Timer?
     private var samples: [(Date, Int64)] = []
 
+    /// Код выхода и весь вывод последнего обновления агента: баннер вкладки показывает его в журнале.
+    private(set) var reports: [LaunchSpec.Agent: (code: Int32, output: String)] = [:]
+    /// Кто ждет конца обновления: вкладки, которые перезапустятся после него.
+    private var waiters: [(id: UUID, agent: LaunchSpec.Agent, done: (State) -> Void)] = []
+
+    /// Позвать done один раз, когда обновление агента закончится, не удастся или его остановят.
+    func wait(_ agent: LaunchSpec.Agent, id: UUID, done: @escaping (State) -> Void) {
+        waiters.removeAll { $0.id == id }
+        waiters.append((id, agent, done))
+    }
+
+    func stopWaiting(_ id: UUID) { waiters.removeAll { $0.id == id } }
+
+    func awaited(_ agent: LaunchSpec.Agent) -> Bool { waiters.contains { $0.agent == agent } }
+
+    func tellWaiters(_ agent: LaunchSpec.Agent, _ state: State) {
+        let ready = waiters.filter { $0.agent == agent }
+        waiters.removeAll { $0.agent == agent }
+        ready.forEach { $0.done(state) }
+    }
+
     static let statusDir = (Workspace.appDir as NSString).appendingPathComponent("agent-update")
 
     func state(_ agent: LaunchSpec.Agent) -> State? { states[agent] }
@@ -82,6 +103,7 @@ final class AgentUpdateRunner: ObservableObject {
         if let index = queue.firstIndex(where: { $0.agent == agent }) {
             queue.remove(at: index)
             states[agent] = nil
+            tellWaiters(agent, .stopped)
             return
         }
         guard let current, current.agent == agent, canStop(agent) else { return }
@@ -113,6 +135,7 @@ final class AgentUpdateRunner: ObservableObject {
         let launched = Date()
         guard (try? task.run()) != nil else {
             states[agent] = .failed("")
+            tellWaiters(agent, .failed(""))
             next()
             return
         }
@@ -137,11 +160,13 @@ final class AgentUpdateRunner: ObservableObject {
         } else {
             states[agent] = code == 0 ? .done(last) : .failed(last)
         }
+        reports[agent] = (code, output)
         progress[agent] = nil
         UpdateCheck.cache[agent.rawValue] = nil
         current = nil
         timer?.invalidate()
         timer = nil
+        if let state = states[agent] { tellWaiters(agent, state) }
         next()
     }
 
