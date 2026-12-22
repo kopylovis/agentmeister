@@ -51,6 +51,9 @@ whose records are left, each in its own window with `--resume`, the same mode, p
 - The modes at the bottom of the sidebar are tiles, a click turns one on or off. The tooltip says what the mode does.
 - Settings have a search field. It finds a single setting by its name in Russian or English, opens its section and
   scrolls to it. ⌘K finds settings as well.
+- Settings › Rules and skills shows which skills Claude Code and Codex see, which copies of a skill differ, which links are
+  broken and how much text the agent reads in every session. Merge turns the other copy into a link to this one, and the
+  old folder goes to `~/.local/state/agentmeister/skills-backup`. `agentmeister skills` does the same in a terminal.
 
 ## Slimming old sessions
 

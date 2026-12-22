@@ -278,11 +278,11 @@ extension Backend {
 
 /// Разделы окна настроек в порядке макета. General добавлен сверху: язык и вид.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, proxy, modes, notify, remote, terminal, agents, shortcuts, usage, doctor
+    case general, proxy, modes, notify, remote, terminal, agents, skills, shortcuts, usage, doctor
     var id: String { rawValue }
 
     /// Группы в списке разделов: приложение, агенты и их маршрут, связь, сведения.
-    static let groups: [[SettingsSection]] = [[.general, .terminal, .shortcuts], [.agents, .proxy, .modes], [.notify, .remote], [.usage, .doctor]]
+    static let groups: [[SettingsSection]] = [[.general, .terminal, .shortcuts], [.agents, .skills, .proxy, .modes], [.notify, .remote], [.usage, .doctor]]
 
     func title(_ l: L) -> String {
         switch self {
@@ -293,6 +293,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .remote: return l.t("Удаленный доступ", "Remote access")
         case .terminal: return l.t("Терминал", "Terminal")
         case .agents: return l.t("Агенты", "Agents")
+        case .skills: return l.t("Правила и скиллы", "Rules and skills")
         case .shortcuts: return l.t("Горячие клавиши", "Shortcuts")
         case .usage: return l.t("Статистика", "Usage")
         case .doctor: return l.t("Диагностика", "Diagnostics")
@@ -363,6 +364,7 @@ struct SettingsView: View {
                     case .remote: RemotePane(data: data, reload: reload)
                     case .terminal: TerminalPane()
                     case .agents: AgentsPane(data: data, reload: reload)
+                    case .skills: SkillsPane()
                     case .shortcuts: ShortcutsPane()
                     case .usage: UsagePane()
                     case .doctor: DoctorPane()
