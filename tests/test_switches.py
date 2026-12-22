@@ -83,9 +83,11 @@ class Switches(unittest.TestCase):
         with patch.object(mnrhlib, "CONFIG", os.path.join(mnrhlib.app_dir(mnrhlib.CONFIG_HOME), "config")):
             path = mnrhlib.switches_path()
         self.assertEqual(os.path.dirname(path), proxy.CONF_DIR)
-        self.assertIn("MIHOMO_CONF0", " ".join(line for line in proxy.sandbox_profile_lines() if "file-write*" in line))
+        command = proxy.session_command(17890, ["true"], claude=True)
+        lines = command[command.index("-p") + 1].splitlines()
+        self.assertIn("MIHOMO_CONF0", " ".join(line for line in lines if line.startswith("(deny file-write*")))
         # читать его сессии можно: хук guard работает внутри песочницы
-        read = [line for line in proxy.sandbox_profile_lines() if line.startswith("(deny file-read*")]
+        read = [line for line in lines if line.startswith("(deny file-read*")]
         self.assertFalse(any("MIHOMO_CONF" in line for line in read))
 
     def test_removing_the_proxy_keeps_guard_settings(self):
