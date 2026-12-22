@@ -263,9 +263,12 @@ def install_hooks():
                  f"✓ added hooks {', '.join(added)} to {tilde(SETTINGS)}"))
     if not os.path.exists(SLASH_FILE):
         from slash import EXTRA_SLASH
-        os.makedirs(os.path.dirname(SLASH_FILE), exist_ok=True)
-        with open(SLASH_FILE, "w") as f:
-            f.write(EXTRA_SLASH["humanize"])
+        try:
+            os.makedirs(os.path.dirname(SLASH_FILE), exist_ok=True)
+            with open(SLASH_FILE, "w") as f:
+                f.write(EXTRA_SLASH["humanize"])
+        except PermissionError:
+            return True  # из сессии через proxy папка команд закрыта (shared_rules.py), команду поставит setup
         print(f"✓ /humanize → {tilde(SLASH_FILE)}")
     return True
 

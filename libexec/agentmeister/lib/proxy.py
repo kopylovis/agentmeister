@@ -39,6 +39,7 @@ from menu import secret  # noqa: E402
 from mnrhlib import BAD, HOME, OK, WARN, paint, tilde, tr  # noqa: E402
 import mnrhlib  # noqa: E402
 import host_run  # noqa: E402
+import shared_rules  # noqa: E402
 
 from mnrhlib import CACHE_HOME, CONFIG_HOME, LOCAL_CLI, STATE_HOME, app_dir  # noqa: E402
 CONF_DIR = os.path.join(app_dir(CONFIG_HOME), "proxy")
@@ -2070,8 +2071,10 @@ def session_command(p, cmd, *, claude=False, strict=False, unix_dirs=()):
     if not 1 <= p <= 65535:
         raise ValueError(tr(f"Недопустимый порт proxy: {p}", f"Invalid proxy port: {p}"))
     ori_lines, ori_params = ori_guard(bool(unix_dirs))
+    rules_lines, rules_params = shared_rules.sandbox()
     # запреты mihomo последними: в профиле побеждает последнее подходящее правило
-    guard = "\n".join(ori_lines + sandbox_profile_lines()) + "\n"
+    guard = "\n".join(rules_lines + ori_lines + sandbox_profile_lines()) + "\n"
+    ori_params = rules_params + ori_params
     if claude:
         # Список команд host-run и его сокет сессия видит, но поменять не может. mihomo ей не подвластен.
         # Чужие порты mihomo закрыты: сессия идет только через свою подписку или свой каскад.
@@ -2419,6 +2422,9 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False, u
             f.write((sub or "") + ("\n" + BROWSER_MARK if hold else ""))
         if sandbox and not hold:
             note_tab(cmd, claude=claude, sub=sub, strict=strict)
+    readonly = shared_rules.notice() if sandbox and not hold else None
+    if readonly:
+        print(f"agentmeister proxy: {readonly}", file=sys.stderr)
     if hold:
         print("ready", flush=True)
     # Ctrl+C и Ctrl+\ достаются Claude Code, а не нам: мы только ждём и убираем за собой.

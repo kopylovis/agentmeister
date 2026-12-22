@@ -687,7 +687,15 @@ if __name__ == "__main__":
         sys.exit(session_end())
     elif cmd == "setup":
         import setup_cmd
-        sys.exit(setup_cmd.setup(rest))
+        try:
+            sys.exit(setup_cmd.setup(rest))
+        except PermissionError as e:
+            # команды, правила и скиллы для сессии через proxy закрыты (shared_rules.py)
+            print(tr(f"agentmeister setup: нет доступа к {tilde(e.filename or '')}. Из сессии через proxy этого не сделать, "
+                     "запусти команду в обычном терминале",
+                     f"agentmeister setup: no access to {tilde(e.filename or '')}. A proxied session can't do this, run the "
+                     "command in a regular terminal"), file=sys.stderr)
+            sys.exit(1)
     elif cmd == "slim":
         sys.exit(cli_slim(rest))
     else:
