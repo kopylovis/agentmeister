@@ -171,7 +171,8 @@ or to the next one in the order), the watcher closes that subscription right awa
 through a separate probe port that sessions can't reach, and opens it again only if the country is right.
 
 Otherwise it pins a live server of the right country from the same subscription. If there is none, it keeps the
-subscription closed and looks again every 5 minutes. Requests are refused as if the servers were down, and new
+subscription closed and looks again every 5 minutes, or after 30 seconds and then less and less often if a server's
+country couldn't be found out (say, the network blinked). Requests are refused as if the servers were down, and new
 sessions through it don't start. A closed subscription shows up in `agentmeister proxy`, as "closed" under the tab and
 as a warning in the app.
 
