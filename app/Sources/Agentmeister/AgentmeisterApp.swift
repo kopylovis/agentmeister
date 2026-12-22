@@ -86,16 +86,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// не пишет, но пока он отвечает, под выводом стоит "Working (12s • esc to interrupt)". У Ori Code статус с его
     /// сервера (Workspace.trackOri). Остальные агенты без такого признака считаются занятыми, пока жив их процесс.
     @MainActor static func busyTabs() -> Int {
-        Workspace.main?.tabs.filter { tab in
-            guard tab.running, tab.spec.utility == nil else { return false }
-            switch tab.spec.agent {
-            case .claude: return tab.status == "busy"
-            case .codex: return screenShows("to interrupt)", in: tab.view)
-            // статус Ori с его сервера; пока он неизвестен, вкладка считается занятой
-            case .ori: return tab.status == "busy" || tab.status == nil
-            default: return true
-            }
-        }.count ?? 0
+        Workspace.main?.tabs.filter(isBusy).count ?? 0
+    }
+
+    /// Может ли агент во вкладке быть посреди ответа (правила выше).
+    @MainActor static func isBusy(_ tab: TerminalTab) -> Bool {
+        guard tab.running, tab.spec.utility == nil else { return false }
+        switch tab.spec.agent {
+        case .claude: return tab.status == "busy"
+        case .codex: return screenShows("to interrupt)", in: tab.view)
+        // статус Ori с его сервера; пока он неизвестен, вкладка считается занятой
+        case .ori: return tab.status == "busy" || tab.status == nil
+        default: return true
+        }
+    }
+
+    /// Вопрос перед закрытием вкладки, в которой агент может быть посреди ответа: как confirmQuit при выходе.
+    @MainActor static func confirmClose(_ tab: TerminalTab) -> Bool {
+        let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
+        let alert = NSAlert()
+        alert.messageText = l.t("Закрыть вкладку «\(tab.title)»?", "Close the “\(tab.title)” tab?")
+        alert.informativeText = l.t("Агент может быть посреди ответа и остановится. Переписка сохранится.",
+                                    "The agent may be mid-answer and will stop. The transcript is kept.")
+        alert.addButton(withTitle: l.t("Отмена", "Cancel"))
+        alert.addButton(withTitle: l.t("Закрыть", "Close"))
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     /// Есть ли текст на живом экране терминала (нижние строки, даже если вывод прокручен вверх).
@@ -355,7 +370,7 @@ struct AppCommands: Commands {
             Button(mode.active ? l.closeTab + "…" : ui.projectScreen != nil ? l.t("Закрыть экран проекта", "Close project screen")
                    : ui.sessionPreview != nil ? l.t("Закрыть превью сессии", "Close session preview") : l.closeTab) {
                 if mode.run(.closeTab) { return }
-                if ui.screenOpen { ui.projectScreen = nil } else { workspace.close(workspace.selected) }
+                if ui.screenOpen { ui.projectScreen = nil } else { workspace.closeAsking(workspace.selected) }
             }
                 .shortcut(.closeTab)
                 .disabled(!ui.mainKey || (mode.active ? mode.disabled(.closeTab) : !ui.screenOpen && workspace.current == nil))

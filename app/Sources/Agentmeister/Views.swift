@@ -1643,7 +1643,7 @@ struct TabChip: View {
                         .opacity(hover ? 0 : 1)
                         .scaleEffect(hover ? 0.8 : 1)
                     Button {
-                        workspace.close(tab.id)
+                        workspace.closeAsking(tab.id)
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 9, weight: .bold))
@@ -1822,7 +1822,7 @@ struct SubtaskChip: View {
                     Text(branch).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.faint).lineLimit(1)
                 }
                 if hover {
-                    Button { workspace.close(tab.id) } label: {
+                    Button { workspace.closeAsking(tab.id) } label: {
                         Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 14, height: 14)
                     }
                     .buttonStyle(.hoverCircle(.overlay))
@@ -1905,7 +1905,7 @@ struct TabMenu: View {
                                    subscription: tab.spec.subscription)
         }
         Divider()
-        Button(l.closeTab) { workspace.close(tab.id) }
+        Button(l.closeTab) { workspace.closeAsking(tab.id) }
             .shortcut(.closeTab)
     }
 }
