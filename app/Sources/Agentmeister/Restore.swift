@@ -11,6 +11,9 @@ struct RestoreSheet: View {
 
     var l: L { L(backend.state.lang) }
 
+    /// Сколько строк видно без прокрутки. Строка 44 точки и 4 между строками.
+    private static let visibleRows = 8
+
     private func count(_ n: Int) -> String { l.count(n, "сессия", "сессии", "сессий", "session", "sessions") }
 
     var body: some View {
@@ -25,10 +28,16 @@ struct RestoreSheet: View {
                  : l.t("До перезагрузки Mac были открыты \(count(n)). Открыть их снова?",
                        "\(count(n)) \(n == 1 ? "was" : "were") open before the Mac restarted. Open \(n == 1 ? "it" : "them") again?"))
                 .foregroundStyle(Ink.muted)
-            VStack(spacing: 4) {
+            let rows = VStack(spacing: 4) {
                 ForEach(Array(pending.specs.enumerated()), id: \.offset) { index, item in
                     row(index, item.spec)
                 }
+            }
+            // много вкладок: список прокручивается, а кнопки остаются на экране
+            if n > Self.visibleRows {
+                ScrollView { rows }.frame(height: CGFloat(Self.visibleRows) * 48)
+            } else {
+                rows
             }
             Note(text: l.t("Сессии продолжатся с того же места. Маршрут, режим \"не спать\" и флаги запуска возьмутся те же, что были.",
                            "Sessions resume where they left off, with the same route, stay-awake mode and launch flags."))
