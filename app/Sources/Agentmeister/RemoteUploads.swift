@@ -9,6 +9,10 @@ final class RemoteUploads {
     static let partSize = 32 * 1024
     /// Недособранный файл без новых частей дольше этого забывается.
     static let idle: TimeInterval = 120
+    /// Сколько файлов собирается сразу и сколько байт они вместе могут занять. Части лежат в памяти до конца файла:
+    /// без предела телефон мог начать сколько угодно загрузок по 100 МБ.
+    static let maxOpen = 4
+    static let maxBuffered = 2 * maxSize
     /// Собранные файлы старше недели удаляются.
     static let keep: TimeInterval = 7 * 86400
 
@@ -61,6 +65,9 @@ final class RemoteUploads {
         guard req.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) != nil,
               size > 0, size <= Self.maxSize, parts == (size + Self.partSize - 1) / Self.partSize,
               part >= 0, part < parts, data.count <= Self.partSize else { return .refused("bad-file") }
+        if open[req] == nil, open.count >= Self.maxOpen || open.values.map(\.size).reduce(size, +) > Self.maxBuffered {
+            return .refused("bad-file")
+        }
         var u = open[req] ?? Upload(name: Self.safeName(name), size: size, parts: parts, touched: t)
         guard u.size == size, u.parts == parts else { return .refused("bad-file") }
         if part < u.next { return .part(part) }
