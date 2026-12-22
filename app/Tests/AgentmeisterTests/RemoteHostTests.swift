@@ -1865,3 +1865,17 @@ private final class FakeWeb: RemoteWebSource {
     let short = RemotePushEvent(kind: "done", tab: "t1", title: "Релиз", text: "готово")
     #expect(short.sealed(key: key, fitting: RemoteHost.pushBoxLimit).flatMap { RemotePushEvent.open($0, key: key, kind: "done")?["text"] as? String } == "готово")
 }
+
+/// 64 устройства: новый QR не показывается, иначе 65-й токен на ретрансляторе закрыл бы ящик.
+@MainActor
+@Test func pairingStopsAtTheRelayTokenLimit() {
+    let phones = (0..<RemoteHost.maxPhones).map { RemoteStore.Phone(id: "p\($0)", pub: "k", token_sha256: String(repeating: "0", count: 64)) }
+    let rig = Rig(phones: phones)
+    rig.host.ready()
+    rig.frames.removeAll()
+    #expect(rig.host.startPairing() == .failed(.tooMany))
+    #expect(rig.states.last == .failed(.tooMany))
+    #expect(rig.frames.isEmpty)  // одноразовый токен QR не ушел
+    let fewer = Rig(phones: Array(phones.dropLast()))
+    guard case .waiting = fewer.host.startPairing() else { Issue.record("no QR"); return }
+}
