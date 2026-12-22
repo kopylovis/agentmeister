@@ -44,10 +44,12 @@ struct RestoreSheet: View {
             HStack(spacing: 8) {
                 Toggle(l.t("Открывать без вопроса", "Reopen without asking"), isOn: $silently)
                 Spacer()
-                PillButton(title: l.t("Не открывать", "Don't open")) { workspace.finishRestore([]) }
+                PillButton(title: l.t("Не открывать", "Don't open")) { workspace.finishRestore([], skipped: pending.specs) }
                     .keyboardShortcut(.cancelAction)
                 PillButton(title: l.t("Открыть \(chosen.count)", "Open \(chosen.count)"), prominent: true) {
-                    workspace.finishRestore(pending.specs.enumerated().filter { chosen.contains($0.offset) }.map(\.element))
+                    let specs = Array(pending.specs.enumerated())
+                    workspace.finishRestore(specs.filter { chosen.contains($0.offset) }.map(\.element),
+                                            skipped: specs.filter { !chosen.contains($0.offset) }.map(\.element))
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(chosen.isEmpty)
@@ -96,5 +98,71 @@ struct RestoreSheet: View {
         }
         .buttonStyle(.hover(12))
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Пустое окно: прошлый набор вкладок, который не стали открывать, и кнопка вернуть его.
+struct PreviousTabsRow: View {
+    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var workspace: Workspace
+
+    var l: L { L(backend.state.lang) }
+
+    static func count(_ n: Int, _ l: L) -> String { l.count(n, "вкладка", "вкладки", "вкладок", "tab", "tabs") }
+
+    var body: some View {
+        let names = workspace.previousTabs.map(\.projectName).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(l.t("Прошлый набор: ", "Previous set: ") + Self.count(workspace.previousTabs.count, l)).foregroundStyle(Ink.strong)
+                Text(names.joined(separator: ", ")).font(.system(size: 11.5)).foregroundStyle(Ink.muted).lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            PillButton(title: l.t("Вернуть", "Reopen"), prominent: true, small: true) { workspace.reopenPrevious() }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(width: 400)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.card))
+    }
+}
+
+extension Workspace.SavedTab {
+    @MainActor static var previousURL: URL { Workspace.savedTabsURL.deletingLastPathComponent().appendingPathComponent("tabs-previous.json") }
+
+    init(_ spec: LaunchSpec, sessionId: String?, selected: Bool, id: UUID?) {
+        self.init(projectName: spec.projectName, projectPath: spec.projectPath, agent: spec.agent.rawValue, direct: spec.direct,
+                  subscription: spec.subscription, sessionId: sessionId, selected: selected, awake: spec.awake,
+                  remoteControl: spec.remoteControl, id: id?.uuidString.lowercased(), parent: spec.parent?.uuidString.lowercased(),
+                  strict: spec.strict ? true : nil, terminal: spec.terminal ? true : nil)
+    }
+
+    /// Запуск этой вкладки. Маршрут сессии берется из закрытой записи (SessionRoutes), если она есть: tabs.json лежит
+    /// там, куда сессия в песочнице может писать, и «напрямую» в нем могла поставить она сама.
+    @MainActor
+    func spec(resume: String?, routes: SessionRoutes? = nil) -> LaunchSpec {
+        if terminal == true { return .terminal(name: projectName, path: projectPath, direct: direct, subscription: subscription) }
+        var spec = LaunchSpec(projectName: projectName, projectPath: projectPath, agent: LaunchSpec.Agent(rawValue: agent) ?? .claude,
+                              direct: direct, subscription: subscription)
+        spec.awake = awake ?? false
+        spec.remoteControl = remoteControl ?? false
+        spec.strict = strict ?? false
+        spec.parent = parent.flatMap(UUID.init(uuidString:))
+        spec.resumeId = resume
+        if let resume, let saved = (routes ?? .shared)[resume] {
+            spec.direct = saved.direct
+            spec.subscription = saved.subscription
+            spec.strict = saved.strict
+        }
+        return spec
+    }
+
+    static func read(_ url: URL) -> [Self] {
+        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([Self].self, from: $0) } ?? []
+    }
+
+    static func write(_ tabs: [Self], to url: URL) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(tabs) { try? data.write(to: url, options: .atomic) }
     }
 }

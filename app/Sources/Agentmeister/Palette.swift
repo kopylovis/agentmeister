@@ -242,6 +242,13 @@ struct PaletteView: View {
                 workspace.closeAsking(tab.id)
             })
         }
+        if !workspace.previousTabs.isEmpty {
+            out.append(PaletteItem(id: "a-previous-tabs", group: .tools, title: l.t("Вернуть прошлые вкладки", "Reopen previous tabs"),
+                                   detail: PreviousTabsRow.count(workspace.previousTabs.count, l)) {
+                ui.projectScreen = nil
+                workspace.reopenPrevious()
+            })
+        }
         out.append(PaletteItem(id: "a-parallel", group: .thisSession, title: l.t("Параллельная задача", "Parallel task"),
                                detail: l.t("своя ветка и worktree", "own branch and worktree"), shortcut: keys.label(.parallel), remember: true) {
             ui.newSessionProject = workspace.current?.spec.projectPath
