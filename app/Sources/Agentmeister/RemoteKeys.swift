@@ -98,6 +98,59 @@ struct RelayRequest: Decodable, Identifiable, Equatable {
     var at: Double = 0
 }
 
+/// Как дела у самого ретранслятора. Старый о себе не рассказывает.
+struct RelayStatus: Decodable, Equatable {
+    /// Отправки одного вида за сутки. Поля нет, если ретранслятор их не умеет.
+    struct Sent: Decodable, Equatable {
+        var sent: Int
+        var failed: Int
+        /// Последняя ошибка коротко и когда она была.
+        var error: String? = nil
+        var at: Double? = nil
+    }
+
+    var version: String? = nil
+    var build: String? = nil
+    /// Секунд с запуска.
+    var uptime: Double = 0
+    var macs: Int = 0
+    var phones: Int = 0
+    var push: Sent? = nil
+    var mail: Sent? = nil
+    var notify: Sent? = nil
+
+    var failed: Int { [push, mail, notify].reduce(0) { $0 + ($1?.failed ?? 0) } }
+
+    func title(_ l: L) -> String {
+        let minutes = Int(uptime) / 60, hours = minutes / 60, days = hours / 24
+        return l.t("Работает ", "Up ") + (days > 0 ? l.count(days, "день", "дня", "дней", "day", "days")
+            : hours > 0 ? l.count(hours, "час", "часа", "часов", "hour", "hours")
+            : l.count(minutes, "минуту", "минуты", "минут", "minute", "minutes"))
+    }
+
+    struct Line: Equatable { let text: String; var bad = false }
+
+    /// Числа карточки. Причина последней ошибки идет отдельной строкой, см. [trouble].
+    func lines(_ l: L) -> [Line] {
+        var out = [Line(text: l.t("Подключено Mac: ", "Macs connected: ") + "\(macs)"), Line(text: l.t("Телефонов: ", "Phones: ") + "\(phones)")]
+        for (sent, name) in [(push, l.t("Push за сутки: ", "Push in 24 hours: ")), (mail, l.t("Писем за сутки: ", "Emails in 24 hours: "))] {
+            guard let sent else { continue }
+            out.append(Line(text: name + "\(sent.sent)"))
+            out.append(Line(text: l.t("Не ушло: ", "Failed: ") + "\(sent.failed)", bad: sent.failed > 0))
+        }
+        return out
+    }
+
+    /// Последняя ошибка из всех видов, "Push в 14:05: 404 Not Found".
+    func trouble(_ l: L) -> String? {
+        let kinds = [(push, "Push"), (mail, l.t("Письмо", "Email")), (notify, l.t("Уведомление о заявке", "Request notification"))]
+        guard let last = kinds.filter({ ($0.0?.failed ?? 0) > 0 && $0.0?.error != nil }).max(by: { ($0.0?.at ?? 0) < ($1.0?.at ?? 0) }),
+              let error = last.0?.error, let at = last.0?.at else { return nil }
+        let time = Date(timeIntervalSince1970: at).formatted(.dateTime.hour().minute().locale(l.locale))
+        return l.t("\(last.1) в \(time): ", "\(last.1) at \(time): ") + error
+    }
+}
+
 struct RelayKeyList: Decodable, Equatable {
     /// Ретранслятор не пускает Mac без ключа (relay.py --require-key).
     var required: Bool
@@ -107,6 +160,7 @@ struct RelayKeyList: Decodable, Equatable {
     var defaults: RelayLimits? = nil
     /// Ретранслятор сам отправляет письмо с ключом, выданным по заявке (relay.py --mail-file).
     var mail: Bool? = nil
+    var status: RelayStatus? = nil
 
     static func parse(_ text: String) -> RelayKeyList? {
         try? JSONDecoder().decode(RelayKeyList.self, from: Data(text.utf8))
@@ -194,6 +248,37 @@ enum RelayKeyTask: Identifiable {
     }
 }
 
+/// Состояние ретранслятора над списком ключей: какая версия стоит, сколько подключено и уходят ли push и письма.
+struct RelayStatusCard: View {
+    let status: RelayStatus
+    let l: L
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Circle().fill(status.failed > 0 ? Ink.amberDot : Ink.tealDot).frame(width: 8, height: 8)
+                Text(verbatim: status.title(l)).font(.system(size: 13, weight: .medium))
+                Spacer(minLength: 12)
+                if let version = status.version {
+                    Text(verbatim: l.t("версия ", "version ") + version).font(.system(size: 11)).foregroundStyle(Ink.muted)
+                        .textSelection(.enabled).help(status.build ?? "")
+                }
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], alignment: .leading, spacing: 4) {
+                ForEach(Array(status.lines(l).enumerated()), id: \.offset) { _, line in
+                    Text(verbatim: line.text).font(.system(size: 12)).monospacedDigit().foregroundStyle(line.bad ? Ink.amber : Ink.muted)
+                }
+            }
+            if let trouble = status.trouble(l) {
+                Text(verbatim: trouble).font(.system(size: 11)).foregroundStyle(Ink.amber).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Ink.card))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.hairline))
+    }
+}
+
 /// Кому хозяин ретранслятора дал к нему доступ: выдать ключ, посмотреть, кто подключался, поменять пределы, отозвать.
 struct RelayKeysSection: View {
     let l: L
@@ -233,6 +318,7 @@ struct RelayKeysSection: View {
                 Text(error).font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled)
             }
             if let list {
+                if let status = list.status { RelayStatusCard(status: status, l: l) }
                 if !list.required {
                     Label(l.t("Сейчас ретранслятор пускает и без ключа, он запущен без --require-key", "The relay currently lets Macs in without a key, it runs without --require-key"),
                           systemImage: "lock.open").font(.system(size: 12)).foregroundStyle(Ink.amber)
@@ -324,7 +410,9 @@ struct RelayKeysSection: View {
                 RelayKey(id: "1f2e3d4c", name: l.t("Анна, дизайн", "Anna, design"), seen: now, online: 1, onlinePhones: 1),
                 RelayKey(id: "5b6a7988", name: "max@example.com", limits: RelayLimits(macs: 1, phones: 2, rate: 1_000_000)),
             ], requests: [RelayRequest(id: "9c8d7e6f", email: "kim@example.com",
-                                       about: l.t("Пишу на Kotlin, хочу отвечать агентам с телефона в дороге", "Kotlin developer, I'd like to answer agents from my phone on the go"))], mail: true)
+                                       about: l.t("Пишу на Kotlin, хочу отвечать агентам с телефона в дороге", "Kotlin developer, I'd like to answer agents from my phone on the go"))], mail: true,
+               status: RelayStatus(version: "1.84.1", build: "9f3c21ab", uptime: 6 * 86400 + 5400, macs: 3, phones: 5,
+                                   push: .init(sent: 214, failed: 2, error: "HTTP 503", at: now - 3 * 3600), mail: .init(sent: 1, failed: 0)))
             return
         }
         let before = edits
