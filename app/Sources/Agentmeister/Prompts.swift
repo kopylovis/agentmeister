@@ -233,6 +233,8 @@ final class PromptIndex: @unchecked Sendable {
 /// к картинкам) запросами не считаются.
 enum SessionPrompts {
     private final class Cursor {
+        /// Свой у каждой переписки: чтение большой не держит остальные.
+        let lock = NSLock()
         var offset: UInt64 = 0
         var prompts: [SessionPrompt] = []
     }
@@ -249,34 +251,34 @@ enum SessionPrompts {
 
     static func list(_ sessionId: String, agent: LaunchSpec.Agent) -> [SessionPrompt] {
         let path = agent == .codex ? SessionContext.codexFile(sessionId) : SessionContext.file(sessionId)
-        guard let path, let handle = FileHandle(forReadingAtPath: path) else { return [] }
-        defer { try? handle.close() }
-        lock.lock()
-        defer { lock.unlock() }
-        let cursor = cursors[path] ?? Cursor()
-        cursors[path] = cursor
-        let size = (try? handle.seekToEnd()) ?? 0
+        return path.map { list(path: $0, agent: agent) } ?? []
+    }
+
+    static func list(path: String, agent: LaunchSpec.Agent) -> [SessionPrompt] {
+        guard let size = TranscriptLines.size(path) else { return [] }
+        let cursor = lock.withLock {
+            let cursor = cursors[path] ?? Cursor()
+            cursors[path] = cursor
+            return cursor
+        }
+        cursor.lock.lock()
+        defer { cursor.lock.unlock() }
         if size < cursor.offset {
             cursor.offset = 0
             cursor.prompts = []
         }
         guard size > cursor.offset else { return cursor.prompts }
-        try? handle.seek(toOffset: cursor.offset)
-        guard let data = try? handle.readToEnd(), let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")) else { return cursor.prompts }
-        let complete = data[data.startIndex...lastNewline]
-        cursor.offset += UInt64(complete.count)
-        for line in complete.split(separator: UInt8(ascii: "\n")) {
-            let raw = Data(line)
+        cursor.offset = TranscriptLines.read(path, from: cursor.offset) { raw in
             // запросы пользователя: до JSON отсеиваем по байтам ответы модели, вывод инструментов и картинки.
             // Строка переписки бывает в мегабайты, а при первом открытии большой сессии читается весь файл
             if agent == .codex {
-                guard TranscriptBytes.contains(raw, "\"user_message\"") || TranscriptBytes.contains(raw, "\"UserMessage\"") else { continue }
+                guard TranscriptBytes.contains(raw, "\"user_message\"") || TranscriptBytes.contains(raw, "\"UserMessage\"") else { return }
             } else {
-                guard TranscriptBytes.contains(raw, "\"user\""), !TranscriptBytes.contains(raw, "\"tool_result\"") else { continue }
+                guard TranscriptBytes.contains(raw, "\"user\""), !TranscriptBytes.contains(raw, "\"tool_result\"") else { return }
             }
-            guard let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else { continue }
+            guard let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else { return }
             let content = agent == .codex ? codexText(o) : claudeText(o)
-            guard let text = content?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { continue }
+            guard let text = content?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
             let date = (o["timestamp"] as? String).flatMap { iso.date(from: $0) } ?? Date()
             cursor.prompts.append(SessionPrompt(text: text, date: date, agent: agent))
         }
@@ -456,7 +458,7 @@ extension TerminalTab {
 /// Закрепленный запрос над терминалом вкладки агента. Пока окно впереди, раз в 150 мс перечитывает запросы, за
 /// неактивным окном реже, а за скрытым не перечитывает.
 struct StickyPromptBar: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     let tab: TerminalTab
     @ObservedObject private var model: PromptModel
     @State private var listing = false
@@ -466,7 +468,7 @@ struct StickyPromptBar: View {
         _model = ObservedObject(wrappedValue: tab.prompts)
     }
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     var body: some View {
         ZStack(alignment: .top) {

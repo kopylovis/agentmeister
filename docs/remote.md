@@ -44,8 +44,9 @@ The Mac and the phone meet on a relay. By default it is the shared `relay.monoro
 ([ask for one](https://remote.monoroh.com/access/)). You can also run your own `remote/relay/relay.py` behind TLS (see
 [`remote/relay/README.md`](../remote/relay/README.md)).
 
-The relay only connects them and sees neither content nor which phone connected, because the two talk Noise
-([`remote/PROTOCOL.md`](../remote/PROTOCOL.md)). The Mac connects out to it, and the app opens no listening port.
+The relay only connects them. It can't read the content or see device names, because the two talk Noise
+([`remote/PROTOCOL.md`](../remote/PROTOCOL.md)). It does see IP addresses, when and how much you use it, and can tell your
+devices apart, since each one logs in with its own token. The Mac connects out to it, and the app opens no listening port.
 
 ### Tabs and prompts
 

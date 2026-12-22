@@ -17,6 +17,20 @@ import proxy
 import proxy_sandbox
 import host_run
 
+# proxy.run переносит выключатели защиты в закрытый файл рядом с config: настоящие настройки тесты не трогают
+_CONFIG_DIR = tempfile.TemporaryDirectory()
+_CONFIG = patch.object(proxy.mnrhlib, "CONFIG", os.path.join(_CONFIG_DIR.name, "config"))
+
+
+def setUpModule():
+    _CONFIG.start()
+
+
+def tearDownModule():
+    _CONFIG.stop()
+    _CONFIG_DIR.cleanup()
+
+
 
 class ProxySetup(unittest.TestCase):
     def test_failed_subscription_restores_all_four_files(self):

@@ -4,13 +4,13 @@ import SwiftUI
 /// Лист с выводом команды agentmeister вместо вкладки терминала: что идет, сколько, чем кончилось.
 /// Пока команда идет, ее можно остановить или скрыть лист, она продолжит работать.
 struct CommandSheet: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var workspace: Workspace
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var run: CommandRun
     @State private var copied = false
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

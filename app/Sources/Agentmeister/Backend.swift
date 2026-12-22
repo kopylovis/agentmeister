@@ -645,6 +645,18 @@ struct SessionPreview: Decodable {
     var agent: String? = nil
 }
 
+/// Открытые сессии из реестра Claude Code. Отдельно от Backend.state: статусы меняются раз в несколько секунд, пока
+/// агенты работают, и с ними перерисовывалось бы все, что следит за Backend, а нужны они списку вкладок и сессий.
+@MainActor
+final class LiveSessions: ObservableObject {
+    static let shared = LiveSessions()
+    @Published private(set) var list: [AppState.Live] = []
+
+    func set(_ fresh: [AppState.Live]) {
+        if fresh != list { list = fresh }
+    }
+}
+
 /// Раз в несколько секунд спрашивает agentmeister app-state и раздает результат окнам.
 @MainActor
 final class Backend: ObservableObject {
@@ -730,10 +742,10 @@ final class Backend: ObservableObject {
     private func churnDemo() {
         churnTick += 1
         let tabs = Workspace.main?.tabs.filter { $0.running && $0.spec.claudeSession } ?? []
-        state.live = tabs.enumerated().map { i, tab in
+        LiveSessions.shared.set(tabs.enumerated().map { i, tab in
             AppState.Live(sessionId: "demo-churn-\(i)", pid: tab.shellPid, cwd: tab.spec.projectPath,
                           status: (i + churnTick) % 2 == 0 ? "busy" : "waiting", name: nil, bridgeSessionId: nil)
-        }
+        })
         refreshSoon()
     }
 
@@ -742,12 +754,13 @@ final class Backend: ObservableObject {
             let live = Self.readLive()
             await MainActor.run {
                 // Remote Control тоже: кнопка панели сессии показывает, подключена ли сессия на самом деле
-                let before = Dictionary(self.state.live.compactMap { r in r.sessionId.map { ($0, (r.status ?? "") + " " + (r.bridgeSessionId ?? "")) } },
+                let old = LiveSessions.shared.list
+                let before = Dictionary(old.compactMap { r in r.sessionId.map { ($0, (r.status ?? "") + " " + (r.bridgeSessionId ?? "")) } },
                                         uniquingKeysWith: { a, _ in a })
                 let after = Dictionary(live.compactMap { r in r.sessionId.map { ($0, (r.status ?? "") + " " + (r.bridgeSessionId ?? "")) } },
                                        uniquingKeysWith: { a, _ in a })
-                guard before != after || self.state.live.map(\.pid) != live.map(\.pid) else { return }
-                self.state.live = live
+                guard before != after || old.map(\.pid) != live.map(\.pid) else { return }
+                LiveSessions.shared.set(live)
                 self.refreshSoon()
             }
         }
@@ -776,7 +789,7 @@ final class Backend: ObservableObject {
     /// сама команда входа за секунду до страницы, и страны выхода (а с ней пояса и языка) в прошлом опросе еще нет.
     func freshProxy() async -> AppState.Proxy? {
         let result = await Task.detached(priority: .userInitiated) {
-            Self.run(["app-state"]).flatMap { data in Result { try Self.decodeState(data) } }
+            Self.run(["app-state"], timeout: Self.stateTimeout).flatMap { data in Result { try Self.decodeState(data) } }
         }.value
         guard case .success(let state) = result else { return ProxyBrowser.shared.proxy }
         ProxyBrowser.shared.proxy = state.proxy
@@ -797,14 +810,15 @@ final class Backend: ObservableObject {
         }
         loading = true
         Task.detached(priority: .utility) {
-            let result = Self.run(["app-state"]).flatMap { data in Result { try Self.decodeState(data) } }
+            let result = Self.run(["app-state"], timeout: Self.stateTimeout).flatMap { data in Result { try Self.decodeState(data) } }
             await MainActor.run {
                 self.loading = false
                 switch result {
                 case .success(var state):
                     let previous = self.state.proxy
                     // в демо live нет в app-state.json, его дает churnDemo
-                    if Demo.churn { state.live = self.state.live }
+                    if !Demo.churn { LiveSessions.shared.set(state.live) }
+                    state.live = []
                     // Каждая публикация перерисовывает все, что следит за Backend. Ответ раз в минуту и после каждой
                     // смены статуса чаще всего такой же, как прошлый
                     if state != self.state { self.state = state }
@@ -960,17 +974,14 @@ final class Backend: ObservableObject {
         task.executableURL = URL(fileURLWithPath: LoginEnvironment.agentmeister)
         task.arguments = args
         task.environment = LoginEnvironment.shared
-        let out = Pipe()
-        task.standardOutput = out
-        task.standardError = out
-        task.standardInput = FileHandle.nullDevice
+        return text(of: task)
+    }
+
+    nonisolated private static func text(of task: Process, input: String? = nil) -> (ok: Bool, text: String) {
         do {
-            try task.run()
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            let text = String(decoding: data, as: UTF8.self)
-                .replacingOccurrences(of: "\u{1b}\\[[0-9;]*m", with: "", options: .regularExpression)
-            return (task.terminationStatus == 0, text.trimmingCharacters(in: .whitespacesAndNewlines))
+            let out = try Subprocess.start(task, merge: true, input: input.map { Data(($0 + "\n").utf8) }).finish()
+            let text = out.text.replacingOccurrences(of: "\u{1b}\\[[0-9;]*m", with: "", options: .regularExpression)
+            return (out.status == 0, text.trimmingCharacters(in: .whitespacesAndNewlines))
         } catch {
             return (false, error.localizedDescription)
         }
@@ -984,25 +995,15 @@ final class Backend: ObservableObject {
         task.executableURL = URL(fileURLWithPath: LoginEnvironment.agentmeister)
         task.arguments = args
         task.environment = LoginEnvironment.shared
-        let out = Pipe(), inPipe = Pipe()
-        task.standardOutput = out
-        task.standardError = out
-        task.standardInput = inPipe
-        do {
-            try task.run()
-            inPipe.fileHandleForWriting.write(Data((input + "\n").utf8))
-            try? inPipe.fileHandleForWriting.close()
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            let text = String(decoding: data, as: UTF8.self)
-                .replacingOccurrences(of: "\u{1b}\\[[0-9;]*m", with: "", options: .regularExpression)
-            return (task.terminationStatus == 0, text.trimmingCharacters(in: .whitespacesAndNewlines))
-        } catch {
-            return (false, error.localizedDescription)
-        }
+        return text(of: task, input: input)
     }
 
-    nonisolated static func run(_ args: [String], handle: RunHandle? = nil) -> Result<Data, Error> {
+    /// Сколько ждать app-state. Обычно это секунда-две; дольше минуты он идет, только если на чем-то завис, и тогда
+    /// окно показывает ошибку и спрашивает снова, а не остается без проектов и сессий.
+    nonisolated static let stateTimeout: TimeInterval = 60
+
+    /// timeout nil: команда идет, сколько ей нужно.
+    nonisolated static func run(_ args: [String], handle: RunHandle? = nil, timeout: TimeInterval? = nil) -> Result<Data, Error> {
         if Demo.active { return Demo.response(args) }  // демо для скриншотов: готовые ответы, ничего не запускается
         guard LoginEnvironment.found else {
             return .failure(NSError(domain: "agentmeister", code: 127, userInfo: [NSLocalizedDescriptionKey:
@@ -1012,22 +1013,18 @@ final class Backend: ObservableObject {
         task.executableURL = URL(fileURLWithPath: LoginEnvironment.agentmeister)
         task.arguments = args
         task.environment = LoginEnvironment.shared
-        let out = Pipe()
-        task.standardOutput = out
-        task.standardError = FileHandle.nullDevice
-        task.standardInput = FileHandle.nullDevice
         if let handle, !handle.attach(task) { return .failure(CancellationError()) }
         do {
-            try task.run()
-            // отмена могла прийти между attach и run, пока процесс еще не шел
+            let running = try Subprocess.start(task)
+            // отмена могла прийти между attach и start, пока процесс еще не шел
             if handle?.isCancelled == true { task.terminate() }
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            if task.terminationStatus != 0 {
-                return .failure(NSError(domain: "agentmeister", code: Int(task.terminationStatus),
-                                        userInfo: [NSLocalizedDescriptionKey: "agentmeister \(args.joined(separator: " ")) exited with code \(task.terminationStatus)"]))
+            let out = running.finish(timeout: timeout)
+            if out.status != 0 {
+                let why = out.timedOut ? "didn't answer in \(Int(timeout ?? 0)) s" : "exited with code \(out.status)"
+                return .failure(NSError(domain: "agentmeister", code: Int(out.status),
+                                        userInfo: [NSLocalizedDescriptionKey: "agentmeister \(args.joined(separator: " ")) \(why)"]))
             }
-            return .success(data)
+            return .success(out.data)
         } catch {
             return .failure(error)
         }

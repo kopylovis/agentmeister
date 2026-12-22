@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 
 HOME = os.path.expanduser("~")
 # Папка Claude Code; MNRH_CLAUDE_HOME подменяет ее в тестах
@@ -100,6 +101,32 @@ def write_json(path, data, mode=None, newline=False, **dump):
         raise
 
 
+LOG_LIMIT = 1 << 20  # журнал длиннее обрезается до последней половины
+
+
+def add_log(path, text):
+    """Строка со временем в конец журнала. Папку не заводит: нет ее, нет и журнала."""
+    try:
+        with open(path, "a", encoding="utf-8", errors="replace") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
+            if f.tell() <= LOG_LIMIT:
+                return
+        with open(path, "rb") as f:
+            f.seek(-LOG_LIMIT // 2, os.SEEK_END)
+            f.readline()  # начало первой строки осталось за границей
+            keep = f.read()
+        tmp = f"{path}.{os.getpid()}.tmp"
+        try:
+            with open(tmp, "wb") as f:
+                os.fchmod(f.fileno(), os.stat(path).st_mode & 0o777)
+                f.write(keep)
+            os.replace(tmp, path)
+        except OSError:
+            os.remove(tmp)
+    except OSError:
+        pass
+
+
 def hook_command(sub):
     agentmeister = shutil.which("agentmeister") or os.path.join(ROOT, "bin", "agentmeister")
     return f"{shlex.quote(agentmeister)} {sub}"
@@ -141,6 +168,12 @@ def parse_env(env=None):
     env.pop("LC_ALL", None)
     env["LC_NUMERIC"] = "C"
     return env
+
+
+# git для опроса репозитория: приложение и команды зовут его вне песочницы, а .git/config мог записать агент из нее или
+# принести чужой архив. core.fsmonitor запускает программу на каждом status, log.showSignature зовет gpg.program на log.
+# Фильтры clean так не закрыть. Вызовам, которые просят diff, добавлять --no-ext-diff и --no-textconv.
+GIT = ["git", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false"]
 
 
 def run(cmd, timeout=30, env=None):
@@ -294,17 +327,70 @@ def badge(name, data=None, refresh=False):
         pass
 
 
-def read_config():
+def read_keys(path):
+    """Строки ключ=значение из файла. OSError, если его не прочитать."""
     conf = {}
-    try:
-        with open(CONFIG) as f:
-            for line in f:
-                key, sep, value = line.strip().partition("=")
-                if sep:
-                    conf[key.strip()] = value.strip()
-    except OSError:
-        pass
+    with open(path, encoding="utf-8", errors="surrogateescape") as f:
+        for line in f:
+            key, sep, value = line.strip().partition("=")
+            if sep:
+                conf[key.strip()] = value.strip()
     return conf
+
+
+def read_config():
+    try:
+        return read_keys(CONFIG)
+    except OSError:
+        return {}
+
+
+# Выключатели защиты лежат не в config, а в папке proxy: config сессии из песочницы открыт на запись, и она выключила бы
+# guard или строгий режим всем следующим сессиям. Папка proxy закрыта (proxy.sandbox_profile_lines).
+SWITCH_KEYS = ("guard", "guard_skip", "guard_secrets", "proxy_strict", "proxy_check_url", "proxy_probe_url")
+SWITCH_HEAD = "# Защита agentmeister. Меняют ее agentmeister guard и agentmeister proxy, сессии через proxy файл закрыт.\n"
+
+
+class SwitchesClosed(OSError):
+    """Файл выключателей не записать: из песочницы proxy он закрыт."""
+
+    def __str__(self):
+        return tr("защиту из сессии через proxy не поменять. Выполни команду в обычном терминале или поменяй в "
+                  "Настройках Agentmeister",
+                  "a proxied session can't change protection settings. Run the command in a regular terminal or change "
+                  "them in Agentmeister Settings")
+
+
+def switches_path():
+    return os.path.join(os.path.dirname(CONFIG), "proxy", "switches")
+
+
+def read_switches():
+    """Выключатели защиты. Пока файла нет (прежняя версия, сессий через proxy не было), они в config."""
+    try:
+        return read_keys(switches_path())
+    except OSError:
+        return {k: v for k, v in read_config().items() if k in SWITCH_KEYS}
+
+
+def migrate_switches():
+    """Перенести выключатели из config в закрытый файл. Лаунчер зовет это до песочницы, поэтому сессия их уже не
+    поменяет. Строки в config остаются для agentmeister прежней версии, эта их больше не читает."""
+    path = switches_path()
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        old = read_switches()
+        write_text(path, SWITCH_HEAD + "".join(f"{k}={old[k]}\n" for k in SWITCH_KEYS if k in old))
+
+
+def write_switches(**values):
+    """Поменять выключатели, None возвращает значение по умолчанию. SwitchesClosed, если файл закрыт."""
+    try:
+        migrate_switches()
+        write_keys(switches_path(), values)
+    except OSError as e:
+        raise SwitchesClosed(e.errno, e.strerror, e.filename) from e
+    write_config(**values)
 
 
 def user_env(name):
@@ -323,9 +409,13 @@ def config_int(key, default, low, high):
 
 def write_config(**values):
     """Поменять ключи в config, None убирает ключ. Остальные строки, и комментарии тоже, остаются как были."""
-    with locked(CONFIG):
+    write_keys(CONFIG, values)
+
+
+def write_keys(path, values):
+    with locked(path):
         try:
-            with open(CONFIG, encoding="utf-8", errors="surrogateescape") as f:
+            with open(path, encoding="utf-8", errors="surrogateescape") as f:
                 lines = f.read().rstrip("\n").split("\n")
         except FileNotFoundError:
             lines = []
@@ -338,7 +428,7 @@ def write_config(**values):
             elif left.get(key) is not None:
                 out.append(f"{key}={left.pop(key)}")
         out += [f"{key}={value}" for key, value in left.items() if value is not None]
-        write_text(CONFIG, "".join(line + "\n" for line in out))
+        write_text(path, "".join(line + "\n" for line in out))
 
 
 def projects_dirs():

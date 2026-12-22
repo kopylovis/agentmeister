@@ -99,13 +99,14 @@ text.
 
 ## Guarding secrets and destructive commands
 
-`agentmeister guard` is a `PreToolUse` hook that watches three things.
+`agentmeister guard` is a `PreToolUse` hook that watches four things.
 
 | Rule | What |
 |---|---|
-| `secrets-read` | reading or editing `.env*` (except `.example` and similar), `*.p8`, `*.p12`, `*.pfx`, `*.pem`, `*.key`, `*.jks`, `*.keystore`, `*.mobileprovision`, private SSH keys, `*service-account*.json`, `*credentials*.json`, `keystore.properties`, `signing.properties`, `.netrc`, `.npmrc`, `.pypirc`; `security find-*-password -w` |
+| `secrets-read` | reading or editing `.env*` (except `.example` and similar), `*.p8`, `*.p12`, `*.pfx`, `*.pem`, `*.key`, `*.jks`, `*.keystore`, `*.mobileprovision`, private SSH keys, `*service-account*.json`, `*credentials*.json`, `keystore.properties`, `signing.properties`, `.netrc`, `.npmrc`, `.pypirc`; `security find-*-password -w`; and passing such a file to any other command (`jq . .env`, `tar`, `curl -T`), except harmless ones: `ls`, `chmod`, `mv`, `git add`, `ssh -i`, signing and uploading tools |
 | `secrets-delete` | `rm`, `rmdir`, `unlink`, `shred`, `trash` on a key file or a folder that holds keys (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, the keychain, `fastlane/` with `.p8` and JSON…); `security delete-*` |
-| `destructive` | `git reset --hard`; `git push --force`, `-f`, `--force-with-lease` or a `+branch` refspec to any remote; `git clean -f` with `-d` or `-x`; `git checkout -- .`, `git checkout -f`, `git restore .` (not `--staged` alone); `git branch -D`; `rm -r` of a path outside the project, of the project root itself or of `~` (temp folders, `~/.cache`, `~/Library/Caches` and DerivedData are fine); `curl`/`wget … \| sh`, `bash`, `zsh` or `python` reading the script from stdin, and `bash -c "$(curl …)"`; `dd of=/dev/disk…`; `diskutil erase*`; `mkfs`; `chmod`/`chown -R` of `/`, `~` or system folders |
+| `destructive` | `git reset --hard`; `git push --force`, `-f`, `--force-with-lease` or a `+branch` refspec to any remote; deleting a branch on the server (`git push origin :main`, `--delete`, `--mirror`, `--prune`); `git stash clear` and `drop`; `git clean -f` with `-d` or `-x`; `git checkout -- .`, `git checkout -f`, `git restore .` (not `--staged` alone); `git branch -D`; `rm -r` of a path outside the project, of the project root itself or of `~` (temp folders, `~/.cache`, `~/Library/Caches` and DerivedData are fine); `find … -delete` or `-exec rm` in the same places (files of the project picked by name are fine); `curl`/`wget … \| sh`, `bash`, `zsh` or `python` reading the script from stdin, and `bash -c "$(curl …)"`; `dd of=/dev/disk…`; `diskutil erase*`; `mkfs`; `chmod`/`chown -R` of `/`, `~` or system folders |
+| `protection` | turning protection off: `agentmeister guard off`, `guard skip`, `guard secret remove`, `agentmeister proxy strict off`, `proxy check-url` and `probe-url`, and any edit of the file with these settings |
 
 The project is the git root above Claude's working folder (or the folder itself outside git). A session started in `~`
 has no project, so any `rm -r` outside temp folders asks. Commands are found inside `bash -c`, `sh -c`, `zsh -c` and
@@ -127,6 +128,12 @@ the model can't answer for you.
 shows recent hits. The built-in secrets lean toward mobile work (keystores, .p8, fastlane).
 `agentmeister guard secret add '*.tfvars'` or `guard secret add ~/.kube/config` adds your own, and a trailing `/`
 covers a whole folder.
+
+These settings and strict mode live in `~/.config/agentmeister/proxy/switches`, not in `config`: the sandbox of a
+proxied session can't write to that folder, so a session can't turn protection off for the next one. From such a
+session `guard off` and the like say so and change nothing. Use a regular terminal or Settings. Values from `config`
+move there by themselves with the first proxied session; the lines in `config` stay only for older agentmeister
+versions.
 
 How guard works in Codex and Antigravity is in [codex.md](codex.md), and in Ori Code in
 [proxy.md](proxy.md#guard-in-ori-tabs).

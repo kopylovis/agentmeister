@@ -15,7 +15,7 @@ Proxy Manager.
 # a user that can't log in, and the folders
 useradd --system --home /nonexistent --shell /usr/sbin/nologin amrelay
 install -d -m 755 /opt/agentmeister-relay
-install -m 644 relay.py letter-icon.png /opt/agentmeister-relay/
+install -m 644 relay.py letter-icon.png ../../VERSION /opt/agentmeister-relay/
 install -d -m 700 -o amrelay /etc/agentmeister-relay
 
 # the admin token, you paste it into Agentmeister on the Mac once
@@ -32,6 +32,10 @@ curl -fsS http://127.0.0.1:8790/healthz
 If the relay listens on a LAN address instead of `127.0.0.1`, for example because the reverse proxy is on another
 machine, close the port in the firewall for everyone except the reverse proxy.
 
+The unit raises the limit of open files (`LimitNOFILE`), because every connection takes one. If your unit is older, copy
+that line and the `SystemCallFilter`, `ProtectProc` and `UMask` lines into it. The relay itself keeps at most 200
+connections that haven't logged in yet, and past that closes the oldest one of the address that has the most.
+
 ## Docker
 
 ```sh
@@ -42,6 +46,23 @@ docker build -t agentmeister-relay remote/relay
 docker run -d --restart unless-stopped --name agentmeister-relay -p 127.0.0.1:8790:8790 \
   -v /etc/agentmeister-relay:/etc/agentmeister-relay:ro agentmeister-relay --origin https://relay.example
 ```
+
+## Updating
+
+`make relay-deploy` copies `relay.py`, `letter-icon.png` and `VERSION` from this repository to the server, restarts the
+unit and checks that it answers. If it doesn't come up within 15 seconds, the previous files go back. The unit, the keys
+and the settings aren't touched, copy changes to the unit yourself. Macs and phones reconnect on their own in a few
+seconds.
+
+```sh
+git config agentmeister.relay "ssh root@relay.example"             # once: how to get in as root
+git config agentmeister.relay "ssh <host> pct exec <id> --"        # or into a Proxmox container
+make relay-deploy
+```
+
+`RELAY_DIR` and `RELAY_UNIT` set another folder and unit. In Docker, rebuild the image with
+`--build-arg VERSION="$(cat VERSION)"`. The version, uptime, connections and failed push, emails and notifications are
+in Settings › Remote access › Relay keys and in `agentmeister remote keys`.
 
 ## Private or shared
 

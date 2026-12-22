@@ -15,6 +15,10 @@ The restriction takes effect at launch. To apply it to an open session, exit and
 that `open_claude` and `/parallel` open from such a session also go through the server. Other Mac applications keep
 their own network settings.
 
+A restart or a restore asked for from inside the sandbox can't loosen it. Without a receipt that only a session outside
+the sandbox can write, the session comes back through the proxy, at least as strict as its tab was launched, and flags
+like `--dangerously-skip-permissions` or `--settings` stay only if the tab was launched with them.
+
 ### Claude Code
 
 Claude sends Anthropic API requests through local mihomo, including away from home when the configured upstream is
@@ -178,7 +182,8 @@ or to the next one in the order), the watcher closes that subscription right awa
 through a separate probe port that sessions can't reach, and opens it again only if the country is right.
 
 Otherwise it pins a live server of the right country from the same subscription. If there is none, it keeps the
-subscription closed and looks again every 5 minutes. Requests are refused as if the servers were down, and new
+subscription closed and looks again every 5 minutes, or after 30 seconds and then less and less often if a server's
+country couldn't be found out (say, the network blinked). Requests are refused as if the servers were down, and new
 sessions through it don't start. A closed subscription shows up in `agentmeister proxy`, as "closed" under the tab and
 as a warning in the app.
 
@@ -214,7 +219,8 @@ Direct sessions and host-run commands drop this `TZ` and get the Mac's `LANG` an
 `agentmeister <project> -x --strict` (or `-x <sub> --strict`) gives Claude Code no direct network at all. The sandbox
 allows only localhost and the session's own mihomo port, and closes the system DNS, so the proxy server resolves
 names. `agentmeister proxy strict on` makes every proxied Claude Code session strict, including app tabs and restarts,
-and `off` turns that back off. A strict session opens strict windows (`open_claude`) and restarts strict.
+and `off` turns that back off. A strict session opens strict windows (`open_claude`) and restarts strict. A proxied
+session can't change this setting, only a regular terminal and the app can.
 
 `ssh`, `scp`, `sftp`, and git and rsync over ssh go through mihomo's SOCKS (wrappers in
 `libexec/agentmeister/strict-bin`). `dig` and `nslookup` from `strict-bin` ask DNS through the session's own
@@ -223,6 +229,11 @@ ignore `HTTPS_PROXY` (psql, Gradle without proxy settings), `ping` and `mosh` do
 
 Addresses in private networks (10/8, 172.16/12, 192.168/16, 169.254/16) leave mihomo directly, so the router and home
 machines stay reachable by IP, but not by `.local` names or through Tailscale.
+
+A strict session may show `Not watching Artifact (could not connect)`. Claude Code looks up the live connection's server
+through the system DNS, which strict mode closes, so new comments on the artifact don't arrive on their own. Creating,
+updating and reading artifacts still works. Ask Claude to read the comments, or open a tab without strict mode. Only
+Claude Code itself can fix this, so report it with `/feedback`.
 
 ### Checking strict mode
 

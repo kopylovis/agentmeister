@@ -9,7 +9,6 @@ struct TabAlert: View {
     @EnvironmentObject var ui: UIState
     @ObservedObject var tab: TerminalTab
     @ObservedObject private var updates = AgentUpdateRunner.shared
-    @State private var dismissed: Set<String> = []
     @State private var busy = false
 
     var l: L { L(backend.state.lang) }
@@ -143,7 +142,7 @@ struct TabAlert: View {
                                   NSWorkspace.shared.activateFileViewerSelecting([file])
                               }), secondary: nil, onDismiss: dismiss))
         }
-        return items.first { !dismissed.contains($0.id) }
+        return items.first { !tab.dismissedAlerts.contains($0.id) }
     }
 
     var body: some View {
@@ -172,7 +171,7 @@ struct TabAlert: View {
                     if let onDismiss = item.onDismiss {
                         onDismiss()
                     } else {
-                        dismissed.insert(item.id)
+                        tab.dismissedAlerts.insert(item.id)
                     }
                 } label: {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.muted)

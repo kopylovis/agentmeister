@@ -239,7 +239,7 @@ struct HeadsUpSheet: View {
         var id: String { "\(self)" }
     }
 
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var workspace: Workspace
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = HeadsUpStore.shared
@@ -251,7 +251,7 @@ struct HeadsUpSheet: View {
         _filter = State(initialValue: initial)
     }
 
-    private var l: L { L(backend.state.lang) }
+    private var l: L { L(lang) }
 
     private func matches(_ e: HeadsUpData.Entry, _ f: Filter) -> Bool {
         switch f {
@@ -499,14 +499,14 @@ struct HeadsUpDetail: View {
 /// Чип заметок сессии во вкладке Claude Code, после чипа proxy. Появляется с первой заметкой этой сессии.
 /// Янтарный с точкой, пока новую заметку не открыли. Клик открывает поповер с заметками сессии.
 struct SessionHeadsUpChip: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var workspace: Workspace
     @ObservedObject var tab: TerminalTab
     @ObservedObject private var store = HeadsUpStore.shared
     @State private var open = false
     @State private var sheet: HeadsUpSheet.Filter?
 
-    private var l: L { L(backend.state.lang) }
+    private var l: L { L(lang) }
 
     var body: some View {
         if tab.spec.agent == .claude, tab.spec.utility == nil, let sid = tab.sessionId {

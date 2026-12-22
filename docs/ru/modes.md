@@ -100,13 +100,14 @@ Claude Code раскрывает вставки `[Pasted text #N]` в файле
 
 ## Защита секретов и опасных команд
 
-Хук `PreToolUse` режима `agentmeister guard` следит за тремя вещами.
+Хук `PreToolUse` режима `agentmeister guard` следит за четырьмя вещами.
 
 | Правило | На что срабатывает |
 |---|---|
-| `secrets-read` | чтение и правка `.env*` (кроме `.example` и т. п.), `*.p8`, `*.p12`, `*.pfx`, `*.pem`, `*.key`, `*.jks`, `*.keystore`, `*.mobileprovision`, приватных ключей SSH, `*service-account*.json`, `*credentials*.json`, `keystore.properties`, `signing.properties`, `.netrc`, `.npmrc`, `.pypirc`; `security find-*-password -w` |
+| `secrets-read` | чтение и правка `.env*` (кроме `.example` и т. п.), `*.p8`, `*.p12`, `*.pfx`, `*.pem`, `*.key`, `*.jks`, `*.keystore`, `*.mobileprovision`, приватных ключей SSH, `*service-account*.json`, `*credentials*.json`, `keystore.properties`, `signing.properties`, `.netrc`, `.npmrc`, `.pypirc`; `security find-*-password -w`; и передача такого файла любой другой команде (`jq . .env`, `tar`, `curl -T`), кроме безвредных: `ls`, `chmod`, `mv`, `git add`, `ssh -i`, программы подписи и выкладки |
 | `secrets-delete` | `rm`, `rmdir`, `unlink`, `shred`, `trash` файла-ключа или папки, где ключи лежат (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, связка ключей, `fastlane/` с `.p8` и JSON…); `security delete-*` |
-| `destructive` | `git reset --hard`; `git push --force`, `-f`, `--force-with-lease` или `+ветка` в любой remote; `git clean -f` с `-d` или `-x`; `git checkout -- .`, `git checkout -f`, `git restore .` (но не только `--staged`); `git branch -D`; `rm -r` пути вне проекта, самого проекта или `~` (временные папки, `~/.cache`, `~/Library/Caches` и DerivedData можно); `curl`/`wget … \| sh`, `bash`, `zsh` или `python`, если скрипт идет со стандартного ввода, и `bash -c "$(curl …)"`; `dd of=/dev/disk…`; `diskutil erase*`; `mkfs`; `chmod`/`chown -R` для `/`, `~` и системных папок |
+| `destructive` | `git reset --hard`; `git push --force`, `-f`, `--force-with-lease` или `+ветка` в любой remote; удаление ветки на сервере (`git push origin :main`, `--delete`, `--mirror`, `--prune`); `git stash clear` и `drop`; `git clean -f` с `-d` или `-x`; `git checkout -- .`, `git checkout -f`, `git restore .` (но не только `--staged`); `git branch -D`; `rm -r` пути вне проекта, самого проекта или `~` (временные папки, `~/.cache`, `~/Library/Caches` и DerivedData можно); `find … -delete` и `-exec rm` в тех же местах (файлы проекта, отобранные по имени, можно); `curl`/`wget … \| sh`, `bash`, `zsh` или `python`, если скрипт идет со стандартного ввода, и `bash -c "$(curl …)"`; `dd of=/dev/disk…`; `diskutil erase*`; `mkfs`; `chmod`/`chown -R` для `/`, `~` и системных папок |
+| `protection` | выключение самой защиты: `agentmeister guard off`, `guard skip`, `guard secret remove`, `agentmeister proxy strict off`, `proxy check-url` и `probe-url`, любая правка файла с этими настройками |
 
 Проектом считается корень git над рабочей папкой Claude, а вне git сама папка. У сессии, запущенной в `~`, проекта
 нет, и любой `rm -r` вне временных папок вызовет вопрос. Команды находятся и внутри `bash -c`, `sh -c`, `zsh -c` и
@@ -128,6 +129,11 @@ guard не отказывает, а спрашивает. В обычном ре
 последние срабатывания. Встроенные секреты заточены под мобильную разработку (keystore, .p8, fastlane). Свои
 добавляет `agentmeister guard secret add '*.tfvars'` или `guard secret add ~/.kube/config`, `/` в конце берет всю
 папку.
+
+Эти настройки и строгий режим лежат в `~/.config/agentmeister/proxy/switches`, а не в `config`: в эту папку песочница
+сессии через proxy писать не дает, поэтому сессия не выключит защиту следующей. `guard off` и другие такие команды из
+нее скажут об этом и ничего не поменяют, нужен обычный терминал или Настройки. Значения из `config` переезжают туда
+сами с первой сессией через proxy, а строки в `config` остаются только для прежних версий agentmeister.
 
 ## Длинный вывод сборок
 

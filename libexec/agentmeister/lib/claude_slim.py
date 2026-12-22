@@ -427,8 +427,8 @@ def backup_base(sid):
 
 
 def backup(path, sid, slim_size, slim_file=None, base=None):
-    """slim_file: сжатый файл, который сейчас встанет на место path. Его inode и sha256 нужны undo: только
-    так видно, что после сжатия файл не переписали (sessions mv меняет cwd и длину строк)."""
+    """slim_file: сжатый файл, который сейчас встанет на место path. Его sha256 нужен undo: только так видно, что
+    после сжатия файл не переписали (sessions mv меняет cwd и длину строк). Inode сверяли прежние версии."""
     gz = (base or backup_base(sid)) + ".jsonl.gz"
     with open(path, "rb") as fi, gzip.open(gz, "wb", compresslevel=1) as fo:
         shutil.copyfileobj(fi, fo, 4 << 20)
@@ -452,7 +452,7 @@ def apply(path, sid, keep=2):
         raise SlimError(tr(f"в сессии меньше {keep} сжатий /compact, сжимать нечего",
                            f"the session has fewer than {keep} /compact, nothing to compact"))
     tmp = path + ".mnrh-slim"
-    base = backup_base(sid)
+    base, copied = backup_base(sid), False
     try:
         stats = write_slim(path, tmp, info, prot)
         if not stats["changed"]:
@@ -463,11 +463,19 @@ def apply(path, sid, keep=2):
             # строки, дописанные после scan, в tmp не попали; заменить файл можно, только пока он того же размера
             stats["before"] = size
             stats["after"] = os.path.getsize(tmp)
+            copied = True
             stats["backup"] = backup(path, sid, stats["after"], tmp, base)
             if os.path.getsize(path) != size:
                 raise SlimError(tr("сессия изменилась во время сжатия, повтори",
                                    "the session changed while compacting, try again"))
             os.replace(tmp, path)
+    except BaseException:
+        # tmp на месте, значит сессия осталась как была: копия ей не нужна, а undo взял бы ее как последнюю и отказал
+        if copied and os.path.exists(tmp):
+            for name in (base + ".jsonl.gz", base + ".json"):
+                if os.path.exists(name):
+                    os.remove(name)
+        raise
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -540,9 +548,9 @@ def undo_file(path, gz):
     try:
         with open(path, "rb") as cur:
             info = os.fstat(cur.fileno())
-            # Claude Code только дописывает строки в конец; первые slim_size байт должны остаться теми, что записал slim
-            if (info.st_dev, info.st_ino) != (meta.get("slim_dev"), meta.get("slim_ino")) \
-                    or info.st_size < meta["slim_size"] or prefix_digest(cur, meta["slim_size"]) != meta["slim_sha256"]:
+            # Claude Code только дописывает строки в конец; первые slim_size байт должны остаться теми, что записал
+            # slim. Inode не сверяем: прошлый undo положил сюда новый файл с тем же началом
+            if info.st_size < meta["slim_size"] or prefix_digest(cur, meta["slim_size"]) != meta["slim_sha256"]:
                 raise rewritten
             with gzip.open(gz, "rb") as fi, open(tmp, "wb") as fo:
                 shutil.copyfileobj(fi, fo, 4 << 20)
@@ -552,8 +560,8 @@ def undo_file(path, gz):
                         break
             added = cur.tell() - meta["slim_size"]
         shutil.copystat(path, tmp)
-        info = os.stat(path)
-        if (info.st_dev, info.st_ino) != (meta["slim_dev"], meta["slim_ino"]) or info.st_size != meta["slim_size"] + added:
+        now = os.stat(path)
+        if not os.path.samestat(now, info) or now.st_size != meta["slim_size"] + added:
             raise SlimError(tr("сессия изменилась во время возврата, повтори",
                                "the session changed while restoring, try again"))
         os.replace(tmp, path)

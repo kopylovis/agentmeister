@@ -26,6 +26,10 @@ final class UIState: ObservableObject {
     /// Агент, с которым откроется лист New session, вместо агента по умолчанию: Ori Code, когда запуск в один
     /// клик пришел без модели. Лист сбрасывает его, когда открылся.
     @Published var newSessionAgent: LaunchSpec.Agent?
+    /// Набранное в листах New session и параллельной задачи, пока вкладка с ним не открылась: Esc закрывает лист, а
+    /// запрос и картинки ждут следующего открытия.
+    var newSessionDraft = SheetDraft()
+    var parallelDraft = SheetDraft()
     /// Лист ⌘T: агент и маршрут новой вкладки в проекте текущей.
     @Published var showNewTab = false
     /// Запуск в один клик, для которого лист ⌘T спрашивает маршрут (режим "спрашивать каждый раз").
@@ -79,6 +83,17 @@ final class UIState: ObservableObject {
     @Published var signingIn: LaunchSpec.Agent?
 }
 
+/// Черновик листа: текст и картинки к нему.
+struct SheetDraft: Equatable {
+    var text = ""
+    var images: [URL] = []
+
+    /// Картинки, которых на диске уже нет (временные из буфера), в лист не возвращаются.
+    func existing(_ exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> SheetDraft {
+        SheetDraft(text: text, images: images.filter { exists($0.path) })
+    }
+}
+
 func tilde(_ path: String) -> String {
     let home = NSHomeDirectory()
     return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
@@ -95,9 +110,6 @@ struct MainView: View {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var agentUpdates = AgentUpdates.shared
     @ObservedObject private var remoteMac = RemoteMacMode.shared
-    /// Секундный опрос запросов фокуса и открытия. Издатель один на все перерисовки: Timer.publish прямо в
-    /// onReceive создавался заново на каждом body и пересоздавал таймер.
-    private static let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var l: L { L(backend.state.lang) }
 
@@ -368,7 +380,7 @@ struct MainView: View {
                      "The agent stops, and the transcript, its file history and its lines in history.jsonl are deleted. This can't be undone. A clean session opens in the tab."))
         }
         .sheet(isPresented: Binding(get: { workspace.pendingRestore != nil },
-                                    set: { if !$0, workspace.pendingRestore != nil { workspace.finishRestore([]) } })) {
+                                    set: { if !$0, let pending = workspace.pendingRestore { workspace.finishRestore([], skipped: pending.specs) } })) {
             if let pending = workspace.pendingRestore { RestoreSheet(pending: pending) }
         }
         .alert(l.t("Сессия уже открыта в другом окне", "The session is already open in another window"),
@@ -378,7 +390,10 @@ struct MainView: View {
             Text(l.t("Она идет в iTerm2, Terminal или другом окне Agentmeister. Второй Claude на той же переписке перемешал бы ответы. Закрой ее там и открой здесь.",
                      "It runs in iTerm2, Terminal or another Agentmeister window. A second Claude on the same transcript would mix up the replies. Close it there and open it here."))
         }
-        .onReceive(backend.$state) { state in workspace.sync(with: state.live) }
+        .onReceive(LiveSessions.shared.$list) { live in workspace.sync(with: live) }
+        .onReceive(backend.$state) { state in
+            if state.hostRun?.running == true { workspace.forgetDismissed("hostrun") }
+        }
         // демо: состояние из файла приходит раньше, чем окно начинает следить за ready
         .onAppear {
             Workspace.openMainWindow = { [openWindow] in openWindow(id: "main") }
@@ -391,7 +406,7 @@ struct MainView: View {
         .onChange(of: backend.ready) {
             guard backend.ready else { return }
             // app-state не ответил совсем: состояние пустое, и списка сессий нет ни у кого
-            workspace.restore(live: backend.state.live, projects: backend.state.projects, sessions: backend.state.sessions,
+            workspace.restore(live: LiveSessions.shared.list, projects: backend.state.projects, sessions: backend.state.sessions,
                               unlisted: backend.lastError == nil ? backend.state.unlistedAgents : [.claude, .codex])
             if Demo.active {
                 showDemoScene()
@@ -487,22 +502,16 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             workspace.writeFront(active: false)
         }
-        .onReceive(Self.tick) { _ in
-            workspace.takeFocusRequest(state: backend.state)
-            workspace.takeOpenRequests(state: backend.state)
-            workspace.trackCodexThreads()
-            workspace.trackOri()
-        }
     }
 
 }
 
 /// Поле "Поиск ⌘K" в тулбаре. Открывает палитру команд, где ищутся вкладки, сессии и действия.
 struct SearchCapsule: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var ui: UIState
     @ObservedObject private var shortcuts = ShortcutStore.shared
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     var body: some View {
         Button {
@@ -627,6 +636,7 @@ struct ProxyPopover: View {
 
 struct Sidebar: View {
     @EnvironmentObject var backend: Backend
+    @ObservedObject private var liveSessions = LiveSessions.shared
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     @State private var expanded: Set<String> = []
@@ -686,7 +696,7 @@ struct Sidebar: View {
     /// тоже. Реестр знает и наши вкладки, поэтому вкладка с известной сессией считается один раз.
     /// В раскрытой группе ноль не показываем.
     private var openSummary: String {
-        let (tabs, others) = workspace.openSessions(backend.state)
+        let (tabs, others) = workspace.openSessions()
         let open = tabs.count + others.count
         let waiting = tabs.filter { $0.status == "waiting" }.count + others.filter { $0.status == "waiting" }.count
         if open == 0 && projectsOpen { return "" }
@@ -995,6 +1005,7 @@ struct FlowLayout: Layout {
 
 struct ProjectRow: View {
     @EnvironmentObject var backend: Backend
+    @ObservedObject private var liveSessions = LiveSessions.shared
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     let project: AppState.Project
@@ -1112,6 +1123,7 @@ struct ProjectRow: View {
 
 struct SessionRow: View {
     @EnvironmentObject var backend: Backend
+    @ObservedObject private var liveSessions = LiveSessions.shared
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     let session: AppState.Session
@@ -1122,7 +1134,7 @@ struct SessionRow: View {
 
     var body: some View {
         let tab = workspace.tabs.first { $0.sessionId == session.id && $0.running }
-        let live = backend.state.live.first { $0.sessionId == session.id }
+        let live = liveSessions.list.first { $0.sessionId == session.id }
         let status = tab?.status ?? live?.status
         // пока открыт экран проекта, выделен он, а не вкладка
         let current = ui.sessionPreview == session.id
@@ -1191,10 +1203,10 @@ struct SessionRow: View {
 // MARK: - Вкладки и терминал
 
 struct DetailView: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var workspace: Workspace
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     @EnvironmentObject var ui: UIState
 
@@ -1204,7 +1216,13 @@ struct DetailView: View {
         } else if let id = ui.sessionPreview {
             SessionPreviewScreen(id: id)
         } else if workspace.tabs.isEmpty {
-            ContentUnavailableView(l.noTabs, systemImage: "terminal", description: Text(l.noTabsHint(ShortcutStore.shared.label(.newSession))))
+            ContentUnavailableView {
+                Label(l.noTabs, systemImage: "terminal")
+            } description: {
+                Text(l.noTabsHint(ShortcutStore.shared.label(.newSession)))
+            } actions: {
+                if !workspace.previousTabs.isEmpty { PreviousTabsRow() }
+            }
         } else {
             VStack(spacing: 10) {
                 TabStrip()
@@ -1826,12 +1844,12 @@ struct DemoSubtasks: View {
 /// Подзадача в ряду: состояние, имя и ветка worktree.
 struct SubtaskChip: View {
     @EnvironmentObject var workspace: Workspace
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject var tab: TerminalTab
     let selected: Bool
     @State private var hover = false
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     /// Ветка из имени вкладки параллельной задачи: "agentmeister · par/drop-files".
     private var branch: String? {
@@ -2093,6 +2111,10 @@ struct InfoBar: View {
     /// Токены в контексте сессии Claude Code, из ее переписки. Читается раз в 10 секунд, как и ветка.
     @State private var context: SessionContext.Usage?
     @State private var contextOpen = false
+    /// Для какой папки снят head и для какой сессии context.
+    @State private var headPath = ""
+    @State private var contextSession: String?
+    @Environment(\.appearsActive) private var appearsActive
     @State private var qrOpen = Demo.active && Demo.scene == "remote-qr"
     @State private var phoneOpen = Demo.active && Demo.scene == "remote-choice"
     @ObservedObject private var remote = RemoteBridge.shared
@@ -2249,8 +2271,11 @@ struct InfoBar: View {
                 .fixedSize()
         }
         .padding(.horizontal, 4)
-        .task(id: tab.sessionId) {
-            context = nil
+        .task(id: "\(tab.sessionId ?? "")|\(appearsActive)") {
+            if contextSession != tab.sessionId {
+                context = nil
+                contextSession = tab.sessionId
+            }
             // демо без файлов сессии: контекст как в его строке состояния (62k из 200k)
             if Demo.active, tab.spec.utility == nil, !tab.spec.terminal {
                 context = SessionContext.Usage(used: 62_000, size: 200_000)
@@ -2262,15 +2287,20 @@ struct InfoBar: View {
             while !Task.isCancelled {
                 let now = await Task.detached(priority: .utility) { codex ? SessionContext.codex(sid) : SessionContext.claude(sid) }.value
                 if context != now { context = now }
+                if !appearsActive { return }
                 try? await Task.sleep(for: .seconds(10))
             }
         }
-        .task(id: tab.spec.projectPath) {
+        .task(id: "\(tab.spec.projectPath)|\(appearsActive)") {
             let path = tab.spec.projectPath
-            head = nil
+            if headPath != path {
+                head = nil
+                headPath = path
+            }
             while !Task.isCancelled {
                 let now = await Task.detached(priority: .utility) { GitHead.branch(at: path) }.value
                 if head != now { head = now }
+                if !appearsActive { return }
                 try? await Task.sleep(for: .seconds(5))
             }
         }
@@ -2542,14 +2572,14 @@ struct TerminalHost: NSViewRepresentable {
 /// Перевод строки ввода по ⌘⇧T: карточка над снимком терминала (под снимком Claude Code или Codex в редакторе стер экран). Пока ждем, по тексту строки пробегают случайные буквы, когда перевод пришел, текст слева
 /// направо складывается в английский. Ввод в это время не идет, Esc отменяет.
 struct InputTranslationOverlay: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject var tab: TerminalTab
     /// Сколько секунд перевод складывается из букв, прежде чем снимок уберут.
     static let reveal = 0.7
 
     var body: some View {
         if let t = tab.inputTranslation {
-            let l = L(backend.state.lang)
+            let l = L(lang)
             // снимок терминала лежит в нем самом (AppTerminalView.freeze), здесь только карточка и защита от кликов
             ZStack {
                 Color.clear.contentShape(Rectangle()).onTapGesture {}
@@ -2663,7 +2693,7 @@ struct InputTranslationOverlay: View {
 /// Кнопка "Перевести" у поля первого запроса: переводит текст на месте, как ⌘⇧T во вкладке, через
 /// agentmeister translate text. ⌘⇧T, пока поле на экране, нажимает ее же.
 struct TranslateFieldButton: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var ui: UIState
     @Binding var text: String
     /// Другой Mac: переводит он и своим ключом.
@@ -2679,7 +2709,7 @@ struct TranslateFieldButton: View {
     }
 
     var body: some View {
-        let l = L(backend.state.lang)
+        let l = L(lang)
         Button { translate(l) } label: {
             HStack(spacing: 5) {
                 if busy {
@@ -2745,7 +2775,7 @@ private extension TranslateFieldButton {
 /// ⌘⇧T без ключа переводчика: карточка во вкладке с полем для ключа. Провайдер определяется по виду ключа,
 /// ключ сохраняет agentmeister translate key, после этого сразу идет перевод. Esc или клик мимо закрывают.
 struct TranslateKeyCard: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject var tab: TerminalTab
     @State private var key = ""
     @State private var saving = false
@@ -2754,7 +2784,7 @@ struct TranslateKeyCard: View {
 
     var body: some View {
         if tab.askingKey {
-            let l = L(backend.state.lang)
+            let l = L(lang)
             ZStack {
                 Rectangle().fill(.black.opacity(0.38))
                     .contentShape(Rectangle())
@@ -2851,11 +2881,11 @@ struct TerminalFindOverlay: View {
 /// Поиск по выводу вкладки: поле, "номер из всего", регистр, слово целиком, регулярное выражение, стрелки и
 /// закрытие. Enter ищет дальше, Shift+Enter назад, Esc закрывает.
 struct TerminalFindBar<Target: FindTarget>: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject var target: Target
     @FocusState private var focused: Bool
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -2939,10 +2969,10 @@ struct TerminalFindBar<Target: FindTarget>: View {
 // MARK: - Панель сессии
 
 struct InspectorView: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @EnvironmentObject var workspace: Workspace
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     var body: some View {
         if let tab = workspace.current {
@@ -2967,8 +2997,20 @@ struct TabInspector: View {
     @State private var project: ProjectData?
     /// Папка, для которой показан project. tab в замыкании остается вкладкой, с которой его создали, а это меняется.
     @State private var projectPath = ""
-    /// Изменения рабочей копии: git status раз в 5 секунд, пока инспектор открыт.
+    /// Изменения рабочей копии: git status раз в 5 секунд, пока окно впереди и секция развернута.
     @State private var changes: GitChanges.Snapshot?
+    /// Папка, для которой снят changes.
+    @State private var changesPath = ""
+    @Environment(\.appearsActive) private var appearsActive
+
+    /// От чего зависит опрос: сменилось что-то одно, и он начинается заново.
+    private struct ChangesPoll: Equatable {
+        let path: String
+        let active: Bool
+        var open = true
+    }
+
+    private func folded(_ section: String) -> Bool { collapsed.split(separator: ",").contains(Substring(section)) }
 
     var l: L { L(backend.state.lang) }
 
@@ -3063,20 +3105,27 @@ struct TabInspector: View {
         .safeAreaBar(edge: .bottom, spacing: 0) {
             Color.clear.frame(height: 20).frame(maxWidth: .infinity).blurBar(edge: .bottom)
         }
-        .task(id: tab.spec.projectPath) {
-            changes = nil
+        .task(id: ChangesPoll(path: tab.spec.projectPath, active: appearsActive, open: !folded("changes"))) {
             let path = tab.spec.projectPath
+            if changesPath != path {
+                changes = nil
+                changesPath = path
+            }
             guard tab.spec.utility == nil else { return }
             while !Task.isCancelled {
                 let now = await Task.detached(priority: .utility) { GitChanges.snapshot(at: path) }.value
+                if Task.isCancelled { return }
                 if changes != now { changes = now }
-                try? await Task.sleep(for: .seconds(5))
+                // окно позади: снимок есть, дальше опрос стоит до возврата окна вперед (task перезапустится)
+                if !appearsActive { return }
+                // секция свернута: в ее заголовке только итог, часто его считать незачем
+                try? await Task.sleep(for: .seconds(folded("changes") ? 30 : 5))
             }
         }
-        .task(id: tab.spec.projectPath) {
-            // ветка и бэклог прошлого проекта не должны стоять под новой вкладкой, пока грузится ее проект
-            project = nil
+        .task(id: ChangesPoll(path: tab.spec.projectPath, active: appearsActive)) {
             let path = tab.spec.projectPath
+            // ветка и бэклог прошлого проекта не должны стоять под новой вкладкой, пока грузится ее проект
+            if projectPath != path { project = nil }
             projectPath = path
             while !Task.isCancelled {
                 if tab.spec.utility == nil {
@@ -3084,6 +3133,7 @@ struct TabInspector: View {
                     if Task.isCancelled { return }
                     if let fresh { project = fresh }
                 }
+                if !appearsActive { return }
                 try? await Task.sleep(for: .seconds(60))
             }
         }
@@ -3200,7 +3250,7 @@ struct TabInspector: View {
     /// Привязка к свернутости секции, хранится в inspector.collapsed.
     private func open(_ id: String) -> Binding<Bool> {
         Binding(
-            get: { !collapsed.split(separator: ",").contains(Substring(id)) },
+            get: { !folded(id) },
             set: { isOpen in
                 var set = Set(collapsed.split(separator: ",").map(String.init))
                 if isOpen { set.remove(id) } else { set.insert(id) }
@@ -3440,6 +3490,8 @@ struct NewSessionSheet: View {
     @State private var oriModel = OriModels.defaultModel ?? ""
     @State private var prompt = ""
     @State private var images: [URL] = []
+    /// Вкладка с этим запросом открылась: черновик больше не нужен.
+    @State private var opened = false
     @FocusState private var promptFocused: Bool
     @State private var busy = false
     @State private var error: String?
@@ -3568,6 +3620,9 @@ struct NewSessionSheet: View {
             defaultRoute()
             remoteControl = backend.state.remoteControlDefault
             promptFocused = !terminal
+            let draft = ui.newSessionDraft.existing()
+            prompt = draft.text
+            images = draft.images
             if Demo.active, Demo.scene == "new-session-files" {
                 prompt = l.t("Сверь экран оплаты с макетом", "Compare the checkout screen with the mockup")
                 images = ["ledger-api", "atlas-web"].compactMap { Demo.dir.map { d in URL(fileURLWithPath: d + "/icons") }?.appendingPathComponent($0 + ".png") }
@@ -3577,6 +3632,7 @@ struct NewSessionSheet: View {
             if Demo.active, Demo.scene == "new-session-parallel" { mode = .parallel }
             if Demo.active, Demo.scene == "new-session-terminal" { terminal = true }
         }
+        .onDisappear { ui.newSessionDraft = opened ? SheetDraft() : SheetDraft(text: prompt, images: images) }
         // "спрашивать каждый раз": выбранный маршрут в те же direct и subscription, что открытие ниже
         .onChange(of: asked) {
             direct = AskRoute.direct(asked)
@@ -3672,11 +3728,16 @@ struct NewSessionSheet: View {
             Task {
                 error = await workspace.openParallel(spec, project: project, task: prompt, forkSid: forkSid, state: backend.state, l: l)
                 busy = false
-                if error == nil { dismiss() }
+                if error == nil {
+                    opened = true
+                    dismiss()
+                }
             }
             return
         }
         workspace.open(spec)
+        // продолжение идет без запроса: набранное осталось неиспользованным
+        opened = mode == .new
         dismiss()
     }
 }
@@ -3686,6 +3747,7 @@ struct NewSessionSheet: View {
 struct ParallelSheet: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var ui: UIState
     @Environment(\.dismiss) private var dismiss
     let initialProject: String?
 
@@ -3696,6 +3758,7 @@ struct ParallelSheet: View {
     @State private var asked: String?
     @State private var fork = false
     @State private var task = ""
+    @State private var opened = false
     @State private var busy = false
     @State private var error: String?
     @FocusState private var taskFocused: Bool
@@ -3812,7 +3875,9 @@ struct ParallelSheet: View {
             direct = backend.state.routeDirect(.claude)
             subscription = direct ? nil : backend.state.defaultSubscription(.claude)
             taskFocused = true
+            task = ui.parallelDraft.text
         }
+        .onDisappear { ui.parallelDraft = opened ? SheetDraft() : SheetDraft(text: task) }
         // "спрашивать каждый раз": выбранный маршрут в те же direct и subscription, что открытие ниже
         .onChange(of: asked) {
             direct = AskRoute.direct(asked)
@@ -3832,7 +3897,10 @@ struct ParallelSheet: View {
         Task {
             error = await workspace.openParallel(spec, project: project, task: task, forkSid: forkSid, state: backend.state, l: l)
             busy = false
-            if error == nil { dismiss() }
+            if error == nil {
+                opened = true
+                dismiss()
+            }
         }
     }
 }
@@ -4006,12 +4074,12 @@ struct AskRouteCapsule: View {
 /// Через какую подписку proxy идет новая сессия: по очереди по всем (просто -x) или только одна (-x <имя>).
 /// Показывается, только когда подписок больше одной.
 struct SubscriptionPicker: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @Binding var selection: String?
     let subscriptions: [AppState.Proxy.Subscription]
 
     var body: some View {
-        let l = L(backend.state.lang)
+        let l = L(lang)
         let cascade = subscriptions.filter { $0.inCascade != false }.map(\.name)
         Picker(l.t("Подписка", "Subscription"), selection: $selection) {
             Text(l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", ")).tag(String?.none)

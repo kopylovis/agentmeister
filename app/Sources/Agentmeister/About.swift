@@ -4,11 +4,11 @@ import SwiftUI
 /// Окно "О программе" вместо стандартной панели macOS: слева значок и обновления, справа версия, сборка и ссылки
 /// на автора, исходники, изменения этой версии и issues.
 struct AboutView: View {
-    @EnvironmentObject var backend: Backend
+    @Environment(\.appLang) private var lang
     @ObservedObject private var updates = Updates.shared
     @State private var cli: String?
 
-    var l: L { L(backend.state.lang) }
+    var l: L { L(lang) }
 
     private static let repo = "https://github.com/kopylovis/agentmeister"
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }

@@ -751,6 +751,10 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
 
     @Published var updateFailed: UpdateFailure?
 
+    /// Баннеры, которые закрыли в этой вкладке (TabAlert.Item.id). Живут во вкладке, а не в баннере: он создается
+    /// заново при каждой смене вкладки.
+    @Published var dismissedAlerts: Set<String> = []
+
     /// Перезапуск так, как выбрано галочкой "Перезапускать с обновлением агента": одна настройка для меню,
     /// ⌘R, палитры и панели сессии.
     static var restartUpdates: Bool { UserDefaults.standard.object(forKey: "restartWithUpdate") as? Bool ?? true }
@@ -774,14 +778,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         task.executableURL = URL(fileURLWithPath: "/bin/zsh")
         task.arguments = ["-c", command]
         task.environment = LoginEnvironment.shared
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = pipe
-        task.standardInput = FileHandle.nullDevice
-        guard (try? task.run()) != nil else { return (127, "") }
-        let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        task.waitUntilExit()
-        return (task.terminationStatus, out)
+        return Subprocess.run(task, merge: true).map { ($0.status, $0.text) } ?? (127, "")
     }
 
     /// Вписать текст в строку ввода агента, не отправляя. Палитра так подставляет /ask, /shot и другие команды.
@@ -1331,7 +1328,7 @@ final class Workspace: ObservableObject {
     // MARK: Вкладки между запусками
 
     /// Что нужно, чтобы открыть вкладку снова: проект, агент, маршрут и сессия Claude Code.
-    struct SavedTab: Codable {
+    struct SavedTab: Codable, Equatable {
         var projectName: String
         var projectPath: String
         var agent: String
@@ -1348,6 +1345,8 @@ final class Workspace: ObservableObject {
         var parent: String?
         /// Строгий режим proxy. Nil в tabs.json старых версий.
         var strict: Bool?
+        /// Вкладка терминала: возвращается чистой оболочкой в той же папке и с тем же маршрутом.
+        var terminal: Bool?
     }
 
     static var savedTabsURL: URL {
@@ -1372,18 +1371,52 @@ final class Workspace: ObservableObject {
         SessionRoutes.shared.remember(tabs.filter { $0.spec.utility == nil && !$0.spec.terminal }.compactMap { tab in
             tab.sessionId.map { ($0, tab.spec) }
         })
-        let saved = offline + tabs.filter { $0.spec.utility == nil }.map {
-            SavedTab(projectName: $0.spec.projectName, projectPath: $0.spec.projectPath, agent: $0.spec.agent.rawValue,
-                     direct: $0.spec.direct, subscription: $0.spec.subscription, sessionId: $0.sessionId,
-                     selected: $0.id == selected,
-                     awake: $0.spec.awake, remoteControl: $0.spec.remoteControl, id: $0.id.uuidString.lowercased(),
-                     parent: $0.spec.parent?.uuidString.lowercased(), strict: $0.spec.strict ? true : nil)
+        let saved = offline + held.map { SavedTab($0.spec, sessionId: $0.spec.resumeId, selected: $0.selected, id: $0.id) }
+            + tabs.filter { $0.spec.utility == nil || $0.spec.terminal }.map {
+                SavedTab($0.spec, sessionId: $0.sessionId, selected: $0.id == selected, id: $0.id)
+            }
+        // зовут и тогда, когда ничего не сменилось: опрос Codex присваивает вкладкам те же значения раз в 5 секунд
+        guard saved != lastSaved else { return }
+        lastSaved = saved
+        SavedTab.write(saved, to: Self.savedTabsURL)
+    }
+
+    /// Причина баннера прошла: если она вернется, баннер покажется снова, хотя прошлый закрыли.
+    func forgetDismissed(_ alert: String) {
+        for tab in tabs where tab.dismissedAlerts.contains(alert) { tab.dismissedAlerts.remove(alert) }
+    }
+
+    /// Что лежит в tabs.json после последней записи.
+    private var lastSaved: [SavedTab]?
+
+    /// Вкладки, чью сессию еще держит Claude прошлого запуска (reopenWhenFree). Из tabs.json они не выпадают: если
+    /// приложение закроют раньше, чем он выйдет, вкладки вернутся в следующий раз.
+    private var held: [TabToRestore] = []
+
+    typealias TabToRestore = (spec: LaunchSpec, selected: Bool, id: UUID?)
+
+    /// Прошлый набор вкладок, который не стали открывать. Его можно вернуть из пустого окна, меню и ⌘K.
+    @Published private(set) var previousTabs: [SavedTab] = []
+
+    private func keepPrevious(_ skipped: [TabToRestore]) {
+        guard !skipped.isEmpty else { return }
+        previousTabs = skipped.map { SavedTab($0.spec, sessionId: $0.spec.resumeId, selected: $0.selected, id: $0.id) }
+        SavedTab.write(previousTabs, to: SavedTab.previousURL)
+    }
+
+    /// Открыть прошлый набор рядом с тем, что уже открыто.
+    func reopenPrevious() {
+        let specs: [TabToRestore] = previousTabs.compactMap { item in
+            guard FileManager.default.fileExists(atPath: item.projectPath) else { return nil }
+            let agent = LaunchSpec.Agent(rawValue: item.agent) ?? .claude
+            let sid = item.sessionId.flatMap { Self.resumable($0, agent, listed: [], unlisted: Set(LaunchSpec.Agent.allCases)) ? $0 : nil }
+            // сессию уже открыли сами
+            if let sid, tabs.contains(where: { $0.sessionId == sid && $0.running }) { return nil }
+            return (item.spec(resume: sid), item.selected, item.id.flatMap(UUID.init(uuidString:)))
         }
-        let url = Self.savedTabsURL
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(saved) {
-            try? data.write(to: url, options: .atomic)
-        }
+        previousTabs = []
+        try? FileManager.default.removeItem(at: SavedTab.previousURL)
+        finishRestore(specs)
     }
 
     /// Почему вкладки не закрылись как обычно: приложение упало или Mac перезагрузился. Тогда перед
@@ -1392,7 +1425,7 @@ final class Workspace: ObservableObject {
 
     struct PendingRestore {
         let reason: RestoreReason
-        let specs: [(spec: LaunchSpec, selected: Bool, id: UUID?)]
+        let specs: [TabToRestore]
     }
 
     @Published var pendingRestore: PendingRestore?
@@ -1438,6 +1471,7 @@ final class Workspace: ObservableObject {
         let defaults = UserDefaults.standard
         let clean = defaults.object(forKey: Self.cleanExitKey) as? Bool ?? true
         defaults.set(false, forKey: Self.cleanExitKey)
+        previousTabs = SavedTab.read(SavedTab.previousURL)
         guard let data = try? Data(contentsOf: Self.savedTabsURL),
               let saved = try? JSONDecoder().decode([SavedTab].self, from: data) else {
             restored = true
@@ -1446,7 +1480,7 @@ final class Workspace: ObservableObject {
         let busy = Set(live.compactMap(\.sessionId))
         let known = Set(projects.map(\.path))
         let listed = Set(sessions.map(\.id))
-        var specs: [(spec: LaunchSpec, selected: Bool, id: UUID?)] = []
+        var specs: [TabToRestore] = []
         for item in saved {
             guard known.contains(item.projectPath) || FileManager.default.fileExists(atPath: item.projectPath) else {
                 if Self.onMissingVolume(item.projectPath) {
@@ -1461,14 +1495,7 @@ final class Workspace: ObservableObject {
             let agent = LaunchSpec.Agent(rawValue: item.agent) ?? .claude
             let resumeId = item.sessionId.flatMap { Self.resumable($0, agent, listed: listed, unlisted: unlisted) ? $0 : nil }
             if let sid = item.sessionId, busy.contains(sid), resumeId == nil { continue }
-            var spec = LaunchSpec(projectName: item.projectName, projectPath: item.projectPath, agent: agent, direct: item.direct,
-                                  subscription: item.subscription)
-            spec.awake = item.awake ?? false
-            spec.remoteControl = item.remoteControl ?? false
-            spec.strict = item.strict ?? false
-            spec.parent = item.parent.flatMap(UUID.init(uuidString:))
-            spec.resumeId = resumeId
-            specs.append((spec, item.selected, item.id.flatMap(UUID.init(uuidString:))))
+            specs.append((item.spec(resume: resumeId), item.selected, item.id.flatMap(UUID.init(uuidString:))))
         }
         let modified = (try? FileManager.default.attributesOfItem(atPath: Self.savedTabsURL.path)[.modificationDate]) as? Date
         let reason: RestoreReason? = {
@@ -1494,12 +1521,14 @@ final class Workspace: ObservableObject {
     }
 
     /// Открыть выбранные вкладки после листа восстановления или сразу.
-    func finishRestore(_ specs: [(spec: LaunchSpec, selected: Bool, id: UUID?)]) {
+    /// skipped: вкладки, которые решили не открывать. Они остаются прошлым набором.
+    func finishRestore(_ specs: [TabToRestore], skipped: [TabToRestore] = []) {
         pendingRestore = nil
+        keepPrevious(skipped)
         defer { restored = true; save() }
         let live = Set(Backend.readLive().compactMap(\.sessionId))
         var select: UUID?
-        var waiting: [(spec: LaunchSpec, selected: Bool, id: UUID?)] = []
+        var waiting: [TabToRestore] = []
         for item in specs {
             if let sid = item.spec.resumeId, live.contains(sid) {
                 waiting.append(item)
@@ -1509,19 +1538,21 @@ final class Workspace: ObservableObject {
             tabs.append(tab)
             if item.selected { select = tab.id }
         }
-        selected = select ?? tabs.first?.id
+        selected = select ?? selected ?? tabs.first?.id
+        held += waiting
         if !waiting.isEmpty { reopenWhenFree(waiting, selectedNow: selected) }
     }
 
     /// id второй раз не берем: две вкладки с одним id перепутали бы уведомления.
-    private func restoredTab(_ item: (spec: LaunchSpec, selected: Bool, id: UUID?)) -> TerminalTab {
+    private func restoredTab(_ item: TabToRestore) -> TerminalTab {
         TerminalTab(spec: item.spec, id: item.id.flatMap { id in tabs.contains { $0.id == id } ? nil : id })
     }
 
     /// Сессии, чей Claude еще жив. После выхода или обновления приложения Claude прошлого запуска завершается
     /// несколько секунд, а новое приложение уже стартовало. Ждем до 15 секунд и открываем вкладку, как только
-    /// процесс вышел. Если он жив и дальше, сессия правда открыта в другом окне, и ее не трогаем.
-    private func reopenWhenFree(_ waiting: [(spec: LaunchSpec, selected: Bool, id: UUID?)], selectedNow: UUID?) {
+    /// процесс вышел. Если он жив и дальше, сессия правда открыта в другом окне: ее не трогаем, говорим об этом и
+    /// оставляем вкладку в прошлом наборе.
+    private func reopenWhenFree(_ waiting: [TabToRestore], selectedNow: UUID?) {
         Task { @MainActor [weak self] in
             var left = waiting
             for _ in 0..<30 where !left.isEmpty {
@@ -1532,12 +1563,23 @@ final class Workspace: ObservableObject {
                     // во вкладке ее мог открыть сам пользователь, пока ждали
                     guard !self.tabs.contains(where: { $0.sessionId == item.spec.resumeId && $0.running }) else { continue }
                     let tab = self.restoredTab(item)
+                    self.held.removeAll { $0.spec.resumeId == item.spec.resumeId }
                     self.tabs.append(tab)
                     // выбор переводим, только если пользователь не переключился сам
                     if item.selected, self.selected == selectedNow { self.selected = tab.id }
                 }
                 left.removeAll { !live.contains($0.spec.resumeId ?? "") }
             }
+            guard let self else { return }
+            let ids = Set(waiting.compactMap(\.spec.resumeId))
+            self.held.removeAll { ids.contains($0.spec.resumeId ?? "") }
+            // пока ждали, набор могли вернуть или заменить: эти вкладки добавляются к нему
+            if !left.isEmpty {
+                let kept = self.previousTabs.map { ($0.spec(resume: $0.sessionId), $0.selected, $0.id.flatMap(UUID.init(uuidString:))) as TabToRestore }
+                self.keepPrevious(kept + left)
+                self.notice = left[0].spec.resumeId
+            }
+            self.save()
         }
     }
 
@@ -1610,16 +1652,16 @@ final class Workspace: ObservableObject {
     /// Открытые сессии: идущие вкладки этого окна и записи реестра Claude Code, которых среди них нет
     /// (iTerm2, второй Agentmeister). Реестр знает и наши вкладки, поэтому вкладка с известной сессией
     /// считается один раз, а вкладка Codex, которой нет в реестре, тоже считается.
-    func openSessions(_ state: AppState) -> (tabs: [TerminalTab], others: [AppState.Live]) {
+    func openSessions() -> (tabs: [TerminalTab], others: [AppState.Live]) {
         let open = tabs.filter { $0.running && $0.spec.utility == nil }
         let mine = Set(open.compactMap(\.sessionId))
-        return (open, state.live.filter { $0.sessionId.map { !mine.contains($0) } ?? true })
+        return (open, LiveSessions.shared.list.filter { $0.sessionId.map { !mine.contains($0) } ?? true })
     }
 
     /// Открытые сессии проекта. Вкладка и запись реестра относятся к самому глубокому проекту, в чьей папке
     /// лежат: продолжение открывается в папке сессии, а это бывает подпапка проекта.
     func openSessions(in project: AppState.Project, state: AppState) -> (tabs: [TerminalTab], others: [AppState.Live]) {
-        let (open, others) = openSessions(state)
+        let (open, others) = openSessions()
         let here = { (path: String?) in path.flatMap { state.project(containing: $0)?.path } == project.path }
         return (open.filter { here($0.spec.projectPath) }, others.filter { here($0.cwd) })
     }
@@ -1628,7 +1670,7 @@ final class Workspace: ObservableObject {
     /// открытые в других окнах, затем остальные. Смена статуса (работает, ждет ответа) проекты не
     /// переставляет, двигают открытие, закрытие и перетаскивание вкладок.
     func sidebarProjects(_ state: AppState) -> [AppState.Project] {
-        let (open, others) = openSessions(state)
+        let (open, others) = openSessions()
         var order: [String] = []
         let add = { (path: String?) in
             if let p = path.flatMap({ state.project(containing: $0)?.path }), !order.contains(p) { order.append(p) }
@@ -1694,7 +1736,8 @@ final class Workspace: ObservableObject {
     /// как при выходе (AppDelegate.confirmQuit). Закрытие с телефона и /exit идут в close без вопроса.
     func closeAsking(_ id: UUID?) {
         guard let id, let tab = tabs.first(where: { $0.id == id }) else { return }
-        if !Demo.active, AppDelegate.isBusy(tab), !AppDelegate.confirmClose(tab) { return }
+        let work = RunningWork(tab)
+        if !Demo.active, !work.isEmpty, !AppDelegate.confirmClose(tab, work) { return }
         close(id)
     }
 
@@ -1836,9 +1879,29 @@ final class Workspace: ObservableObject {
     }
 
     private var subtaskTimer: Timer?
+    private var tickTimer: Timer?
     private var subtaskPolling = false
     /// Агенты, остановить которых их сессию уже попросили с телефона или другого Mac: второй раз не пишем.
     var agentStopsAsked: [String: Date] = [:]
+
+    /// Раз в секунду: запросы фокуса и открытия вкладок от агентов, уведомлений и телефона, треды Codex и сессии Ori.
+    /// Таймер живет здесь, а не во view: с закрытым окном агенты работают дальше, и их запросы ждать не должны.
+    /// Заводит его приложение (AppRoot): Workspace в тестах чужие запросы разбирать не должен.
+    func startTicking(_ backend: Backend) {
+        guard tickTimer == nil else { return }
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self, weak backend] _ in
+            MainActor.assumeIsolated {
+                guard let self, let backend else { return }
+                self.takeFocusRequest(state: backend.state)
+                self.takeOpenRequests(state: backend.state)
+                self.trackCodexThreads()
+                self.trackOri()
+            }
+        }
+        t.tolerance = 0.2
+        RunLoop.main.add(t, forMode: .common)
+        tickTimer = t
+    }
 
     /// Следить за фоновыми агентами и командами сессий раз в 3 секунды. Свой таймер, а не .task вида: телефон и другой
     /// Mac смотрят на подзадачи и тогда, когда полосы вкладок на экране нет, окно показывает другой Mac или закрыто.

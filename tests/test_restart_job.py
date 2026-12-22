@@ -104,6 +104,12 @@ class Read(unittest.TestCase):
             p = patch.object(rj, name, os.path.join(state, sub))
             p.start()
             self.addCleanup(p.stop)
+        # proxy настроен: перезапуск без расписки идет через него
+        config = os.path.join(self.dir, "config.yaml")
+        open(config, "w").close()
+        p = patch.object(rj, "PROXY_CONFIG", config)
+        p.start()
+        self.addCleanup(p.stop)
 
     def take(self):
         out, err = io.StringIO(), io.StringIO()
@@ -178,8 +184,17 @@ class Confine(Read):
         self.assertIn("--dangerously-skip-permissions --settings /tmp/h.json", err)
 
     def test_unvouched_job_without_launch_record(self):
-        job, _ = self.sandboxed(proxy=False, flags=["--mcp-config", "/tmp/m.json", "--model", "opus"])
-        self.assertEqual((job["proxy"], job["flags"]), (False, ["--model", "opus"]))
+        # прямая сессия всегда пишет расписку, а proxy-сессия запись: нет ни того, ни другого, значит, только proxy
+        job, err = self.sandboxed(proxy=False, flags=["--mcp-config", "/tmp/m.json", "--model", "opus"])
+        self.assertEqual((job["proxy"], job["strict"], job["flags"]), (True, True, ["--model", "opus"]))
+        self.assertIn("через proxy", err)
+
+    def test_unvouched_job_without_proxy_is_refused(self):
+        with patch.object(rj, "PROXY_CONFIG", os.path.join(self.dir, "none")), patch.object(rj, "vouch", return_value=False):
+            rj.write(self.path, rj.claude_job(self.dir, "slim", SID, proxy=False))
+            code, out, err = self.take()
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("proxy не настроен", err)
 
     def test_foreign_vouch_does_not_count(self):
         rj.note_launch("/dev/ttys001", True, True, [rj.CLAUDE_BIN])

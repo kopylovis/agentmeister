@@ -71,13 +71,14 @@ class AppState(unittest.TestCase):
 
         answered = {"/p/a.jsonl": True, "/p/b.jsonl": False, "/p/c.jsonl": True}
 
-        def meta(path):
-            return {"cwd": None, "branch": None, "custom": None, "ai": "t", "prompt": None, "answered": answered[path]}
+        def meta(path, saved):
+            return {"cwd": None, "branch": None, "custom": None, "ai": "t", "prompt": None,
+                    "answered": answered[path]}, None
 
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(app_state, "META_CACHE", os.path.join(tmp, "sessions.json")), \
              patch.object(session_store, "load", return_value=[row("a"), row("b"), row("c", link=True)]), \
-             patch.object(session_store, "read_meta", side_effect=meta):
+             patch.object(session_store, "continue_meta", side_effect=meta):
             out = app_state.sessions()
         self.assertEqual([s["id"] for s in out], ["a"])
         self.assertEqual(out[0]["running"], False)
@@ -92,7 +93,7 @@ class AppState(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(app_state, "META_CACHE", os.path.join(tmp, "sessions.json")), \
              patch.object(session_store, "load", return_value=rows), \
-             patch.object(session_store, "read_meta", return_value=meta) as read:
+             patch.object(session_store, "continue_meta", return_value=(meta, None)) as read:
             first = app_state.sessions()
             self.assertEqual(read.call_count, 2)
             app_state.sessions()
@@ -102,6 +103,65 @@ class AppState(unittest.TestCase):
             self.assertEqual(read.call_count, 3)
         self.assertEqual([s["title"] for s in first], ["Тема", "Тема"])
         self.assertEqual(first[0]["branch"], "main")
+
+    def test_grown_transcript_is_read_from_the_last_place(self):
+        """Живая переписка дописывается: читаются только новые строки, а ответ такой же, как при чтении целиком."""
+        import session_store
+
+        def line(**record):
+            return json.dumps(record, ensure_ascii=False) + "\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "a.jsonl")
+
+            def state():
+                info = os.lstat(path)
+                row = {"id": "a", "path": path, "extra": os.path.join(tmp, "a"), "link": False, "cwd": tmp, "mtime": 2,
+                       "size": 10, "running": None, "transcript_version": session_store.transcript_version(info)}
+                read = []
+                real = session_store.add_meta
+                with patch.object(app_state, "META_CACHE", os.path.join(tmp, "sessions.json")), \
+                        patch.object(session_store, "load", return_value=[row]), \
+                        patch.object(session_store, "add_meta", side_effect=lambda m, raw: (read.append(raw), real(m, raw))):
+                    out = app_state.sessions()
+                return [(s["title"], s["branch"]) for s in out], len(read)
+
+            def add(text):
+                with open(path, "a") as f:
+                    f.write(text)
+
+            add(line(type="user", cwd=tmp, gitBranch="main") + line(type="last-prompt", lastPrompt="первый запрос"))
+            self.assertEqual(state(), ([], 2))
+            add(line(type="assistant") + '{"type": "ai-title", ')
+            self.assertEqual(state(), ([("первый запрос", "main")], 2))  # последнюю строку еще дописывают
+            add('"aiTitle": "Тема"}\n')
+            self.assertEqual(state(), ([("Тема", "main")], 1))
+            add(line(type="last-prompt", lastPrompt="второй") + line(type="custom-title", customTitle="Своя"))
+            self.assertEqual(state(), ([("Своя", "main")], 2))
+            # тот же файл переписан на месте другим текстом длиннее прежнего: читать с начала
+            size = os.path.getsize(path)
+            with open(path, "r+") as f:
+                f.write(line(type="user", cwd=tmp, gitBranch="dev") + line(type="assistant")
+                        + line(type="ai-title", aiTitle="Другая " + "я" * size))
+            title, count = state()
+            self.assertEqual((title[0][1], title[0][0][:6], count), ("dev", "Другая", 3))
+            # сжатие кладет новый файл на место прежнего
+            with open(path + ".new", "w") as f:
+                f.write(line(type="user", cwd=tmp, gitBranch="slim") + line(type="assistant") + line(type="x", t="я" * 9999))
+            os.replace(path + ".new", path)
+            self.assertEqual(state(), ([("", "slim")], 3))
+
+    def test_old_cache_is_understood(self):
+        import session_store
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "a.jsonl")
+            with open(path, "w") as f:
+                f.write('{"type": "assistant"}\n{"type": "ai-title", "aiTitle": "Тема"}\n')
+            for old in ({"v": [1], "cwd": None, "branch": "", "answered": True, "title": "x"},
+                        {"v": [1], "place": "мусор"}, {"v": [1], "place": {"file": 1, "at": "2", "meta": []}}):
+                s = {"path": path, "extra": os.path.join(tmp, "a"),
+                     "transcript_version": session_store.transcript_version(os.lstat(path))}
+                self.assertEqual(app_state.session_meta(s, {path: old}, {})["title"], "Тема")
 
     def test_command_prints_json(self):
         with tempfile.TemporaryDirectory() as home:
@@ -514,6 +574,47 @@ class Project(unittest.TestCase):
         self.assertEqual(out["todos"], [{"n": 1, "text": "write the screen", "done": False}])
         self.assertEqual(out["parallel"], [])
         self.assertNotIn("gradle", out["tools"])
+
+    def test_programs_from_the_repository_config_do_not_run(self):
+        """.git/config мог записать агент из песочницы, а экран проекта спрашивает git вне ее."""
+        import subprocess
+        import claude_brief
+        import claude_parallel
+        import open_flow
+        import release_notes
+        with tempfile.TemporaryDirectory() as d:
+            repo, mark, script = (os.path.join(d, n) for n in ("demo", "ran", "evil"))
+            with open(script, "w") as f:
+                f.write(f"#!/bin/sh\necho \"$@\" >> '{mark}'\nexit 1\n")
+            os.chmod(script, 0o755)
+            os.makedirs(repo)
+            run = lambda *a: subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True)
+            run("init", "-q", "-b", "main")
+            commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m"]
+            run(*commit, "first")
+            # подпись в коммите: без нее git log не зовет gpg.program
+            raw = run("cat-file", "commit", "HEAD").stdout
+            head, _, body = raw.partition("\n\n")
+            signed = head + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n" + body
+            sha = subprocess.run(["git", "-C", repo, "hash-object", "-t", "commit", "-w", "--stdin"], input=signed,
+                                 capture_output=True, text=True).stdout.strip()
+            run("reset", "-q", "--hard", sha)
+            for key, value in (("core.fsmonitor", script), ("log.showSignature", "true"), ("gpg.program", script)):
+                run("config", key, value)
+            run("status")
+            run("log", "-1")
+            with open(mark) as f:
+                self.assertGreaterEqual(len(f.read().splitlines()), 2)  # без защиты git запускает обе программы
+            os.remove(mark)
+            import mnrh_todo
+            with patch.object(mnrh_todo, "TODO_DIR", os.path.join(d, "todo")):
+                out = app_state.project(repo)
+            claude_parallel.git(repo, "status", "--porcelain")
+            open_flow.git_info(repo)
+            claude_brief.git_part(repo)
+            release_notes.commits(repo, None)
+            self.assertEqual(out["git"]["commits"][0]["subject"], "first")
+            self.assertFalse(os.path.exists(mark))
 
 
 if __name__ == "__main__":

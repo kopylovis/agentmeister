@@ -108,10 +108,25 @@ class ShellLine(unittest.TestCase):
 
 class HostOpenCommand(unittest.TestCase):
     def test_defaults_and_flags(self):
-        cmd = claude_open.host_open_command(["kcalm"])
+        loose = {"proxy": True, "strict": False, "flags": []}
+        cmd = claude_open.host_open_command(["kcalm"], loose)
         self.assertEqual(cmd[1:], ["open", "kcalm", "-k", "-x", "--new"])
-        cmd = claude_open.host_open_command(["kcalm", "-n", "-i", "--new", "--", "--continue", "-d"])
+        cmd = claude_open.host_open_command(["kcalm", "-n", "-i", "--new", "--", "--continue", "-d"], loose)
         self.assertEqual(cmd[1:], ["open", "kcalm", "-n", "-x", "--new", "-i", "--", "--continue", "-d"])
+
+    def test_strictness_comes_from_the_runner(self):
+        # клиент строгой сессии промолчал про --strict, а о неизвестном клиенте исполнитель ничего не знает
+        for record in ({"proxy": True, "strict": True, "flags": []}, None):
+            with self.subTest(record=record):
+                self.assertEqual(claude_open.host_open_command(["kcalm", "--", "hi"], record)[1:],
+                                 ["open", "kcalm", "-k", "-x", "--strict", "--new", "--", "hi"])
+        self.assertNotIn("--strict", claude_open.host_open_command(["kcalm"], vouched=True))
+
+    def test_loosening_claude_flags_are_refused(self):
+        for tail in (["--dangerously-skip-permissions"], ["--settings", "/tmp/s.json"], ["hi", "--mcp-config=/tmp/m.json"],
+                     ["--permission-mode", "bypassPermissions"]):
+            with self.subTest(tail=tail), self.assertRaisesRegex(ValueError, tail[-2] if len(tail) > 1 and tail[0] != "hi" else tail[-1]):
+                claude_open.host_open_command(["kcalm", "--", *tail])
 
     def test_refuses(self):
         for argv in ([], ["--", "x"], ["kcalm", "-d"], ["kcalm", "--direct"], ["kcalm", "--bogus"], ["a", "b"]):

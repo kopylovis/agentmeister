@@ -42,15 +42,17 @@ META_CACHE = os.path.join(mnrhlib.CACHE, "app-state", "sessions.json")
 
 
 def session_meta(s, cache, fresh):
-    """Заголовок, ветка, папка и answered сессии. Переписку читаем, только если файл изменился с прошлого раза:
-    приложение спрашивает app-state часто, а разбор всех строк всех переписок стоит больше полсекунды."""
+    """Заголовок, ветка, папка и answered сессии. Переписку читаем, только если файл изменился с прошлого раза, и
+    только новые строки: приложение спрашивает app-state часто, а живая переписка бывает в сотни мегабайт."""
     import session_store
     version = list(s["transcript_version"] or [])
     old = cache.get(s["path"])
     if old and old.get("v") == version:
         fresh[s["path"]] = old
         return old
-    m = session_store.read_meta(s["path"])
+    m, place = session_store.continue_meta(s["path"], (old or {}).get("place"))
+    if place and (place["meta"]["custom"] or place["meta"]["ai"]):
+        place["meta"]["prompt"] = None  # заголовок уже есть, а длинный запрос раздул бы кэш
     custom = m["custom"]
     try:
         with open(os.path.join(s["extra"], "custom-title.json")) as fh:
@@ -58,7 +60,7 @@ def session_meta(s, cache, fresh):
     except (OSError, ValueError, AttributeError):
         pass
     item = {"v": version, "cwd": m["cwd"], "branch": m["branch"] or "", "answered": bool(m["answered"]),
-            "title": custom or m["ai"] or m["prompt"] or ""}
+            "title": custom or m["ai"] or m["prompt"] or "", "place": place}
     fresh[s["path"]] = item
     return item
 
@@ -1083,12 +1085,13 @@ def project(path):
 
     def git(*args):
         try:
-            return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, timeout=5).stdout.strip()
+            return subprocess.run([*mnrhlib.GIT, "-C", root, *args], capture_output=True, text=True, timeout=5).stdout.strip()
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
     out = {"path": root, "name": os.path.basename(root), "errors": {}}
     is_git = bool(git("rev-parse", "--git-dir"))
+    # dirty: status не заходит в подмодули, у них свои настройки git, и ключи GIT до них не доходят
     out["git"] = None
     if is_git:
         commits = []
@@ -1096,7 +1099,7 @@ def project(path):
             sha, ts, subject = (line.split("\t", 2) + ["", ""])[:3]
             commits.append({"sha": sha, "time": int(ts) if ts.isdigit() else None, "subject": subject})
         out["git"] = {"branch": git("branch", "--show-current") or None,
-                      "dirty": len(git("status", "--porcelain").splitlines()), "commits": commits}
+                      "dirty": len(git("status", "--porcelain", "--ignore-submodules=dirty").splitlines()), "commits": commits}
 
     def last():
         import claude_brief

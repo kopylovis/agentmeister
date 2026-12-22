@@ -101,5 +101,13 @@ class Incognito(unittest.TestCase):
             del os.environ["CLAUDE_CODE_SKIP_PROMPT_HISTORY"]
 
 
+class Version(unittest.TestCase):
+    def test_version_comes_from_the_path(self):
+        for path, version in (("/Users/x/.local/share/claude/versions/2.1.3", "2.1.3"),
+                              ("/opt/homebrew/Caskroom/claude-code/2.1.204/claude", "2.1.204"),
+                              ("/opt/homebrew/lib/node_modules/claude-code/cli.js", ""), ("/usr/local/bin/claude", ""), ("claude", "")):
+            self.assertEqual(r.claude_version(path), version, path)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -128,12 +128,8 @@ final class AgentUpdateRunner: ObservableObject {
         task.arguments = ["-c", channel.map { TerminalTab.channelCommand(route: route, channel: $0) }
                                 ?? TerminalTab.updateCommand(route: route, agent: agent, tail: false)]
         task.environment = LoginEnvironment.shared
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = pipe
-        task.standardInput = FileHandle.nullDevice
         let launched = Date()
-        guard (try? task.run()) != nil else {
+        guard let running = try? Subprocess.start(task, merge: true) else {
             states[agent] = .failed("")
             tellWaiters(agent, .failed(""))
             next()
@@ -145,11 +141,9 @@ final class AgentUpdateRunner: ObservableObject {
         samples = []
         startTimer()
         Task.detached {
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            let out = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let code = task.terminationStatus
-            await MainActor.run { self.finish(agent, code: code, output: out) }
+            let out = running.finish()
+            let text = out.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            await MainActor.run { self.finish(agent, code: out.status, output: text) }
         }
     }
 

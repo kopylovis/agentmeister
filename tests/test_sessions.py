@@ -58,6 +58,7 @@ class History(unittest.TestCase):
                 f.write(line(other, "a") + line(sid, "b") + line(other, "c"))
             os.chmod(path, 0o600)
             def append():
+                assert f"history.jsonl.{os.getpid()}.mnrh-tmp" in os.listdir(s.CLAUDE)  # у каждой чистки свой файл
                 with open(path, "a") as f:
                     f.write(line(other, "late"))
             s.forget_history(sid, on_written=append)
