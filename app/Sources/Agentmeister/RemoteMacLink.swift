@@ -6,6 +6,8 @@ struct RemoteMacHello: Equatable {
     var canTranslate = false
     var canRestart = false
     var canQueueEdit = false
+    /// Тот Mac говорит, какая у вкладки модель, и меняет ее.
+    var canModels = false
     /// Тот Mac принимает отметку о прочитанных заметках.
     var canReadNotes = false
     /// Тот Mac останавливает подзадачи по просьбе отсюда.
@@ -41,6 +43,7 @@ struct RemoteMacHello: Equatable {
         canTranslate = o["translate"] as? Bool ?? false
         canRestart = o["restart"] as? Bool ?? false
         canQueueEdit = o["queueEdit"] as? Bool ?? false
+        canModels = o["models"] as? Bool ?? false
         canReadNotes = o["notesRead"] as? Bool ?? false
         canStopSubtasks = o["subtaskStop"] as? Bool ?? false
         canReview = o["changes"] as? Bool ?? false

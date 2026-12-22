@@ -479,6 +479,8 @@ final class RemoteHost {
             out["at"] = now().timeIntervalSince1970
             // плашка «В очереди» с правкой сообщения на телефоне
             if source != nil { out["queueEdit"] = true }
+            // модель вкладки и ее смена (models, model-set)
+            if source != nil { out["models"] = true }
             // клавиши сверх старого списка
             if source != nil { out["keys"] = RemoteInput.extraKeys }
             // прочитанные заметки (notes-read)
@@ -531,6 +533,7 @@ final class RemoteHost {
             // фон строк: только если он у кого-то есть, "" значит без фона
             if screen.fills.count == screen.lines.count, screen.fills.contains(where: { $0 != nil }) { out["fills"] = screen.fills.map { $0 ?? "" } }
             if let m = screen.meter, !m.isEmpty { out["meter"] = m.json }
+            if let model = screen.model { out["model"] = model.json }
             if let s = screen.subtasks { out["subtasks"] = s.json }
             answer(out)
         case "preview":
@@ -664,6 +667,16 @@ final class RemoteHost {
                 if let english { out["text"] = english } else { out["reason"] = String((reason ?? "").prefix(500)) }
                 answer(out)
             }) { refuse(r.rawValue) }
+        case "models":
+            guard let source else { return refuse("unsupported") }
+            switch source.remoteModels(tab) {
+            case .failure(let r): refuse(r.rawValue)
+            case .success(let items): answer(["t": "models", "tab": tab, "items": items.map(\.json)])
+            }
+        case "model-set":
+            guard let source else { return refuse("unsupported") }
+            if let r = source.remoteModelSet(tab, model: msg["model"] as? String ?? "") { return refuse(r.rawValue) }
+            answer(["t": "ok"])
         case "queue-edit":
             // сообщения из очереди Claude Code в поле ввода телефона: несколько секунд, пока экран перерисуется
             guard let source else { return refuse("unsupported") }
