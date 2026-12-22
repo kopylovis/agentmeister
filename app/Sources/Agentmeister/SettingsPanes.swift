@@ -2281,7 +2281,7 @@ struct SettingsGroup<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.label)
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.label).settingsAnchor(title)
                 if let subtitle { Text(subtitle).font(.system(size: 12)).foregroundStyle(Ink.faint) }
             }
             .padding(.leading, 4)
