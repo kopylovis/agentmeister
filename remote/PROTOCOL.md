@@ -14,7 +14,9 @@ Section 8 describes the application messages, permission requests included.
 - Another Mac can take the phone's place and control this one (`RemoteMac*.swift`). The role, messages and rights are
   the same, and the receiving Mac doesn't tell them apart, so everything said about the phone below also holds for it. It is controlled from the main window, with the Mac switcher above the projects.
 - The relay is a server that joins two WebSockets and forwards bytes, your own or the shared one (`relay.monoroh.com`). We don't trust it.
-  It sees addresses, timing, volume and the mailbox id, but not the content and not which phone connected.
+  It sees addresses, timing, volume, the mailbox id and the push token with the kind of event. Each phone logs in with its
+  own permanent token, so the relay can tell the phones of a mailbox apart and knows when each one is connected. It
+  doesn't see their names, keys or the content.
   It can drop and delay messages, so important commands are confirmed at the application level.
 - The link address in the QR code (`page`) is separate from the relay. Through it the phone's camera opens the app
   (App Links on Android, Universal Links on iOS), and without the app it shows the install page. There is no
@@ -117,8 +119,8 @@ The Mac doesn't know in advance which pattern the phone uses. It tries `IK` with
 fails and pairing is in progress, `IKpsk1` with its secret. A failed attempt changes nothing, and the second one starts
 from scratch.
 
-The phone runs `IK` with the saved Mac key. The phone's key travels encrypted in the handshake, so the relay doesn't know
-which phone connected. The Mac looks the key up among the paired ones and drops the connection if the key isn't there or
+The phone runs `IK` with the saved Mac key. The phone's key travels encrypted in the handshake, so the relay sees neither the
+key nor the device name, though it can tell the phones apart by their tokens (section 7). The Mac looks the key up among the paired ones and drops the connection if the key isn't there or
 has been revoked. The first message carries `{"ts": ...}` with the same check as in pairing. The Mac's answer in the
 handshake carries `{"v": 1}`. A session counts as live once the phone's first transport message has arrived, since only
 that confirms that the peer holds the ephemeral key from the first message. Until then the Mac sends the phone nothing.
@@ -575,11 +577,14 @@ The path of a request on the Mac
 
 1. The `PermissionRequest` hook (`agentmeister approve-hook`, the same one Telegram uses) puts the request in
    `~/.cache/agentmeister/remote/requests/<rid>.json` and keeps it in memory together with the hash
-   `SHA-256("agentmeister-approval/1" \0 rid \0 sid \0 tool \0 text \0 note \0 warning \0 project)`.
+   `SHA-256("agentmeister-approval/1" \0 rid \0 sid \0 tool \0 text \0 note \0 warning \0 project)` and the second one, which
+   also covers whether the text was cut, the session title and the subagent:
+   `SHA-256("agentmeister-approval/2" \0 rid \0 sid \0 tool \0 text \0 note \0 warning \0 project \0 cut \0 title \0 agent)`, with
+   `cut` as `1` or `0`.
 2. The app reads the file once and shows the phone exactly that.
-3. The app writes the phone's answer to `~/.config/agentmeister/remote-answers/<rid>.json` together with the hash
-   of what was shown. Sessions in the proxy sandbox can't write to this folder.
-4. The hook takes the answer only if the hash matches its own. An agent in the sandbox can rewrite the request
+3. The app writes the phone's answer to `~/.config/agentmeister/remote-answers/<rid>.json` together with both hashes
+   of what was shown, `hash` and `hash2`. Sessions in the proxy sandbox can't write to this folder.
+4. The hook takes the answer only if `hash2` matches its own, or `hash` if the app is older and didn't write `hash2`. An agent in the sandbox can rewrite the request
    file, but then the phone sees something other than what the hook expects, and the answer doesn't count. It can't write an answer itself.
 5. When the hook has left (answered in the terminal, in Telegram, or time ran out), the request file disappears and the Mac sends `approval-gone`.
 
