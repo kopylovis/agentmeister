@@ -219,7 +219,8 @@ Direct sessions and host-run commands drop this `TZ` and get the Mac's `LANG` an
 `agentmeister <project> -x --strict` (or `-x <sub> --strict`) gives Claude Code no direct network at all. The sandbox
 allows only localhost and the session's own mihomo port, and closes the system DNS, so the proxy server resolves
 names. `agentmeister proxy strict on` makes every proxied Claude Code session strict, including app tabs and restarts,
-and `off` turns that back off. A strict session opens strict windows (`open_claude`) and restarts strict.
+and `off` turns that back off. A strict session opens strict windows (`open_claude`) and restarts strict. A proxied
+session can't change this setting, only a regular terminal and the app can.
 
 `ssh`, `scp`, `sftp`, and git and rsync over ssh go through mihomo's SOCKS (wrappers in
 `libexec/agentmeister/strict-bin`). `dig` and `nslookup` from `strict-bin` ask DNS through the session's own
