@@ -12,6 +12,8 @@ ExecStart=/usr/bin/python3 -I /opt/agentmeister-relay/relay.py \
     --trusted-proxy 127.0.0.1/32
 Restart=on-failure
 RestartSec=2
+# соединение это дескриптор, а обычный предел 1024. Не вошедших ретранслятор держит не больше 200 сам
+LimitNOFILE=8192
 
 # ретранслятору нужны только сеть и чтение своего файла
 NoNewPrivileges=yes
@@ -22,12 +24,17 @@ PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
+ProtectProc=invisible
 RestrictAddressFamilies=AF_INET AF_INET6
 RestrictNamespaces=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
 CapabilityBoundingSet=
+UMask=0077
 MemoryMax=128M
 
 [Install]

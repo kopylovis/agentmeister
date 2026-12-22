@@ -59,7 +59,7 @@ MAX_REQUESTS = 200      # заявок ждут решения
 REQUESTS_PER_DAY = 50   # со всех адресов
 REQUESTS_PER_IP = 3     # в сутки
 CLOSE_WAIT = 5.0
-MAX_HANDSHAKES = 256     # соединений, которые еще не прислали заголовки HTTP
+MAX_WAITING = 200       # соединений, которые еще не вошли: не прислали заголовки или верный токен
 MAX_QUEUED = 32 << 20   # столько байт ждут все медленные телефоны вместе, дальше отключается самый отставший
 
 # кадры почтового ящика между ретранслятором и Mac: тип (1 байт), номер потока (4 байта), данные
@@ -353,7 +353,7 @@ class Relay:
     def __init__(self, admin_hash, origins=(), max_mailboxes=8, max_clients=4, per_ip=32,
                  trusted_proxies=(), auth_timeout=10.0, idle_timeout=50.0, ping_every=20.0, probe_wait=3.0,
                  open_hosts=False, max_mailboxes_per_ip=4, max_owners=None, keys=None, require_key=False,
-                 max_rate=0, max_queued=MAX_QUEUED, max_handshakes=MAX_HANDSHAKES):
+                 max_rate=0, max_queued=MAX_QUEUED, max_waiting=MAX_WAITING):
         self.admin_hash, self.origins = admin_hash, set(origins)
         self.open_hosts, self.max_mailboxes_per_ip = open_hosts, max_mailboxes_per_ip
         self.max_owners = max_owners or max_mailboxes * 4
@@ -367,9 +367,10 @@ class Relay:
         self.probe_wait = probe_wait  # сколько ждать ответа от старого соединения, прежде чем отдать его место
         self.mailboxes = {}
         self.conns = {}  # адрес -> число открытых соединений
-        # соединения, которые еще не прислали заголовки (до auth_timeout секунд): всего и с одного адреса.
-        # Считаются с accept, иначе медленные соединения заняли бы все дескрипторы до проверки per_ip
-        self.max_handshakes, self.handshakes, self.handshakes_by = max_handshakes, 0, {}
+        # соединения, которые еще не вошли (до auth_timeout секунд на заголовки и столько же на токен), старые первыми:
+        # writer -> адрес, None у соединения через прокси до заголовков. Считаются с accept, иначе чужие медленные
+        # соединения заняли бы все дескрипторы, и вошедшие телефоны и Mac после обрыва уже не вернулись бы
+        self.max_waiting, self.waiting = max_waiting, {}
         self.keys, self.require_key = keys, require_key
         if self.keys:   # срок считаем заново: пока ретранслятор не работал, хозяин и не мог прийти
             self.owners = {m: [bytes.fromhex(h), time.time()] for m, (h, _) in self.keys.owners.items()}
@@ -394,41 +395,50 @@ class Relay:
         peer = (writer.get_extra_info("peername") or ("?",))[0]
         # за обратным прокси все соединения с одного адреса: для него общий предел, без предела с адреса
         own = None if self.trusted_peer(peer) else peer
-        if self.handshakes >= self.max_handshakes or (own and self.handshakes_by.get(own, 0) >= self.per_ip):
+        if own and sum(1 for a in self.waiting.values() if a == own) >= self.per_ip:
             writer.close()
             return
-        self.handshakes += 1
-        if own:
-            self.handshakes_by[own] = self.handshakes_by.get(own, 0) + 1
+        self.waiting[writer] = own
+        self.make_room()
         try:
             try:
                 raw = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), self.auth_timeout)
             except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
                 return
-            finally:
-                self.handshakes -= 1
-                if own:
-                    self.handshakes_by[own] -= 1
-                    if not self.handshakes_by[own]:
-                        del self.handshakes_by[own]
             try:
                 method, target, headers = self.parse(raw)
             except ValueError:
                 return await self.respond(writer, 400, b"bad request\n")
-            ip = self.client_ip(writer, headers)
-            if self.conns.get(ip, 0) >= self.per_ip:
+            addr = self.client_ip(writer, headers)
+            if self.conns.get(addr, 0) >= self.per_ip:
                 return await self.respond(writer, 429, b"too many connections\n")
+            ip = addr  # отказанное соединение не посчитано, и вычитать его в finally нельзя
             self.conns[ip] = self.conns.get(ip, 0) + 1
+            if writer in self.waiting:
+                self.waiting[writer] = ip
             await self.route(reader, writer, method, target, headers, ip)
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:
+            self.waiting.pop(writer, None)
             if ip is not None:
                 self.conns[ip] -= 1
                 if not self.conns[ip]:
                     del self.conns[ip]
             if not writer.is_closing():
                 writer.close()
+
+    def make_room(self):
+        """Не вошедших слишком много: закрыть самое старое соединение адреса, у которого их больше всех. Новым не
+        отказываем: иначе хватило бы нескольких адресов, чтобы держать все места, а настоящему входу нужна секунда."""
+        while len(self.waiting) > self.max_waiting:
+            by = {}
+            for a in self.waiting.values():
+                by[a] = by.get(a, 0) + 1
+            worst = max(by, key=by.get)
+            old = next(w for w, a in self.waiting.items() if a == worst)
+            del self.waiting[old]
+            old.transport.abort()
 
     @staticmethod
     def parse(raw):
@@ -555,6 +565,7 @@ class Relay:
                 or not self.is_admin(token.strip())[0]:
             await asyncio.sleep(0.5)
             return await self.respond(writer, 401, b"unauthorized\n")
+        self.waiting.pop(writer, None)
         raw = await self.body(reader, writer, headers)
         if raw is None:
             return
@@ -816,6 +827,7 @@ class Relay:
             return await ws.close(LIMIT)
         if key and key not in self.keys.items:
             return await ws.close(NO_KEY)  # отозвали, пока ждали прежнее соединение
+        self.waiting.pop(ws.writer, None)
         box = self.mailboxes[mid] = Mailbox(mid, ws)
         box.ip, box.admin = ip, admin
         if key:
@@ -1004,6 +1016,7 @@ class Relay:
         # пока ждали старые соединения, токен могли удалить или забрать (одноразовый): проверяем еще раз
         if not box.take_token(token):
             return await self.reject(ws, OFFLINE)
+        self.waiting.pop(ws.writer, None)
         sid = box.next_sid
         box.next_sid += 1
         client = box.clients[sid] = Client(ws, sid)
