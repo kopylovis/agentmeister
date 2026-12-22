@@ -2,10 +2,9 @@ import json
 import os
 import re
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CACHE, CLAUDE_HOME, HOME, UUID_RE, badge, lang, read_config, tilde, tr, write_config
+from mnrhlib import CACHE, CLAUDE_HOME, HOME, UUID_RE, add_log, badge, lang, read_config, tilde, tr, write_config
 import claude_settings
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
@@ -312,11 +311,7 @@ def rules_text():
 
 
 def log(line):
-    try:
-        with open(LOG, "a") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
-    except OSError:
-        pass
+    add_log(LOG, line)
 
 
 def mark(sid, name, value=None):

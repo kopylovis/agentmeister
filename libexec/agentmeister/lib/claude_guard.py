@@ -101,11 +101,8 @@ def skipped():
 
 
 def log(line):
-    try:
-        with open(LOG, "a") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
-    except OSError:
-        pass
+    from mnrhlib import add_log
+    add_log(LOG, line)
 
 
 def user_secrets():

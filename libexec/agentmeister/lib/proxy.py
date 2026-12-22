@@ -1487,11 +1487,7 @@ def watch_step(state, now, route, pinned, group):
 
 
 def watch_log(text):
-    try:
-        with open(WATCH_LOG, "a") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
-    except OSError:
-        pass
+    mnrhlib.add_log(WATCH_LOG, text)
 
 
 def restart_mihomo():
