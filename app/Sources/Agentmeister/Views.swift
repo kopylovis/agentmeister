@@ -762,39 +762,61 @@ struct Sidebar: View {
     }
 }
 
-/// Режим в боковой панели: имя, короткое описание и переключатель. Нажимается вся строка.
-struct ModeRow: View {
+/// Режимы в боковой панели сеткой в две колонки: переключают их редко, а место нужно проектам.
+struct ModeGrid<Tile: View>: View {
+    let keys: [String]
+    @ViewBuilder let tile: (String) -> Tile
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 2), spacing: 4) {
+            ForEach(keys, id: \.self) { tile($0) }
+        }
+    }
+}
+
+/// Режим в сетке: точка состояния и имя, описание в подсказке. Нажимается вся плитка.
+struct ModeTile: View {
     let name: String
     let on: Bool
     let hint: String
     let l: L
+    /// Включен, но работать не может: переводу не дали ключ.
+    var warning = false
     let toggle: () -> Void
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(on ? Ink.modeOn : Ink.text2)
-                    Text(hint).font(.system(size: 11)).foregroundStyle(Ink.faint).lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Capsule()
-                    .fill(on ? Color.accentColor : Ink.modeOffBorder)
-                    .frame(width: 22, height: 13)
-                    .overlay(alignment: on ? .trailing : .leading) {
-                        Circle().fill(.white).frame(width: 9, height: 9).padding(2)
-                    }
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(dot)
+                    .frame(width: 7, height: 7)
+                Text(name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(on ? Ink.modeOn : Ink.text2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 10).fill(on ? Ink.modeOnBg : Ink.modeOffBg))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(on ? Ink.modeOnBorder : Ink.modeOffBorder))
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 9).fill(on ? Ink.modeOnBg : Ink.modeOffBg))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Ink.modeOnBorder : Ink.modeOffBorder))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.hover(10, .overlay))
-        .help(l.modeTitle(name))
-        .accessibilityLabel(name + ", " + hint)
+        .buttonStyle(.hover(9, .overlay))
+        .help(tooltip)
+        .accessibilityLabel("\(name), \(hint)")
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var dot: Color {
+        guard on else { return Ink.dotOff }
+        return warning ? Ink.amberDot : Color.accentColor
+    }
+
+    private var tooltip: String {
+        let state = on ? l.t("Включен, клик выключает", "On, click to turn off") : l.t("Выключен, клик включает", "Off, click to turn on")
+        return [l.modeTitle(name), hint, state].joined(separator: "\n")
     }
 }
 
@@ -855,12 +877,9 @@ struct SidebarFooter: View {
                               summary: Self.order.filter { backend.state.modes[$0] == true }.joined(separator: " · "),
                               animated: false)
             if modesOpen {
-            VStack(spacing: 4) {
-
-                ForEach(Self.order.filter { backend.state.modes[$0] != nil }, id: \.self) { key in
-                    let on = backend.state.modes[key] ?? false
-                    ModeRow(name: key, on: on, hint: Self.hint(key, l), l: l) { backend.setMode(key, on: !on) }
-                }
+            ModeGrid(keys: Self.order.filter { backend.state.modes[$0] != nil }) { key in
+                let on = backend.state.modes[key] ?? false
+                ModeTile(name: key, on: on, hint: Self.hint(key, l), l: l, warning: key == "translate" && !TranslateKey.saved) { backend.setMode(key, on: !on) }
             }
             // проявляется сам, раскладка вокруг меняется сразу (см. transaction ниже)
             .opacity(listShown ? 1 : 0)
