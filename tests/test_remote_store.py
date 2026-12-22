@@ -26,6 +26,7 @@ class Store(unittest.TestCase):
                    mock.patch.object(remote, "MAC_KEY", os.path.join(d, "mac-key")),
                    mock.patch.object(remote, "FCM", os.path.join(d, "fcm.json")),
                    mock.patch.object(remote, "ACCESS", os.path.join(d, "access-key")),
+                   mock.patch.object(remote, "SEALED", os.path.join(d, "admin-sealed.json")),
                    mock.patch.object(remote, "CLAIM", os.path.join(d, "mailbox-secret")),
                    mock.patch.object(remote, "BOXES", os.path.join(d, "mailboxes.json")),
                    mock.patch.object(mnrhlib, "lang", lambda: "en")]
@@ -243,6 +244,49 @@ class Store(unittest.TestCase):
             self.assertEqual(self.run_cli("keys", "revoke", "aa")[0], 0)
             self.assertEqual(self.run_cli("keys", "nonsense")[0], 1)
         self.assertEqual(asked[-2:], [{"op": "add", "name": "Max B"}, {"op": "revoke", "id": "aa"}])
+
+    def test_mac_logs_in_with_its_own_key_once_the_admin_key_is_sealed(self):
+        remote.set_relay("https://relay.example", "https://phone.example")
+        remote.set_token("ama_" + "x" * 43)
+        asked, opened = [], {}
+
+        def admin(**msg):
+            asked.append(msg)
+            return {"keys": {"keys": [], "required": True, **opened}, "add": {"id": "bb", "key": "amr_" + "y" * 43}}[msg["op"]]
+        with mock.patch.object(remote, "admin", admin):
+            # без копии под Touch ID ключ администратора не стирается
+            code, _, err = self.run_cli("login-key")
+            self.assertEqual((code, asked), (1, []))
+            self.assertIn("Touch ID", err)
+            with open(remote.SEALED, "w") as f:
+                json.dump({"relay": "https://relay.example"}, f)
+            opened["open"] = False      # такой ретранслятор ключ пользователя не пустит
+            self.assertEqual(self.run_cli("login-key")[0], 1)
+            self.assertTrue(remote.state()["token"])
+            opened["open"] = True
+            self.assertEqual(self.run_cli("login-key")[:2], (0, "bb\n"))
+        self.assertEqual({f: v for f, v in asked[-1].items() if f != "name"},
+                         {"op": "add", "role": "user", "own": True, "macs": 0, "phones": 0, "rate": 0})
+        self.assertRegex(asked[-1]["name"], "^Mac .")
+        s = remote.state()
+        self.assertEqual((s["token"], s["accessKey"], s["adminSealed"]), (False, True, True))
+        # дальше ключами управляют только с ключом, который открыл Touch ID
+        self.assertIn("Touch ID", self.run_cli("keys")[2])
+        with mock.patch.object(remote, "_no_redirects", lambda: self.Answer()):
+            self.assertEqual(self.run_cli("keys", "--admin-stdin", "--json", stdin="ama_opened\n")[0], 0)
+        self.assertEqual(self.Answer.auth, "Bearer ama_opened")
+        remote.given = None
+        # у другого ретранслятора этот ключ ни при чем
+        remote.set_relay("https://other.example")
+        self.assertFalse(remote.state()["adminSealed"])
+
+    class Answer:
+        """Вместо ретранслятора: запоминает заголовок и отвечает пустым списком."""
+        auth = None
+
+        def open(self, req, timeout):
+            type(self).auth = req.get_header("Authorization")
+            return io.BytesIO(b'{"keys": [], "required": true}')
 
     def test_keys_show_how_the_relay_is_doing(self):
         status = {"version": "1.84.1", "build": "0123456789ab", "uptime": 6 * 86400 + 5, "macs": 3, "phones": 5, "waiting": 0,
