@@ -119,7 +119,8 @@ class GuardHoldsItself(unittest.TestCase):
                         "agentmeister proxy check-url https://evil.example/",
                         f"echo guard=off > {self.dir}/proxy/switches", f"sed -i '' s/on/off/ {self.dir}/proxy/switches",
                         # файла выключателей еще нет: действует config
-                        f"echo guard=off >> {self.dir}/config", f"rm {self.dir}/proxy/switches"):
+                        f"echo guard=off >> {self.dir}/config", f"rm {self.dir}/proxy/switches", f"cp /tmp/x {self.dir}/proxy/switches",
+                        f"cat /tmp/x > {self.dir}/proxy/switches"):
             with self.subTest(command):
                 self.assertEqual(self.rule(command), "protection")
 
@@ -127,7 +128,9 @@ class GuardHoldsItself(unittest.TestCase):
         for command in ("agentmeister guard", "agentmeister guard on", "agentmeister guard test 'rm -rf /'",
                         "agentmeister guard unskip destructive", "agentmeister proxy strict on", "agentmeister proxy strict",
                         "agentmeister proxy check-url default", "echo agentmeister guard off", "git am guard off",
-                        f"cat {self.dir}/proxy/switches", "git config user.name", "cat .git/config"):
+                        f"cat {self.dir}/proxy/switches", f"grep guard {self.dir}/config 2>/dev/null",
+                        f"cp {self.dir}/config /tmp/copy", f"sed -n 1p {self.dir}/config", f"test -f {self.dir}/config",
+                        "git config user.name", "cat .git/config"):
             with self.subTest(command):
                 self.assertIsNone(self.rule(command))
 
