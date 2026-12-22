@@ -82,7 +82,8 @@ def code_hash():
     версии. Перезапуск делает только лаунчер новой сессии, работающий исполнитель окно не пересобирает."""
     h = hashlib.sha256()
     here = os.path.dirname(os.path.abspath(__file__))
-    for path in [os.path.join(here, n) for n in ("host_run.py", "claude_open.py", "mnrhlib.py")] + [CONFIRM_SRC]:
+    for path in [os.path.join(here, n) for n in ("host_run.py", "claude_open.py", "launch_policy.py",
+                                                      "restart_job.py", "mnrhlib.py")] + [CONFIRM_SRC]:
         try:
             with open(path, "rb") as f:
                 h.update(f.read())
@@ -672,6 +673,43 @@ def drain(stream):
             pass
 
 
+def peer_pid(conn):
+    """pid клиента на том конце unix-сокета, 0, если ядро не сказало."""
+    try:
+        return struct.unpack("i", conn.getsockopt(0, 2, 4))[0]  # SOL_LOCAL, LOCAL_PEERPID
+    except (OSError, struct.error):
+        return 0
+
+
+def sandboxed(pid):
+    """В песочнице ли процесс. Не узнали: считаем, что да."""
+    try:
+        import ctypes
+        return ctypes.CDLL("/usr/lib/libSystem.B.dylib").sandbox_check(ctypes.c_int(pid), None, ctypes.c_int(0)) != 0
+    except (OSError, AttributeError):
+        return True
+
+
+def client_launch(pid):
+    """Кто просит открыть сессию: (запись лаунчера о его сессии, точно ли он не в песочнице). Переменным клиента
+    верить нельзя: строгая сессия могла назвать себя обычной. Лаунчер ищем среди родителей клиента по записям
+    держателей mihomo, а запись о вкладке он оставил до песочницы. Клиент, который отвязался от родителей, остается
+    без записи, и новая сессия будет строгой."""
+    if pid > 0 and not sandboxed(pid):
+        return None, True
+    import restart_job
+    from claude_proc import ps
+    for _ in range(40):
+        if pid <= 1:
+            break
+        if os.path.exists(os.path.join(restart_job.PROXY_STATE, "holders", str(pid))):
+            tty = ps("tty", pid)
+            return (restart_job.launch_record(tty) if tty and "?" not in tty else None), False
+        parent = ps("ppid", pid)
+        pid = int(parent) if parent.isdigit() else 0
+    return None, False
+
+
 class Server:
     def __init__(self, sock_path=SOCK, commands=None):
         self.sock_path = sock_path
@@ -763,7 +801,7 @@ class Server:
         try:
             if not (isinstance(argv, list) and all(isinstance(a, str) for a in argv)):
                 raise ValueError(tr("нужен список аргументов", "a list of arguments is required"))
-            cmd = claude_open.host_open_command(argv)
+            cmd = claude_open.host_open_command(argv, *client_launch(peer_pid(conn)))
         except ValueError as e:
             send_frame(conn, b"e", str(e).encode())
             send_frame(conn, b"x", b"2")
@@ -1133,12 +1171,14 @@ def open_usage():
 
 Открыть вкладку в текущем окне iTerm2 и запустить в ней agentmeister open <проект> -k -x --new -- [аргументы].
 Вкладку открывает исполнитель вне песочницы. Сессия идет через proxy, флаг -d не принимается.
-Из сессии только через одну подписку новая идет через нее же, --proxy=<подписка> выбирает другую.""",
+Из сессии только через одну подписку новая идет через нее же, --proxy=<подписка> выбирает другую.
+Флаги claude, ослабляющие защиту (права, настройки, MCP, плагины), из сессии не проходят.""",
               """agentmeister host-run open <project> [-k | -n] [-i] [--proxy=<subscription>] -- [claude arguments]
 
 Open a tab in the current iTerm2 window and run agentmeister open <project> -k -x --new -- [arguments] in it.
 The runner outside the sandbox opens the tab. The session goes through the proxy, -d is not accepted.
-From a session tied to one subscription the new one uses it too, --proxy=<subscription> picks another.""")
+From a session tied to one subscription the new one uses it too, --proxy=<subscription> picks another.
+Claude flags that loosen protection (permissions, settings, MCP, plugins) don't pass from a session.""")
 
 
 def show_list():
@@ -1207,7 +1247,9 @@ add и remove меняют список через исполнитель. Он 
 
 open открывает вкладку в текущем окне iTerm2 и запускает там agentmeister open <проект> -k -x --new
 с аргументами claude после --. Из песочницы iTerm2 вкладку не откроет, поэтому это делает исполнитель.
-Сессия всегда идет через proxy, -d не принимается. Пример:
+Сессия всегда идет через proxy, -d не принимается. Из сессии через proxy проходят только флаги claude, которые
+защиту не ослабляют (--model, --effort, --permission-mode кроме bypassPermissions, --resume и другие), а строгая
+сессия открывает строгую. Пример:
   agentmeister host-run open myapp -- --remote-control myapp "первый запрос"
 
 Файл можно вести и руками в обычном терминале:
@@ -1238,7 +1280,9 @@ Other entries in the file are kept. Example:
 
 open opens a tab in the current iTerm2 window and runs agentmeister open <project> -k -x --new there
 with the claude arguments after --. iTerm2 won't open a tab from the sandbox, so the runner does it.
-The session always goes through the proxy, -d is not accepted. Example:
+The session always goes through the proxy, -d is not accepted. From a proxied session only claude flags that
+don't loosen protection pass (--model, --effort, --permission-mode except bypassPermissions, --resume, ...), and a
+strict session opens a strict one. Example:
   agentmeister host-run open myapp -- --remote-control myapp "first prompt"
 
 You can also edit the file by hand in a regular terminal:

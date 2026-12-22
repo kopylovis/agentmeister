@@ -15,6 +15,10 @@ The restriction takes effect at launch. To apply it to an open session, exit and
 that `open_claude` and `/parallel` open from such a session also go through the server. Other Mac applications keep
 their own network settings.
 
+A restart or a restore asked for from inside the sandbox can't loosen it. Without a receipt that only a session outside
+the sandbox can write, the session comes back through the proxy, at least as strict as its tab was launched, and flags
+like `--dangerously-skip-permissions` or `--settings` stay only if the tab was launched with them.
+
 ### Claude Code
 
 Claude sends Anthropic API requests through local mihomo, including away from home when the configured upstream is

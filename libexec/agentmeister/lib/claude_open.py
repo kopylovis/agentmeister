@@ -233,14 +233,18 @@ def shell_line(argv):
     return " ".join(shell_word(a) for a in argv)
 
 
+import launch_policy  # noqa: E402
+
 # Флаги agentmeister open, которые сессия может передать через host-run open. -d нет: сессия из песочницы
 # не должна открывать сессию без нее. -x и --new добавляются всегда, без --new agentmeister спросил бы в меню.
 HOST_FLAGS = {"-k": "-k", "--caffeinate": "-k", "-n": "-n", "--normal": "-n", "-i": "-i", "--incognito": "-i",
               "-x": None, "--proxy": None, "--new": None, "--strict": "--strict"}
 
 
-def host_open_command(argv):
-    """Команда agentmeister open для host-run open <проект> [флаги] -- [аргументы claude]. Ошибка: ValueError."""
+def host_open_command(argv, record=None, vouched=False):
+    """Команда agentmeister open для host-run open <проект> [флаги] -- [аргументы claude]. Ошибка: ValueError.
+    record и vouched говорят, кто просит (host_run.client_launch): из песочницы проходят только флаги claude, которые
+    защиту не ослабляют, а строгость берется у самой сессии, даже если клиент о ней промолчал."""
     if "--" in argv:
         cut = argv.index("--")
         head, tail = argv[:cut], argv[cut + 1:]
@@ -272,9 +276,11 @@ def host_open_command(argv):
     if not project:
         raise ValueError(tr("нужен проект: host-run open <проект> [флаги agentmeister open] -- [аргументы claude]",
                             "a project is required: host-run open <project> [agentmeister open flags] -- [claude arguments]"))
-    cmd = [LOCAL_CLI, "open", project, mode or "-k", route, *(["--strict"] if strict else []), "--new"] + \
+    sub = route.partition("=")[2]
+    plan = launch_policy.decide({"proxy": sub or True, "strict": strict, "flags": tail}, record, vouched, opening=True)
+    cmd = [LOCAL_CLI, "open", project, mode or "-k", route, *(["--strict"] if plan.strict else []), "--new"] + \
         (["-i"] if incognito else [])
-    return cmd + (["--", *tail] if tail else [])
+    return cmd + (["--", *plan.flags] if plan.flags else [])
 
 
 def open_tab(cmd):
@@ -397,9 +403,9 @@ def via_app(request, answer_wait=0.0):
 
 # режимы разрешений, которые новая сессия может взять у этой. bypassPermissions не переносим: такой режим
 # включает только сам пользователь, и приложение запрос с ним отклонит
-INHERIT_MODES = ("default", "acceptEdits", "auto", "plan")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
-MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$")
+INHERIT_MODES = launch_policy.PERMISSION_MODES
+EFFORTS = launch_policy.EFFORTS
+MODEL_RE = launch_policy.MODEL_RE
 TAIL = 4 << 20  # хвост транскрипта: последние ответы и смены режима лежат в конце
 
 
@@ -431,7 +437,7 @@ def session_flags(path):
         if o.get("type") != "assistant" or o.get("isSidechain"):
             continue
         m = (o.get("message") or {}).get("model") if isinstance(o.get("message"), dict) else None
-        if model is None and isinstance(m, str) and MODEL_RE.match(m):
+        if model is None and isinstance(m, str) and MODEL_RE.fullmatch(m):
             model = m
         if effort is None and o.get("effort") in EFFORTS:
             effort = o["effort"]

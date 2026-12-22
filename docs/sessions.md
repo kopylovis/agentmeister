@@ -258,7 +258,10 @@ by itself after two minutes.
 In a proxied session iTerm2 rejects Apple Events from the sandbox (`-10004`), so `open_claude` asks the
 [host-run](proxy.md#commands-outside-the-sandbox) runner to open the tab, and gives you the command for ⌘T only if the
 runner isn't running. The same path is available as `agentmeister host-run open <project> [-k|-n] -- [claude args]`. It
-always adds `-x` and `--new` and refuses `-d`. A strict session opens a strict one.
+always adds `-x` and `--new` and refuses `-d`. A strict session opens a strict one: the runner looks that up in the
+record the launcher left before the sandbox, not in what the session says. Claude flags that loosen protection
+(`--dangerously-skip-permissions`, `--permission-mode bypassPermissions`, `--settings`, `--mcp-config`, `--plugin-dir`
+and others) are refused, while `--model`, `--effort`, `--permission-mode auto` or `--resume <id>` pass.
 
 ### Folders Claude Code doesn't trust
 
