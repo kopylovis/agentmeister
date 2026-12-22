@@ -34,7 +34,8 @@ Developer ID Application из связки, а если его нет, перв�
 Для отладки хватает `cd app && swift run Agentmeister`. Из proxy-сессии агент собирает отладочную версию через
 `agentmeister host-run agentmeister-app-build`.
 
-`Views.swift` и `MainLayout.swift` рисуют окно, `Strings.swift` хранит общие тексты на русском и английском, остальные
+`MainView.swift` и `MainLayout.swift` рисуют окно, его части лежат в `Sidebar.swift`, `TabStrip.swift`, `InfoBar.swift`,
+`TerminalHost.swift`, `Inspector.swift` и `NewSessionSheet.swift`. `Strings.swift` хранит общие тексты на русском и английском, остальные
 стоят рядом с кодом в вызовах `l.t`.
 
 ## Данные о сессиях
