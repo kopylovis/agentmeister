@@ -91,27 +91,7 @@ struct LibraryView: View {
         let rows = makeRows(live: live)
         NavigationSplitView {
             VStack(spacing: 0) {
-                List(selection: $filter) {
-                    Section {
-                        Label(l.t("Все проекты", "All projects"), systemImage: "tray.full")
-                            .badge(agentSessions.count)
-                            .tag(nil as String?)
-                        ForEach(projectsWithSessions, id: \.0.path) { project, count in
-                            Label(project.name, systemImage: "folder")
-                                .badge(count)
-                                .tag(project.path as String?)
-                        }
-                    } header: { SectionCaption(text: l.projects) }
-                    Section {
-                        Label(l.t("Открытые сейчас", "Open now"), systemImage: "dot.radiowaves.left.and.right")
-                            .badge(agentSessions.filter { live.contains($0.id) }.count)
-                            .tag("!open" as String?)
-                        Label(l.t("Проекта больше нет", "Project folder gone"), systemImage: "folder.badge.questionmark")
-                            .badge(agentSessions.filter { $0.cwdExists == false }.count)
-                            .tag("!gone" as String?)
-                    } header: { SectionCaption(text: l.t("Показать", "Show")) }
-                }
-                .listStyle(.sidebar)
+                filterList(live: live)
                 Text(footer)
                     .font(.system(size: 11))
                     .foregroundStyle(Ink.faint)
@@ -153,9 +133,13 @@ struct LibraryView: View {
                         }
                     }
                 }
-                List(rows, selection: $selection) { row in
-                    LibraryRowView(row: row, query: query, open: live.contains(row.id))
-                        .tag(row.id)
+                let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                // id без повторов: ForEach в SelectList различает строки по id
+                let ids = { var seen = Set<String>(); return rows.map(\.id).filter { seen.insert($0).inserted } }()
+                SelectList(ids, selection: $selection) { id in
+                    if let row = byId[id] {
+                        LibraryRowView(row: row, query: query, open: live.contains(row.id))
+                    }
                 }
                 .overlay {
                     if rows.isEmpty {
@@ -205,6 +189,41 @@ struct LibraryView: View {
         .task { if Demo.active && Demo.scene == "sessions-clean" { try? await Task.sleep(for: .seconds(1)); cleaning = true } }
         .onAppear { WindowMemory.set("library", open: true) }
         .onDisappear { WindowMemory.set("library", open: false) }
+    }
+
+    /// Проекты и фильтры слева. ScrollView вместо List: List на macOS 26 уходит в бесконечный пересчет
+    /// ограничений (SelectList). "" это все проекты: у SelectList выделение nil значит "ничего не выбрано".
+    private func filterList(live: Set<String>) -> some View {
+        let projects = projectsWithSessions
+        let counts = Dictionary(projects.map { ($0.0.path, $0.1) }, uniquingKeysWith: { a, _ in a })
+        let names = Dictionary(projects.map { ($0.0.path, $0.0.name) }, uniquingKeysWith: { a, _ in a })
+        let sessions = agentSessions
+        let ids: [String] = [""] + projects.map { $0.0.path } + ["!open", "!gone"]
+        let pick = Binding<String?>(get: { filter ?? "" }, set: { filter = $0 == "" ? nil : $0 })
+        let show = l.t("Показать", "Show")
+        let projectsCaption = l.projects
+        return SelectList(ids, selection: pick, header: { (id: String) -> String? in
+            id == "" ? projectsCaption : id == "!open" ? show : nil
+        }) { (id: String) in
+            switch id {
+            case "": filterRow(l.t("Все проекты", "All projects"), "tray.full", sessions.count)
+            case "!open": filterRow(l.t("Открытые сейчас", "Open now"), "dot.radiowaves.left.and.right",
+                                    sessions.filter { live.contains($0.id) }.count)
+            case "!gone": filterRow(l.t("Проекта больше нет", "Project folder gone"), "folder.badge.questionmark",
+                                    sessions.filter { $0.cwdExists == false }.count)
+            default: filterRow(names[id] ?? "", "folder", counts[id] ?? 0)
+            }
+        }
+    }
+
+    private func filterRow(_ title: String, _ icon: String, _ count: Int) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).foregroundStyle(Ink.muted).frame(width: 18)
+            Text(title).lineLimit(1)
+            Spacer(minLength: 4)
+            Text("\(count)").font(.system(size: 11)).foregroundStyle(Ink.faint).monospacedDigit()
+        }
+        .frame(minHeight: 22)
     }
 
     private var listTitle: some View {

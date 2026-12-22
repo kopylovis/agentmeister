@@ -119,8 +119,11 @@ struct ChangesWindow: View {
 
     var body: some View {
         NavigationSplitView {
-            List(files, selection: $selection) { file in
-                fileRow(file).tag(file.path)
+            // ScrollView вместо List: List на macOS 26 уходит в бесконечный пересчет ограничений (SelectList)
+            let byPath = Dictionary(files.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+            let paths = { var seen = Set<String>(); return files.map(\.path).filter { seen.insert($0).inserted } }()
+            SelectList(paths, selection: $selection) { path in
+                if let file = byPath[path] { fileRow(file) }
             }
             .navigationSplitViewColumnWidth(min: 220, ideal: 270, max: 400)
             .safeAreaInset(edge: .bottom) {

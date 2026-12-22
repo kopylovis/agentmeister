@@ -800,3 +800,86 @@ struct OutsideClickMonitor: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: Probe, coordinator: ()) { nsView.stop() }
 }
+
+/// Список с выделением на ScrollView и LazyVStack вместо List. List на Mac построен на NSTableView, и на macOS 26
+/// его строки уходят в бесконечный пересчет ограничений (как было в Sidebar.projectList). Клик выделяет строку,
+/// стрелки вверх и вниз двигают выделение, выделенная строка докручивается в видимую область.
+struct SelectList<ID: Hashable, Row: View>: View {
+    let ids: [ID]
+    @Binding var selection: ID?
+    /// Подпись раздела над строкой, nil без нее.
+    let header: (ID) -> String?
+    let row: (ID) -> Row
+    @FocusState private var focused: Bool
+
+    init(_ ids: [ID], selection: Binding<ID?>, header: @escaping (ID) -> String? = { _ in nil },
+         @ViewBuilder row: @escaping (ID) -> Row) {
+        self.ids = ids
+        _selection = selection
+        self.header = header
+        self.row = row
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(ids, id: \.self) { id in
+                        if let caption = header(id) {
+                            SectionCaption(text: caption)
+                                .padding(.horizontal, 8)
+                                .padding(.top, id == ids.first ? 2 : 10)
+                                .padding(.bottom, 2)
+                        }
+                        SelectListRow(selected: selection == id) { row(id) }
+                            .id(id)
+                            .onTapGesture {
+                                selection = id
+                                focused = true
+                            }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            }
+            .focusable()
+            .focused($focused)
+            .focusEffectDisabled()
+            .onKeyPress(.upArrow) { move(-1) }
+            .onKeyPress(.downArrow) { move(1) }
+            .onChange(of: selection) {
+                guard let selection else { return }
+                withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(selection) }
+            }
+        }
+    }
+
+    private func move(_ delta: Int) -> KeyPress.Result {
+        guard !ids.isEmpty else { return .ignored }
+        let index = selection.flatMap { ids.firstIndex(of: $0) }
+        selection = ids[index.map { min(max($0 + delta, 0), ids.count - 1) } ?? (delta > 0 ? 0 : ids.count - 1)]
+        return .handled
+    }
+}
+
+private struct SelectListRow<Content: View>: View {
+    let selected: Bool
+    @ViewBuilder let content: () -> Content
+    @State private var hover = false
+
+    var body: some View {
+        content()
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 8).fill(Ink.selection)
+                } else if hover {
+                    RoundedRectangle(cornerRadius: 8).fill(Ink.hover)
+                }
+            }
+            .onHover { hover = $0 }
+    }
+}
