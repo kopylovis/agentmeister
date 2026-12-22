@@ -418,14 +418,18 @@ struct AgentDetail: View {
             if agent == .claude, let channel = info.channel {
                 Divider()
                 row(l.t("Канал", "Channel")) {
-                    SegmentedCapsule(selection: Binding(get: { channel }, set: { switchChannel(to: $0, from: channel, info: info) }),
-                                     options: [("stable", "Stable", nil), ("latest", "Latest", nil)], compact: true)
-                        .fixedSize()
-                        .disabled(runner.state(.claude)?.active == true)
-                    Text(channel == "stable" ? l.t("на неделю позже, проверенные", "a week later, vetted")
-                                             : l.t("сразу после выхода", "as soon as they ship"))
-                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
-                        .lineLimit(1).truncationMode(.tail)
+                    // пояснение под переключателем: в одну строку с ним оно не влезало и обрывалось
+                    VStack(alignment: .leading, spacing: 5) {
+                        SegmentedCapsule(selection: Binding(get: { channel }, set: { switchChannel(to: $0, from: channel, info: info) }),
+                                         options: [("stable", "Stable", nil), ("latest", "Latest", nil)], compact: true)
+                            .fixedSize()
+                            .disabled(runner.state(.claude)?.active == true)
+                        Text(channel == "stable" ? l.t("на неделю позже, проверенные", "a week later, vetted")
+                                                 : l.t("сразу после выхода", "as soon as they ship"))
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 8)
                     Spacer(minLength: 0)
                 }
                 .help(l.t("Stable выходит примерно на неделю позже и пропускает выпуски, в которых нашли серьезные ошибки. Latest получает новые версии сразу. ",
