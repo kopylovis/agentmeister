@@ -751,6 +751,10 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
 
     @Published var updateFailed: UpdateFailure?
 
+    /// Баннеры, которые закрыли в этой вкладке (TabAlert.Item.id). Живут во вкладке, а не в баннере: он создается
+    /// заново при каждой смене вкладки.
+    @Published var dismissedAlerts: Set<String> = []
+
     /// Перезапуск так, как выбрано галочкой "Перезапускать с обновлением агента": одна настройка для меню,
     /// ⌘R, палитры и панели сессии.
     static var restartUpdates: Bool { UserDefaults.standard.object(forKey: "restartWithUpdate") as? Bool ?? true }
@@ -1324,7 +1328,7 @@ final class Workspace: ObservableObject {
     // MARK: Вкладки между запусками
 
     /// Что нужно, чтобы открыть вкладку снова: проект, агент, маршрут и сессия Claude Code.
-    struct SavedTab: Codable {
+    struct SavedTab: Codable, Equatable {
         var projectName: String
         var projectPath: String
         var agent: String
@@ -1371,8 +1375,19 @@ final class Workspace: ObservableObject {
             + tabs.filter { $0.spec.utility == nil || $0.spec.terminal }.map {
                 SavedTab($0.spec, sessionId: $0.sessionId, selected: $0.id == selected, id: $0.id)
             }
+        // зовут и тогда, когда ничего не сменилось: опрос Codex присваивает вкладкам те же значения раз в 5 секунд
+        guard saved != lastSaved else { return }
+        lastSaved = saved
         SavedTab.write(saved, to: Self.savedTabsURL)
     }
+
+    /// Причина баннера прошла: если она вернется, баннер покажется снова, хотя прошлый закрыли.
+    func forgetDismissed(_ alert: String) {
+        for tab in tabs where tab.dismissedAlerts.contains(alert) { tab.dismissedAlerts.remove(alert) }
+    }
+
+    /// Что лежит в tabs.json после последней записи.
+    private var lastSaved: [SavedTab]?
 
     /// Вкладки, чью сессию еще держит Claude прошлого запуска (reopenWhenFree). Из tabs.json они не выпадают: если
     /// приложение закроют раньше, чем он выйдет, вкладки вернутся в следующий раз.

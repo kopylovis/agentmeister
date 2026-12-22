@@ -390,7 +390,10 @@ struct MainView: View {
             Text(l.t("Она идет в iTerm2, Terminal или другом окне Agentmeister. Второй Claude на той же переписке перемешал бы ответы. Закрой ее там и открой здесь.",
                      "It runs in iTerm2, Terminal or another Agentmeister window. A second Claude on the same transcript would mix up the replies. Close it there and open it here."))
         }
-        .onReceive(backend.$state) { state in workspace.sync(with: state.live) }
+        .onReceive(backend.$state) { state in
+            workspace.sync(with: state.live)
+            if state.hostRun?.running == true { workspace.forgetDismissed("hostrun") }
+        }
         // демо: состояние из файла приходит раньше, чем окно начинает следить за ready
         .onAppear {
             Workspace.openMainWindow = { [openWindow] in openWindow(id: "main") }
@@ -2105,6 +2108,10 @@ struct InfoBar: View {
     /// Токены в контексте сессии Claude Code, из ее переписки. Читается раз в 10 секунд, как и ветка.
     @State private var context: SessionContext.Usage?
     @State private var contextOpen = false
+    /// Для какой папки снят head и для какой сессии context.
+    @State private var headPath = ""
+    @State private var contextSession: String?
+    @Environment(\.appearsActive) private var appearsActive
     @State private var qrOpen = Demo.active && Demo.scene == "remote-qr"
     @State private var phoneOpen = Demo.active && Demo.scene == "remote-choice"
     @ObservedObject private var remote = RemoteBridge.shared
@@ -2261,8 +2268,11 @@ struct InfoBar: View {
                 .fixedSize()
         }
         .padding(.horizontal, 4)
-        .task(id: tab.sessionId) {
-            context = nil
+        .task(id: "\(tab.sessionId ?? "")|\(appearsActive)") {
+            if contextSession != tab.sessionId {
+                context = nil
+                contextSession = tab.sessionId
+            }
             // демо без файлов сессии: контекст как в его строке состояния (62k из 200k)
             if Demo.active, tab.spec.utility == nil, !tab.spec.terminal {
                 context = SessionContext.Usage(used: 62_000, size: 200_000)
@@ -2274,15 +2284,20 @@ struct InfoBar: View {
             while !Task.isCancelled {
                 let now = await Task.detached(priority: .utility) { codex ? SessionContext.codex(sid) : SessionContext.claude(sid) }.value
                 if context != now { context = now }
+                if !appearsActive { return }
                 try? await Task.sleep(for: .seconds(10))
             }
         }
-        .task(id: tab.spec.projectPath) {
+        .task(id: "\(tab.spec.projectPath)|\(appearsActive)") {
             let path = tab.spec.projectPath
-            head = nil
+            if headPath != path {
+                head = nil
+                headPath = path
+            }
             while !Task.isCancelled {
                 let now = await Task.detached(priority: .utility) { GitHead.branch(at: path) }.value
                 if head != now { head = now }
+                if !appearsActive { return }
                 try? await Task.sleep(for: .seconds(5))
             }
         }
@@ -2979,8 +2994,20 @@ struct TabInspector: View {
     @State private var project: ProjectData?
     /// Папка, для которой показан project. tab в замыкании остается вкладкой, с которой его создали, а это меняется.
     @State private var projectPath = ""
-    /// Изменения рабочей копии: git status раз в 5 секунд, пока инспектор открыт.
+    /// Изменения рабочей копии: git status раз в 5 секунд, пока окно впереди и секция развернута.
     @State private var changes: GitChanges.Snapshot?
+    /// Папка, для которой снят changes.
+    @State private var changesPath = ""
+    @Environment(\.appearsActive) private var appearsActive
+
+    /// От чего зависит опрос: сменилось что-то одно, и он начинается заново.
+    private struct ChangesPoll: Equatable {
+        let path: String
+        let active: Bool
+        var open = true
+    }
+
+    private func folded(_ section: String) -> Bool { collapsed.split(separator: ",").contains(Substring(section)) }
 
     var l: L { L(backend.state.lang) }
 
@@ -3075,20 +3102,27 @@ struct TabInspector: View {
         .safeAreaBar(edge: .bottom, spacing: 0) {
             Color.clear.frame(height: 20).frame(maxWidth: .infinity).blurBar(edge: .bottom)
         }
-        .task(id: tab.spec.projectPath) {
-            changes = nil
+        .task(id: ChangesPoll(path: tab.spec.projectPath, active: appearsActive, open: !folded("changes"))) {
             let path = tab.spec.projectPath
+            if changesPath != path {
+                changes = nil
+                changesPath = path
+            }
             guard tab.spec.utility == nil else { return }
             while !Task.isCancelled {
                 let now = await Task.detached(priority: .utility) { GitChanges.snapshot(at: path) }.value
+                if Task.isCancelled { return }
                 if changes != now { changes = now }
-                try? await Task.sleep(for: .seconds(5))
+                // окно позади: снимок есть, дальше опрос стоит до возврата окна вперед (task перезапустится)
+                if !appearsActive { return }
+                // секция свернута: в ее заголовке только итог, часто его считать незачем
+                try? await Task.sleep(for: .seconds(folded("changes") ? 30 : 5))
             }
         }
-        .task(id: tab.spec.projectPath) {
-            // ветка и бэклог прошлого проекта не должны стоять под новой вкладкой, пока грузится ее проект
-            project = nil
+        .task(id: ChangesPoll(path: tab.spec.projectPath, active: appearsActive)) {
             let path = tab.spec.projectPath
+            // ветка и бэклог прошлого проекта не должны стоять под новой вкладкой, пока грузится ее проект
+            if projectPath != path { project = nil }
             projectPath = path
             while !Task.isCancelled {
                 if tab.spec.utility == nil {
@@ -3096,6 +3130,7 @@ struct TabInspector: View {
                     if Task.isCancelled { return }
                     if let fresh { project = fresh }
                 }
+                if !appearsActive { return }
                 try? await Task.sleep(for: .seconds(60))
             }
         }
@@ -3212,7 +3247,7 @@ struct TabInspector: View {
     /// Привязка к свернутости секции, хранится в inspector.collapsed.
     private func open(_ id: String) -> Binding<Bool> {
         Binding(
-            get: { !collapsed.split(separator: ",").contains(Substring(id)) },
+            get: { !folded(id) },
             set: { isOpen in
                 var set = Set(collapsed.split(separator: ",").map(String.init))
                 if isOpen { set.remove(id) } else { set.insert(id) }
