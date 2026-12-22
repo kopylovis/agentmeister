@@ -121,6 +121,7 @@ Install
   agentmeister --harness claude install   install Claude Code from claude.ai
   agentmeister setup               commands, hooks, MCP server, zsh hook, proxy, promptsill (setup -h)
   agentmeister doctor              check the install
+  agentmeister skills              skills of Claude Code and Codex: copies that differ, broken links; link, unlink
   agentmeister app-state           state for the Agentmeister desktop app as JSON
   agentmeister lang [ru|en|auto]   interface language, auto follows the macOS language
   agentmeister defaults            mode and Remote Control for new sessions, update on /restart, /ask model
@@ -201,6 +202,7 @@ EOF
   agentmeister --harness claude install   установить Claude Code с claude.ai
   agentmeister setup               команды, хуки, MCP-сервер, хук zsh, прокси, promptsill (setup -h)
   agentmeister doctor              проверить установку
+  agentmeister skills              скиллы Claude Code и Codex: что разошлось, сломанные ссылки; link, unlink
   agentmeister app-state           состояние для десктопного Agentmeister в JSON
   agentmeister lang [ru|en|auto]   язык интерфейса, auto берет язык macOS
   agentmeister defaults            режим и Remote Control новых сессий, обновление при /restart, модель /ask
@@ -293,6 +295,7 @@ case "${1:-}" in
   projects-dir) shift; exec /usr/bin/python3 "$LIB/app_state.py" projects-dir "$@" ;;
   restore) exec /usr/bin/python3 "$(dirname "$MENU")/claude_live.py" "$@" ;;
   doctor) shift; exec /usr/bin/python3 "$(dirname "$MENU")/doctor.py" "$@" ;;
+  skills) shift; exec /usr/bin/python3 "$LIB/skills_check.py" "$@" ;;
   lid) shift; exec /usr/bin/python3 "$(dirname "$MENU")/claude_lid.py" "$@" ;;
   alias) shift; exec /usr/bin/python3 "$(dirname "$MENU")/alias.py" "$@" ;;
   parallel) exec /usr/bin/python3 "$(dirname "$MENU")/claude_parallel.py" "$@" ;;

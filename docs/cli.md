@@ -74,6 +74,7 @@ agentmeister codex-context  read Codex sessions, instructions and memory (codex-
 # Install
 agentmeister setup          commands, hooks, MCP server, zsh hook, promptsill
 agentmeister doctor         check the install
+agentmeister skills         skills of Claude Code and Codex: copies that differ, broken links; link, unlink
 agentmeister projects-dir   folders of projects; add, remove
 agentmeister lang           interface language: ru, en, auto
 agentmeister defaults       mode and Remote Control of sessions agentmeister opens, /restart update, /ask model
