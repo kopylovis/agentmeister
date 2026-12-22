@@ -25,3 +25,45 @@ import Testing
     // предел меньше файла: до начала не дочитываем
     #expect(SessionContext.lastMatch(in: path, limit: 300 << 10, match) == nil)
 }
+
+private func transcript(_ text: String, _ body: (String) throws -> Void) throws {
+    let path = NSTemporaryDirectory() + "agentmeister-lines-\(UUID().uuidString).jsonl"
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    try text.write(toFile: path, atomically: true, encoding: .utf8)
+    try body(path)
+}
+
+@Test func linesAreReadWholeWhateverTheChunk() throws {
+    let lines = (0..<200).map { String(repeating: "я", count: $0 * 7 % 90) + "\($0)" }
+    try transcript(lines.joined(separator: "\n") + "\nнедописанная") { path in
+        for chunk in [1, 7, 64, 4096, 1 << 20] {
+            var got: [String] = []
+            let end = TranscriptLines.read(path, from: 0, chunk: chunk) { got.append(String(decoding: $0, as: UTF8.self)) }
+            #expect(got == lines)
+            // место стоит на начале недописанной строки: дописанная дочитается отсюда
+            #expect(end == TranscriptLines.size(path)! - UInt64("недописанная".utf8.count))
+        }
+    }
+    #expect(TranscriptLines.read("/nonexistent", from: 5) { _ in } == 5)
+}
+
+@Test func oldPartOfABigTranscriptIsSkipped() throws {
+    let iso = ISO8601DateFormatter()
+    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let start = Date(timeIntervalSince1970: 1_700_000_000), filler = String(repeating: "x", count: 2000)
+    // 6000 записей по минуте, около 12 МБ, часть без времени
+    let text = (0..<6000).map { i in
+        i % 5 == 0 ? "{\"n\":\(i),\"x\":\"\(filler)\"}" : "{\"n\":\(i),\"timestamp\":\"\(iso.string(from: start.addingTimeInterval(Double(i) * 60)))\",\"x\":\"\(filler)\"}"
+    }.joined(separator: "\n") + "\n"
+    try transcript(text) { path in
+        let offset = TranscriptLines.offset(path, since: start.addingTimeInterval(5000 * 60))
+        var numbers: [Int] = []
+        _ = TranscriptLines.read(path, from: offset) { line in
+            if let n = (try? JSONSerialization.jsonObject(with: line) as? [String: Any])?["n"] as? Int { numbers.append(n) }
+        }
+        // ничего нужного не пропущено, а почти все старое пропущено
+        #expect(numbers.first.map { $0 <= 5000 && $0 > 4000 } == true)
+        #expect(numbers.last == 5999 && numbers.count == 6000 - numbers[0])
+        #expect(TranscriptLines.offset(path, since: start.addingTimeInterval(-60)) == 0)
+    }
+}
