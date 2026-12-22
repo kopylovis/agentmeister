@@ -63,6 +63,8 @@ private final class Net {
     var dials = 0
     /// Mac в сети.
     var up = true
+    /// Сколько байт Mac прислал.
+    var bytes = 0
     /// Ответы Mac до клиента не доходят, соединение при этом выглядит живым.
     var mute = false
     /// Код, которым ретранслятор закрывает новое подключение.
@@ -116,6 +118,7 @@ private final class Net {
         case RelayFrame.data, RelayFrame.close:
             let sid = body.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
             guard let s = sockets.first(where: { $0.sid == sid && !$0.dead }) else { return }
+            bytes += frame.count
             if frame.first == RelayFrame.close { s.end(1000) } else if !mute { s.deliver(.success(.data(Data(body.dropFirst(4))))) }
         default: break
         }
@@ -776,6 +779,19 @@ private func repository(_ files: [String: String]) throws -> String {
     net.drop()
     try await sending.value
     #expect(net.tabs.typed.count == 1 && net.dials == 3)
+    s.stop()
+}
+
+@MainActor
+@Test func remoteMacTakesAnUnchangedScreenOnce() async throws {
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys)
+    s.start()
+    try await until("связь") { s.connection == .online }
+    let first = try await s.screen("a")
+    net.bytes = 0
+    #expect(try await s.screen("a") == first && net.bytes < 600)
+    net.tabs.draft = "черновик"
+    #expect(try await s.screen("a").draft == "черновик" && net.bytes > 20_000)
     s.stop()
 }
 
