@@ -886,7 +886,12 @@ final class Backend: ObservableObject {
         alert.messageText = l.t("Не получилось", "That didn't work")
         // в ошибке важен конец вывода
         alert.informativeText = text.isEmpty ? l.t("Команда не объяснила почему.", "The command didn't say why.") : DoctorPane.tail(text, lines: 12)
-        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+        // без окна (приложение в строке меню, команда из панели) отдельным окном, иначе ошибка пропала бы молча
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else {
+            NSApp.activate()
+            alert.runModal()
+            return
+        }
         alert.beginSheetModal(for: window)
     }
 
