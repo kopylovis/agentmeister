@@ -174,7 +174,8 @@ assert open(".claude/CLAUDE.md").read() == "x"
             command = proxy.session_command(17890, [sys.executable, "-c", script, self.home], **kind)
             r = subprocess.run(command, capture_output=True, text=True, timeout=30)
             self.assertEqual((r.returncode, r.stderr), (0, ""))
-            subprocess.run(["rm", "-r", self.path(".claude/skills/.trash")], check=True)
+            # следующий профиль начинает с того же: рядом с закрытой ссылкой сессия успела создать свою
+            subprocess.run(["rm", "-r", self.path(".claude/skills/.trash"), self.path(".codex/AGENTS.md.new")], check=True)
 
 
 if __name__ == "__main__":
