@@ -55,7 +55,7 @@ docker run -d --restart unless-stopped --name agentmeister-relay -p 127.0.0.1:87
 
 ```sh
 git config agentmeister.relay "ssh root@relay.example"             # один раз: как зайти от root
-git config agentmeister.relay "ssh proxmox pct exec 120 --"        # или в контейнер Proxmox
+git config agentmeister.relay "ssh <host> pct exec <id> --"        # или в контейнер Proxmox
 make relay-deploy
 ```
 

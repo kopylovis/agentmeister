@@ -56,7 +56,7 @@ seconds.
 
 ```sh
 git config agentmeister.relay "ssh root@relay.example"             # once: how to get in as root
-git config agentmeister.relay "ssh proxmox pct exec 120 --"        # or into a Proxmox container
+git config agentmeister.relay "ssh <host> pct exec <id> --"        # or into a Proxmox container
 make relay-deploy
 ```
 
