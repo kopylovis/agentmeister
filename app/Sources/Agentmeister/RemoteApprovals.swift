@@ -112,6 +112,11 @@ final class RemoteApprovals: RemoteApprovalSource {
     private var lastState: (on: Bool, phones: Int, push: Int, at: Date)?
 
     func remoteApprovals() -> [RemoteApproval] {
+        // сцена waiting-list: у вкладки Codex запрос разрешения
+        if Demo.active, Demo.scene == "waiting-list", let tab = Workspace.main?.tabs.first(where: { $0.spec.agent == .codex }) {
+            return [RemoteApproval(rid: "demo", sid: "demo", tool: "Bash", text: "xcodebuild test -scheme Orbit -only-testing:OrbitSnapshotTests", note: "",
+                                   cut: false, warning: "", project: tab.spec.projectName, title: tab.title, agent: "codex", at: 0, tab: tab.id.uuidString)]
+        }
         let hidden = hiddenTabs()
         return order.compactMap { pinned[$0] }.filter { $0.tab.map { !hidden.contains($0) } ?? true }
     }

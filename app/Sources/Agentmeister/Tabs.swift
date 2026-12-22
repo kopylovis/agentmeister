@@ -1466,6 +1466,11 @@ final class Workspace: ObservableObject {
                 spec.resumeId = item.session
                 open(spec, select: item.selected ?? false)
             }
+            // сцена waiting-list: одна вкладка ждет ответа, другая закончила
+            if Demo.scene == "waiting-list" {
+                tabs.first { $0.spec.agent == .codex }?.status = "waiting"
+                tabs.last { $0.spec.agent == .claude && !$0.spec.terminal }?.rang = true
+            }
             return
         }
         let defaults = UserDefaults.standard

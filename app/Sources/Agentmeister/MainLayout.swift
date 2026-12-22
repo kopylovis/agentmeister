@@ -151,12 +151,6 @@ struct MainHeader: View {
 
     var l: L { L(lang) }
 
-    private var subtitle: String {
-        let waiting = workspace.tabs.filter { $0.status == "waiting" }.count
-        let count = l.tabs(workspace.tabs.count)
-        return waiting > 0 ? count + ", " + l.t("\(waiting) ждет ответа", "\(waiting) waiting for you") : count
-    }
-
     var body: some View {
         HStack(spacing: 10) {
             SidebarToggle()
@@ -168,12 +162,13 @@ struct MainHeader: View {
             } else {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Agentmeister").font(.system(size: 15, weight: .semibold))
-                    Text(subtitle).font(.system(size: 11)).foregroundStyle(Ink.muted)
+                    Text(l.tabs(workspace.tabs.count)).font(.system(size: 11)).foregroundStyle(Ink.muted)
                 }
                 .fixedSize()
                 .padding(.horizontal, 6)
                 Spacer(minLength: 12)
             }
+            WaitingButton().fixedSize()
             SearchCapsule(compact: tab != nil)
             AgentUpdateBadge().fixedSize()
             if tab == nil { ProxyBadge().fixedSize() }
