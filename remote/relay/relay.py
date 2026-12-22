@@ -218,12 +218,14 @@ class Keys:
             os.fsync(f.fileno())
         os.replace(tmp, self.path)
 
-    def add(self, name, role="user", limits=None):
+    def add(self, name, role="user", limits=None, own=False):
         key = PREFIX[role] + secrets.token_urlsafe(32)
         item = {"id": secrets.token_hex(4), "name": name, "role": role, "sha256": digest(key).hex(),
                 "added": int(time.time()), "seen": 0}
         if role == "user":
             item.update(self.defaults, **(limits or {}))
+        if own:     # Mac хозяина входит им вместо ключа администратора: пределов нет, но и управлять ключами он не может
+            item["own"] = True
         self.items.append(item)
         try:
             self.save()
@@ -640,12 +642,13 @@ class Relay:
                         "onlinePhones": sum(len(b.clients) for b in boxes)}
             return 200, {"status": self.status(), "required": self.require_key, "defaults": self.keys.defaults,
                          "keys": [shown(k) for k in self.keys.items],
-                         "requests": self.keys.requests, "mail": self.mail is not None}
+                         "requests": self.keys.requests, "mail": self.mail is not None, "open": self.open_hosts}
         if op == "add":
             name, role, limits = self.key_name(msg), msg.get("role", "user"), self.key_limits(msg)
             if not name:
                 return 400, {"error": "name"}
-            if role not in ("user", "admin") or limits is None or (role == "admin" and limits):
+            own = msg.get("own") is True
+            if role not in ("user", "admin") or limits is None or (role == "admin" and (limits or own)):
                 return 400, {"error": "limits"}
             if len(self.keys.items) >= MAX_KEYS:
                 return 429, {"error": "limit"}
@@ -653,7 +656,7 @@ class Relay:
             asked = next((r for r in self.keys.requests if r["id"] == rid), None) if rid is not None else None
             if rid is not None and asked is None:
                 return 404, {"error": "request"}    # по этой заявке ключ уже выдан на другом Mac
-            item, key = self.keys.add(name, role, limits)
+            item, key = self.keys.add(name, role, limits, own)
             if rid is not None:
                 self.keys.dismiss(rid)
             out = {"id": item["id"], "name": name, "role": role, "key": key}
@@ -671,6 +674,8 @@ class Relay:
                 fields["name"] = self.key_name(msg)
                 if not fields["name"]:
                     return 400, {"error": "name"}
+            if item.get("own") and self.key_limits(msg):    # пределы задали явно: дальше это обычный ключ
+                fields["own"] = False
             self.keys.change(item["id"], fields)
             if "rate" in fields:    # скорость меняется сразу, Mac и телефоны сверх нового предела остаются до переподключения
                 self.meters.pop(item["id"], None)
@@ -858,7 +863,7 @@ class Relay:
             key = self.keys.find(auth.get("key")) if self.keys else None
             if key is None and self.require_key:
                 return await self.reject(ws, NO_KEY)
-            admin = key is not None and key["role"] == "admin"
+            admin = key is not None and (key["role"] == "admin" or key.get("own") is True)
             if key and not admin and key["macs"] and \
                     sum(1 for b in self.mailboxes.values() if b.key == key["id"] and b.id != mid) >= key["macs"]:
                 return await ws.close(LIMIT)

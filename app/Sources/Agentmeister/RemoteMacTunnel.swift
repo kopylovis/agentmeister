@@ -21,6 +21,13 @@ final class RemoteMacTunnel {
     /// В base64 с JSON кусок помещается в одно сообщение Noise.
     nonisolated static let chunk = 24 * 1024
     static let startTimeout: TimeInterval = 70
+    /// Столько соединение думает над первым запросом. Чужие, которые молчат, не копятся.
+    static let headTimeout: TimeInterval = 15
+
+    /// Логин и пароль локального proxy. Порт на 127.0.0.1 видят все программы этого Mac, а пароль знает только окно
+    /// браузера: без него поток до того Mac не открывается.
+    let user = "agentmeister"
+    let password = Data.random(24).b64u
 
     let macName: String
     /// Подписка вкладки, "" каскад.
@@ -115,7 +122,7 @@ final class RemoteMacTunnel {
         }
         c.start(queue: .main)
         Task {
-            guard let s = session(), let opened = await open(s, id) else { return c.cancel() }
+            guard let first = await admit(c, id), let s = session(), let opened = await open(s, id) else { return c.cancel() }
             // пока поток открывался, окно закрыли
             guard streams[id] != nil else { return s.webClose(opened.sid) }
             s.webListen(opened.sid) { event in
@@ -129,7 +136,40 @@ final class RemoteMacTunnel {
                 case .closed: c.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in c.cancel() })
                 }
             }
-            receive(c, s, opened.sid)
+            s.webSend(opened.sid, first) { [weak self] in self?.receive(c, s, opened.sid) }
+        }
+    }
+
+    /// Начало первого запроса соединения. С паролем: эти байты без строки `Proxy-Authorization`, тот Mac и сайты ее не
+    /// видят. Дальше шапок для proxy нет: WebKit всегда приходит с CONNECT (httpCONNECTProxy), и по http тоже. Без него WebKit получает 407 и приходит снова уже с паролем, а чужая программа уходит ни с чем.
+    private func admit(_ c: NWConnection, _ id: ObjectIdentifier) async -> Data? {
+        let alarm = Task { [weak self] in
+            try await Task.sleep(for: .seconds(Self.headTimeout))
+            if self?.streams[id] === c { c.cancel() }
+        }
+        defer { alarm.cancel() }
+        var got = Data()
+        while got.count < Self.chunk {
+            guard let more = await Self.read(c, Self.chunk - got.count) else { return nil }
+            got.append(more)
+            switch RemoteProxyHead(got, user: user, password: password) {
+            case nil: continue
+            case .admitted(let first): return first
+            case .denied:
+                let answer = "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Agentmeister\"\r\n"
+                    + "Content-Length: 0\r\nConnection: close\r\n\r\n"
+                await withCheckedContinuation { done in
+                    c.send(content: Data(answer.utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in done.resume() })
+                }
+                return nil
+            }
+        }
+        return nil
+    }
+
+    private static func read(_ c: NWConnection, _ limit: Int) async -> Data? {
+        await withCheckedContinuation { done in
+            c.receive(minimumIncompleteLength: 1, maximumLength: limit) { data, _, _, _ in done.resume(returning: data?.isEmpty == false ? data : nil) }
         }
     }
 
@@ -162,5 +202,29 @@ final class RemoteMacTunnel {
                 if data?.isEmpty != false { self?.receive(c, s, sid) }
             }
         }
+    }
+}
+
+/// Шапка первого запроса к локальному proxy. nil: пустой строки еще нет.
+enum RemoteProxyHead: Equatable {
+    /// Пароль верный. Байты запроса без него.
+    case admitted(Data)
+    case denied
+
+    init?(_ got: Data, user: String, password: String) {
+        guard let end = got.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+        func isAuth(_ line: String) -> Bool { line.split(separator: ":", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces).lowercased() == "proxy-authorization" }
+        // latin1 хранит каждый байт как есть
+        let lines = (String(data: got[got.startIndex..<end.lowerBound], encoding: .isoLatin1) ?? "").components(separatedBy: "\r\n")
+        let expected = Data("\(user):\(password)".utf8).base64EncodedString()
+        let ok = lines.dropFirst().filter(isAuth).contains { line in
+            let value = line.drop { $0 != ":" }.dropFirst().split(separator: " ")
+            return value.count == 2 && value[0].lowercased() == "basic" && value[1] == expected
+        }
+        guard ok, let head = lines.filter({ !isAuth($0) }).joined(separator: "\r\n").data(using: .isoLatin1) else {
+            self = .denied
+            return
+        }
+        self = .admitted(head + got[end.lowerBound...])
     }
 }

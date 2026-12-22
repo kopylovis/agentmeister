@@ -63,6 +63,7 @@ struct CardsLayout<Main: View>: View {
                     Color.clear.frame(width: Self.gap)
                 }
                 main()
+                    .environment(\.inspectorShown, showInspector)
                     .frame(minWidth: Self.mainMin, maxWidth: .infinity, maxHeight: .infinity)
                 if showInspector {
                     ResizeHandle(width: inspectorWidth, range: 240...400, sign: -1) { width, done in
@@ -141,7 +142,8 @@ struct ResizeHandle: View {
     private func clamped(_ value: Double) -> Double { min(max(value, range.lowerBound), range.upperBound) }
 }
 
-/// Шапка средней карточки, как в макете: название и подзаголовок, поиск, proxy, новая сессия и панель сессии.
+/// Шапка средней карточки: активная вкладка с ее кнопками, поиск, новая сессия и панель сессии. Пока вкладки на экране
+/// нет (пустое окно, экран проекта, просмотр сессии), вместо нее название приложения и состояние proxy.
 /// За пустое место шапки окно можно таскать.
 struct MainHeader: View {
     @Environment(\.appLang) private var lang
@@ -150,27 +152,27 @@ struct MainHeader: View {
 
     var l: L { L(lang) }
 
-    private var subtitle: String {
-        let waiting = workspace.tabs.filter { $0.status == "waiting" }.count
-        let count = l.tabs(workspace.tabs.count)
-        return waiting > 0 ? count + ", " + l.t("\(waiting) ждет ответа", "\(waiting) waiting for you") : count
-    }
-
     var body: some View {
         HStack(spacing: 10) {
             SidebarToggle()
                 .padding(3)
                 .glassEffect(.regular, in: .capsule)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Agentmeister").font(.system(size: 15, weight: .semibold))
-                Text(subtitle).font(.system(size: 11)).foregroundStyle(Ink.muted)
+            let tab = ui.projectScreen == nil && ui.sessionPreview == nil ? workspace.current : nil
+            if let tab {
+                InfoBar(tab: tab)
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Agentmeister").font(.system(size: 15, weight: .semibold))
+                    Text(l.tabs(workspace.tabs.count)).font(.system(size: 11)).foregroundStyle(Ink.muted)
+                }
+                .fixedSize()
+                .padding(.horizontal, 6)
+                Spacer(minLength: 12)
             }
-            .fixedSize()
-            .padding(.horizontal, 6)
-            Spacer(minLength: 12)
-            SearchCapsule()
+            WaitingButton().fixedSize()
+            SearchCapsule(compact: tab != nil)
             AgentUpdateBadge().fixedSize()
-            ProxyBadge().fixedSize()
+            if tab == nil { ProxyBadge().fixedSize() }
             HStack(spacing: 0) {
                 Button {
                     // на экране проекта новая сессия сразу в этом проекте
@@ -183,10 +185,11 @@ struct MainHeader: View {
                         Image(systemName: "plus")
                     }
                     .fontWeight(.medium)
-                    .foregroundStyle(.white)
+                    // на экране проекта главная кнопка в поле запроса, эта рядом с ней тихая
+                    .foregroundStyle(ui.projectScreen == nil ? .white : Ink.text2)
                     .padding(.horizontal, 14)
                     .frame(height: 28)
-                    .background(Capsule().fill(Color.accentColor))
+                    .background(Capsule().fill(ui.projectScreen == nil ? Color.accentColor : .clear))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.hoverCapsule(.brighten))

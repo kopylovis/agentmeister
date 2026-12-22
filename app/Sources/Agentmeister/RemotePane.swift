@@ -66,9 +66,9 @@ struct RemotePane: View {
             VStack(spacing: 0) {
                 FoldRow(title: l.t("Ретранслятор", "Relay"), summary: relaySummary(r), attention: !hasKey(r), open: $relayOpen) { relayRows(r) }
                 // выдавать ключи может только токен или ключ администратора
-                if r.token, let relay = r.relay {
+                if r.token || r.adminSealed == true, let relay = r.relay {
                     Divider().padding(.horizontal, 20)
-                    RelayKeysSection(l: l, relay: relay, shared: r.shared == true).id("relay-keys")
+                    RelayKeysSection(l: l, relay: relay, shared: r.shared == true, sealed: !r.token).id("relay-keys")
                 }
                 Divider().padding(.horizontal, 20)
                 FoldRow(title: l.t("Push и ключ Mac", "Push and the Mac key"), summary: pushSummary(r), open: $pushOpen) { pushRows(r) }
@@ -146,7 +146,7 @@ struct RemotePane: View {
     private func devices(_ r: SettingsData.Remote) -> some View {
         GlassSection(spacing: 12) {
             HStack {
-                Text(l.t("Устройства", "Devices")).font(.system(size: 13, weight: .semibold))
+                SettingsHeading(l.t("Устройства", "Devices"))
                 Spacer()
                 connectMenu
             }
@@ -257,7 +257,7 @@ struct RemotePane: View {
 
     private func relaySummary(_ r: SettingsData.Remote) -> String {
         let place = r.shared == true ? l.t("общий", "shared") : r.relay.map(Self.host) ?? l.t("не выбран", "not chosen")
-        let key = r.token ? l.t("ключ администратора", "admin key") : r.accessKey == true ? l.t("ключ пользователя", "user key") : l.t("нужен ключ", "needs a key")
+        let key = r.token ? l.t("ключ администратора", "admin key") : r.adminSealed == true ? l.t("ключ администратора под Touch ID", "admin key under Touch ID") : r.accessKey == true ? l.t("ключ пользователя", "user key") : l.t("нужен ключ", "needs a key")
         return place + " · " + key
     }
 
@@ -277,6 +277,7 @@ struct RemotePane: View {
         }
         row(l.t("Ключ ретранслятора", "Relay key"),
             r.token ? l.t("Ключ администратора сохранен, сессиям в песочнице proxy не виден.", "Admin key saved, invisible to proxied sessions.")
+                : r.adminSealed == true ? l.t("Mac входит отдельным ключом без прав управления, ключ администратора под Touch ID.", "This Mac logs in with a separate key that can't manage keys. The admin key is under Touch ID.")
                 : r.accessKey == true ? l.t("Ключ пользователя сохранен, сессиям в песочнице proxy не виден.", "User key saved, invisible to proxied sessions.")
                 : l.t("Ключ выдает хозяин ретранслятора. Для своего ретранслятора вставь токен администратора.",
                       "The relay's owner issues the key. For your own relay paste the admin token.")) {
@@ -288,6 +289,7 @@ struct RemotePane: View {
             }
             .buttonStyle(PillStyle(prominent: !hasKey(r), small: true))
         }
+        if r.token, RelayAdminKey.available, let relay = r.relay { ProtectAdminRow(l: l, relay: relay, reload: reload) }
         row(l.t("Ссылка в QR", "QR link"),
             l.t("Открывает Agentmeister на телефоне, а без приложения страницу установки.", "Opens Agentmeister on the phone, or the install page without the app.")) {
             field("https://phone.example", $page)
@@ -582,7 +584,7 @@ struct FoldRow<Content: View>: View {
                 HStack(spacing: 12) {
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.muted)
                         .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
-                    Text(title).font(.system(size: 13, weight: .semibold))
+                    Text(title).font(.system(size: 13, weight: .semibold)).settingsAnchor(title)
                     Spacer(minLength: 12)
                     Text(verbatim: summary).font(.system(size: 12)).foregroundStyle(attention ? Ink.amber : Ink.muted).lineLimit(1).truncationMode(.middle)
                 }

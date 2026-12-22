@@ -74,6 +74,8 @@ final class RemoteBridge: ObservableObject {
     private var config: RemoteStore.Relay?
     /// Чем Mac входит в ящик. Сменили ключ или токен, подключаемся заново.
     private var login: [String: String]?
+    /// Mac входит токеном или ключом администратора.
+    var managesKeys: Bool { login?["admin"] != nil }
     let approvals = RemoteApprovals()
     let push = RemotePush()
     var dialogs = RemoteDialogWait()
@@ -153,7 +155,7 @@ final class RemoteBridge: ObservableObject {
 
     /// Таймер зовет раз в 2 секунды; живой тест зовет сам.
     func poll() {
-        if changed("relay.json") || changed("admin-token") || changed("access-key") || changed("mailbox-secret") { reconfigure() }
+        if changed("relay.json") || changed("admin-token") || changed("access-key") || changed("mailboxes.json") || changed("mailbox-secret") { reconfigure() }
         refreshPhones()
         host?.tick()
         syncHidden()
@@ -254,7 +256,8 @@ final class RemoteBridge: ObservableObject {
     }
 
     private static func login() -> [String: String]? {
-        login(RemoteStore.relay(), admin: RemoteStore.adminToken(), claim: RemoteStore.claimSecret(), key: RemoteStore.accessKey())
+        let relay = RemoteStore.relay()
+        return login(relay, admin: RemoteStore.adminToken(), claim: RemoteStore.claimSecret(for: relay), key: RemoteStore.accessKey())
     }
 
     /// Токен администратора и ключ доступа идут только тому ретранслятору, для которого их вставили

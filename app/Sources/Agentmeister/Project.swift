@@ -78,6 +78,221 @@ enum ProjectDrafts {
     }
 }
 
+/// Данные проекта из app-state project: одни на экран проекта и на правую панель рядом с ним.
+@MainActor
+final class ProjectInfo: ObservableObject {
+    static let shared = ProjectInfo()
+    @Published private var loaded: (path: String, data: ProjectData?)?
+
+    func data(_ path: String) -> ProjectData? { loaded?.path == path ? loaded?.data : nil }
+
+    func reload(_ path: String) async {
+        let fresh: ProjectData? = await Backend.json(["app-state", "project", path])
+        // пока ждали, открыли другой проект: его данные не затираем
+        guard !Task.isCancelled else { return }
+        loaded = (path, fresh)
+    }
+}
+
+extension EnvironmentValues {
+    /// Правая панель сейчас на экране: она прячется и сама, когда окно узкое.
+    @Entry var inspectorShown = false
+}
+
+/// Правая панель, пока в центре экран проекта: она показывает этот проект, а не сессию другой вкладки.
+struct ProjectPanel: View {
+    let path: String
+
+    var body: some View {
+        ScrollView {
+            ProjectDetails(path: path)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 18)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .scrollIndicators(.never)
+    }
+}
+
+/// Бэклог, параллельные задачи и коммиты проекта.
+struct ProjectDetails: View {
+    @EnvironmentObject var backend: Backend
+    @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var ui: UIState
+    let path: String
+    @ObservedObject private var info = ProjectInfo.shared
+    @ObservedObject private var runs = CommandRuns.shared
+    @State private var newTask = ""
+
+    var l: L { L(backend.state.lang) }
+
+    private var name: String { backend.state.projects.first { $0.path == path }?.name ?? (path as NSString).lastPathComponent }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 26) { blocks }
+    }
+
+    @ViewBuilder private var blocks: some View {
+        if let data = info.data(path) {
+            backlog(data)
+            parallel(data)
+            commits(data)
+        } else {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+        }
+    }
+
+    private func heading(_ title: String, _ trailing: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.system(size: 14, weight: .semibold))
+            Spacer()
+            if let trailing { Text(trailing).font(.system(size: 12)).foregroundStyle(Ink.faint) }
+        }
+    }
+
+    private func backlog(_ d: ProjectData) -> some View {
+        let todos = d.todos ?? []
+        let open = todos.filter { !$0.done }.count
+        return VStack(alignment: .leading, spacing: 10) {
+            heading(l.t("Бэклог", "Backlog"), l.t("открыто \(open)", "\(open) open"))
+                .help(l.t("Тот же бэклог видят /todo и агенты через MCP.", "The same backlog is shared with /todo and with agents through MCP."))
+            TextField(l.t("Добавить задачу", "Add a task"), text: $newTask)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(addTask)
+            ForEach(todos, id: \.self) { item in
+                HStack(alignment: .top, spacing: 8) {
+                    Button {
+                        // текстом, а не номером: список мог поменяться в другой сессии, и номер показал бы на чужую задачу
+                        if !item.done { run(["todo", "-p", path, "done", item.text]) }
+                    } label: {
+                        Image(systemName: item.done ? "checkmark.square.fill" : "square")
+                            .foregroundStyle(item.done ? Ink.faint : Ink.muted)
+                    }
+                    .buttonStyle(.hover(4))
+                    .disabled(item.done)
+                    Text(item.text)
+                        .font(.system(size: 12))
+                        .strikethrough(item.done)
+                        .foregroundStyle(item.done ? Ink.faint : Ink.text)
+                    Spacer()
+                    if let n = item.n {
+                        Text("#\(n)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.faint)
+                    }
+                }
+            }
+        }
+    }
+
+    private func parallel(_ d: ProjectData) -> some View {
+        let items = d.parallel ?? []
+        return VStack(alignment: .leading, spacing: 10) {
+            heading(l.t("Параллельные задачи", "Parallel tasks"), items.isEmpty ? l.t("ни одной", "none") : nil)
+                .help(l.t("Каждая задача живет в своей ветке и worktree. Завершить можно слиянием в исходную ветку, через PR с ожиданием CI или выбросить. После этого worktree и ветка убираются.",
+                          "Each task lives in its own branch and worktree. Finish by merging into the original branch, through a PR that waits for CI, or by dropping it. The worktree and branch are removed afterwards."))
+            ForEach(items, id: \.self) { e in
+                let tabOpen = workspace.tabs.contains { $0.spec.projectPath == e.path && $0.running }
+                let ahead = Int(e.ahead ?? "") ?? 0
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        GlowDot(color: e.running ? Ink.tealDot : Color(hex: 0x7C8BFF), glow: e.running)
+                        Text(e.branch).font(.system(size: 12, design: .monospaced)).lineLimit(1)
+                        Spacer()
+                        Text(e.running ? l.t("идет", "running") : l.t("готово", "done"))
+                            .font(.system(size: 11)).foregroundStyle(e.running ? Ink.teal : Ink.muted)
+                    }
+                    if !e.task.isEmpty { Text(e.task).font(.system(size: 12)).lineLimit(2) }
+                    Text([l.count(ahead, "коммит", "коммита", "коммитов", "commit", "commits"),
+                          tabOpen ? l.t("вкладка открыта", "tab open") : e.running ? l.t("сессия идет", "session running") : l.t("сессия закрыта", "session closed"),
+                          e.dirty > 0 ? l.t("незакоммичено \(e.dirty)", "\(e.dirty) uncommitted") : nil]
+                            .compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 11)).foregroundStyle(Ink.muted)
+                    HStack(spacing: 6) {
+                        Button(l.t("Открыть вкладку", "Open tab")) {
+                            var spec = LaunchSpec(projectName: name + " · " + e.branch, projectPath: e.path)
+                            spec.applyDefaultRoute(backend.state)
+                            workspace.launch(spec, state: backend.state, ui: ui)
+                            ui.projectScreen = nil
+                        }
+                        .buttonStyle(PillStyle(small: true))
+                        .disabled(tabOpen)
+                        if let run = finishing(e.branch), run.phase == .running {
+                            Button { CommandRuns.shared.show(run) } label: {
+                                HStack(spacing: 6) {
+                                    ProgressView().controlSize(.mini)
+                                    Text(run.title).lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(PillStyle(small: true))
+                            .help(run.command)
+                        } else {
+                            Menu(l.t("Завершить…", "Finish…")) {
+                                Button(l.t("Через PR, дождаться CI и слить", "Through a PR, wait for CI and merge")) { finish("pr", e.branch) }
+                                Button(l.t("Влить локально", "Merge locally")) { finish("merge", e.branch) }
+                                Divider()
+                                Button(l.t("Выбросить", "Drop"), role: .destructive) { finish("drop", e.branch) }
+                            }
+                            .menuStyle(.button)
+                            .buttonStyle(PillStyle(small: true))
+                            .fixedSize()
+                        }
+                    }
+                    if let run = finishing(e.branch), run.phase == .failed {
+                        Text(run.stopped ? l.t("Остановлено", "Stopped") : run.reason ?? l.t("Команда не прошла", "The command failed"))
+                            .font(.system(size: 12)).foregroundStyle(Ink.red)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button(l.t("Весь вывод", "Full output")) { CommandRuns.shared.show(run) }
+                            .buttonStyle(.link).font(.system(size: 12))
+                    }
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Ink.card))
+            }
+        }
+    }
+
+    @ViewBuilder private func commits(_ d: ProjectData) -> some View {
+        if let commits = d.git?.commits, !commits.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                heading(l.t("Последние коммиты", "Recent commits"))
+                ForEach(commits, id: \.self) { c in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(c.sha).font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.link)
+                        Text(c.subject).font(.system(size: 12)).foregroundStyle(Ink.text2).lineLimit(1)
+                    }
+                    .help(c.subject)
+                }
+            }
+        }
+    }
+
+    /// Последняя команда parallel этой ветки этого проекта.
+    private func finishing(_ branch: String) -> CommandRun? {
+        runs.latest { ParallelFinish.matches($0, path: path, branch: branch) }
+    }
+
+    /// Завершить параллельную задачу без вкладки терминала. PR ждет CI минутами, его вывод идет в лист,
+    /// слияние и выброс короткие и показывают себя прямо в строке задачи.
+    private func finish(_ action: String, _ branch: String) {
+        CommandRuns.shared.start(ParallelFinish.args(action, branch: branch, path: path), title: ParallelFinish.title(action, l), icon: "arrow.triangle.merge",
+                                 host: .main, sheet: action == "pr") { await info.reload(path) }
+    }
+
+    private func addTask() {
+        let text = newTask.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        newTask = ""
+        run(["todo", "-p", path, "add", text])
+    }
+
+    private func run(_ args: [String]) {
+        Task {
+            _ = await backend.perform(args)
+            await info.reload(path)
+        }
+    }
+}
+
 /// Экран проекта. Слева поле новой сессии и список сессий, справа действия и инструменты, бэклог,
 /// параллельные задачи и коммиты. Открывается кликом по проекту в боковой панели и закрывается
 /// при переходе к вкладке.
@@ -86,12 +301,14 @@ struct ProjectView: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     let path: String
-    @State private var data: ProjectData?
-    @ObservedObject private var runs = CommandRuns.shared
-    @State private var newTask = ""
+    @ObservedObject private var info = ProjectInfo.shared
+    /// Правая панель на экране: бэклог, параллельные задачи и коммиты показывает она, и здесь их нет.
+    @Environment(\.inspectorShown) private var inspectorShown
     /// Ширина экрана: от нее зависит, две колонки или одна.
     @State private var width: CGFloat = 1000
     @State private var moreSessions = false
+
+    private var data: ProjectData? { info.data(path) }
 
     // поле новой сессии
     @State private var prompt = ""
@@ -116,19 +333,20 @@ struct ProjectView: View {
     var body: some View {
         ScrollView {
             Group {
-                if width >= 760 {
+                if width >= 760 && !inspectorShown {
                     VStack(alignment: .leading, spacing: 24) {
                         header
                         HStack(alignment: .top, spacing: 28) {
                             VStack(alignment: .leading, spacing: 26) { composer; sessions }
                                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                            VStack(alignment: .leading, spacing: 26) { actions; details }
+                            ProjectDetails(path: path)
                                 .frame(width: min(380, max(290, width * 0.32)), alignment: .topLeading)
                         }
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 24) {
-                        header; composer; actions; sessions; details
+                        header; composer; sessions
+                        if !inspectorShown { ProjectDetails(path: path) }
                     }
                 }
             }
@@ -144,7 +362,7 @@ struct ProjectView: View {
             agent = backend.state.preferredAgent
             routePicked = false
             defaultRoute()
-            await reload()
+            await info.reload(path)
         }
         // у агентов и терминала свои маршруты по умолчанию: пока маршрут не выбран руками, он следует за выбором
         .onChange(of: target) { if !routePicked { defaultRoute() } }
@@ -160,10 +378,6 @@ struct ProjectView: View {
                 .hidden()
                 .accessibilityHidden(true)
         }
-    }
-
-    private func reload() async {
-        data = await Backend.json(["app-state", "project", path])
     }
 
     // MARK: - Шапка
@@ -435,7 +649,7 @@ struct ProjectView: View {
         let shown = all.prefix(moreSessions ? 40 : 6)
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
-                heading(l.t("Сессии", "Sessions"))
+                Text(l.t("Сессии", "Sessions")).font(.system(size: 14, weight: .semibold))
                 Spacer()
                 if all.count > 6 {
                     Button(moreSessions ? l.t("Свернуть", "Fewer") : l.t("Еще", "More")) { moreSessions.toggle() }
@@ -459,250 +673,6 @@ struct ProjectView: View {
                     .foregroundStyle(Ink.muted)
                     .padding(.horizontal, 12)
             }
-        }
-    }
-
-    // MARK: - Действия и инструменты
-
-    private var actions: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            actionButton(l.t("Новая сессия…", "New session…"), icon: "plus", shortcut: .newSession, prominent: true) {
-                ui.newSessionProject = path
-                ui.showNewSession = true
-            }
-            actionButton(l.t("Параллельная задача…", "Parallel task…"), icon: "arrow.triangle.branch", shortcut: .parallel) {
-                ui.newSessionProject = path
-                ui.showParallel = true
-            }
-            SectionCaption(text: l.t("ИНСТРУМЕНТЫ", "TOOLS"))
-                .padding(.top, 14)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 2)
-            toolRow(l.t("Спросить другой проект", "Ask another project"), l.t("Отдельный Claude только на чтение", "A separate read-only Claude"),
-                    ShortcutStore.shared.label(.ask)) { typeOrOpen("/ask ") }
-            toolRow(l.t("Снимок окна", "Window screenshot"), l.t("Simulator, Chrome, любое приложение", "Simulator, Chrome, any app"),
-                    ShortcutStore.shared.label(.shot)) { typeOrOpen("/shot ") }
-            toolRow(l.t("Заметки к релизу", "Release notes"), l.t("\"Что нового\" для fastlane на языках проекта", "\"What's new\" for fastlane in the project's languages"),
-                    data?.tools?.releaseSince.map { l.t("с ", "since ") + $0 } ?? "") { openWithPrompt("/release-notes") }
-        }
-    }
-
-    private func actionButton(_ title: String, icon: String, shortcut: ShortcutAction, prominent: Bool = false,
-                              action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 13, weight: .semibold)).frame(width: 16)
-                Text(title).fontWeight(prominent ? .semibold : .regular)
-                Spacer()
-                Text(ShortcutStore.shared.label(shortcut)).font(.system(size: 12)).opacity(0.75)
-            }
-            .font(.system(size: 13))
-            .foregroundStyle(prominent ? Color.white : Ink.text)
-            .padding(.horizontal, 14)
-            .frame(height: 42)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(prominent ? Color.accentColor : Ink.chip))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.hover(12, .overlay))
-    }
-
-    private func toolRow(_ title: String, _ desc: String, _ meta: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title).foregroundStyle(enabled ? Ink.text2 : Ink.faint)
-                Spacer()
-                Text(meta).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.faint)
-            }
-            .font(.system(size: 13))
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.hover(10))
-        .disabled(!enabled)
-        .help(desc)
-    }
-
-    // MARK: - Бэклог, параллельные задачи, коммиты
-
-    @ViewBuilder private var details: some View {
-        if let data {
-            backlog(data)
-            parallel(data)
-            commits(data)
-        } else {
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity)
-        }
-    }
-
-    private func heading(_ title: String, _ trailing: String? = nil) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.system(size: 14, weight: .semibold))
-            Spacer()
-            if let trailing { Text(trailing).font(.system(size: 12)).foregroundStyle(Ink.faint) }
-        }
-    }
-
-    private func backlog(_ d: ProjectData) -> some View {
-        let todos = d.todos ?? []
-        let open = todos.filter { !$0.done }.count
-        return VStack(alignment: .leading, spacing: 10) {
-            heading(l.t("Бэклог", "Backlog"), l.t("открыто \(open)", "\(open) open"))
-                .help(l.t("Тот же бэклог видят /todo и агенты через MCP.", "The same backlog is shared with /todo and with agents through MCP."))
-            TextField(l.t("Добавить задачу", "Add a task"), text: $newTask)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(addTask)
-            ForEach(todos, id: \.self) { item in
-                HStack(alignment: .top, spacing: 8) {
-                    Button {
-                        // текстом, а не номером: список мог поменяться в другой сессии, и номер показал бы на чужую задачу
-                        if !item.done { run(["todo", "-p", path, "done", item.text]) }
-                    } label: {
-                        Image(systemName: item.done ? "checkmark.square.fill" : "square")
-                            .foregroundStyle(item.done ? Ink.faint : Ink.muted)
-                    }
-                    .buttonStyle(.hover(4))
-                    .disabled(item.done)
-                    Text(item.text)
-                        .font(.system(size: 12))
-                        .strikethrough(item.done)
-                        .foregroundStyle(item.done ? Ink.faint : Ink.text)
-                    Spacer()
-                    if let n = item.n {
-                        Text("#\(n)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.faint)
-                    }
-                }
-            }
-        }
-    }
-
-    private func parallel(_ d: ProjectData) -> some View {
-        let items = d.parallel ?? []
-        return VStack(alignment: .leading, spacing: 10) {
-            heading(l.t("Параллельные задачи", "Parallel tasks"), items.isEmpty ? l.t("ни одной", "none") : nil)
-                .help(l.t("Каждая задача живет в своей ветке и worktree. Завершить можно слиянием в исходную ветку, через PR с ожиданием CI или выбросить. После этого worktree и ветка убираются.",
-                          "Each task lives in its own branch and worktree. Finish by merging into the original branch, through a PR that waits for CI, or by dropping it. The worktree and branch are removed afterwards."))
-            ForEach(items, id: \.self) { e in
-                let tabOpen = workspace.tabs.contains { $0.spec.projectPath == e.path && $0.running }
-                let ahead = Int(e.ahead ?? "") ?? 0
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        GlowDot(color: e.running ? Ink.tealDot : Color(hex: 0x7C8BFF), glow: e.running)
-                        Text(e.branch).font(.system(size: 12, design: .monospaced)).lineLimit(1)
-                        Spacer()
-                        Text(e.running ? l.t("идет", "running") : l.t("готово", "done"))
-                            .font(.system(size: 11)).foregroundStyle(e.running ? Ink.teal : Ink.muted)
-                    }
-                    if !e.task.isEmpty { Text(e.task).font(.system(size: 12)).lineLimit(2) }
-                    Text([l.count(ahead, "коммит", "коммита", "коммитов", "commit", "commits"),
-                          tabOpen ? l.t("вкладка открыта", "tab open") : e.running ? l.t("сессия идет", "session running") : l.t("сессия закрыта", "session closed"),
-                          e.dirty > 0 ? l.t("незакоммичено \(e.dirty)", "\(e.dirty) uncommitted") : nil]
-                            .compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 11)).foregroundStyle(Ink.muted)
-                    HStack(spacing: 6) {
-                        Button(l.t("Открыть вкладку", "Open tab")) {
-                            var spec = LaunchSpec(projectName: name + " · " + e.branch, projectPath: e.path)
-                            spec.applyDefaultRoute(backend.state)
-                            workspace.launch(spec, state: backend.state, ui: ui)
-                            ui.projectScreen = nil
-                        }
-                        .buttonStyle(PillStyle(small: true))
-                        .disabled(tabOpen)
-                        if let run = finishing(e.branch), run.phase == .running {
-                            Button { CommandRuns.shared.show(run) } label: {
-                                HStack(spacing: 6) {
-                                    ProgressView().controlSize(.mini)
-                                    Text(run.title).lineLimit(1)
-                                }
-                            }
-                            .buttonStyle(PillStyle(small: true))
-                            .help(run.command)
-                        } else {
-                            Menu(l.t("Завершить…", "Finish…")) {
-                                Button(l.t("Через PR, дождаться CI и слить", "Through a PR, wait for CI and merge")) { finish("pr", e.branch) }
-                                Button(l.t("Влить локально", "Merge locally")) { finish("merge", e.branch) }
-                                Divider()
-                                Button(l.t("Выбросить", "Drop"), role: .destructive) { finish("drop", e.branch) }
-                            }
-                            .menuStyle(.button)
-                            .buttonStyle(PillStyle(small: true))
-                            .fixedSize()
-                        }
-                    }
-                    if let run = finishing(e.branch), run.phase == .failed {
-                        Text(run.stopped ? l.t("Остановлено", "Stopped") : run.reason ?? l.t("Команда не прошла", "The command failed"))
-                            .font(.system(size: 12)).foregroundStyle(Ink.red)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button(l.t("Весь вывод", "Full output")) { CommandRuns.shared.show(run) }
-                            .buttonStyle(.link).font(.system(size: 12))
-                    }
-                }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Ink.card))
-            }
-        }
-    }
-
-    @ViewBuilder private func commits(_ d: ProjectData) -> some View {
-        if let commits = d.git?.commits, !commits.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                heading(l.t("Последние коммиты", "Recent commits"))
-                ForEach(commits, id: \.self) { c in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(c.sha).font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.link)
-                        Text(c.subject).font(.system(size: 12)).foregroundStyle(Ink.text2).lineLimit(1)
-                    }
-                    .help(c.subject)
-                }
-            }
-        }
-    }
-
-    // MARK: - Запуск
-
-    private func openWithPrompt(_ prompt: String) {
-        var spec = LaunchSpec(projectName: name, projectPath: path)
-        spec.applyDefaultRoute(backend.state)
-        spec.firstPrompt = prompt
-        workspace.launch(spec, state: backend.state, ui: ui)
-        ui.projectScreen = nil
-    }
-
-    /// Вписать команду в открытую вкладку Claude этого проекта, иначе открыть новую с ней.
-    private func typeOrOpen(_ command: String) {
-        if let tab = workspace.tabs.first(where: { $0.spec.projectPath == path && $0.spec.agent == .claude && $0.spec.utility == nil && $0.running }) {
-            workspace.selected = tab.id
-            tab.type(command)
-            ui.projectScreen = nil
-        } else {
-            openWithPrompt(command)
-        }
-    }
-
-    /// Последняя команда parallel этой ветки этого проекта.
-    private func finishing(_ branch: String) -> CommandRun? {
-        runs.latest { ParallelFinish.matches($0, path: path, branch: branch) }
-    }
-
-    /// Завершить параллельную задачу без вкладки терминала. PR ждет CI минутами, его вывод идет в лист,
-    /// слияние и выброс короткие и показывают себя прямо в строке задачи.
-    private func finish(_ action: String, _ branch: String) {
-        CommandRuns.shared.start(ParallelFinish.args(action, branch: branch, path: path), title: ParallelFinish.title(action, l), icon: "arrow.triangle.merge",
-                                 host: .main, sheet: action == "pr") { await reload() }
-    }
-
-    private func addTask() {
-        let text = newTask.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return }
-        newTask = ""
-        run(["todo", "-p", path, "add", text])
-    }
-
-    private func run(_ args: [String]) {
-        Task {
-            _ = await backend.perform(args)
-            await reload()
         }
     }
 }

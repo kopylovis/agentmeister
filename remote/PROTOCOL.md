@@ -167,7 +167,7 @@ The Mac uses `GET /v1/mailbox/{id}/host`, a WebSocket without an `Origin` header
 1. In its first message the Mac sends `{"admin": "<admin token>"}` (your own relay) or, if the
    relay is open (`--open`), `{"claim": "<mailbox secret, base64url of 32 bytes>"}`. The admin token
    is in a file on the relay (`--admin-token-file`, permissions 600), and on the Mac in `remote/admin-token`. The Mac creates
-   the mailbox secret itself (`remote/mailbox-secret`). The first `claim` of a mailbox makes the sender its owner, and from
+   the mailbox secret itself, its own for every relay address (`remote/mailboxes.json`, `remote/mailbox-secret` on Macs that haven't changed the address since). The first `claim` of a mailbox makes the sender its owner, and from
    then on the relay lets in only the same secret (or the admin token). Owners are forgotten after 30 days without
    connections. Owners that came with an access key are also in `--keys-file` (SHA-256 of the secret) and survive a relay
    restart, the others live in memory. If the id is made from the secret (above), the mailbox always goes to the Mac with
@@ -176,7 +176,7 @@ The Mac uses `GET /v1/mailbox/{id}/host`, a WebSocket without an `Origin` header
    A user key from the relay's owner goes in the same place, `{"claim": "…", "key": "amr_…"}`. An admin key takes the
    token's place, `{"admin": "ama_…"}`. With `--require-key`, coming without a valid key or
    token gets a 4403 close. On the Mac the user key is in `remote/access-key` and the admin key in
-   `remote/admin-token`, on the relay there is only their SHA-256. With an admin token or key the Mac sends the mailbox
+   `remote/admin-token` or, encrypted by the Secure Enclave and opened with Touch ID, in `remote/admin-sealed.json`; then the Mac logs in with its own user key. On the relay there is only their SHA-256. With an admin token or key the Mac sends the mailbox
    secret too, `{"admin": "…", "claim": "…"}`. The relay then remembers the owner, and anyone else who took the mailbox
    while the Mac was away is disconnected with 4401.
 2. The answer is a binary frame `00` (READY) with a flags byte. Bit 0 means that the relay sends push, bit 1 that it understands PUSH_BOX (push with encrypted text), bit 2 that it understands PROBE. Without bit 1 the Mac sends only PUSH. If the mailbox is already held by another connection, the answer is a
@@ -247,8 +247,8 @@ gets 401 after half a second.
 
 | Body | Answer |
 |---|---|
-| `{"op": "keys"}` | `{"required": true, "defaults": {"macs", "phones", "rate"}, "keys": [{"id", "name", "role", "macs", "phones", "rate", "added", "seen", "online", "onlinePhones"}], "requests": [{"id", "email", "about", "lang", "at"}], "mail": true, "status": {…}}`, `mail` tells whether the relay can email keys (`--mail-file`) |
-| `{"op": "add", "name": "…", "role": "user", "macs": 3, "phones": 4, "rate": 2000000, "request": "…"}` | `{"id", "name", "role", "key"}`, and the key itself is visible only here. The `admin` role accepts no limits, for `user` the missing ones come from `defaults`. With `request`, the request the key was issued for is deleted. With `"mail": true` as well, the relay emails a `user` key to the address in the request and adds `"mailed"`: `true` if the mail server took the letter, `false` if not. The key is issued either way |
+| `{"op": "keys"}` | `{"required": true, "defaults": {"macs", "phones", "rate"}, "keys": [{"id", "name", "role", "macs", "phones", "rate", "added", "seen", "online", "onlinePhones"}], "requests": [{"id", "email", "about", "lang", "at"}], "mail": true, "open": true, "status": {…}}`, `mail` tells whether the relay can email keys (`--mail-file`), `open` whether it runs with `--open` and so lets user keys in. A key issued with `own` has `own: true` |
+| `{"op": "add", "name": "…", "role": "user", "macs": 3, "phones": 4, "rate": 2000000, "request": "…"}` | `{"id", "name", "role", "key"}`, and the key itself is visible only here. The `admin` role accepts no limits, for `user` the missing ones come from `defaults`. With `request`, the request the key was issued for is deleted. With `"mail": true` as well, the relay emails a `user` key to the address in the request and adds `"mailed"`: `true` if the mail server took the letter, `false` if not. The key is issued either way. With `"own": true` a `user` key is for the relay owner's own Mac. It has a seat on a full relay and no limits, like an admin key, but `/v1/admin` doesn't accept it. Setting limits on it later makes it an ordinary key |
 | `{"op": "dismiss", "id": "…"}` | `{"ok": true}`, the request is deleted without a key |
 | `{"op": "set", "id": "…", "name": "…", "macs": 1, "phones": 2, "rate": 0}` | `{"ok": true}`, only the fields sent are changed, the speed takes effect at once |
 | `{"op": "revoke", "id": "…"}` | `{"ok": true}`, all Macs with this key are disconnected at once with code 4403 |
@@ -432,8 +432,9 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
   `asked: true`. The agent ends when the session gets to that request, and a repeat within two minutes doesn't write it a second time. The refusals are `gone`
   (no longer running), and for an agent also `waiting` (the session is waiting for an answer to a question or a permission) and `draft` (there is text in its field).
   A parallel task is closed by a regular `close` of its tab.
-- `file` is a file of up to 100 MB (video from the phone; a Mac on an earlier version accepts up to 20 MB and answers `bad-file`) in parts of 32 KB (`data` in base64, the last part is shorter), in order, the next one after
-  `file-part`. `parts` = size / 32 KB rounded up, and `req` is made up by the phone (up to 64 characters from
+- `file` is a file of up to 100 MB (video from the phone; a Mac on an earlier version accepts up to 20 MB and answers `bad-file`) in parts of 32 KB (`data` in base64, the last part is shorter), in order. The next part doesn't have to wait
+  for `file-part`. Up to 8 parts go ahead without an answer, and the answers come in the same order. After a dropped connection the
+  sender goes on with the first unconfirmed part, with the same `req`. `parts` = size / 32 KB rounded up, and `req` is made up by the phone (up to 64 characters from
   `[A-Za-z0-9_-]`). A repeat of a part already accepted is confirmed again. The Mac forgets an incomplete file after 2 minutes
   without new parts. A completed one stays in `~/.cache/agentmeister/remote/uploads/<time>-<req>/<name>` for a week (the folder name takes the first 8 characters of `req`), and
   the path arrives in the last answer. The errors are `bad-file` (size, order, name), `no-tab`, `read-only`, `exited`.
@@ -520,7 +521,15 @@ The browser in the phone app goes online through the Mac's proxy, like proxy bro
 phone (`127.0.0.1`), which carries each of its connections as a stream over the channel to the mihomo HTTP port on the Mac. mihomo itself
 parses CONNECT and regular requests, the Mac only moves bytes. It is off until "Browser through this Mac's proxy" is turned on
 on the Mac (Settings › Remote access). Another Mac opens links from tabs or a browser without a tab the same way, through
-its own port on `127.0.0.1` and a window with its own cookies. `localhost` doesn't open from there, because WebKit reaches it bypassing the proxy.
+its own port on `127.0.0.1` and a window with its own cookies. The local proxy asks for a random password that only its own
+browser window has and answers the rest with 407. It removes `Proxy-Authorization` from the first request of a connection
+and passes the bytes after it as they are. The window opens every connection with `CONNECT`, plain `http` too, so what
+follows already belongs to the site. `localhost` doesn't open from there, because WebKit reaches it bypassing the proxy.
+
+mihomo sends private IPv4 addresses (10/8, 172.16/12, 192.168/16, 169.254/16) straight to the Mac's home network. The Mac can't tell from the bytes
+which page asks for them, so the side with the browser guards them. Such an address opens only if the person typed it, or from a page that
+is on a private address itself. On a page from the internet, images, requests, frames and WebSocket to these addresses are blocked, and so
+are navigations and redirects there. Only addresses matter. A name goes to the proxy server, where it can't reach the home network.
 
 - `web-open {via?, window?}`, answered with `web {sid, zone?, language?, exit?, window?}`, opens a new stream to the route's port. `via` is the subscription (of the tab
   it was opened from, or the choice in the "New" sheet), `""` or an unknown one is the cascade, and without it the browser's default route. `zone` and `language` are those of the exit country, and the phone

@@ -33,7 +33,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import BAD, HOME, OK, WARN, drop_proxy_locale, drop_proxy_tz, paint, tilde, tr  # noqa: E402
+from mnrhlib import BAD, HOME, OK, WARN, add_log, drop_proxy_locale, drop_proxy_tz, paint, tilde, tr  # noqa: E402
 
 from mnrhlib import CACHE_HOME, CONFIG_HOME, STATE_HOME, app_dir  # noqa: E402
 CONF_DIR = os.path.join(app_dir(CONFIG_HOME), "host-run")
@@ -279,11 +279,7 @@ def recv_frame(conn):
 
 
 def log(text):
-    try:
-        with open(LOG, "a") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
-    except OSError:
-        pass
+    add_log(LOG, text)
 
 
 def nested_sandbox_ok():

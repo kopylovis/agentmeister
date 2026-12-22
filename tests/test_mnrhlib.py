@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -153,6 +154,28 @@ class Backlog(unittest.TestCase):
                         "for n in range(10): mnrh_todo.add('/x/app', f'task {sys.argv[1]}-{n}')", 6)
         self.assertEqual(codes, [0] * 6)
         self.assertEqual(len(mnrh_todo.load("/x/app")), 60)
+
+
+class Log(unittest.TestCase):
+    def test_long_log_keeps_the_last_half(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "x.log")
+            with patch.object(mnrhlib, "LOG_LIMIT", 2000):
+                mnrhlib.add_log(path, "первая")
+                os.chmod(path, 0o600)
+                for n in range(200):
+                    mnrhlib.add_log(path, f"строка {n} \ud800")  # половина эмодзи журнал не роняет
+                    self.assertLessEqual(os.path.getsize(path), 2100)
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            self.assertIn("строка 199", lines[-1])
+            for line in lines:  # обрезка идет по границе строк
+                self.assertRegex(line, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d строка \d+ ")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            self.assertEqual(os.listdir(tmp), ["x.log"])
+
+    def test_missing_folder_is_not_an_error(self):
+        mnrhlib.add_log("/nonexistent/x.log", "text")
 
 
 if __name__ == "__main__":

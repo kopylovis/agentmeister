@@ -50,6 +50,39 @@ private func parse(_ text: String) -> BrowseRequest? { BrowseRequest.parse(URL(s
     #expect(parse("agentmeister://project?path=/tmp") == nil)
 }
 
+/// Запрос файлом из строгой сессии проверяется так же, как ссылка.
+@Test func browseFileRequestIsCheckedLikeTheLink() throws {
+    let tab = UUID()
+    let file: [String: Any] = ["agent": "browser", "url": "https://example.com/a?b=1", "from": tab.uuidString.lowercased(),
+                               "place": "auto", "at": 1.0]
+    let request = try #require(BrowseRequest.parse(file: file))
+    #expect(request.url == URL(string: "https://example.com/a?b=1"))
+    #expect(request.tab == tab && request.auto && !request.chrome && request.route == nil)
+    #expect(BrowseRequest.parse(file: ["via": "nl", "place": "chrome", "url": ""]) == BrowseRequest(route: .subscription("nl"), chrome: true))
+    #expect(BrowseRequest.parse(file: ["url": "file:///etc/passwd"]) == nil)
+    #expect(BrowseRequest.parse(file: ["via": "../x"]) == nil)
+    #expect(BrowseRequest.parse(file: ["via": "direct"])?.route == .subscription("direct"))
+}
+
+/// В строгой сессии помощник BROWSER не зовет open, а отдает ссылку browse.py.
+@Test func browseHelperAsksByFileInStrictSessions() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("am-browse it's-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let browse = dir.appendingPathComponent("browse.py")
+    try "import sys; print(sys.argv[1:])".write(to: browse, atomically: true, encoding: .utf8)
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: "/bin/sh")
+    task.arguments = ["-c", ProxyBrowser.helperScript(browse: browse.path), "agentmeister-browse", "https://example.com/?a=1&b=2"]
+    task.environment = ["MNRH_PROXY_STRICT": "1", "PATH": "/usr/bin:/bin"]
+    let out = Pipe()
+    task.standardOutput = out
+    try task.run()
+    task.waitUntilExit()
+    let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    #expect(text == "['--agent', 'https://example.com/?a=1&b=2']\n")
+}
+
 @MainActor
 @Test func browseRouteFollowsTab() {
     var request = BrowseRequest()

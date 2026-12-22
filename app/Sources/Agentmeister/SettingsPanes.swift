@@ -1631,6 +1631,7 @@ struct DoctorPane: View {
         case run([String])
         case proxy
         case runner
+        case skills
     }
 
     fileprivate struct FixRun {
@@ -1652,7 +1653,7 @@ struct DoctorPane: View {
         case "agy": return .agy
         case "ori": return .ori
         case "proxy", "hostrun": return .network
-        case "notify", "lid", "modes": return .mac
+        case "notify", "lid", "modes", "skills": return .mac
         default: return .claude
         }
     }
@@ -1681,6 +1682,7 @@ struct DoctorPane: View {
         case "proxy": return .proxy
         case "lid": return .run(["lid", "setup", "--gui"])
         case "hostrun": return .runner
+        case "skills": return .skills
         case "modes", "install": return nil
         default: return .run(["setup"])
         }
@@ -1690,6 +1692,8 @@ struct DoctorPane: View {
         switch action {
         case .proxy:
             section = SettingsSection.proxy.rawValue
+        case .skills:
+            section = SettingsSection.skills.rawValue
         case .runner:
             Backend.startHostRunner()
             Task {
@@ -2080,6 +2084,7 @@ struct DoctorPane: View {
         switch action {
         case .run(let args): return "agentmeister " + args.joined(separator: " ")
         case .proxy: return "Proxy"
+        case .skills: return "agentmeister skills"
         case .runner: return "agentmeister host-run serve"
         }
     }
@@ -2281,7 +2286,7 @@ struct SettingsGroup<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.label)
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.label).settingsAnchor(title)
                 if let subtitle { Text(subtitle).font(.system(size: 12)).foregroundStyle(Ink.faint) }
             }
             .padding(.leading, 4)

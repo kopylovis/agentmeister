@@ -102,6 +102,25 @@ enum RemoteMacHandshake {
     }
 }
 
+/// Сообщение, разобранное не на главном потоке. Меняет его только тот, кто разбирал.
+struct RemoteMacMessage: @unchecked Sendable { let fields: [String: Any] }
+
+/// Расшифровка и разбор того, что пришло от другого Mac. Страница в браузере через него это мегабайты в секунду, на
+/// главном потоке они тормозили все окно.
+actor RemoteMacReader {
+    private let cipher: NoiseCipher
+
+    init(_ cipher: NoiseCipher) { self.cipher = cipher }
+
+    /// Байты страницы (`web-data`) отдаются уже как Data.
+    func read(_ frame: Data) throws -> RemoteMacMessage {
+        let plain = try NoiseCrypto.open(cipher, frame)
+        guard var fields = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else { throw RemoteMacError.broken("not json") }
+        if fields["t"] as? String == "web-data" { fields["data"] = (fields["data"] as? String).flatMap { Data(base64Encoded: $0) } }
+        return RemoteMacMessage(fields: fields)
+    }
+}
+
 /// Живой зашифрованный канал до другого Mac. Запросы несут `id`, ответ приходит с тем же `id`, сообщения без него это
 /// события. Все на главном потоке: шифрование и отправка идут подряд, и порядок кадров совпадает с порядком nonce.
 @MainActor
@@ -110,12 +129,12 @@ final class RemoteMacLink {
 
     private let channel: RelayChannel
     private let sendCipher: NoiseCipher
-    private let recvCipher: NoiseCipher
+    private let reader: RemoteMacReader
     /// Каждое сообщение Mac в порядке прихода, и ответы, и события, до того как ответ получит тот, кто спрашивал.
     /// Состояние обновляется здесь, иначе ответ со старым списком вкладок лег бы поверх более нового события.
     private let onMessage: ([String: Any]) -> Void
     private var lastId = 0
-    private var pending: [Int: (done: CheckedContinuation<[String: Any], Error>, alarm: Task<Void, Error>)] = [:]
+    private var pending: [Int: Reply] = [:]
     private var waiters: [CheckedContinuation<Error, Never>] = []
     private(set) var closed: Error?
     private(set) var hello = RemoteMacHello()
@@ -123,10 +142,21 @@ final class RemoteMacLink {
     private(set) var lastHeard = Date()
     let openedAt = Date()
 
+    /// Ответ на отправленный запрос: он может прийти и раньше, чем его начнут ждать.
+    @MainActor
+    final class Reply {
+        fileprivate let id: Int
+        fileprivate var result: Result<[String: Any], Error>?
+        fileprivate var waiter: CheckedContinuation<[String: Any], Error>?
+        fileprivate var alarm: Task<Void, Error>?
+
+        fileprivate init(_ id: Int) { self.id = id }
+    }
+
     private init(_ channel: RelayChannel, send: NoiseCipher, recv: NoiseCipher, onMessage: @escaping ([String: Any]) -> Void) {
         self.channel = channel
         sendCipher = send
-        recvCipher = recv
+        reader = RemoteMacReader(recv)
         self.onMessage = onMessage
     }
 
@@ -164,6 +194,11 @@ final class RemoteMacLink {
     /// задержаться, и опоздавший просто пропускается.
     @discardableResult
     func request(_ type: String, _ fields: [String: Any] = [:], timeout: TimeInterval = requestTimeout) async throws -> [String: Any] {
+        try await answer(begin(type, fields, timeout: timeout))
+    }
+
+    /// Отправить запрос и не ждать: несколько подряд уходят в том порядке, в котором их начали.
+    func begin(_ type: String, _ fields: [String: Any], timeout: TimeInterval = requestTimeout) throws -> Reply {
         if let closed { throw closed }
         lastId += 1
         let id = lastId
@@ -172,24 +207,31 @@ final class RemoteMacLink {
         message["id"] = id
         let plain = try JSONSerialization.data(withJSONObject: message)
         guard plain.count <= NoiseCrypto.maxPlaintext else { throw RemoteMacError.tooLong }
-        let reply: [String: Any] = try await withTaskCancellationHandler {
+        let reply = Reply(id)
+        reply.alarm = Task { @MainActor [weak self] in
+            try await Task.sleep(for: .seconds(timeout))
+            self?.finish(id, .failure(RemoteMacError.timeout))
+        }
+        pending[id] = reply
+        do {
+            channel.send(try NoiseCrypto.seal(sendCipher, plain))
+        } catch {
+            shut(error)
+        }
+        return reply
+    }
+
+    func answer(_ reply: Reply) async throws -> [String: Any] {
+        let id = reply.id
+        let message: [String: Any] = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { done in
-                let alarm = Task { @MainActor [weak self] in
-                    try await Task.sleep(for: .seconds(timeout))
-                    self?.finish(id, .failure(RemoteMacError.timeout))
-                }
-                pending[id] = (done, alarm)
-                do {
-                    channel.send(try NoiseCrypto.seal(sendCipher, plain))
-                } catch {
-                    shut(error)
-                }
+                if let result = reply.result { done.resume(with: result) } else { reply.waiter = done }
             }
         } onCancel: {
             Task { @MainActor in self.finish(id, .failure(CancellationError())) }
         }
-        if reply["t"] as? String == "error" { throw RemoteMacError.refused(reply["error"] as? String ?? "unknown") }
-        return reply
+        if message["t"] as? String == "error" { throw RemoteMacError.refused(message["error"] as? String ?? "unknown") }
+        return message
     }
 
     /// Сообщение без ответа (`web-data`, `web-close`): порядок держит канал.
@@ -202,18 +244,18 @@ final class RemoteMacLink {
     }
 
     private func finish(_ id: Int, _ result: Result<[String: Any], Error>) {
-        guard let p = pending.removeValue(forKey: id) else { return }
-        p.alarm.cancel()
-        p.done.resume(with: result)
+        guard let reply = pending.removeValue(forKey: id) else { return }
+        reply.alarm?.cancel()
+        reply.result = result
+        reply.waiter?.resume(with: result)
+        reply.waiter = nil
     }
 
     private func readLoop() async {
         do {
             while true {
-                let plain = try NoiseCrypto.open(recvCipher, try await channel.receive())
-                guard let message = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else {
-                    throw RemoteMacError.broken("not json")
-                }
+                // следующее сообщение берем после этого: порядок кадров это порядок nonce
+                let message = try await reader.read(try await channel.receive()).fields
                 guard closed == nil else { return }
                 lastHeard = Date()
                 onMessage(message)

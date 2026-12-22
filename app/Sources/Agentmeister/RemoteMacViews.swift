@@ -471,16 +471,15 @@ struct RemoteModes: View {
     let l: L
 
     var body: some View {
-        VStack(spacing: 4) {
-            ForEach(SidebarFooter.order.filter { status.modes[$0] != nil }, id: \.self) { key in
-                let on = status.modes[key] ?? false, switching = mode.switching.contains(key)
-                // пока тот Mac переключает, строка уже показывает новое положение
-                ModeRow(name: key, on: switching ? !on : on, hint: SidebarFooter.hint(key, l, translateKey: session.hello.canTranslate), l: l) {
-                    mode.setMode(key, on: !on)
-                }
-                .disabled(switching || session.connection != .online)
-                .opacity(switching || session.connection != .online ? 0.6 : 1)
+        ModeGrid(keys: SidebarFooter.order.filter { status.modes[$0] != nil }) { key in
+            let on = status.modes[key] ?? false, switching = mode.switching.contains(key)
+            // пока тот Mac переключает, плитка уже показывает новое положение
+            ModeTile(name: key, on: switching ? !on : on, hint: SidebarFooter.hint(key, l, translateKey: session.hello.canTranslate), l: l,
+                     warning: key == "translate" && !session.hello.canTranslate) {
+                mode.setMode(key, on: !on)
             }
+            .disabled(switching || session.connection != .online)
+            .opacity(switching || session.connection != .online ? 0.6 : 1)
         }
     }
 }

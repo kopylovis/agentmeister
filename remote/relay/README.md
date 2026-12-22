@@ -70,7 +70,7 @@ Without `--open` the relay is only yours. The Mac logs in with the admin token, 
 access › Relay › Relay key, or into `agentmeister remote token` through stdin.
 
 With `--open` a Mac without the admin token takes a mailbox with a secret that Agentmeister creates itself
-(`~/.config/agentmeister/remote/mailbox-secret`). Whoever comes to a mailbox first owns it. Raise `--max-mailboxes`
+(`~/.config/agentmeister/remote/mailboxes.json`, a separate one for each relay). Whoever comes to a mailbox first owns it. Raise `--max-mailboxes`
 (8 by default) and, if needed, `--max-mailboxes-per-ip` (4).
 
 The shared Agentmeister relay, `https://relay.monoroh.com`, is open and requires a key, as the next section describes.
@@ -97,6 +97,13 @@ There are two kinds of keys.
 
 The token in the `admin-token` file always works, even after every key is revoked. A Mac with this token or with an
 admin key can issue keys, change limits and revoke keys in Settings › Remote access › Relay keys or in the terminal.
+
+Logging in every day with a key that manages all the others isn't necessary. In Settings › Remote access › Relay press
+Protect in the "Admin key under Touch ID" row. The Mac gets its own key with no limits and no rights, and the admin
+key stays encrypted by this Mac's Secure Enclave. After that Settings ask for Touch ID to show the keys, and
+`agentmeister remote keys` in the terminal stops working. If the relay doesn't let the Mac in with the new key,
+everything goes back to how it was. The encrypted copy opens only on this Mac, so keep the admin key or the
+`admin-token` file somewhere else too.
 
 ```sh
 agentmeister remote keys                 # who has a key and who is online

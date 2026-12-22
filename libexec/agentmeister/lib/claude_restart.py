@@ -10,7 +10,7 @@ import time
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import HOME, NOTICES, RESTART_QUEUE, UUID_RE, settings_path, tilde, tr, write_json  # noqa: E402
+from mnrhlib import HOME, NOTICES, RESTART_QUEUE, UUID_RE, add_log, settings_path, tilde, tr, write_json  # noqa: E402
 from claude_proc import (SHELLS, RestartError, argv_of, caffeinate_args, claude_version,  # noqa: E402
                          drop_name, find_claude, launcher, ps, resume_flags, session_file, session_path)
 import claude_search  # noqa: E402
@@ -202,10 +202,9 @@ def preflight(p):
 def log(msg):
     try:
         os.makedirs(os.path.dirname(LOG), exist_ok=True)
-        with open(LOG, "a") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
     except OSError:
         pass
+    add_log(LOG, msg)
 
 
 def watcher(p, delay):
@@ -688,7 +687,15 @@ if __name__ == "__main__":
         sys.exit(session_end())
     elif cmd == "setup":
         import setup_cmd
-        sys.exit(setup_cmd.setup(rest))
+        try:
+            sys.exit(setup_cmd.setup(rest))
+        except PermissionError as e:
+            # команды, правила и скиллы для сессии через proxy закрыты (shared_rules.py)
+            print(tr(f"agentmeister setup: нет доступа к {tilde(e.filename or '')}. Из сессии через proxy этого не сделать, "
+                     "запусти команду в обычном терминале",
+                     f"agentmeister setup: no access to {tilde(e.filename or '')}. A proxied session can't do this, run the "
+                     "command in a regular terminal"), file=sys.stderr)
+            sys.exit(1)
     elif cmd == "slim":
         sys.exit(cli_slim(rest))
     else:

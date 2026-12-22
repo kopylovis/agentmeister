@@ -1466,6 +1466,11 @@ final class Workspace: ObservableObject {
                 spec.resumeId = item.session
                 open(spec, select: item.selected ?? false)
             }
+            // сцена waiting-list: одна вкладка ждет ответа, другая закончила
+            if Demo.scene == "waiting-list" {
+                tabs.first { $0.spec.agent == .codex }?.status = "waiting"
+                tabs.last { $0.spec.agent == .claude && !$0.spec.terminal }?.rang = true
+            }
             return
         }
         let defaults = UserDefaults.standard
@@ -2105,11 +2110,6 @@ final class Workspace: ObservableObject {
     // MARK: Вкладки по просьбе агента
 
     static let openDir = (appDir as NSString).appendingPathComponent("open")
-    /// Флаги claude, которые можно передать в запросе: форк разговора, продолжение, модель, effort и режим
-    /// разрешений без обхода проверок. Остальное отклоняем, запрос может прийти от любой программы этого пользователя.
-    private static let permissionModes: Set<String> = ["default", "acceptEdits", "auto", "plan"]
-    private static let efforts: Set<String> = ["low", "medium", "high", "xhigh", "max"]
-    private static let modelPattern = #"^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$"#
 
     /// Забрать запросы agentmeister open_claude и parallel из вкладок этого окна: open/<id>.json. На каждый
     /// пишем ответ <id>.reply.json, CLI ждет его несколько секунд, а без ответа открывает терминал как раньше.
@@ -2123,11 +2123,26 @@ final class Workspace: ObservableObject {
             guard id.range(of: Self.sessionPattern, options: .regularExpression) != nil,
                   let data = fm.contents(atPath: path) else { continue }
             try? fm.removeItem(atPath: path)
+            if let reply = browserRequest(data, state: state) {
+                Self.writeOpenReply(id, reply)
+                continue
+            }
             // nil: ответ придет позже, после вопроса пользователю
             if let result = openRequest(data, state: state, later: { Self.writeOpenReply(id, $0) }) {
                 Self.writeOpenReply(id, result)
             }
         }
+    }
+
+    /// Запрос открыть страницу (agent browser) из строгой сессии: agentmeister browse, open_browser и помощник BROWSER.
+    /// Поля те же, что у agentmeister://browse, и проверяются так же: только http и https, мимо proxy никак. Nil: это
+    /// запрос вкладки.
+    private func browserRequest(_ data: Data, state: AppState) -> [String: Any]? {
+        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], o["agent"] as? String == "browser" else { return nil }
+        if let at = o["at"] as? Double, Date().timeIntervalSince1970 - at > 30 { return ["ok": false, "error": "stale request"] }
+        guard let request = BrowseRequest.parse(file: o) else { return ["ok": false, "error": "not an http(s) address or a bad subscription name"] }
+        let opened = request.open(tab: tabs.first { $0.id == request.tab }?.spec, proxy: state.proxy)
+        return opened ? ["ok": true] : ["ok": false, "error": "there's no such subscription"]
     }
 
     private static func writeOpenReply(_ id: String, _ result: Result<TerminalTab, OpenRefusal>) {
@@ -2139,6 +2154,10 @@ final class Workspace: ObservableObject {
                      "route": AskRoute.key(direct: tab.spec.direct, subscription: tab.spec.subscription)]
         case .failure(let error): reply["error"] = error.text
         }
+        writeOpenReply(id, reply)
+    }
+
+    private static func writeOpenReply(_ id: String, _ reply: [String: Any]) {
         if let out = try? JSONSerialization.data(withJSONObject: reply) {
             try? out.write(to: URL(fileURLWithPath: (openDir as NSString).appendingPathComponent(id + ".reply.json")), options: .atomic)
         }
@@ -2185,17 +2204,7 @@ final class Workspace: ObservableObject {
         if kind == "terminal" {
             return openTerminalRequest(o, name: name, folder: folder, requester: requester, state: state, later: later)
         }
-        var i = 0
-        while i < flags.count {
-            switch flags[i] {
-            case "--fork-session", "--continue": i += 1
-            case "--resume" where i + 1 < flags.count && flags[i + 1].range(of: Self.sessionPattern, options: .regularExpression) != nil: i += 2
-            case "--permission-mode" where i + 1 < flags.count && Self.permissionModes.contains(flags[i + 1]): i += 2
-            case "--effort" where i + 1 < flags.count && Self.efforts.contains(flags[i + 1]): i += 2
-            case "--model" where i + 1 < flags.count && flags[i + 1].range(of: Self.modelPattern, options: .regularExpression) != nil: i += 2
-            default: return .failure(OpenRefusal(text: "flag \(flags[i]) isn't allowed"))
-            }
-        }
+        if let flag = OpenFlags.refused(flags) { return .failure(OpenRefusal(text: "flag \(flag) isn't allowed")) }
         let inherit = o["inherit"] as? Bool == true
         let subtask = o["subtask"] as? Bool == true
         var spec = LaunchSpec(projectName: name, projectPath: folder, agent: kind == "codex" ? .codex : .claude)

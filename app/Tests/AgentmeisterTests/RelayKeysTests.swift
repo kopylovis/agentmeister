@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import Agentmeister
@@ -24,6 +25,25 @@ import Testing
     #expect(RemoteBridge.login(legacy, admin: nil, claim: "c", key: "amr_k") == ["claim": "c", "key": "amr_k"])
 }
 
+/// Секрет ящика уходит только своему ретранслятору.
+@Test func mailboxSecretBelongsToOneRelay() throws {
+    let dir = NSTemporaryDirectory() + "remote-boxes-" + UUID().uuidString
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    func relay(_ url: String, _ mailbox: String) -> RemoteStore.Relay { RemoteStore.Relay(url: url, mailbox: mailbox) }
+    let old = String(repeating: "a", count: 43), new = String(repeating: "b", count: 43)
+    #expect(RemoteStore.claimSecret(for: relay("https://a.example", "m1"), dir: dir) == nil)
+    // настройки до mailboxes.json
+    try RemoteStore.write("mailbox-secret", Data((old + "\n").utf8), dir: dir)
+    #expect(RemoteStore.claimSecret(for: relay("https://a.example", "m1"), dir: dir) == old)
+    let boxes = ["https://a.example": ["mailbox": "m1", "secret": old], "https://b.example": ["mailbox": "m2", "secret": new]]
+    try RemoteStore.write("mailboxes.json", JSONEncoder().encode(boxes), dir: dir)
+    #expect(RemoteStore.claimSecret(for: relay("https://a.example", "m1"), dir: dir) == old)
+    #expect(RemoteStore.claimSecret(for: relay("https://b.example", "m2"), dir: dir) == new)
+    // адрес уже новый, а ящик в relay.json еще прежний, или адреса в списке нет
+    #expect(RemoteStore.claimSecret(for: relay("https://b.example", "m1"), dir: dir) == nil)
+    #expect(RemoteStore.claimSecret(for: relay("https://c.example", "m1"), dir: dir) == nil)
+}
+
 @Test func relayKeysAreReadFromTheCommand() throws {
     let list = try #require(RelayKeyList.parse(#"""
         {"required":true,"defaults":{"macs":3,"phones":4,"rate":2000000},"keys":[
@@ -38,6 +58,38 @@ import Testing
     #expect(list.keys[1].subtitle(L("en")) == "hasn't connected yet · no limits")
     #expect(RelayKey(id: "cc", name: "Max", limits: .guest).subtitle(L("ru")) == "еще не подключался · 1 Mac · 2 телефона · 1 МБ/с")
     #expect(RelayKeyList.parse("The relay is unreachable") == nil)
+    #expect(list.status == nil)
+}
+
+/// Ключ администратора открывает только тот ключ, для которого его закрыли, и только для своего ретранслятора.
+@Test func adminKeyIsSealedForOneRelay() throws {
+    let mine = P256.KeyAgreement.PrivateKey(), foreign = P256.KeyAgreement.PrivateKey(), token = "ama_" + String(repeating: "x", count: 43)
+    let s = try RelayAdminKey.seal(token, relay: "https://a.example", key: Data([1]), to: mine.publicKey)
+    #expect(try RelayAdminKey.open(s) { try mine.sharedSecretFromKeyAgreement(with: $0) } == token)
+    #expect(!String(decoding: try JSONEncoder().encode(s), as: UTF8.self).contains("xxxx"))
+    #expect(throws: (any Error).self) { try RelayAdminKey.open(s) { try foreign.sharedSecretFromKeyAgreement(with: $0) } }
+    var moved = s
+    moved.relay = "https://b.example"
+    #expect(throws: (any Error).self) { try RelayAdminKey.open(moved) { try mine.sharedSecretFromKeyAgreement(with: $0) } }
+}
+
+@Test func ownKeyOfAMacHasNoLimits() throws {
+    let list = try #require(RelayKeyList.parse(#"{"required":true,"keys":[{"id":"aa","name":"Mac","role":"user","own":true,"macs":0,"phones":0,"rate":0}]}"#))
+    #expect(!list.keys[0].isAdmin && list.keys[0].subtitle(L("en")) == "hasn't connected yet · no limits")
+}
+
+@Test func relayTellsHowItIsDoing() throws {
+    let list = try #require(RelayKeyList.parse(#"""
+        {"required":true,"keys":[],"status":{"version":"1.84.1","build":"9f3c","uptime":525000,"macs":3,"phones":5,"waiting":1,
+        "push":{"sent":214,"failed":2,"error":"HTTP 503","at":1765500000},"mail":{"sent":1,"failed":0}}}
+        """#))
+    let status = try #require(list.status), en = L("en")
+    #expect(status.title(en) == "Up 6 days" && status.title(L("ru")) == "Работает 6 дней")
+    #expect(status.lines(en).map(\.text) == ["Macs connected: 3", "Phones: 5", "Push in 24 hours: 214", "Failed: 2", "Emails in 24 hours: 1", "Failed: 0"])
+    #expect(status.lines(en).filter(\.bad).map(\.text) == ["Failed: 2"])
+    #expect(status.failed == 2 && status.trouble(en)?.hasSuffix("HTTP 503") == true)
+    let young = RelayStatus(uptime: 125)
+    #expect(young.title(L("ru")) == "Работает 2 минуты" && young.trouble(en) == nil && young.lines(en).count == 2)
 }
 
 @Test func issuedKeyMessageCarriesTheKeyAndTheRelay() {

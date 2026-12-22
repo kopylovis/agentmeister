@@ -14,10 +14,25 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libexec/agentmeister/lib"))
 import claude_open
 import proxy
+import proxy_sandbox
 import codex_harness
 import harness_launch
 import open_flow
 import restart_job
+
+# proxy.run переносит выключатели защиты в закрытый файл рядом с config: настоящие настройки тесты не трогают
+_CONFIG_DIR = tempfile.TemporaryDirectory()
+_CONFIG = patch.object(proxy.mnrhlib, "CONFIG", os.path.join(_CONFIG_DIR.name, "config"))
+
+
+def setUpModule():
+    _CONFIG.start()
+
+
+def tearDownModule():
+    _CONFIG.stop()
+    _CONFIG_DIR.cleanup()
+
 
 
 class Folder(unittest.TestCase):
@@ -728,14 +743,14 @@ class StrictPreflight(Folder):
                                                     claude=True, strict=True))
 
     def test_strict_profile_closes_container_sockets_and_lsopen(self):
-        with patch.object(proxy, "CONTAINER_SOCKETS", ("/tmp/engine-a", "/tmp/engine-b")):
+        with patch.object(proxy_sandbox, "CONTAINER_SOCKETS", ("/tmp/engine-a", "/tmp/engine-b")):
             cmd = proxy.session_command(17890, ["true"], claude=True, strict=True)
             plain = proxy.session_command(17890, ["true"], claude=True)
         profile = cmd[cmd.index("-p") + 1]
         self.assertIn("(deny lsopen)", profile)
         self.assertIn('(remote unix-socket (subpath (param "STRICT_SOCK0")))', profile)
         # запреты после разрешения localhost: в профиле побеждает последнее подходящее правило
-        self.assertGreater(profile.index("(deny lsopen)"), profile.index(proxy.STRICT_LOCALHOST))
+        self.assertGreater(profile.index("(deny lsopen)"), profile.index(proxy_sandbox.STRICT_LOCALHOST))
         params = [cmd[i + 1] for i, a in enumerate(cmd[:cmd.index("-p")]) if a == "-D"]
         # и путь как есть, и после раскрытия ссылок (/tmp ведет в /private/tmp)
         self.assertEqual([p_ for p_ in params if p_.startswith("STRICT_SOCK")],

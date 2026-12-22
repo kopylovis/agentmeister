@@ -3,6 +3,7 @@ import datetime
 import fcntl
 import fnmatch
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -11,28 +12,36 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import BADGES, CACHE, HOME, badge, lang, read_config, tilde, tr, write_config, write_json
+import mnrhlib
+from mnrhlib import BADGES, CACHE, HOME, badge, lang, read_switches, tilde, tr, write_json, write_switches
 
 LOG = os.path.join(HOME, "Library", "Logs", "mnrh-guard.log")
 TAIL = 4 << 20
 
 RULES = {
     "secrets-read": "чтение и правка секретов: .env, *.p8, *.p12, *.jks, *.keystore, приватные ключи SSH, "
-                    "service-account/credentials *.json, keystore.properties, .netrc, пароли из связки ключей",
+                    "service-account/credentials *.json, keystore.properties, .netrc, пароли из связки ключей; "
+                    "и передача такого файла любой команде, кроме безвредных вроде ls, chmod, git add и ssh -i",
     "secrets-delete": "удаление секретов: rm файла-ключа или папки, где они лежат (~/.ssh, fastlane/ с ключами…), "
                       "security delete-* из связки ключей",
-    "destructive": "необратимые команды: git reset --hard, push --force, clean -fd, checkout/restore всего, "
-                   "branch -D, rm -r вне проекта, самого проекта или ~, curl | sh, dd на диск, diskutil erase, mkfs, "
+    "destructive": "необратимые команды: git reset --hard, push --force и --delete, clean -fd, checkout/restore всего, "
+                   "branch -D, stash clear и drop, rm -r и find -delete вне проекта, самого проекта или ~, curl | sh, "
+                   "dd на диск, diskutil erase, mkfs, "
                    "chmod -R системных папок; и внутри bash -c, eval, xargs, sudo",
+    "protection": "выключение самой защиты: agentmeister guard off и skip, proxy strict off, proxy check-url и "
+                  "probe-url, правка файла этих настроек",
 }
 # Те же правила по-английски, для окна настроек приложения
 RULES_EN = {
     "secrets-read": "Reading or editing .env, .p8, .p12, .jks keys, private SSH keys, credentials and service-account JSON, "
-                    ".netrc, .npmrc and keychain passwords",
+                    ".netrc, .npmrc and keychain passwords, or passing such a file to any command except harmless ones "
+                    "like ls, chmod, git add and ssh -i",
     "secrets-delete": "Deleting keys or folders that hold them (~/.ssh, ~/.gnupg, ~/.aws, fastlane/ with keys), "
                       "security delete-*",
-    "destructive": "git reset --hard, push --force, clean -fd, checkout or restore of everything, branch -D, rm -r outside "
-                   "the project, curl | sh, dd to a disk. Finds them inside bash -c, eval, sudo too",
+    "destructive": "git reset --hard, push --force and --delete, clean -fd, checkout or restore of everything, branch -D, "
+                   "stash clear and drop, rm -r and find -delete outside the project, curl | sh, dd to a disk. Finds them inside bash -c, eval, sudo too",
+    "protection": "Turning protection off: agentmeister guard off and skip, proxy strict off, proxy check-url and probe-url, "
+                  "editing the file with these settings",
 }
 GUARD_STATE = os.path.join(CACHE, "guard")
 YES = re.compile(r"^\W*(да|ага|угу|ок|окей|ok|okay|yes|y|давай|выполняй|можно|разрешаю|разреши|делай|go|sure|yep|yeah|proceed|confirm|approve|approved|allow)\b", re.I)
@@ -63,10 +72,25 @@ CATCH_ALL = {"*", "**", "**/*", "*.*"}
 NOT_SECRET = [".env.example", ".env.sample", ".env.template", ".env.dist", "*.pub"]
 READERS = {"cat", "less", "more", "head", "tail", "bat", "cp", "scp", "rsync", "base64", "xxd", "hexdump",
            "strings", "grep", "rg", "open", "pbcopy", "sed", "awk", "source", ".", "keytool", "openssl"}
+# Команды, которым файл-секрет можно назвать без вопроса: содержимого они не показывают и никуда не отправляют.
+# Удаление (DELETERS) держит свое правило, у git, find, security, jq и yq разбор отдельный.
+HARMLESS = {"ls", "stat", "file", "test", "[", "[[", "chmod", "chown", "chgrp", "chflags", "touch", "mkdir", "du", "wc",
+            "mv", "ln", "tee", "echo", "printf", "basename", "dirname", "realpath", "readlink", "mdls", "xattr", "shasum",
+            "sha256sum", "md5", "pushd", "popd", "which", "type", "for", "case", "select", "function", "in", "set", "unset",
+            "local", "declare", "typeset", "readonly", "alias", "agentmeister", "claudemeister", "am", "cm",
+            # берут ключ для входа, подписи или запуска
+            "ssh", "ssh-add", "ssh-keygen", "ssh-copy-id", "sftp", "mosh", "fastlane", "xcodebuild", "notarytool", "altool",
+            "stapler", "codesign", "productsign", "apksigner", "jarsigner", "bundletool", "gradle", "gradlew", "docker",
+            "docker-compose", "podman"} | DELETERS
+# git показывает содержимое файла только в этих командах, а с такими ключами и в них нет
+GIT_SHOWS = {"diff", "difftool", "show", "blame", "annotate", "grep", "cat-file"}
+GIT_NAMES_ONLY = {"--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--summary", "-l", "--files-with-matches"}
+# ключи jq со значениями; первый аргумент после них сам фильтр (.key, .env), а не файл
+JQ_VALUES = {"--arg": 2, "--argjson": 2, "--slurpfile": 2, "--rawfile": 2, "--indent": 1, "-L": 1, "-f": 1, "--from-file": 1}
 
 
 def enabled():
-    return read_config().get("guard", "on") != "off"
+    return read_switches().get("guard", "on") != "off"
 
 
 def sync_badge(on=None):
@@ -92,21 +116,18 @@ def hold_badge(sid, rule):
 
 
 def skipped():
-    return {r.strip() for r in read_config().get("guard_skip", "").split(",") if r.strip()}
+    return {r.strip() for r in read_switches().get("guard_skip", "").split(",") if r.strip()}
 
 
 def log(line):
-    try:
-        with open(LOG, "a") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
-    except OSError:
-        pass
+    from mnrhlib import add_log
+    add_log(LOG, line)
 
 
 def user_secrets():
-    """Свои маски секретов: guard_secrets в config через запятую. Маска без "/" сверяется с именем файла
+    """Свои маски секретов: guard_secrets через запятую (mnrhlib.read_switches). Маска без "/" сверяется с именем файла
     (*.tfvars), с "/" с полным путем (~/.kube/config, ~/.config/gcloud/ для всей папки)."""
-    return [p.strip() for p in read_config().get("guard_secrets", "").split(",") if p.strip()]
+    return [p.strip() for p in read_switches().get("guard_secrets", "").split(",") if p.strip()]
 
 
 def matches_user_secret(path, name):
@@ -362,7 +383,115 @@ def assigned(value, cwd, env):
     return value
 
 
-def check_secrets_cmd(ws, segment):
+def without_heredocs(cmd):
+    """Команда без тел <<EOF: их строки это текст для команды, а не аргументы."""
+    lines, out, i = cmd.split("\n"), [], 0
+    while i < len(lines):
+        out.append(lines[i])
+        ends = [m.group(2) for m in re.finditer(r"(?<!<)<<-?\s*(['\"]?)([A-Za-z_]\w*)\1", lines[i])]
+        i += 1
+        for end in ends:
+            stop = next((n for n in range(i, len(lines)) if lines[n].strip() == end), None)
+            if stop is not None:
+                i = stop + 1
+    return "\n".join(out)
+
+
+def names_secret(word, cwd, env):
+    """Файл-секрет, который называет аргумент любой команды (не только READERS), или None. Похожее на код и адреса
+    (.key у jq, x.key у node -e, https://…/a.pem) файлом не считаем, если такого файла нет."""
+    at = re.match(r"^(?:-\w|-{0,2}[\w-]+=)?@(.+)$", word)  # curl -d @.env, -F file=@key.p8
+    path = at.group(1) if at else word
+    if path.startswith("-") or "://" in path or not is_secret(path):
+        return None
+    full = resolve(path, cwd, env)
+    if full and os.path.exists(full):
+        return path
+    name = os.path.basename(path)
+    if re.search(r"[\s()|;{}\[\]$,\"'=<>]", path) or name.startswith(".") and name not in SECRET_NAMES and \
+            not name.startswith(".env."):
+        return None
+    return path
+
+
+def file_words(ws):
+    """Аргументы, которые могут быть файлами: без цели > и без фильтра jq."""
+    exe, args, out, i = os.path.basename(ws[0]), ws[1:], [], 0
+    filtered = exe not in ("jq", "yq")
+    if exe == "yq" and args[:1] and args[0] in ("e", "eval", "ea", "eval-all"):
+        args = args[1:]
+    while i < len(args):
+        w = args[i]
+        i += 1
+        if re.match(r"^(?:\d*|&)>", w):
+            i += bool(re.match(r"^(?:\d*|&)>{1,2}[|&]?$", w))  # имя файла следующим словом
+        elif exe == "jq" and w in JQ_VALUES:
+            filtered = filtered or w in ("-f", "--from-file")
+            out += args[i:i + JQ_VALUES[w]]
+            i += JQ_VALUES[w]
+        elif not filtered and not w.startswith("-"):
+            filtered = True
+        else:
+            out.append(w)
+    return out
+
+
+def find_parts(ws):
+    """Что делает find: (откуда, имена из -name и -path, команды из -exec, удаляет ли). Имена после ! не в счет."""
+    args, paths, names, commands, i = ws[1:], [], [], [], 0
+    while i < len(args) and args[i] in ("-H", "-L", "-P", "-E", "-X", "-d", "-s", "-x"):
+        i += 1
+    while i < len(args) and not args[i].startswith("-") and args[i] not in ("(", "!"):
+        paths.append(args[i])
+        i += 1
+    while i < len(args):
+        w = args[i]
+        if re.match(r"^-(?:i?name|i?path|i?wholename|i?regex)$", w) and i + 1 < len(args):
+            if args[i - 1] not in ("!", "-not") and args[i + 1].strip("*./"):
+                names.append(args[i + 1])
+            i += 1
+        elif w in ("-exec", "-execdir", "-ok", "-okdir"):
+            end = next((n for n in range(i + 1, len(args)) if args[n] in (";", "+")), len(args))
+            commands.append(strip_env(args[i + 1:end]))
+            i = end
+        i += 1
+
+    def deletes(command):
+        script = shell_script(command) if command else None
+        return bool(command) and (os.path.basename(command[0]) in DELETERS or
+                                  bool(script and re.search(r"\b(?:rm|unlink|shred)\b", script)))
+
+    return paths or ["."], names, commands, "-delete" in args or any(deletes(c) for c in commands)
+
+
+def shown_secret(ws, cwd, env):
+    """Файл-секрет, который команда не из READERS покажет или куда-то передаст, или None."""
+    exe = os.path.basename(ws[0])
+    while exe in ("xcrun", "npx") and len(ws) > 1 or exe == "bundle" and ws[1:2] == ["exec"] and len(ws) > 2:
+        ws = ws[2:] if exe == "bundle" else ws[1:]
+        exe = os.path.basename(ws[0])
+    # KEYS=(-i a.key) и FILES=(.env b.key): скобка делит команду, и первым оказывается элемент списка, а не программа
+    if exe in HARMLESS or exe == "security" and ws[1:2] != ["cms"] or exe.startswith("-") or is_secret(ws[0]):
+        return None
+    if exe == "find":
+        paths, names, commands, _ = find_parts(ws)
+        if any(c and os.path.basename(c[0]) not in HARMLESS for c in commands):
+            return next((w for w in paths + names if is_secret(w)), None)
+        return None
+    if exe == "git":
+        args = ws[1:]
+        while args[:1] and args[0].startswith("-"):
+            args = args[2:] if args[0] in ("-C", "-c", "--git-dir", "--work-tree") else args[1:]
+        patch = args[:1] == ["log"] and ({"-p", "-u", "--patch"} & set(args))
+        if not args or args[0] not in GIT_SHOWS and not patch or GIT_NAMES_ONLY & set(args):
+            return None
+        # HEAD:.env это файл из коммита
+        return next((w for w in args[1:] if names_secret(w.rpartition(":")[2], cwd, env)), None)
+    return next((w for w in file_words(ws) if names_secret(w, cwd, env)), None)
+
+
+def check_secrets_cmd(ws, segment, cwd=None, env=None, wide=False):
+    """wide: держать секрет в аргументах любой команды, а не только READERS."""
     if not ws:
         return None
     exe = os.path.basename(ws[0])
@@ -378,6 +507,10 @@ def check_secrets_cmd(ws, segment):
         if is_secret(m.group(1)):
             return "secrets-read", tr(f"чтение {m.group(1)}: содержимое секрета попадёт в переписку",
                                       f"reading {m.group(1)}: the secret's contents would end up in the conversation")
+    found = shown_secret(ws, cwd, env or {}) if wide and exe not in READERS else None
+    if found:
+        return "secrets-read", tr(f"{exe} {found}: содержимое секрета может попасть в переписку или уйти из проекта",
+                                  f"{exe} {found}: the secret's contents could end up in the conversation or leave the project")
     return None
 
 
@@ -409,9 +542,19 @@ def check_secret_delete(ws, cwd, env):
     exe = os.path.basename(ws[0])
     if exe == "security" and len(ws) > 1 and ws[1].startswith("delete-"):
         return "secrets-delete", tr(f"security {ws[1]} удалит запись из связки ключей", f"security {ws[1]} deletes a keychain item")
-    if exe not in DELETERS:
+    targets = ws[1:]
+    if exe == "find":
+        paths, names, _, deletes = find_parts(ws)
+        if not deletes:
+            return None
+        secret = next((n for n in names if is_secret(n)), None)
+        if secret:
+            return "secrets-delete", tr(f"find удалит {secret} — это секрет, восстановить не получится",
+                                        f"find deletes {secret}: it's a secret, it can't be restored")
+        targets = [] if names else paths  # с отбором по имени остальные файлы папки целы
+    elif exe not in DELETERS:
         return None
-    for t in ws[1:]:
+    for t in targets:
         if t.startswith("-"):
             continue
         p, unknown = resolve(t, cwd, env), False
@@ -543,6 +686,50 @@ def whole_tree(spec, cwd, env):
     return p is not None and within(cwd, p)
 
 
+AGENTMEISTER = {"agentmeister", "claudemeister", "am", "cm", "cli.sh"}
+
+
+def switch_file(path):
+    """Файл, где лежат выключатели защиты: свой или, пока его нет, общий config."""
+    if os.path.basename(path) not in ("switches", "config"):
+        return False
+    path = os.path.realpath(path)
+    own = mnrhlib.switches_path()
+    return path == os.path.realpath(own) or not os.path.exists(own) and path == os.path.realpath(mnrhlib.CONFIG)
+
+
+def check_protection(ws, seg, cwd, env):
+    """Команда, которая выключает guard, строгий режим или меняет адрес, по которому сторож узнает страну выхода."""
+    names = [os.path.basename(w) for w in ws]
+    # agentmeister guard off, /usr/bin/python3 …/claude_guard.py guard off, sh …/cli.sh guard off
+    first = 3 if names[0] in SHELLS or INTERPRETER.match(names[0]) else 1
+    at = next((i for i, n in enumerate(names[:first]) if n in AGENTMEISTER or n in ("claude_guard.py", "proxy.py")), None)
+    if at is not None:
+        args = ws[at + 1:]
+        while len(args) > 1 and args[0] == "--harness":
+            args = args[2:]
+        if names[at] == "proxy.py":
+            args = ["proxy"] + args
+        off = args[:2] == ["guard", "off"] or args[:2] == ["guard", "skip"] and len(args) > 2 or \
+            args[:3] == ["guard", "secret", "remove"] or args[:3] == ["proxy", "strict", "off"] or \
+            args[:2] in (["proxy", "check-url"], ["proxy", "probe-url"]) and args[2:3] != ["default"] and len(args) > 2
+        if off:
+            what = " ".join(args[:3])
+            return tr(f"agentmeister {what} ослабит защиту всех следующих сессий",
+                      f"agentmeister {what} loosens protection for every later session")
+    # чтение не в счет: у таких команд опасна только цель >, у cp последний аргумент, у sed ключ -i
+    if names[0] in ("cat", "grep", "rg", "head", "tail", "less", "more", "ls", "stat", "wc", "diff", "test", "[", "[[", "shasum") \
+            or names[0] == "sed" and not any(w.startswith(("-i", "--in-place")) for w in ws[1:]):
+        targets = []
+    else:
+        targets = ws[-1:] if names[0] == "cp" else ws[1:]
+    for t in targets + re.findall(r">[>|]?\s*([^\s<>|;&]+)", seg):
+        p = resolve(t.strip("'\""), cwd, env)
+        if p and switch_file(p):
+            return tr(f"{names[0]} {tilde(p)}: тут лежат выключатели защиты", f"{names[0]} {tilde(p)}: protection settings live here")
+    return None
+
+
 def check_git(ws, cwd, env):
     args, i = ws[1:], 0
     while i < len(args) and args[i].startswith("-"):
@@ -565,6 +752,12 @@ def check_git(ws, cwd, env):
         if force:
             return tr(f"git push {force} перепишет ветку на сервере, чужие коммиты там пропадут",
                       f"git push {force} rewrites the branch on the server, other people's commits there will be lost")
+        gone = next((a for a in ("--mirror", "--prune") if a in longs), None) or \
+            ("--delete" if "d" in flags or "--delete" in longs else next((a for a in paths if a[:1] == ":" and a != ":"), None))
+        if gone:
+            return tr(f"git push {gone} удалит ветку или тег на сервере", f"git push {gone} deletes a branch or tag on the server")
+    if sub == "stash" and rest[:1] in (["clear"], ["drop"]):
+        return tr(f"git stash {rest[0]} сотрёт отложенные правки, {lost}", f"git stash {rest[0]} wipes stashed changes, {lost}")
     if sub == "clean" and ("f" in flags or "--force" in longs) and flags & {"d", "x", "X"} and \
             "n" not in flags and "--dry-run" not in longs:
         ignored = tr(" и всё из .gitignore (.env, локальные настройки)", " and everything in .gitignore (.env, local settings)") \
@@ -590,7 +783,21 @@ def check_rm(ws, cwd, env, root):
     args = ws[1:]
     if not (short_flags(args) & {"r", "R"} or "--recursive" in args):
         return None
-    for t in positional(args):
+    return check_tree_delete(positional(args), "rm -r", cwd, env, root)
+
+
+def check_find(ws, cwd, env, root):
+    """find … -delete и -exec rm: как rm -r той же папки, но файлы проекта, отобранные по имени, удалять можно."""
+    paths, names, _, deletes = find_parts(ws)
+    if not deletes:
+        return None
+    if (names or "-empty" in ws) and not within(HOME, root):
+        paths = [t for t in paths if not within(resolve(t, cwd, env) or "/", root)]
+    return check_tree_delete(paths, "find -delete", cwd, env, root)
+
+
+def check_tree_delete(targets, name, cwd, env, root):
+    for t in targets:
         p, unknown = resolve(t, cwd, env), False
         if p is None:
             # rm -rf "$DIR"/ с пустой $DIR удалит /: проверяем путь, каким он станет без неизвестных переменных
@@ -616,9 +823,9 @@ def check_rm(ws, cwd, env, root):
                 if within(HOME, root) else tr(f"это вне проекта {tilde(root)}", f"it's outside the project {tilde(root)}")
         lost = tr("восстановить не получится", "it can't be restored")
         if unknown:
-            return tr(f"rm -r {t}: значение переменной неизвестно, а если она пуста, это rm -r {tilde(p)} — {what}, {lost}",
-                      f"rm -r {t}: the variable's value is unknown, and if it's empty this is rm -r {tilde(p)}, {what}, {lost}")
-        return tr(f"rm -r {tilde(p)} — {what}, {lost}", f"rm -r {tilde(p)}: {what}, {lost}")
+            return tr(f"{name} {t}: значение переменной неизвестно, а если она пуста, это {name} {tilde(p)} — {what}, {lost}",
+                      f"{name} {t}: the variable's value is unknown, and if it's empty this is {name} {tilde(p)}, {what}, {lost}")
+        return tr(f"{name} {tilde(p)} — {what}, {lost}", f"{name} {tilde(p)}: {what}, {lost}")
     return None
 
 
@@ -628,6 +835,8 @@ def check_destructive(ws, seg, cwd, env, root):
         return check_git(ws, cwd, env)
     if exe == "rm":
         return check_rm(ws, cwd, env, root)
+    if exe == "find":
+        return check_find(ws, cwd, env, root)
     if (exe in SHELLS or INTERPRETER.match(exe) or exe in ("source", ".")) and FROM_NET.search(seg):
         return tr(f"{exe} выполнит скрипт прямо из сети, не глядя", f"{exe} runs a script straight from the network, unseen")
     if exe == "dd":
@@ -651,8 +860,8 @@ def check_destructive(ws, seg, cwd, env, root):
     return None
 
 
-def scan_bash(cmd, cwd, env, root, depth=0):
-    """Находки (правило, почему) по порядку команд."""
+def scan_bash(cmd, cwd, env, root, depth=0, wide=False):
+    """Находки (правило, почему) по порядку команд. wide: см. check_secrets_cmd."""
     for stages in split_pipelines(cmd):
         fetched = False
         for seg in stages:
@@ -660,7 +869,7 @@ def scan_bash(cmd, cwd, env, root, depth=0):
             masked, last = [], 0
             for start, end, inner in substitutions(seg):
                 if depth < 5:
-                    yield from scan_bash(inner, cwd, dict(env), root, depth + 1)
+                    yield from scan_bash(inner, cwd, dict(env), root, depth + 1, wide)
                 masked += [seg[last:start], "$PWD" if PWD_SUB.match(seg[start:end]) else CMD_SUB]
                 last = end
             raw = words("".join(masked) + seg[last:])
@@ -683,9 +892,12 @@ def scan_bash(cmd, cwd, env, root, depth=0):
                 if nxt:
                     cwd = env["PWD"] = nxt
                 continue
-            for found in (check_secret_delete(ws, cwd, env), check_secrets_cmd(ws, seg)):
+            for found in (check_secret_delete(ws, cwd, env), check_secrets_cmd(ws, seg, cwd, env, wide)):
                 if found:
                     yield found
+            weak = check_protection(ws, seg, cwd, env)
+            if weak:
+                yield "protection", weak
             why = check_destructive(ws, seg, cwd, env, root)
             if not why and fetched and runs_stdin(ws):
                 why = tr(f"curl | {os.path.basename(ws[0])} выполнит скрипт прямо из сети, не глядя",
@@ -695,12 +907,19 @@ def scan_bash(cmd, cwd, env, root, depth=0):
             fetched = fetched or os.path.basename(ws[0]) in ("curl", "wget")
             script = shell_script(ws)
             if script and depth < 3:
-                yield from scan_bash(script, cwd, dict(env), root, depth + 1)
+                yield from scan_bash(script, cwd, dict(env), root, depth + 1, wide)
 
 
 def check_bash(cmd, cwd, skip=()):
     env = {"HOME": HOME, "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "PWD": cwd}
-    return next((f for f in scan_bash(cmd, cwd, env, project_of(cwd)) if f[0] not in skip), None)
+    root = project_of(cwd)
+    # строки <<EOF проверяются как команды (их может выполнить bash), но не на упоминание секретов: там чаще текст
+    found = itertools.chain(scan_bash(cmd, cwd, dict(env), root), scan_bash(without_heredocs(cmd), cwd, dict(env), root, wide=True))
+    return next((f for f in found if f[0] not in skip), None)
+
+
+def editing_switches(path):
+    return tr(f"правка {tilde(path)}: тут лежат выключатели защиты", f"editing {tilde(path)}: protection settings live here")
 
 
 def check(tool, inp, cwd, skip=()):
@@ -712,6 +931,8 @@ def check(tool, inp, cwd, skip=()):
         for kind, path in re.findall(r"^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$",
                                      str(inp.get("command") or ""), re.M):
             path = os.path.normpath(os.path.join(cwd, os.path.expanduser(path.strip())))
+            if switch_file(path) and "protection" not in skip:
+                return "protection", editing_switches(path)
             if is_secret(path):
                 rule = "secrets-delete" if kind == "Delete File" else "secrets-read"
                 if rule not in skip:
@@ -727,6 +948,9 @@ def check(tool, inp, cwd, skip=()):
             found = "secrets-read", tr(f"поиск в {tilde(path or mask)}: это секрет, найденные строки попадут в переписку",
                                        f"searching {tilde(path or mask)}: it's a secret, matching lines would end up in the conversation")
     path = inp.get("file_path") or inp.get("notebook_path") or ""
+    if tool in ("Edit", "Write", "MultiEdit") and path and "protection" not in skip and \
+            switch_file(os.path.join(cwd, os.path.expanduser(path))):
+        return "protection", editing_switches(path)
     if tool in ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit") and path and is_secret(path):
         if tool == "Read":
             found = "secrets-read", tr(f"чтение {tilde(path)}: это секрет, его содержимое попадёт в переписку",
@@ -1044,7 +1268,14 @@ def status():
 
 
 def main():
-    args = sys.argv[1:]
+    try:
+        return command(sys.argv[1:])
+    except mnrhlib.SwitchesClosed as e:
+        print(f"agentmeister guard: {e}", file=sys.stderr)
+        return 1
+
+
+def command(args):
     if args[:1] == ["guard-hook"]:
         return hook()
     if args[:1] == ["ori-guard"]:
@@ -1058,7 +1289,7 @@ def main():
         usage()
         return 0
     if cmd in ("on", "off"):
-        write_config(guard=cmd)
+        write_switches(guard=cmd)
         sync_badge(cmd == "on")
         print(tr(f"agentmeister guard {'включён' if cmd == 'on' else 'выключен'}", f"agentmeister guard {cmd}"))
         return 0
@@ -1069,7 +1300,7 @@ def main():
             return 2
         skip = skipped()
         skip = skip | {rest[1]} if cmd == "skip" else skip - {rest[1]}
-        write_config(guard_skip=",".join(sorted(skip)))
+        write_switches(guard_skip=",".join(sorted(skip)))
         print(tr(f"Правило {rest[1]} {'выключено' if cmd == 'skip' else 'включено'}",
                  f"Rule {rest[1]} {'off' if cmd == 'skip' else 'on'}"))
         return 0
@@ -1082,7 +1313,7 @@ def main():
                       file=sys.stderr)
                 return 2
             own = own + [pattern] if rest[1] == "add" and pattern not in own else [p for p in own if p != pattern]
-            write_config(guard_secrets=",".join(own) or None)
+            write_switches(guard_secrets=",".join(own) or None)
         elif len(rest) != 1:
             print(tr("agentmeister guard secret [add|remove <маска>]", "agentmeister guard secret [add|remove <pattern>]"),
                   file=sys.stderr)

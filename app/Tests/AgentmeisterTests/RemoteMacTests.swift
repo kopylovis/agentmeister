@@ -67,6 +67,8 @@ private final class Net {
     var bytes = 0
     /// Ответы Mac до клиента не доходят, соединение при этом выглядит живым.
     var mute = false
+    /// Ответы Mac пока лежат в сети: дойдут по порядку, когда сеть отпустит.
+    var held: [() -> Void]? = nil
     /// Код, которым ретранслятор закрывает новое подключение.
     var refuse: Int?
 
@@ -119,7 +121,10 @@ private final class Net {
             let sid = body.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
             guard let s = sockets.first(where: { $0.sid == sid && !$0.dead }) else { return }
             bytes += frame.count
-            if frame.first == RelayFrame.close { s.end(1000) } else if !mute { s.deliver(.success(.data(Data(body.dropFirst(4))))) }
+            if frame.first == RelayFrame.close { s.end(1000) } else if !mute {
+                let deliver = { s.deliver(.success(.data(Data(body.dropFirst(4))))) }
+                if held == nil { deliver() } else { held?.append(deliver) }
+            }
         default: break
         }
     }
@@ -1548,13 +1553,43 @@ private func uploadsDir(_ net: Net) -> String {
     var seen: [Double] = []
     let path = try await s.upload(.tab("a"), name: "снимок экрана.png", data: data) { part in
         seen.append(part)
-        // ответ на вторую часть пришел, и связь пропала
+        // ответ на вторую часть пришел, и связь пропала. Остальные ответы к этому времени могли уже дойти: части уходят
+        // вперед, поэтому файл с потерянными ответами проверяет remoteMacSendsPartsAhead
         if seen.count == 2 { net.drop() }
     }
     #expect(path.hasPrefix(dir) && path.hasSuffix("снимок_экрана.png"))
     #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == data)
-    #expect(seen.count == 4 && seen.last == 1 && net.dials == 3)
+    #expect(seen.count == 4 && seen.last == 1)
+    try await until("новая связь") { net.dials == 3 && s.connection == .online }
     await #expect(throws: RemoteMacError.refused("read-only")) { try await s.upload(.tab("t"), name: "a.txt", data: Data([1])) }
+    s.stop()
+}
+
+/// Части уходят вперед, не больше восьми без ответа. Связь пропала посередине, и файл продолжается с неподтвержденной.
+@MainActor
+@Test func remoteMacSendsPartsAhead() async throws {
+    let net = Net(), keys = FakeKeys(), s = session(net, try await paired(net, keys), keys), dir = uploadsDir(net)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    s.start()
+    try await until("связь") { s.connection == .online }
+    let data = Data((0..<(RemoteUploads.partSize * 20 + 7)).map { UInt8(truncatingIfNeeded: $0 / 251) })
+    try await Task.sleep(for: .milliseconds(100))  // сеанс задал свои первые вопросы, дальше в сети только файл
+    net.held = []
+    var steps: [Double] = []
+    let sending = Task { @MainActor in try await s.upload(.tab("a"), name: "видео.mov", data: data) { steps.append($0) } }
+    try await until("части ушли") { net.held?.count == RemoteMacSession.partsAhead }
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(net.held?.count == RemoteMacSession.partsAhead && steps.isEmpty)
+    // три ответа дошли, остальные пропали вместе со связью
+    let late = net.held?.prefix(3) ?? []
+    net.held = []
+    late.forEach { $0() }
+    try await until("подтверждены три") { steps.count == 3 }
+    net.held = nil
+    net.drop()
+    let path = try await sending.value
+    #expect(FileManager.default.contents(atPath: path) == data)
+    #expect(steps.count == 21 && steps == steps.sorted() && steps.last == 1)
 }
 
 @MainActor
@@ -2142,21 +2177,39 @@ private final class EchoWeb: RemoteWebSource {
     #expect(tunnel.running && tunnel.route?.zone == "Asia/Almaty" && tunnel.route?.exit == "KZ")
     #expect(try await tunnel.start() == port && web.vias.allSatisfy { $0 == "home" })
 
-    let c = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(port))!, using: .tcp)
     var got = Data(), ended = false
-    func read() {
-        c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { data, _, done, error in
-            MainActor.assumeIsolated {
-                if let data { got.append(data) }
-                if done || error != nil { ended = true } else { read() }
+    func dial(_ bytes: Data) -> NWConnection {
+        got = Data()
+        ended = false
+        let c = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(port))!, using: .tcp)
+        func read() {
+            c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { data, _, done, error in
+                MainActor.assumeIsolated {
+                    if let data { got.append(data) }
+                    if done || error != nil { ended = true } else { read() }
+                }
             }
         }
+        c.start(queue: .main)
+        read()
+        c.send(content: bytes, completion: .contentProcessed { _ in })
+        return c
     }
-    c.start(queue: .main)
-    read()
-    // больше одного куска: порядок и целость
-    let sent = Data((0..<9000).map { "a\($0)," }.joined().utf8)
-    c.send(content: sent, completion: .contentProcessed { _ in })
+    func connect(_ auth: String) -> Data { Data("CONNECT a.com:443 HTTP/1.1\r\nHost: a.com\r\n\(auth)\r\n".utf8) }
+
+    // чужая программа этого Mac: без пароля поток до того Mac не открывается
+    let before = web.streams.count
+    for auth in ["", "Proxy-Authorization: Basic " + Data("agentmeister:nope".utf8).base64EncodedString() + "\r\n"] {
+        let foreign = dial(connect(auth))
+        try await until("отказ") { ended }
+        #expect(String(decoding: got, as: UTF8.self).hasPrefix("HTTP/1.1 407 ") && web.streams.count == before)
+        foreign.cancel()
+    }
+
+    // больше одного куска: порядок и целость. Пароль тот Mac не видит
+    let password = Data("\(tunnel.user):\(tunnel.password)".utf8).base64EncodedString()
+    let body = Data((0..<9000).map { "a\($0)," }.joined().utf8), sent = connect("") + body
+    _ = dial(connect("proxy-authorization: basic \(password)\r\n") + body)
     try await until("эхо") { got.count == sent.count }
     #expect(got == Data(String(decoding: sent, as: UTF8.self).uppercased().utf8))
     // пробные потоки закрыты, открыт один
@@ -2171,6 +2224,21 @@ private final class EchoWeb: RemoteWebSource {
     await #expect(throws: RemoteMacError.refused("away")) { try await tunnel.probe() }
     tunnel.stop()
     #expect(!tunnel.running)
+}
+
+/// Расшифровка идет не на главном потоке, порядок сообщений при этом держит читатель.
+@Test func remoteMacReaderKeepsTheOrderAndDecodesPageBytes() async throws {
+    let key = Data.random(32), send = NoiseCipher(key), reader = RemoteMacReader(NoiseCipher(key))
+    for i in 0..<50 {
+        let bytes = Data(repeating: UInt8(i), count: 1000)
+        let frame = try NoiseCrypto.seal(send, JSONSerialization.data(withJSONObject: ["t": "web-data", "sid": i, "data": bytes.base64EncodedString()]))
+        let got = try await reader.read(frame).fields
+        #expect(got["sid"] as? Int == i && got["data"] as? Data == bytes)
+    }
+    let other = try NoiseCrypto.seal(send, Data(#"{"t":"screen","data":"AAAA"}"#.utf8))
+    #expect(try await reader.read(other).fields["data"] as? String == "AAAA")
+    await #expect(throws: (any Error).self) { try await reader.read(other) }  // повтор кадра
+    await #expect(throws: RemoteMacError.broken("not json")) { try await reader.read(NoiseCrypto.seal(send, Data("[]".utf8))) }
 }
 
 /// Связь оборвалась: соединения страницы закрываются, а не висят.
@@ -2201,21 +2269,25 @@ private final class PageWeb: RemoteWebSource {
     final class Stream: RemoteWebStream {
         var onData: (Data) -> Void = { _ in }
         var got = ""
+        let page: String
+        init(_ page: String) { self.page = page }
         func pause(_ on: Bool) {}
         func send(_ data: Data, sent: @escaping @MainActor () -> Void) {
             sent()
             got += String(decoding: data, as: UTF8.self)
             guard got.hasSuffix("\r\n\r\n") else { return }
             if got.hasPrefix("CONNECT"), !got.contains("GET ") { return onData(Data("HTTP/1.1 200 OK\r\n\r\n".utf8)) }
-            let page = "<title>тот Mac</title>ok"
+            let page = self.page
             onData(Data("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n\(page)".utf8))
         }
         func close() {}
     }
+    var page = "<title>тот Mac</title>ok"
     var streams: [Stream] = []
+    func asked(_ host: String) -> Bool { streams.contains { $0.got.hasPrefix("CONNECT \(host):") } }
     func webRoute(via: String?) -> Result<RemoteWebRoute, RemoteRefusal> { .success(RemoteWebRoute(port: 1, zone: "Asia/Almaty", language: nil, exit: "KZ")) }
     func connect(port: Int, onData: @escaping (Data) -> Void, onClose: @escaping () -> Void) -> RemoteWebStream {
-        let s = Stream()
+        let s = Stream(page)
         s.onData = onData
         streams.append(s)
         return s
@@ -2240,7 +2312,8 @@ private final class PageWeb: RemoteWebSource {
     #expect(model.starting)
     for _ in 0..<500 where model.webView.title != "тот Mac" { try await Task.sleep(for: .milliseconds(20)) }
     #expect(model.webView.title == "тот Mac" && model.proxyUp && model.error == nil && model.identity.zone == "Asia/Almaty")
-    #expect(web.streams.contains { $0.got.contains("example.com:80") })
+    // WebKit отдал пароль, который ему дали, а дальше этого Mac он не ушел
+    #expect(web.streams.contains { $0.got.contains("example.com:80") } && !web.streams.contains { $0.got.lowercased().contains("proxy-authorization") })
     // без имени браузера Google отдает упрощенную страницу и не пускает вход
     let agent = try await model.webView.evaluateJavaScript("navigator.userAgent") as? String
     #expect(agent?.contains(" Version/") == true && agent?.contains(" Safari/605.1.15") == true)
@@ -2262,6 +2335,55 @@ private final class PageWeb: RemoteWebSource {
             && BrowserModel.loopback(URL(string: "http://127.1.2.3/")!) && !BrowserModel.loopback(URL(string: "http://192.168.1.2/")!))
     model.close()
     #expect(!tunnel.running)
+}
+
+@Test func homeNetworkAddresses() {
+    for url in ["http://10.0.0.1/", "https://172.16.0.1:8443/a", "http://172.31.9.9/", "http://192.168.1.1", "http://169.254.1.1/", "http://[::ffff:192.168.1.1]/", "http://[fd00::1]/"] {
+        #expect(RemoteLan.isPrivate(URL(string: url)), "\(url)")
+    }
+    for url in ["http://11.0.0.1/", "http://172.32.0.1/", "http://192.169.1.1/", "http://8.8.8.8/", "http://10.example.com/", "http://192.168.example.com/", "about:blank"] {
+        #expect(!RemoteLan.isPrivate(URL(string: url)), "\(url)")
+    }
+    #expect(!RemoteLan.isPrivate(nil))
+}
+
+/// Настоящий WebKit: страница из интернета не дотягивается до домашней сети того Mac, а набранный адрес открывается.
+@MainActor
+@Test func internetPageDoesNotReachTheHomeNetwork() async throws {
+    let net = Net(), keys = FakeKeys(), mac = try await paired(net, keys)
+    let web = PageWeb()
+    net.host.web = web
+    let s = session(net, mac, keys)
+    s.start()
+    defer { s.stop() }
+    try await until("связь") { s.connection == .online }
+    let model = BrowserModel(store: .nonPersistent(), port: 1, remote: RemoteMacTunnel(macName: "Mac mini", via: "") { s })
+    model.exit.holdsProxy = true
+    func opened(_ host: String) async throws {
+        for _ in 0..<500 where model.webView.title != "ready " + host { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.webView.url?.host == host && model.webView.title == "ready " + host)
+    }
+    // заголовок меняется, когда кончились и свой запрос, и чужие. Адрес в нем нужен: пока новая страница не пришла,
+    // WebKit отдает ее адрес вместе с заголовком прежней
+    web.page = """
+        <script>
+        const go = u => fetch(u, {mode: "no-cors"}).then(() => "ok", () => "no")
+        const img = u => new Promise(r => { const i = new Image(); i.onload = i.onerror = () => r("img"); i.src = u })
+        Promise.all([go("http://192.168.1.1/a"), go("http://10.0.0.7:8080/a"), img("http://172.20.1.1/a.png"), go("http://other.example.com/a")]).then(() => document.title = "ready " + location.hostname)
+        </script>
+        """
+    model.load(URL(string: "http://example.com/")!)
+    try await opened("example.com")
+    #expect(web.asked("other.example.com") && !web.asked("192.168.1.1") && !web.asked("10.0.0.7") && !web.asked("172.20.1.1"))
+    // переход туда же
+    _ = try? await model.webView.evaluateJavaScript("location.href = 'http://192.168.1.1/'")
+    try await until("отказ") { model.error != nil }
+    #expect(model.error?.contains("192.168.1.1") == true && model.error?.contains("Mac mini") == true && !web.asked("192.168.1.1"))
+    // набрал сам: открывается, и страница этой сети видит соседей
+    model.go("http://192.168.1.1/")
+    try await opened("192.168.1.1")
+    #expect(model.error == nil && web.asked("192.168.1.1") && web.asked("10.0.0.7") && web.asked("172.20.1.1"))
+    model.close()
 }
 
 @MainActor @Test func remoteNewSessionRouteFollowsThatMac() throws {

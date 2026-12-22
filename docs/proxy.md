@@ -219,7 +219,8 @@ Direct sessions and host-run commands drop this `TZ` and get the Mac's `LANG` an
 `agentmeister <project> -x --strict` (or `-x <sub> --strict`) gives Claude Code no direct network at all. The sandbox
 allows only localhost and the session's own mihomo port, and closes the system DNS, so the proxy server resolves
 names. `agentmeister proxy strict on` makes every proxied Claude Code session strict, including app tabs and restarts,
-and `off` turns that back off. A strict session opens strict windows (`open_claude`) and restarts strict.
+and `off` turns that back off. A strict session opens strict windows (`open_claude`) and restarts strict. A proxied
+session can't change this setting, only a regular terminal and the app can.
 
 `ssh`, `scp`, `sftp`, and git and rsync over ssh go through mihomo's SOCKS (wrappers in
 `libexec/agentmeister/strict-bin`). `dig` and `nslookup` from `strict-bin` ask DNS through the session's own
@@ -345,8 +346,23 @@ lock there. The session launcher records the session under its own pid before th
 Sessions can't read subscription links or the downloaded server lists, and agentmeister passes the link to curl on
 stdin, so it doesn't show up in `ps`.
 
-The sandbox is not a boundary for code. A proxied session can still write `~/.zshrc`, git hooks, Claude settings and
-other files that run later outside it.
+The sandbox is not a boundary for code. A proxied session can still write `~/.zshrc`, git hooks in your projects,
+`~/.claude/settings.json` and other files that run later outside it.
+
+### Shared rules and skills
+
+Every later session reads the shared rules, so a proxied session can't change them: `~/.claude/CLAUDE.md`, `skills`,
+`agents`, `commands`, `rules` and `output-styles` in `~/.claude`, `~/.codex/AGENTS.md` and `~/.agents/skills`.
+
+If these are links, the place they lead to is closed too. The git repository that `CLAUDE.md` or `AGENTS.md` links to
+is closed whole, together with `.git`, also for a session opened in it. Let the agent make the change in a separate
+clone and open a PR, then run `git pull` in the main folder yourself, in a regular terminal. A worktree won't do,
+because it writes to the main folder's `.git`. A skill that links into another project is closed on its own, and
+sessions in that project can edit it.
+
+What Claude Code writes itself stays open: `settings.json` (`/config`, `/model`, theme, auto memory), plugins,
+workflows and the skills it syncs from claude.ai (`skills/synced`). `agentmeister setup` updates the commands only from
+a regular terminal. Links are read when the session starts.
 
 ### Ports
 
@@ -390,7 +406,9 @@ tabs come back the next time it opens, and each loads when you get to it.
 
 From a session, sandboxed one included, `agentmeister browse [url] [--via <sub>|cascade] [--chrome]` opens it, by
 default on the session's own route, and Claude has the same as the `open_browser` MCP tool. Neither of them opens
-around the proxy.
+around the proxy. A strict session can't call `open` at all, so there the request goes to the app as a file, like
+`open_claude`: the app checks that the address is http or https and that the subscription exists. The app has to be
+running with its main window open. Sign-in pages Claude Code opens itself reach the app the same way from app tabs.
 
 ### Zone and language in the browser
 

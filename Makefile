@@ -66,7 +66,7 @@ test:
 	@./bin/agentmeister notify -h | grep -q "notify tossling"
 	@./bin/agentmeister proxy -h | grep -q mihomo
 	@./bin/agentmeister -h | grep -q -- '-x | -d'
-	@./bin/agentmeister deps 2>&1 | grep -q 'mnrh deps'
+	@./bin/agentmeister deps 2>&1 | grep -q 'gradle-deps'
 	@XDG_CONFIG_HOME=/nonexistent-cm ./bin/agentmeister proxy run -- true 2>/dev/null; test $$? -eq 2
 	@XDG_CONFIG_HOME=/nonexistent-cm ./bin/agentmeister proxy >/dev/null; test $$? -eq 1
 	@! XDG_CONFIG_HOME=/nonexistent-cm ./bin/agentmeister proxy configured
@@ -76,9 +76,10 @@ test:
 	@./bin/agentmeister setup -h | grep -q -- '--country'
 	@./bin/agentmeister doctor -h | grep -q 'проверить установку'
 	@./bin/agentmeister headsup -h | grep -q 'Heads up'
+	@./bin/agentmeister skills -h | grep -q 'agentmeister skills link'
 	@./bin/agentmeister ps -h | grep -q restore
-	@HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent-cm /usr/bin/python3 libexec/agentmeister/lib/setup_steps.py pending | grep -q '^fresh commands .*proxy promptsill$$'
-	@HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent-cm /usr/bin/python3 libexec/agentmeister/lib/setup_steps.py check </dev/null | wc -c | grep -q '^ *0$$'
+	@HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent-cm /usr/bin/python3 -B libexec/agentmeister/lib/setup_steps.py pending | grep -q '^fresh commands .*proxy promptsill$$'
+	@HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent-cm /usr/bin/python3 -B libexec/agentmeister/lib/setup_steps.py check </dev/null | wc -c | grep -q '^ *0$$'
 	@./bin/agentmeister buildlog -h | grep -q PostToolUse
 	@echo junk | ./bin/agentmeister buildlog-hook | wc -c | grep -q '^ *0$$'
 	@echo '{"tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"x"}}' | ./bin/agentmeister buildlog-hook | wc -c | grep -q '^ *0$$'

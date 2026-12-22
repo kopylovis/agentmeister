@@ -25,13 +25,20 @@ final class RemoteUploads {
     var dir = (AppDirs.cache as NSString).appendingPathComponent("remote/uploads")
     var now: () -> Date = Date.init
 
-    private struct Upload {
+    /// Класс, а не структура: часть дописывается на месте. Копия из словаря на каждой части переписывала весь
+    /// накопленный буфер, на 100 МБ это секунды главного потока.
+    private final class Upload {
         let name: String
         let size: Int
         let parts: Int
         var next = 0
-        var data = Data()
+        var data: Data
         var touched: Date
+
+        init(name: String, size: Int, parts: Int, touched: Date) {
+            (self.name, self.size, self.parts, self.touched) = (name, size, parts, touched)
+            data = Data(capacity: size)
+        }
     }
 
     private var open: [String: Upload] = [:]
@@ -68,7 +75,7 @@ final class RemoteUploads {
         if open[req] == nil, open.count >= Self.maxOpen || open.values.map(\.size).reduce(size, +) > Self.maxBuffered {
             return .refused("bad-file")
         }
-        var u = open[req] ?? Upload(name: Self.safeName(name), size: size, parts: parts, touched: t)
+        let u = open[req] ?? Upload(name: Self.safeName(name), size: size, parts: parts, touched: t)
         guard u.size == size, u.parts == parts else { return .refused("bad-file") }
         if part < u.next { return .part(part) }
         guard part == u.next, u.data.count + data.count <= size,
@@ -91,6 +98,7 @@ final class RemoteUploads {
 
     private func save(_ u: Upload, req: String) -> Outcome {
         let fm = FileManager.default
+        guard !isLinked else { return .refused("bad-file") }
         cleanup()
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -107,12 +115,25 @@ final class RemoteUploads {
         }
     }
 
+    /// Своя папка загрузки: <время>-<req>, как ее назвал save.
+    static func isOurs(_ name: String) -> Bool { name.range(of: "^\\d{8}-\\d{6}-[A-Za-z0-9_-]{1,8}$", options: .regularExpression) != nil }
+
+    /// Кеш могут писать и агенты в песочнице. Если uploads или папку над ней заменили ссылкой, уборка удаляла бы чужие
+    /// файлы, а загрузка ложилась бы туда же.
+    private var isLinked: Bool {
+        [dir, (dir as NSString).deletingLastPathComponent].contains {
+            (try? FileManager.default.attributesOfItem(atPath: $0))?[.type] as? FileAttributeType == .typeSymbolicLink
+        }
+    }
+
     private func cleanup() {
         let fm = FileManager.default
         let t = now()
-        for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] {
+        for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where Self.isOurs(name) {
             let p = (dir as NSString).appendingPathComponent(name)
-            if let m = (try? fm.attributesOfItem(atPath: p))?[.modificationDate] as? Date, t.timeIntervalSince(m) > Self.keep {
+            // attributesOfItem за ссылку не идет, и ссылка с нашим именем просто остается
+            if let a = try? fm.attributesOfItem(atPath: p), a[.type] as? FileAttributeType == .typeDirectory,
+               let m = a[.modificationDate] as? Date, t.timeIntervalSince(m) > Self.keep {
                 try? fm.removeItem(atPath: p)
             }
         }

@@ -8,7 +8,11 @@
     relay.json   {"url", "page", "mailbox", "enabled", "key_for"}: key_for это адрес ретранслятора, для которого
                  сохранены admin-token или access-key. Другому ретранслятору они не уходят (RemoteBridge.login)
     admin-token  токен администратора ретранслятора или ключ администратора (ama_…)
-    access-key   ключ пользователя (amr_…) к чужому ретранслятору, его выдает хозяин ретранслятора
+    admin-sealed.json  ключ администратора, зашифрованный под Touch ID (RelayAdminKey в приложении): {"relay", …}
+    access-key   ключ пользователя (amr_…): к чужому ретранслятору, его выдает хозяин ретранслятора, или к своему, если
+                 ключ администратора убран под Touch ID
+    mailboxes.json  {"<адрес ретранслятора>": {"mailbox", "secret"}}: на каждом ретрансляторе свой ящик и свой секрет.
+                 Хозяин одного ретранслятора не может занять ящик этого Mac на другом
     phones.json  {"phones": [{"id", "name", "device", "pub", "token_sha256", "added", "kind"}]}: открытые ключи
                  телефонов и хеши их токенов, сами токены только на телефонах
     mac-key      постоянный ключ Mac, его создает приложение (Secure Enclave или программный)
@@ -21,6 +25,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import sys
 import time
 
@@ -31,9 +36,11 @@ RELAY = os.path.join(REMOTE_DIR, "relay.json")
 TOKEN = os.path.join(REMOTE_DIR, "admin-token")
 PHONES = os.path.join(REMOTE_DIR, "phones.json")
 MAC_KEY = os.path.join(REMOTE_DIR, "mac-key")
-# секрет, которым Mac занимает свой ящик на открытом ретрансляторе (relay.py --open) без токена администратора
+BOXES = os.path.join(REMOTE_DIR, "mailboxes.json")
+# прежний секрет ящика, один на все ретрансляторы. Переезжает в BOXES
 CLAIM = os.path.join(REMOTE_DIR, "mailbox-secret")
 ACCESS = os.path.join(REMOTE_DIR, "access-key")
+SEALED = os.path.join(REMOTE_DIR, "admin-sealed.json")
 ACCESS_RE = re.compile(r"^am[ar]_[A-Za-z0-9_-]{43}$")
 # общий ретранслятор Agentmeister и его страница установки
 DEFAULT_RELAY, DEFAULT_PAGE = "https://relay.monoroh.com", "https://remote.monoroh.com"
@@ -88,8 +95,10 @@ def origin(url):
 
 
 def set_relay(url, page=None):
-    """Адрес ретранслятора и страницы телефона. Ящик создается один раз: телефоны помнят его id."""
+    """Адрес ретранслятора и страницы телефона. Ящик на каждом адресе свой и создается один раз: телефоны помнят его id
+    вместе с адресом, поэтому возврат на прежний ретранслятор возвращает и их."""
     r = relay()
+    before = dict(r)
     url = origin(url)
     # ключ остается выданным тому ретранслятору, для которого его вставили: на новый адрес он не уйдет,
     # а при возврате на старый снова подойдет
@@ -101,11 +110,7 @@ def set_relay(url, page=None):
     if r["page"] == r["url"]:
         raise RemoteError(tr("Страница телефона должна быть на другом адресе, не на ретрансляторе (PROTOCOL.md, раздел 1)",
                              "The phone page must be on another address than the relay (PROTOCOL.md, section 1)"))
-    ensure_claim()
-    if not r["mailbox"]:
-        with open(CLAIM) as f:
-            r["mailbox"] = mailbox_id(f.read().strip())
-    save_relay(r)
+    use_box(r, before)
     return r
 
 
@@ -115,14 +120,29 @@ def mailbox_id(secret):
     return base64.urlsafe_b64encode(raw).decode()
 
 
-def ensure_claim():
-    """Секрет ящика: создается один раз, рядом с ключом Mac, сессиям в песочнице закрыт."""
-    if os.path.exists(CLAIM):
-        return
+def use_box(r, before):
+    """Записать настройки r с ящиком этого ретранслятора. before: настройки до правки, по ним узнается, чей прежний секрет.
+    Сначала секреты, потом адрес: приложение читает файлы, когда они меняются, и не должно увидеть новый адрес со старым
+    секретом."""
+    boxes = {url: b for url, b in read_json(BOXES, {}).items()
+             if isinstance(b, dict) and isinstance(b.get("mailbox"), str) and isinstance(b.get("secret"), str)}
+    if not boxes:
+        with contextlib.suppress(OSError):
+            with open(CLAIM, encoding="utf-8") as f:
+                old = f.read().strip()
+            if old:
+                boxes[before["url"] or r["url"]] = {"mailbox": before["mailbox"] or mailbox_id(old), "secret": old}
+    if r["url"] not in boxes:
+        secret = secrets.token_urlsafe(32)
+        # ящик, который был у этого адреса до секретов, остается: телефоны знают его id
+        mine = before["mailbox"] if before["url"] == r["url"] else None
+        boxes[r["url"]] = {"mailbox": mine or mailbox_id(secret), "secret": secret}
     ensure_dir()
-    fd = os.open(CLAIM, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(secrets.token_urlsafe(32) + "\n")
+    write_json(BOXES, boxes, mode=0o600, newline=True, indent=1)
+    r["mailbox"] = boxes[r["url"]]["mailbox"]
+    save_relay(r)
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(CLAIM)
 
 
 def set_enabled(on):
@@ -130,10 +150,11 @@ def set_enabled(on):
     if on and not (r["url"] and r["page"]):
         raise RemoteError(tr("Сначала адреса: agentmeister remote relay default (общий ретранслятор) или <url> --page <url>",
                              "Set the addresses first: agentmeister remote relay default (the shared relay) or <url> --page <url>"))
-    if on:
-        ensure_claim()
     r["enabled"] = bool(on)
-    save_relay(r)
+    if on:
+        use_box(r, r)
+    else:
+        save_relay(r)
 
 
 def has_token():
@@ -172,6 +193,30 @@ def set_token(text):
     return "user" if key else "admin"
 
 
+def is_sealed(r):
+    """Ключ администратора этого ретранслятора убран под Touch ID."""
+    return bool(r["url"]) and not has_token() and read_json(SEALED, {}).get("relay") == r["url"]
+
+
+def login_key():
+    """Отдельный ключ для входа этого Mac вместо ключа администратора: пределов нет, но и управлять ключами он не может.
+    Ключ администратора приложение перед этим убирает под Touch ID, без этого его здесь стереть нельзя."""
+    r = relay()
+    if not has_token() or read_json(SEALED, {}).get("relay") != r["url"]:
+        raise RemoteError(tr("Сначала убери ключ администратора под Touch ID: Настройки › Удаленный доступ › Ретранслятор",
+                             "Put the admin key under Touch ID first: Settings › Remote access › Relay"))
+    if admin(op="keys").get("open") is False:
+        raise RemoteError(tr("Ретранслятор запущен без --open и пускает только с ключом администратора",
+                             "The relay runs without --open and lets Macs in only with an admin key"))
+    got = admin(op="add", name="Mac " + socket.gethostname().removesuffix(".local"), role="user", own=True, macs=0, phones=0, rate=0)
+    set_token(got["key"])
+    return got["id"]
+
+
+# ключ администратора, который приложение открыло Touch ID и передало через stdin (keys --admin-stdin)
+given = None
+
+
 def admin(**msg):
     """Запрос администратора к своему ретранслятору. Токен только в заголовке: ни в адресе, ни в аргументах."""
     import urllib.error
@@ -182,7 +227,10 @@ def admin(**msg):
         with open(TOKEN, encoding="utf-8") as f:
             token = f.read().strip() if key_matches(r) else ""
     except FileNotFoundError:
-        token = ""
+        token = (given or "") if is_sealed(r) else ""
+    if not token and is_sealed(r):
+        raise RemoteError(tr("Ключ администратора убран под Touch ID, ключи видны в Настройки › Удаленный доступ › Ключи к ретранслятору",
+                             "The admin key is under Touch ID, see the keys in Settings › Remote access › Relay keys"))
     if not url or not token:
         raise RemoteError(tr("Ключи выдает хозяин ретранслятора: нужны его адрес и токен администратора",
                              "Keys are issued by the relay's owner: set its address and admin token first"))
@@ -269,6 +317,9 @@ def relay_status(s):
 
 
 def keys_cli(args):
+    global given
+    if args[:1] == ["--admin-stdin"]:
+        given, args = sys.stdin.readline().strip(), args[1:]
     if not args or args == ["--json"]:
         got = admin(op="keys")
         if args:
@@ -433,7 +484,7 @@ def state():
     """Для окна настроек: без секретов, только есть ли они."""
     r = relay()
     return {"relay": r["url"], "page": r["page"], "enabled": r["enabled"], "mailbox": bool(r["mailbox"]),
-            "token": has_token() and key_matches(r), "accessKey": has_access_key() and key_matches(r), "key": mac_key_kind(), "shared": r["url"] == DEFAULT_RELAY, "push": push_project(),
+            "token": has_token() and key_matches(r), "adminSealed": is_sealed(r), "accessKey": has_access_key() and key_matches(r), "key": mac_key_kind(), "shared": r["url"] == DEFAULT_RELAY, "push": push_project(),
             "phones": [{"id": p["id"], "name": p.get("name") or "", "device": p.get("device") or "",
                         "added": p.get("added") or 0,
                         # другой Mac: назвал себя сам или прислал ключ уведомлений, у телефона его не бывает
@@ -526,6 +577,8 @@ def main(argv):
                   else tr("✓ токен сохранен", "✓ token saved"))
         elif cmd == "keys":
             keys_cli(args)
+        elif cmd == "login-key" and not args:   # зовет приложение (RelayAdminKey), печатает id нового ключа
+            print(login_key())
         elif cmd in ("on", "off"):
             set_enabled(cmd == "on")
             print(tr("✓ включен", "✓ on") if cmd == "on" else tr("✓ выключен", "✓ off"))

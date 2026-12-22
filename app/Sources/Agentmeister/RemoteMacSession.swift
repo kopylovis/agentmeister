@@ -228,7 +228,7 @@ final class RemoteMacSession: ObservableObject {
             // байты могут прийти раньше, чем поток начнут слушать
             if let sid = message["sid"] as? Int, web[sid] == nil { webEarly[sid] = [] }
         case "web-data":
-            if let sid = message["sid"] as? Int, let data = (message["data"] as? String).flatMap({ Data(base64Encoded: $0) }) { webEvent(sid, .data(data)) }
+            if let sid = message["sid"] as? Int, let data = message["data"] as? Data { webEvent(sid, .data(data)) }
         case "web-ack":
             guard let sid = message["sid"] as? Int, let bytes = message["bytes"] as? Int, var out = webOut[sid] else { break }
             out.unacked = max(0, out.unacked - bytes)
@@ -360,19 +360,44 @@ final class RemoteMacSession: ObservableObject {
         _ = try await once("send", fields, tries: 2)
     }
 
+    /// Столько частей файла уходит, не дожидаясь подтверждения. По одной 100 МБ это 3200 ожиданий: больше пяти минут
+    /// при задержке 100 мс на любой скорости.
+    static let partsAhead = 8
+
     /// Файл для агента частями по порядку. Возвращает путь на том Mac, он встает в запрос.
     func upload(_ place: RemoteAttachments.Place, name: String, data: Data, progress: (Double) -> Void = { _ in }) async throws -> String {
         let target = switch place { case .tab(let id): ["tab": id]; case .project(let id): ["project": id] }
         let size = RemoteUploads.partSize, parts = (data.count + size - 1) / size, req = UUID().uuidString
-        for part in 0..<parts {
-            let from = data.startIndex + part * size
-            let chunk = data[from..<min(from + size, data.endIndex)]
-            let fields: [String: Any] = ["req": req, "name": name, "size": data.count, "part": part, "parts": parts, "data": chunk.base64EncodedString()]
-            let reply = try await repeating("file", fields.merging(target) { $1 }, tries: 4)
-            progress(Double(part + 1) / Double(parts))
-            if part == parts - 1, let path = reply["path"] as? String, !path.isEmpty { return path }
+        // сколько частей тот Mac уже подтвердил. После обрыва отправка идет с этого места: лишнее он просто подтвердит еще раз.
+        var accepted = 0, tries = 4
+        while true {
+            let before = accepted
+            do {
+                let link = try await online()
+                var next = accepted, flying: [RemoteMacLink.Reply] = []
+                while accepted < parts {
+                    while next < parts, flying.count < Self.partsAhead {
+                        let from = data.startIndex + next * size
+                        let chunk = data[from..<min(from + size, data.endIndex)]
+                        let fields: [String: Any] = ["req": req, "name": name, "size": data.count, "part": next, "parts": parts, "data": chunk.base64EncodedString()]
+                        // на медленной сети часть ждет и тех, что ушли перед ней
+                        flying.append(try link.begin("file", fields.merging(target) { $1 }, timeout: timing.request * Double(flying.count + 1)))
+                        next += 1
+                    }
+                    let reply = try await link.answer(flying.removeFirst())
+                    accepted += 1
+                    progress(Double(accepted) / Double(parts))
+                    if accepted == parts, let path = reply["path"] as? String, !path.isEmpty { return path }
+                }
+                throw RemoteMacError.broken("no path")
+            } catch let error as RemoteMacError {
+                switch error {
+                case .closed, .timeout: tries = accepted > before ? 4 : tries - 1
+                default: throw error
+                }
+                if tries <= 0 { throw error }
+            }
         }
-        throw RemoteMacError.broken("no path")
     }
 
     /// Перевод запроса на английский ключом того Mac. Без text в reason причина для человека.

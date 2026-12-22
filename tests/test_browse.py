@@ -1,7 +1,12 @@
+import json
 import os
 import sys
+import tempfile
+import threading
+import time
 import unittest
 import urllib.parse
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
@@ -90,6 +95,66 @@ class Browse(unittest.TestCase):
     def test_open_failure_is_reported(self):
         with self.assertRaises(browse.BrowseError):
             browse.browse(None, None, False, state=STATE, env={}, opener=Opener(code=1))
+
+    def strict_browse(self, answer, url="example.com", **kwargs):
+        seen = []
+        opener = Opener()
+        env = {"MNRH_PROXY_STRICT": "1", "MNRH_PROXY": "17893", "AGENTMEISTER_TAB": "ABC"}
+        text = browse.browse(url, state=STATE, env=env, opener=opener, asker=lambda r: (seen.append(r), answer)[1], **kwargs)
+        self.assertEqual(opener.links, [])  # open строгой сессии закрыт
+        return text, seen[0]
+
+    def test_strict_session_asks_the_app_by_file(self):
+        text, request = self.strict_browse({"ok": True}, chrome=True)
+        self.assertEqual(request, {"agent": "browser", "url": "https://example.com", "place": "chrome", "from": "abc",
+                                   "via": "work"})
+        self.assertIn("work", text)
+        # старое приложение не примет запрос за вкладку Claude: у нее path
+        self.assertNotIn("path", request)
+        _, request = self.strict_browse({"ok": True}, url=None, via="cascade")
+        self.assertEqual((request["url"], request["via"], request["place"]), ("", "cascade", "builtin"))
+
+    def test_strict_session_reports_silence_and_refusal(self):
+        for answer, word in ((None, "главное окно"), ({"ok": False, "error": "bad request"}, "обнови"),
+                             ({"ok": False, "error": "there's no such subscription"}, "subscription")):
+            with self.subTest(answer=answer), self.assertRaisesRegex(browse.BrowseError, word):
+                self.strict_browse(answer)
+
+    def test_request_goes_through_the_open_folder(self):
+        import claude_open
+        with tempfile.TemporaryDirectory() as folder:
+            def app():
+                for _ in range(200):
+                    names = [n for n in os.listdir(folder) if n.endswith(".json")]
+                    if names:
+                        path = os.path.join(folder, names[0])
+                        with open(path) as f:
+                            seen.append(json.load(f))
+                        os.remove(path)
+                        with open(path[:-5] + ".reply.json", "w") as f:
+                            f.write('{"ok": true}')
+                        return
+                    time.sleep(0.02)
+            seen = []
+            thread = threading.Thread(target=app)
+            thread.start()
+            # запрос не требует вкладки приложения: строгая сессия бывает и в iTerm2
+            with patch.object(claude_open, "APP_OPEN_DIR", folder), patch.dict(os.environ, {}, clear=True):
+                browse.ask_app(browse.app_request("https://example.com", None, "auto", {}))
+            thread.join()
+            self.assertEqual(os.listdir(folder), [])
+        self.assertEqual((seen[0]["agent"], seen[0]["url"], seen[0]["place"]), ("browser", "https://example.com", "auto"))
+        self.assertNotIn("via", seen[0])
+        self.assertIn("at", seen[0])
+
+    def test_helper_passes_only_web_links(self):
+        seen = []
+        ok = lambda r: (seen.append(r), {"ok": True})[1]
+        with patch.dict(os.environ, {"MNRH_PROXY_STRICT": "1", "AGENTMEISTER_TAB": "ABC"}), patch("sys.stderr"):
+            self.assertEqual(browse.agent(["https://auth.example.com/?a=1&b=2"], ok), 0)
+            self.assertEqual(browse.agent(["file:///etc/passwd"], ok), 1)
+            self.assertEqual(browse.agent(["https://example.com"], lambda r: None), 1)
+        self.assertEqual(seen, [{"agent": "browser", "url": "https://auth.example.com/?a=1&b=2", "place": "auto", "from": "abc"}])
 
     def test_mcp_handle_checks_place(self):
         text, err = browse.handle({"place": "safari"})

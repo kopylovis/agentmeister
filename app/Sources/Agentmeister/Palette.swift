@@ -131,14 +131,27 @@ struct PaletteView: View {
 
     var l: L { L(backend.state.lang) }
 
-    /// Текущая вкладка Claude Code, в которую палитра вписывает команды вроде /ask.
+    /// Вкладка Claude Code, в которую палитра вписывает команды вроде /ask: текущая, а на экране проекта вкладка этого
+    /// проекта.
     private var claudeTab: TerminalTab? {
+        if let path = ui.projectScreen {
+            return workspace.tabs.first { $0.spec.projectPath == path && $0.spec.agent == .claude && $0.spec.utility == nil && $0.running }
+        }
         guard let tab = workspace.current, tab.spec.utility == nil, tab.spec.agent == .claude, tab.running else { return nil }
         return tab
     }
 
-    /// Новая вкладка Claude в проекте текущей вкладки с этим первым запросом.
+    /// Новая вкладка Claude в проекте текущей вкладки или открытого экрана проекта с этим первым запросом.
     private func openWithPrompt(_ prompt: String) {
+        if let path = ui.projectScreen {
+            let name = backend.state.projects.first { $0.path == path }?.name ?? (path as NSString).lastPathComponent
+            var spec = LaunchSpec(projectName: name, projectPath: path)
+            spec.applyDefaultRoute(backend.state)
+            spec.firstPrompt = prompt
+            workspace.launch(spec, state: backend.state, ui: ui)
+            ui.projectScreen = nil
+            return
+        }
         guard let spec = workspace.current?.spec, spec.utility == nil else { return }
         var fresh = LaunchSpec(projectName: spec.projectName, projectPath: spec.projectPath, direct: spec.direct,
                                subscription: spec.subscription)
@@ -155,7 +168,12 @@ struct PaletteView: View {
     private func slash(_ id: String, _ title: String, _ detail: String, _ command: String, key: String = "",
                        remember: Bool = true) -> PaletteItem {
         PaletteItem(id: id, group: .tools, title: title, detail: detail, shortcut: key, remember: remember, run: {
-            if let tab = claudeTab { tab.type(command) } else { openWithPrompt(command) }
+            guard let tab = claudeTab else { return openWithPrompt(command) }
+            if ui.projectScreen != nil {
+                workspace.selected = tab.id
+                ui.projectScreen = nil
+            }
+            tab.type(command)
         }, runInNewTab: { openWithPrompt(command) })
     }
 
@@ -219,11 +237,10 @@ struct PaletteView: View {
                 })
             }
         }
-        if let waiting = workspace.tabs.first(where: { $0.status == "waiting" && $0.id != workspace.selected }) {
+        if let waiting = workspace.nextWaiting() {
             out.append(PaletteItem(id: "a-waiting", group: .thisSession, title: l.t("К вкладке, которая ждет", "Jump to the waiting tab"),
                                    detail: waiting.title, shortcut: keys.label(.waitingTab)) {
-                ui.projectScreen = nil
-                workspace.selected = waiting.id
+                workspace.attend(waiting, ui: ui)
             })
         }
         if let tab {
@@ -251,7 +268,7 @@ struct PaletteView: View {
         }
         out.append(PaletteItem(id: "a-parallel", group: .thisSession, title: l.t("Параллельная задача", "Parallel task"),
                                detail: l.t("своя ветка и worktree", "own branch and worktree"), shortcut: keys.label(.parallel), remember: true) {
-            ui.newSessionProject = workspace.current?.spec.projectPath
+            ui.newSessionProject = ui.projectScreen ?? workspace.current?.spec.projectPath
             ui.showParallel = true
         })
 
@@ -261,7 +278,7 @@ struct PaletteView: View {
         out.append(slash("t-release", l.t("Заметки к релизу", "Release notes"),
                          l.t("\"Что нового\" для fastlane", "\"What's new\" for fastlane"), "/release-notes"))
         out.append(PaletteItem(id: "t-usage", group: .tools, title: l.t("Статистика", "Usage"),
-                               detail: l.t("токены и время", "tokens and time"), shortcut: keys.label(.usage), remember: true) {
+                               detail: l.t("расход, токены и время", "spending, tokens and time"), shortcut: keys.label(.usage), remember: true) {
             UsageOpener.open(openSettings)
         })
 
@@ -304,6 +321,14 @@ struct PaletteView: View {
             out.append(PaletteItem(id: "o-\(section.rawValue)", group: .app, title: section.title(l),
                                    detail: l.t("настройки", "settings"), remember: true) {
                 UserDefaults.standard.set(section.rawValue, forKey: "settingsSection")
+                openSettings()
+                NSApp.activate()
+            })
+        }
+        for hit in SettingsIndex.all {
+            out.append(PaletteItem(id: "o-" + hit.id, group: .app, title: hit.title(l),
+                                   detail: l.t("настройки", "settings") + " · " + hit.section.title(l) + (hit.words.isEmpty ? "" : " · " + hit.words)) {
+                hit.aim(l)
                 openSettings()
                 NSApp.activate()
             })

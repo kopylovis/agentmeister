@@ -17,6 +17,20 @@ import mihomo_traffic  # noqa: E402
 import proxy  # noqa: E402
 import route_usage  # noqa: E402
 
+# proxy.run переносит выключатели защиты в закрытый файл рядом с config: настоящие настройки тесты не трогают
+_CONFIG_DIR = tempfile.TemporaryDirectory()
+_CONFIG = patch.object(proxy.mnrhlib, "CONFIG", os.path.join(_CONFIG_DIR.name, "config"))
+
+
+def setUpModule():
+    _CONFIG.start()
+
+
+def tearDownModule():
+    _CONFIG.stop()
+    _CONFIG_DIR.cleanup()
+
+
 ROUTES = {17890: "proxy", 17892: "proxy:main", 17893: "proxy:ge"}
 
 
