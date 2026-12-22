@@ -71,6 +71,9 @@ final class RemoteHost {
         var wantsStatus = false
         /// Потоки, которые ждут mihomo.
         var webWaiting = 0
+        /// Куски страниц, которым пока нет места в канале, по порядку прихода, и сколько таких уже в пути.
+        var webQueue: [(stream: Int, data: Data)] = []
+        var webLine = RemoteWebLine()
         /// Ответы, которые еще готовятся: git и agentmeister работают не мгновенно.
         var pending = 0
         /// Поиск по перепискам: новый запрос снимает прошлый, иначе по мере набора они шли бы все разом.
@@ -87,17 +90,30 @@ final class RemoteHost {
     }
 
     /// Поток браузера и сколько байт в нем еще в пути. Чтение у mihomo стоит, пока телефон не принял прежнее (window из
-    /// web-open) или пока сам Mac не успевает отправлять: иначе большая загрузка копилась бы в памяти.
+    /// web-open), пока кусок этого потока ждет места в канале или пока сам Mac не успевает отправлять: иначе большая
+    /// загрузка копилась бы в памяти.
     @MainActor
     private final class WebFlow {
         let window: Int?
         var stream: RemoteWebStream?
-        var unacked = 0
+        /// Байты, которые ушли телефону, и которые он подтвердил.
+        var sent = 0
+        var acked = 0
+        /// Неподтвержденные кадры: номер в канале и с какого байта потока начинается.
+        var frames: [(n: Int, start: Int)] = []
+        /// Последний кадр канала перед ответом `web`. Первое сообщение телефона об этом потоке значит, что ответ дошел,
+        /// а с ним и все, что ушло раньше.
+        var born: Int?
+        /// Куски в webQueue, и закрыл ли mihomo соединение: телефон узнает об этом после них.
+        var queued = 0
+        var ended = false
+        /// Байты телефона, принятые, но еще не подтвержденные ему.
+        var owed = 0
         private var paused = false
         init(window: Int?) { self.window = window }
 
         func update(held: Bool) {
-            let stop = held || window.map { unacked >= $0 } ?? false
+            let stop = held || queued > 0 || window.map { sent - acked >= $0 } ?? false
             guard stop != paused else { return }
             paused = stop
             stream?.pause(stop)
@@ -143,6 +159,9 @@ final class RemoteHost {
     var onUnheard: (String, [RemotePushEvent]) -> Void = { _, _ in }
     /// Окно потока браузера: столько байт в пути без подтверждения.
     static let webWindow = 512 * 1024
+    /// Принятое от телефона подтверждаем не по кадру, а набрав столько: у https много мелких кусков, и подтверждение на
+    /// каждый занимало бы место в очереди ретранслятора. Остаток меньше окна, поэтому телефон на нем не встанет.
+    static let webAckStep = 64 * 1024
     private var webHeld = false
     /// Вкладки для телефона. Без источника Mac отвечает на запросы о вкладках отказом.
     weak var source: RemoteTabSource?
@@ -907,10 +926,14 @@ final class RemoteHost {
                     let flow = WebFlow(window: window)
                     ch.web[stream] = flow
                     flow.stream = web.connect(port: route.port, onData: { [weak self, weak flow] data in
-                        guard let self, let flow else { return }
-                        flow.unacked += data.count
-                        self.webEvent(sid, ["t": "web-data", "sid": stream, "data": data.base64EncodedString()])
-                        flow.update(held: self.webHeld)
+                        guard let self, let flow, let ch = self.channels[sid] else { return }
+                        guard flow.window != nil else {
+                            // старый телефон ничего не подтверждает, места в канале у него не узнать
+                            return self.webEvent(sid, ["t": "web-data", "sid": stream, "data": data.base64EncodedString()])
+                        }
+                        ch.webQueue.append((stream, data))
+                        flow.queued += 1
+                        self.pumpWeb(ch)
                     }, onClose: { [weak self] in
                         self?.webClosed(sid, stream)
                     })
@@ -919,6 +942,7 @@ final class RemoteHost {
                     if window != nil { out["window"] = Self.webWindow }
                     out["t"] = "web"
                     out["sid"] = stream
+                    if window != nil { flow.born = ch.webLine.last }
                     answer(out)
                 }
             }
@@ -927,18 +951,30 @@ final class RemoteHost {
             guard let stream = (msg["sid"] as? NSNumber)?.intValue, let raw = msg["data"] as? String,
                   let data = Data(base64Encoded: raw), let flow = ch.web[stream] else { return }
             let sid = ch.sid
+            heardWeb(ch, flow)
             flow.stream?.send(data) { [weak self, weak flow] in
-                guard flow?.window != nil else { return }
-                self?.webEvent(sid, ["t": "web-ack", "sid": stream, "bytes": data.count])
+                guard let flow, flow.window != nil else { return }
+                flow.owed += data.count
+                guard flow.owed >= Self.webAckStep else { return }
+                self?.webEvent(sid, ["t": "web-ack", "sid": stream, "bytes": flow.owed])
+                flow.owed = 0
             }
         case "web-ack":
             guard let stream = (msg["sid"] as? NSNumber)?.intValue, let bytes = (msg["bytes"] as? NSNumber)?.intValue, bytes > 0,
                   let flow = ch.web[stream] else { return }
-            flow.unacked = max(0, flow.unacked - bytes)
-            flow.update(held: webHeld)
+            flow.acked = min(flow.sent, flow.acked + bytes)
+            let got = flow.frames.prefix { $0.start < flow.acked }
+            flow.frames.removeFirst(got.count)
+            if let last = got.last { ch.webLine.received(through: last.n) }
+            heardWeb(ch, flow)
+            pumpWeb(ch)
         case "web-close":
             guard let stream = (msg["sid"] as? NSNumber)?.intValue else { return }
-            ch.web.removeValue(forKey: stream)?.stream?.close()
+            guard let flow = ch.web.removeValue(forKey: stream) else { return }
+            flow.stream?.close()
+            ch.webQueue.removeAll { $0.stream == stream }
+            heardWeb(ch, flow)
+            pumpWeb(ch)
         case "card-key":
             // ответ на карточку заметки: клавиша уходит, только если та же карточка с этой кнопкой еще на экране,
             // иначе цифра попала бы в поле ввода или в диалог разрешения
@@ -1045,12 +1081,42 @@ final class RemoteHost {
     /// Mac не успевает отправлять (мост видит очередь в сокете): страницы ждут, пока она не разойдется.
     func holdWeb(_ on: Bool) {
         webHeld = on
-        for ch in channels.values { ch.web.values.forEach { $0.update(held: on) } }
+        channels.values.forEach(pumpWeb)
     }
 
-    /// mihomo закрыл соединение: телефон закрывает свое.
+    /// Отправить столько ждущих кусков, сколько вмещает канал. Место освобождает телефон (RemoteWebLine).
+    private func pumpWeb(_ ch: Channel) {
+        func next() -> Int? {
+            if ch.webLine.isOpen { return ch.webQueue.indices.first }
+            guard ch.webLine.canProbe else { return nil }
+            return ch.webQueue.firstIndex { ch.web[$0.stream]?.frames.last.map { ch.webLine.awaits($0.n) } != true }
+        }
+        while !webHeld, let i = next() {
+            let next = ch.webQueue.remove(at: i)
+            guard let flow = ch.web[next.stream] else { continue }
+            flow.queued -= 1
+            flow.frames.append((ch.webLine.send(), flow.sent))
+            flow.sent += next.data.count
+            webEvent(ch.sid, ["t": "web-data", "sid": next.stream, "data": next.data.base64EncodedString()])
+            if flow.ended, flow.queued == 0 { webClosed(ch.sid, next.stream) }
+        }
+        ch.web.values.forEach { $0.update(held: webHeld) }
+    }
+
+    /// Телефон впервые заговорил о потоке: ответ `web` и все кадры до него он получил.
+    private func heardWeb(_ ch: Channel, _ flow: WebFlow) {
+        guard let born = flow.born else { return }
+        flow.born = nil
+        ch.webLine.received(through: born)
+        pumpWeb(ch)
+    }
+
+    /// mihomo закрыл соединение: телефон закрывает свое, когда получит все, что пришло раньше.
     private func webClosed(_ sid: UInt32, _ stream: Int) {
-        guard let ch = channels[sid], ch.web.removeValue(forKey: stream) != nil, ch.phase == .live else { return }
+        guard let ch = channels[sid], let flow = ch.web[stream], ch.phase == .live else { return }
+        flow.ended = true
+        guard flow.queued == 0 else { return }
+        ch.web[stream] = nil
         reply(ch, ["t": "web-closed", "sid": stream])
     }
 
