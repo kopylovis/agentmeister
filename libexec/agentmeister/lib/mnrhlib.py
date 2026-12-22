@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 
 HOME = os.path.expanduser("~")
 # Папка Claude Code; MNRH_CLAUDE_HOME подменяет ее в тестах
@@ -98,6 +99,32 @@ def write_json(path, data, mode=None, newline=False, **dump):
         except OSError:
             pass
         raise
+
+
+LOG_LIMIT = 1 << 20  # журнал длиннее обрезается до последней половины
+
+
+def add_log(path, text):
+    """Строка со временем в конец журнала. Папку не заводит: нет ее, нет и журнала."""
+    try:
+        with open(path, "a", encoding="utf-8", errors="replace") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
+            if f.tell() <= LOG_LIMIT:
+                return
+        with open(path, "rb") as f:
+            f.seek(-LOG_LIMIT // 2, os.SEEK_END)
+            f.readline()  # начало первой строки осталось за границей
+            keep = f.read()
+        tmp = f"{path}.{os.getpid()}.tmp"
+        try:
+            with open(tmp, "wb") as f:
+                os.fchmod(f.fileno(), os.stat(path).st_mode & 0o777)
+                f.write(keep)
+            os.replace(tmp, path)
+        except OSError:
+            os.remove(tmp)
+    except OSError:
+        pass
 
 
 def hook_command(sub):

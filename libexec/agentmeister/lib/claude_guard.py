@@ -11,7 +11,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import BADGES, CACHE, HOME, badge, lang, read_config, tilde, tr, write_config, write_json
+from mnrhlib import BADGES, CACHE, HOME, add_log, badge, lang, read_config, tilde, tr, write_config, write_json
 
 LOG = os.path.join(HOME, "Library", "Logs", "mnrh-guard.log")
 TAIL = 4 << 20
@@ -96,11 +96,7 @@ def skipped():
 
 
 def log(line):
-    try:
-        with open(LOG, "a") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
-    except OSError:
-        pass
+    add_log(LOG, line)
 
 
 def user_secrets():

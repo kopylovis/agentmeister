@@ -22,6 +22,12 @@ def setUpModule():
     patcher = patch("mnrhlib.lang", return_value="ru")
     patcher.start()
     unittest.addModuleCleanup(patcher.stop)
+    # настоящий журнал показывает, что выполнялось вне песочницы: проверкам там не место
+    logs = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(logs.cleanup)
+    log = patch.object(host_run, "LOG", os.path.join(logs.name, "host-run.log"))
+    log.start()
+    unittest.addModuleCleanup(log.stop)
 
 
 def write_commands(path, commands):
