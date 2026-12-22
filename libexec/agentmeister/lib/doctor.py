@@ -13,9 +13,9 @@ import claude_settings  # noqa: E402
 import codex_harness  # noqa: E402
 
 USAGE = """agentmeister doctor    проверить установку Claude Code, Codex и Antigravity, хуки, статус в iTerm2, MCP-сервер, хук zsh,
-                       уведомления, promptsill, прокси, крышку, хранение переписок. Код выхода 1, если что-то сломано"""
+                       уведомления, promptsill, прокси, крышку, хранение переписок, скиллы. Код выхода 1, если что-то сломано"""
 USAGE_EN = """agentmeister doctor    check the Claude Code, Codex and Antigravity install, hooks, iTerm2 status, MCP server, zsh hook,
-                       notifications, promptsill, proxy, lid, transcript retention. Exit code 1 if something is broken"""
+                       notifications, promptsill, proxy, lid, transcript retention, skills. Exit code 1 if something is broken"""
 
 
 def run(cmd, timeout=15, stdin=None):
@@ -463,6 +463,24 @@ def check_lid():
                       "lid: closing the lid puts the Mac to sleep even in caffeinate sessions (agentmeister lid setup)"))]
 
 
+def check_skills():
+    """Скиллы Claude Code и Codex: подробности в agentmeister skills. Не беда, если скилл есть только у одного."""
+    import skills_check
+    skills = skills_check.report()["skills"]
+    if not skills:
+        return []
+    kinds = {"broken": tr("ссылка никуда не ведет", "broken link"), "differs": tr("разошлись у Claude Code и Codex", "differ between Claude Code and Codex")}
+    rows = []
+    for state, text in kinds.items():
+        names = [s["name"] for s in skills if s["state"] == state]
+        if names:
+            rows.append(("warn", tr("скиллы, ", "skills, ") + f"{text}: {', '.join(names[:5])}" + ("…" if len(names) > 5 else "") + " (agentmeister skills)"))
+    names = [s["name"] for s in skills if s["state"] != "broken" and s["problems"]]
+    if names:
+        rows.append(("warn", tr("скиллы с ошибками: ", "skills with mistakes: ") + ", ".join(names[:5]) + ("…" if len(names) > 5 else "") + " (agentmeister skills)"))
+    return rows or [("ok", tr(f"скиллы: {len(skills)}, копии не разошлись, ссылки целы", f"skills: {len(skills)}, no diverged copies or broken links"))]
+
+
 def check_modes():
     import main_menu
     import translate
@@ -478,7 +496,7 @@ def check_modes():
 
 CHECKS = [check_install, check_commands, check_settings, check_iterm, check_mcp, check_codex, check_agy, check_ori, check_zsh,
           check_notify, check_proxy, check_shield,
-          check_lid, check_modes]
+          check_lid, check_modes, check_skills]
 
 
 def main(args):

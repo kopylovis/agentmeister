@@ -76,6 +76,7 @@ agentmeister codex-context  читать сессии, инструкции и �
 # Установка
 agentmeister setup          команды, хуки, MCP-сервер, хук zsh, promptsill
 agentmeister doctor         проверить установку
+agentmeister skills         скиллы Claude Code и Codex: что разошлось, сломанные ссылки; link, unlink
 agentmeister projects-dir   папки с проектами; add, remove
 agentmeister lang           язык интерфейса: ru, en, auto
 agentmeister defaults       режим и Remote Control сессий от agentmeister, обновление при /restart, модель /ask
