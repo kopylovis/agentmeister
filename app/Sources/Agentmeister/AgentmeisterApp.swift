@@ -232,6 +232,7 @@ final class AppRoot: ObservableObject {
     private var languageWatch: AnyCancellable?
 
     init() {
+        workspace.startTicking(backend)
         languageWatch = backend.$state.map(\.lang).removeDuplicates().dropFirst().sink { [weak self] _ in
             self?.objectWillChange.send()
         }

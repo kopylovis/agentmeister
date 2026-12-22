@@ -26,6 +26,10 @@ final class UIState: ObservableObject {
     /// Агент, с которым откроется лист New session, вместо агента по умолчанию: Ori Code, когда запуск в один
     /// клик пришел без модели. Лист сбрасывает его, когда открылся.
     @Published var newSessionAgent: LaunchSpec.Agent?
+    /// Набранное в листах New session и параллельной задачи, пока вкладка с ним не открылась: Esc закрывает лист, а
+    /// запрос и картинки ждут следующего открытия.
+    var newSessionDraft = SheetDraft()
+    var parallelDraft = SheetDraft()
     /// Лист ⌘T: агент и маршрут новой вкладки в проекте текущей.
     @Published var showNewTab = false
     /// Запуск в один клик, для которого лист ⌘T спрашивает маршрут (режим "спрашивать каждый раз").
@@ -79,6 +83,17 @@ final class UIState: ObservableObject {
     @Published var signingIn: LaunchSpec.Agent?
 }
 
+/// Черновик листа: текст и картинки к нему.
+struct SheetDraft: Equatable {
+    var text = ""
+    var images: [URL] = []
+
+    /// Картинки, которых на диске уже нет (временные из буфера), в лист не возвращаются.
+    func existing(_ exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> SheetDraft {
+        SheetDraft(text: text, images: images.filter { exists($0.path) })
+    }
+}
+
 func tilde(_ path: String) -> String {
     let home = NSHomeDirectory()
     return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
@@ -95,9 +110,6 @@ struct MainView: View {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var agentUpdates = AgentUpdates.shared
     @ObservedObject private var remoteMac = RemoteMacMode.shared
-    /// Секундный опрос запросов фокуса и открытия. Издатель один на все перерисовки: Timer.publish прямо в
-    /// onReceive создавался заново на каждом body и пересоздавал таймер.
-    private static let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var l: L { L(backend.state.lang) }
 
@@ -486,12 +498,6 @@ struct MainView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             workspace.writeFront(active: false)
-        }
-        .onReceive(Self.tick) { _ in
-            workspace.takeFocusRequest(state: backend.state)
-            workspace.takeOpenRequests(state: backend.state)
-            workspace.trackCodexThreads()
-            workspace.trackOri()
         }
     }
 
@@ -3446,6 +3452,8 @@ struct NewSessionSheet: View {
     @State private var oriModel = OriModels.defaultModel ?? ""
     @State private var prompt = ""
     @State private var images: [URL] = []
+    /// Вкладка с этим запросом открылась: черновик больше не нужен.
+    @State private var opened = false
     @FocusState private var promptFocused: Bool
     @State private var busy = false
     @State private var error: String?
@@ -3574,6 +3582,9 @@ struct NewSessionSheet: View {
             defaultRoute()
             remoteControl = backend.state.remoteControlDefault
             promptFocused = !terminal
+            let draft = ui.newSessionDraft.existing()
+            prompt = draft.text
+            images = draft.images
             if Demo.active, Demo.scene == "new-session-files" {
                 prompt = l.t("Сверь экран оплаты с макетом", "Compare the checkout screen with the mockup")
                 images = ["ledger-api", "atlas-web"].compactMap { Demo.dir.map { d in URL(fileURLWithPath: d + "/icons") }?.appendingPathComponent($0 + ".png") }
@@ -3583,6 +3594,7 @@ struct NewSessionSheet: View {
             if Demo.active, Demo.scene == "new-session-parallel" { mode = .parallel }
             if Demo.active, Demo.scene == "new-session-terminal" { terminal = true }
         }
+        .onDisappear { ui.newSessionDraft = opened ? SheetDraft() : SheetDraft(text: prompt, images: images) }
         // "спрашивать каждый раз": выбранный маршрут в те же direct и subscription, что открытие ниже
         .onChange(of: asked) {
             direct = AskRoute.direct(asked)
@@ -3678,11 +3690,16 @@ struct NewSessionSheet: View {
             Task {
                 error = await workspace.openParallel(spec, project: project, task: prompt, forkSid: forkSid, state: backend.state, l: l)
                 busy = false
-                if error == nil { dismiss() }
+                if error == nil {
+                    opened = true
+                    dismiss()
+                }
             }
             return
         }
         workspace.open(spec)
+        // продолжение идет без запроса: набранное осталось неиспользованным
+        opened = mode == .new
         dismiss()
     }
 }
@@ -3692,6 +3709,7 @@ struct NewSessionSheet: View {
 struct ParallelSheet: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var ui: UIState
     @Environment(\.dismiss) private var dismiss
     let initialProject: String?
 
@@ -3702,6 +3720,7 @@ struct ParallelSheet: View {
     @State private var asked: String?
     @State private var fork = false
     @State private var task = ""
+    @State private var opened = false
     @State private var busy = false
     @State private var error: String?
     @FocusState private var taskFocused: Bool
@@ -3818,7 +3837,9 @@ struct ParallelSheet: View {
             direct = backend.state.routeDirect(.claude)
             subscription = direct ? nil : backend.state.defaultSubscription(.claude)
             taskFocused = true
+            task = ui.parallelDraft.text
         }
+        .onDisappear { ui.parallelDraft = opened ? SheetDraft() : SheetDraft(text: task) }
         // "спрашивать каждый раз": выбранный маршрут в те же direct и subscription, что открытие ниже
         .onChange(of: asked) {
             direct = AskRoute.direct(asked)
@@ -3838,7 +3859,10 @@ struct ParallelSheet: View {
         Task {
             error = await workspace.openParallel(spec, project: project, task: task, forkSid: forkSid, state: backend.state, l: l)
             busy = false
-            if error == nil { dismiss() }
+            if error == nil {
+                opened = true
+                dismiss()
+            }
         }
     }
 }
