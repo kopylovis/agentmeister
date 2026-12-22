@@ -3007,11 +3007,14 @@ struct TerminalFindBar<Target: FindTarget>: View {
 struct InspectorView: View {
     @Environment(\.appLang) private var lang
     @EnvironmentObject var workspace: Workspace
+    @EnvironmentObject var ui: UIState
 
     var l: L { L(lang) }
 
     var body: some View {
-        if let tab = workspace.current {
+        if let path = ui.projectScreen {
+            ProjectPanel(path: path).id(path)
+        } else if let tab = workspace.current {
             TabInspector(tab: tab)
         } else {
             ContentUnavailableView(l.noTabs, systemImage: "sidebar.right")

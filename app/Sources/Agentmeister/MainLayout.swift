@@ -63,6 +63,7 @@ struct CardsLayout<Main: View>: View {
                     Color.clear.frame(width: Self.gap)
                 }
                 main()
+                    .environment(\.inspectorShown, showInspector)
                     .frame(minWidth: Self.mainMin, maxWidth: .infinity, maxHeight: .infinity)
                 if showInspector {
                     ResizeHandle(width: inspectorWidth, range: 240...400, sign: -1) { width, done in
@@ -184,10 +185,11 @@ struct MainHeader: View {
                         Image(systemName: "plus")
                     }
                     .fontWeight(.medium)
-                    .foregroundStyle(.white)
+                    // на экране проекта главная кнопка в поле запроса, эта рядом с ней тихая
+                    .foregroundStyle(ui.projectScreen == nil ? .white : Ink.text2)
                     .padding(.horizontal, 14)
                     .frame(height: 28)
-                    .background(Capsule().fill(Color.accentColor))
+                    .background(Capsule().fill(ui.projectScreen == nil ? Color.accentColor : .clear))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.hoverCapsule(.brighten))
