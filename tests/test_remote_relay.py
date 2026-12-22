@@ -6,6 +6,7 @@ import email
 import email.policy
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import socket
@@ -254,14 +255,54 @@ class RelayTest(unittest.TestCase):
         slow = [socket.create_connection(("127.0.0.1", self.port), timeout=5) for _ in range(2)]
         self.socks.extend(slow)
         time.sleep(0.1)
-        self.assertEqual(self.relay.handshakes, 2)
+        self.assertEqual(len(self.relay.waiting), 2)
         with socket.create_connection(("127.0.0.1", self.port), timeout=5) as extra:
             self.assertEqual(extra.recv(10), b"")  # закрыто сразу, без ожидания заголовков
         for s_ in slow:
             s_.close()
         time.sleep(0.2)
-        self.assertEqual((self.relay.handshakes, self.relay.handshakes_by), (0, {}))
+        self.assertEqual(self.relay.waiting, {})
         self.assertIn(b"200 OK", http(self.port, "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n"))
+
+    def test_strangers_do_not_hold_the_door(self):
+        # соединения с разных адресов, которые открыли WebSocket и молчат: больше общего предела их не бывает
+        self.relay.trusted, self.relay.max_waiting, self.relay.auth_timeout = [ipaddress.ip_network("127.0.0.1/32")], 6, 5
+        h, tok = self.host(), token()
+        self.add_token(h, tok)
+        c, _ = self.connected(h, tok)
+        self.assertEqual(self.relay.waiting, {})    # вошедшие в предел не входят
+
+        def stranger(ip):
+            return self.ws(f"/v1/mailbox/{MBX}/client", origin=ORIGIN, headers=[f"X-Forwarded-For: {ip}"])
+        lone = stranger("203.0.113.9")
+        crowd = [stranger(f"203.0.113.{1 + i // 4}") for i in range(12)]
+        time.sleep(0.1)
+        self.assertEqual(len(self.relay.waiting), 6)
+        # уступают те, кого больше: одинокий, хоть и старый, остается и входит
+        lone.json({"token": tok})
+        self.assertEqual(lone.recv(), (1, b"ready"))
+        with self.assertRaises(ConnectionError):
+            crowd[0].read(1)
+        c.send(2, b"still here")
+        while True:
+            op, data = h.recv()
+            if data[0] == rl.DATA:
+                break
+        self.assertEqual(data[5:], b"still here")
+
+    def test_refused_connections_do_not_free_places(self):
+        self.relay.trusted, self.relay.per_ip, self.relay.auth_timeout = [ipaddress.ip_network("127.0.0.1/32")], 2, 5
+
+        def status():
+            return self.ws(f"/v1/mailbox/{MBX}/client", origin=ORIGIN, headers=["X-Forwarded-For: 203.0.113.9"]).status
+        self.assertEqual([status() for _ in range(6)], [101, 101, 429, 429, 429, 429])
+        self.assertEqual(self.relay.conns, {"203.0.113.9": 2})
+
+    def test_unit_leaves_room_for_every_connection(self):
+        with open(os.path.join(ROOT, "remote", "relay", "agentmeister-relay.service"), encoding="utf-8") as f:
+            unit = f.read().splitlines()
+        for line in ("LimitNOFILE=8192", "SystemCallFilter=@system-service", "ProtectProc=invisible", "UMask=0077"):
+            self.assertIn(line, unit)
 
     def test_auth_timeout_and_junk(self):
         h = self.ws(f"/v1/mailbox/{MBX}/host")

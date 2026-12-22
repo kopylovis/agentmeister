@@ -32,6 +32,10 @@ curl -fsS http://127.0.0.1:8790/healthz
 If the relay listens on a LAN address instead of `127.0.0.1`, for example because the reverse proxy is on another
 machine, close the port in the firewall for everyone except the reverse proxy.
 
+The unit raises the limit of open files (`LimitNOFILE`), because every connection takes one. If your unit is older, copy
+that line and the `SystemCallFilter`, `ProtectProc` and `UMask` lines into it. The relay itself keeps at most 200
+connections that haven't logged in yet, and past that closes the oldest one of the address that has the most.
+
 ## Docker
 
 ```sh
