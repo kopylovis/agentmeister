@@ -2267,15 +2267,16 @@ private final class PageWeb: RemoteWebSource {
     let model = BrowserModel(store: .nonPersistent(), port: 1, remote: RemoteMacTunnel(macName: "Mac mini", via: "") { s })
     model.exit.holdsProxy = true
     func opened(_ host: String) async throws {
-        for _ in 0..<500 where model.webView.url?.host != host || model.loading || model.webView.title != "ready" { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(model.webView.url?.host == host && model.webView.title == "ready")
+        for _ in 0..<500 where model.webView.title != "ready " + host { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.webView.url?.host == host && model.webView.title == "ready " + host)
     }
-    // заголовок меняется, когда кончились и свой запрос, и чужие
+    // заголовок меняется, когда кончились и свой запрос, и чужие. Адрес в нем нужен: пока новая страница не пришла,
+    // WebKit отдает ее адрес вместе с заголовком прежней
     web.page = """
         <script>
         const go = u => fetch(u, {mode: "no-cors"}).then(() => "ok", () => "no")
         const img = u => new Promise(r => { const i = new Image(); i.onload = i.onerror = () => r("img"); i.src = u })
-        Promise.all([go("http://192.168.1.1/a"), go("http://10.0.0.7:8080/a"), img("http://172.20.1.1/a.png"), go("http://other.example.com/a")]).then(() => document.title = "ready")
+        Promise.all([go("http://192.168.1.1/a"), go("http://10.0.0.7:8080/a"), img("http://172.20.1.1/a.png"), go("http://other.example.com/a")]).then(() => document.title = "ready " + location.hostname)
         </script>
         """
     model.load(URL(string: "http://example.com/")!)
