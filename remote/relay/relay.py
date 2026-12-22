@@ -36,6 +36,7 @@ import re
 import secrets
 import struct
 import sys
+import threading
 import time
 import urllib.parse
 
@@ -302,6 +303,55 @@ class Keys:
             print(f"keys not saved: {type(e).__name__}", file=sys.stderr, flush=True)
 
 
+def version():
+    """(версия Agentmeister, первые знаки sha256 самого relay.py). VERSION кладет рядом установка, в репозитории он
+    в корне. Хеш отличает файл, который поправили на сервере или забыли обновить."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    number = ""
+    for path in (os.path.join(here, "VERSION"), os.path.join(here, "..", "..", "VERSION")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                number = f.read().strip()[:20]
+            break
+        except OSError:
+            pass
+    with open(os.path.abspath(__file__), "rb") as f:
+        return number, hashlib.sha256(f.read()).hexdigest()[:12]
+
+
+def reason(e):
+    """Почему не ушло, без адресов, токенов и текста ответа."""
+    code = getattr(e, "code", None) or getattr(e, "smtp_code", None)
+    return f"{type(e).__name__} {code}" if isinstance(code, int) else type(e).__name__
+
+
+class Tally:
+    """Сколько push, писем и уведомлений ушло и не ушло за сутки, по часам. Пишут потоки, которые их отправляют."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.hours, self.last = {}, {}  # (час, вид) -> [ушло, не ушло]; вид -> (когда, почему)
+
+    def add(self, kind, error=None):
+        now = time.time()
+        with self.lock:
+            hour = int(now // 3600)
+            self.hours.setdefault((hour, kind), [0, 0])[1 if error else 0] += 1
+            self.hours = {k: v for k, v in self.hours.items() if k[0] > hour - 24}
+            if error:
+                self.last[kind] = (now, error)
+
+    def day(self, kind):
+        now = time.time()
+        with self.lock:
+            got = [v for (hour, k), v in self.hours.items() if k == kind and hour > int(now // 3600) - 24]
+            at, error = self.last.get(kind, (0, None))
+        out = {"sent": sum(v[0] for v in got), "failed": sum(v[1] for v in got)}
+        if out["failed"]:
+            out.update(error=error, at=int(at))
+        return out
+
+
 class Meter:
     """Предел скорости: занимает в долг и говорит, сколько подождать. Секунда простоя копит секунду трафика."""
 
@@ -365,6 +415,7 @@ class Relay:
         self.trusted = [ipaddress.ip_network(p) for p in trusted_proxies]
         self.auth_timeout, self.idle_timeout, self.ping_every = auth_timeout, idle_timeout, ping_every
         self.probe_wait = probe_wait  # сколько ждать ответа от старого соединения, прежде чем отдать его место
+        self.version, self.started, self.tally = version(), time.monotonic(), Tally()
         self.mailboxes = {}
         self.conns = {}  # адрес -> число открытых соединений
         # соединения, которые еще не вошли (до auth_timeout секунд на заголовки и столько же на токен), старые первыми:
@@ -587,7 +638,7 @@ class Relay:
                 boxes = [b for b in self.mailboxes.values() if b.key == k["id"]]
                 return {**{f: v for f, v in k.items() if f != "sha256"}, "online": len(boxes),
                         "onlinePhones": sum(len(b.clients) for b in boxes)}
-            return 200, {"required": self.require_key, "defaults": self.keys.defaults,
+            return 200, {"status": self.status(), "required": self.require_key, "defaults": self.keys.defaults,
                          "keys": [shown(k) for k in self.keys.items],
                          "requests": self.keys.requests, "mail": self.mail is not None}
         if op == "add":
@@ -639,6 +690,16 @@ class Relay:
             return 200, {"ok": True}
         return 400, {"error": "op"}
 
+    def status(self):
+        """Как дела у самого ретранслятора. Старый этого поля не присылает."""
+        out = {"version": self.version[0], "build": self.version[1], "uptime": int(time.monotonic() - self.started),
+               "macs": len(self.mailboxes), "phones": sum(len(b.clients) for b in self.mailboxes.values()),
+               "waiting": len(self.waiting)}
+        for kind, sender in (("push", self.fcm), ("mail", self.mail), ("notify", self.notify)):
+            if sender:      # не настроено, и показывать нечего
+                out[kind] = self.tally.day(kind)
+        return out
+
     async def mail_key(self, asked, key):
         """Письмо с ключом. Ключ уже выдан, поэтому любая ошибка почты это только mailed: false."""
         if self.mail is None:
@@ -646,7 +707,7 @@ class Relay:
         sending = asyncio.get_running_loop().run_in_executor(None, self.mail.send, asked["email"], asked.get("lang", "en"), key)
         try:
             return await asyncio.wait_for(asyncio.shield(sending), MAIL_WAIT)
-        except asyncio.TimeoutError:
+        except asyncio.TimeoutError:    # чем кончится, посчитает сама отправка
             print("mail failed: timeout", file=sys.stderr, flush=True)
             return False
 
@@ -1068,7 +1129,8 @@ class Fcm:
     """Firebase Cloud Messaging HTTP v1 ключом сервисного аккаунта. Нужен пакет cryptography (подпись RS256),
     остальной ретранслятор без зависимостей."""
 
-    def __init__(self, path):
+    def __init__(self, path, tally):
+        self.tally = tally
         with open(path) as f:
             key = json.load(f)
         from cryptography.hazmat.primitives import serialization
@@ -1125,16 +1187,18 @@ class Fcm:
             self.post(f"https://fcm.googleapis.com/v1/projects/{self.project}/messages:send",
                       json.dumps(msg).encode(),
                       {"Authorization": "Bearer " + self.access, "Content-Type": "application/json"})
+            self.tally.add("push")
         except Exception as e:  # сеть, отозванный токен: push не обязателен
-            print(f"push failed: {type(e).__name__}", file=sys.stderr, flush=True)
+            self.tally.add("push", reason(e))
+            print(f"push failed: {reason(e)}", file=sys.stderr, flush=True)
 
 
 class Notify:
     """Сообщение хозяину о новой заявке: JSON-публикация ntfy, ее же понимает Tossling. Почты и текста заявки в
     нем нет, они остаются на ретрансляторе."""
 
-    def __init__(self, url, topic, token):
-        self.url, self.topic, self.token = url, topic, token
+    def __init__(self, url, topic, token, tally):
+        self.url, self.topic, self.token, self.tally = url, topic, token, tally
 
     def send(self, waiting):
         import urllib.request
@@ -1146,8 +1210,10 @@ class Notify:
         try:
             req = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers=headers, method="POST")
             urllib.request.urlopen(req, timeout=15).close()
+            self.tally.add("notify")
         except Exception as e:  # заявка сохранена и без уведомления
-            print(f"notify failed: {type(e).__name__}", file=sys.stderr, flush=True)
+            self.tally.add("notify", reason(e))
+            print(f"notify failed: {reason(e)}", file=sys.stderr, flush=True)
 
 
 class Mail:
@@ -1155,7 +1221,8 @@ class Mail:
     "relay": адрес ретранслятора, "shared": true у общего}. Порт 465 сразу с TLS, остальные через STARTTLS: без
     шифрования ключ не уходит."""
 
-    def __init__(self, path, page):
+    def __init__(self, path, page, tally):
+        self.tally = tally
         if os.stat(path).st_mode & 0o077:
             raise SystemExit(f"{path}: доступен не только владельцу, нужно chmod 600")
         with open(path, encoding="utf-8") as f:
@@ -1257,9 +1324,11 @@ class Mail:
                     smtp.starttls(context=tls)
                 smtp.login(c["user"], c["password"])
                 smtp.send_message(self.letter(email, lang, key))
+            self.tally.add("mail")
             return True
         except Exception as e:
-            print(f"mail failed: {type(e).__name__}", file=sys.stderr, flush=True)
+            self.tally.add("mail", reason(e))
+            print(f"mail failed: {reason(e)}", file=sys.stderr, flush=True)
             return False
 
 
@@ -1273,6 +1342,7 @@ async def serve(relay, host, port):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="agentmeister remote relay")
     ap.add_argument("--listen", default="127.0.0.1:8790")
+    ap.add_argument("--version", action="version", version=" ".join(version()))
     ap.add_argument("--admin-token-file", required=True)
     ap.add_argument("--open", action="store_true", help="Mac без токена администратора занимает ящик своим секретом")
     ap.add_argument("--max-mailboxes-per-ip", type=int, default=4)
@@ -1305,11 +1375,12 @@ def main(argv=None):
                   require_key=a.require_key, max_rate=a.max_rate)
     relay.requests_page = a.requests_page
     if a.notify_url:
-        relay.notify = Notify(a.notify_url, a.notify_topic, read_token(a.notify_token_file, 8) if a.notify_token_file else None)
+        relay.notify = Notify(a.notify_url, a.notify_topic, read_token(a.notify_token_file, 8) if a.notify_token_file else None,
+                              relay.tally)
     if a.mail_file:
-        relay.mail = Mail(a.mail_file, a.requests_page)
+        relay.mail = Mail(a.mail_file, a.requests_page, relay.tally)
     if a.fcm_key_file:
-        relay.fcm = Fcm(a.fcm_key_file)
+        relay.fcm = Fcm(a.fcm_key_file, relay.tally)
     try:
         asyncio.run(serve(relay, host.strip("[]"), int(port)))
     except KeyboardInterrupt:

@@ -210,6 +210,16 @@ class Store(unittest.TestCase):
             self.assertEqual(self.run_cli("keys", "nonsense")[0], 1)
         self.assertEqual(asked[-2:], [{"op": "add", "name": "Max B"}, {"op": "revoke", "id": "aa"}])
 
+    def test_keys_show_how_the_relay_is_doing(self):
+        status = {"version": "1.84.1", "build": "0123456789ab", "uptime": 6 * 86400 + 5, "macs": 3, "phones": 5, "waiting": 0,
+                  "push": {"sent": 214, "failed": 2, "error": "HTTPError 404", "at": 1_765_500_000}, "mail": {"sent": 1, "failed": 0}}
+        with mock.patch.object(remote, "admin", lambda **msg: {"required": True, "keys": [], "status": status}):
+            out = self.run_cli("keys")[1].split("\n")
+        self.assertEqual(out[0], "Relay 1.84.1 (0123456789ab), up 6 d. Macs connected: 3, phones: 5")
+        self.assertRegex(out[1], r"^Push in 24 hours: 214, failed: 2, last error HTTPError 404 at \d\d:\d\d$")
+        self.assertEqual(out[2:4], ["Emails in 24 hours: 1, failed: 0", "no keys"])
+        self.assertEqual(remote.relay_status(None), [])     # старый ретранслятор
+
     def test_approve_asks_the_relay_to_email_the_key(self):
         asked, mailed = [], True
 

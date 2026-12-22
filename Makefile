@@ -1,7 +1,7 @@
 PREFIX ?= $(HOME)/.local
 BIN := $(PREFIX)/bin
 
-.PHONY: install uninstall test app dmg
+.PHONY: install uninstall test app dmg relay-deploy
 
 # проверки сверяют русский вывод, а lang в config у каждого свой
 test: export AGENTMEISTER_LANG := ru
@@ -25,6 +25,11 @@ install:
 		ln -sfn "$(CURDIR)/bin/agentmeister" "$(BIN)/am" && \
 		if [ "$$(readlink "$(BIN)/cm")" = "$(CURDIR)/bin/claudemeister" ]; then rm -f "$(BIN)/cm"; fi; \
 	else echo "$(BIN)/am уже занят другой программой, короткое имя не поставлено"; fi
+
+# обновить свой ретранслятор: remote/relay/README.md, "Обновление"
+relay-deploy: export RELAY := $(RELAY)
+relay-deploy:
+	@./remote/relay/deploy.sh
 
 uninstall:
 	@if [ "$$(readlink "$(BIN)/agentmeister")" = "$(CURDIR)/bin/agentmeister" ]; then rm -f "$(BIN)/agentmeister"; fi

@@ -242,11 +242,17 @@ gets 401 after half a second.
 
 | Body | Answer |
 |---|---|
-| `{"op": "keys"}` | `{"required": true, "defaults": {"macs", "phones", "rate"}, "keys": [{"id", "name", "role", "macs", "phones", "rate", "added", "seen", "online", "onlinePhones"}], "requests": [{"id", "email", "about", "lang", "at"}], "mail": true}`, `mail` tells whether the relay can email keys (`--mail-file`) |
+| `{"op": "keys"}` | `{"required": true, "defaults": {"macs", "phones", "rate"}, "keys": [{"id", "name", "role", "macs", "phones", "rate", "added", "seen", "online", "onlinePhones"}], "requests": [{"id", "email", "about", "lang", "at"}], "mail": true, "status": {…}}`, `mail` tells whether the relay can email keys (`--mail-file`) |
 | `{"op": "add", "name": "…", "role": "user", "macs": 3, "phones": 4, "rate": 2000000, "request": "…"}` | `{"id", "name", "role", "key"}`, and the key itself is visible only here. The `admin` role accepts no limits, for `user` the missing ones come from `defaults`. With `request`, the request the key was issued for is deleted. With `"mail": true` as well, the relay emails a `user` key to the address in the request and adds `"mailed"`: `true` if the mail server took the letter, `false` if not. The key is issued either way |
 | `{"op": "dismiss", "id": "…"}` | `{"ok": true}`, the request is deleted without a key |
 | `{"op": "set", "id": "…", "name": "…", "macs": 1, "phones": 2, "rate": 0}` | `{"ok": true}`, only the fields sent are changed, the speed takes effect at once |
 | `{"op": "revoke", "id": "…"}` | `{"ok": true}`, all Macs with this key are disconnected at once with code 4403 |
+
+`status` tells how the relay itself is doing. An older relay doesn't send it. `{"version": "1.84.1", "build": "…",
+"uptime": 518400, "macs": 3, "phones": 5, "waiting": 0, "push": {"sent": 214, "failed": 2, "error": "HTTPError 404",
+"at": 1765500000}, "mail": {…}, "notify": {…}}`. `build` is the start of the SHA-256 of `relay.py`, `uptime` is in
+seconds, `waiting` counts connections that haven't logged in yet. `push`, `mail` and `notify` (messages about requests)
+cover the last 24 hours, are there only if set up, and `error` with its time is there only if something failed.
 
 With `--requests-page https://phone.example` a key can be requested through a form, `POST /v1/request`, with the fields
 `email`, `about` (up to 500 characters), `lang` and `website` (a trap for bots, a person doesn't see it). The form is answered with a 303

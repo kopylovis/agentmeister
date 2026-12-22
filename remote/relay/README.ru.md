@@ -15,7 +15,7 @@ Noise. Ключей у него нет, и содержимого он не ви
 # пользователь без входа и папки
 useradd --system --home /nonexistent --shell /usr/sbin/nologin amrelay
 install -d -m 755 /opt/agentmeister-relay
-install -m 644 relay.py letter-icon.png /opt/agentmeister-relay/
+install -m 644 relay.py letter-icon.png ../../VERSION /opt/agentmeister-relay/
 install -d -m 700 -o amrelay /etc/agentmeister-relay
 
 # токен администратора, его один раз вставляют в Agentmeister на Mac
@@ -46,6 +46,22 @@ docker build -t agentmeister-relay remote/relay
 docker run -d --restart unless-stopped --name agentmeister-relay -p 127.0.0.1:8790:8790 \
   -v /etc/agentmeister-relay:/etc/agentmeister-relay:ro agentmeister-relay --origin https://relay.example
 ```
+
+## Обновление
+
+`make relay-deploy` копирует `relay.py`, `letter-icon.png` и `VERSION` из этого репозитория на сервер, перезапускает
+юнит и проверяет, что он отвечает. Не поднялся за 15 секунд, прежние файлы возвращаются. Юнит, ключи и настройки
+команда не трогает, изменения юнита перенеси сам. Mac и телефоны через несколько секунд подключаются снова.
+
+```sh
+git config agentmeister.relay "ssh root@relay.example"             # один раз: как зайти от root
+git config agentmeister.relay "ssh proxmox pct exec 120 --"        # или в контейнер Proxmox
+make relay-deploy
+```
+
+Другую папку и юнит задают `RELAY_DIR` и `RELAY_UNIT`. В Docker пересобери образ с
+`--build-arg VERSION="$(cat VERSION)"`. Версия, время работы, подключения и не ушедшие push, письма и уведомления видны
+в Настройки › Удаленный доступ › Ключи к ретранслятору и в `agentmeister remote keys`.
 
 ## Свой или общий
 

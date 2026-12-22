@@ -738,6 +738,27 @@ class KeysTest(RelayTest):
         self.relay.keys = None
         self.assertEqual(self.admin(op="keys")[0], 404)
 
+    def test_status_shows_how_the_relay_is_doing(self):
+        got = self.admin(op="keys")[1]["status"]
+        with open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as f:
+            self.assertEqual(got["version"], f.read().strip())
+        self.assertRegex(got["build"], r"^[0-9a-f]{12}$")
+        self.assertEqual((got["macs"], got["phones"], got["waiting"]), (0, 0, 0))
+        self.assertNotIn("push", got)   # не настроено
+        h, tok = self.host(), token()
+        self.add_token(h, tok)
+        self.connected(h, tok)
+        self.relay.fcm = self.relay.mail = object()
+        self.relay.started -= 90
+        for error in (None, None, "HTTPError 404"):
+            self.relay.tally.add("push", error)
+        got = self.admin(op="keys")[1]["status"]
+        self.assertEqual((got["macs"], got["phones"]), (1, 1))
+        self.assertGreaterEqual(got["uptime"], 90)
+        self.assertEqual({k: got["push"][k] for k in ("sent", "failed", "error")}, {"sent": 2, "failed": 1, "error": "HTTPError 404"})
+        self.assertAlmostEqual(got["push"]["at"], time.time(), delta=5)
+        self.assertEqual(got["mail"], {"sent": 0, "failed": 0})
+
 
 class RequestsTest(RelayTest):
     """Заявка на ключ с сайта: форма, пределы, выдача и отказ."""
@@ -857,7 +878,7 @@ class MailTest(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             json.dump({k: v for k, v in {**self.CONF, **conf}.items() if v is not None}, f)
         os.chmod(path, mode)
-        return rl.Mail(path, ORIGIN)
+        return rl.Mail(path, ORIGIN, rl.Tally())
 
     def test_file_is_private_and_complete(self):
         for bad in ({"mode": 0o644}, {"password": None}, {"from": ""}, {"shared": False}):
@@ -911,6 +932,27 @@ class MailTest(unittest.TestCase):
         with mock.patch("smtplib.SMTP_SSL", side_effect=OSError("a@example.com amr_x secret")), redirect_stderr(log):
             self.assertFalse(self.mail().send("a@example.com", "en", "amr_x"))
         self.assertEqual(log.getvalue(), "mail failed: OSError\n")
+
+    def test_deliveries_are_counted_for_a_day(self):
+        import smtplib
+        import urllib.error
+        mail, log = self.mail(), io.StringIO()
+        with mock.patch("smtplib.SMTP_SSL"):
+            mail.send("a@example.com", "en", "amr_x")
+        refused = smtplib.SMTPAuthenticationError(535, b"a@example.com secret")
+        with mock.patch("smtplib.SMTP_SSL", side_effect=refused), redirect_stderr(log):
+            mail.send("a@example.com", "en", "amr_x")
+        self.assertEqual(log.getvalue(), "mail failed: SMTPAuthenticationError 535\n")
+        day = mail.tally.day("mail")
+        self.assertEqual((day["sent"], day["failed"], day["error"]), (1, 1, "SMTPAuthenticationError 535"))
+        notify = rl.Notify("https://ntfy.example", "t", None, mail.tally)
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.HTTPError("u", 403, "no", {}, io.BytesIO())), redirect_stderr(log):
+            notify.send(1)
+        self.assertEqual(mail.tally.day("notify")["error"], "HTTPError 403")
+        with mock.patch.object(rl.time, "time", return_value=time.time() + 25 * 3600):
+            self.assertEqual(mail.tally.day("mail"), {"sent": 0, "failed": 0})
+            mail.tally.add("mail")
+            self.assertEqual(len(mail.tally.hours), 1)  # прошлые сутки не копятся
 
 
 class LimitsTest(RelayTest):
@@ -1030,7 +1072,7 @@ class FcmJwtTest(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             _json.dump({"project_id": "agentmeister", "client_email": "push@x.iam.gserviceaccount.com",
                         "private_key": pem, "token_uri": "https://oauth2.googleapis.com/token"}, f)
-        fcm = rl.Fcm(f.name)
+        fcm = rl.Fcm(f.name, rl.Tally())
         os.unlink(f.name)
         head, claims, sig = fcm.jwt(1_765_500_000).split(".")
         pad = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
@@ -1039,6 +1081,7 @@ class FcmJwtTest(unittest.TestCase):
         sent = []
         fcm.post = lambda url, data, headers: sent.append((url, data, headers)) or {"access_token": "ya29", "expires_in": 3600}
         fcm.send("tok-" + "z" * 30, "waiting")
+        self.assertEqual(fcm.tally.day("push"), {"sent": 1, "failed": 0})
         self.assertEqual(sent[1][0], "https://fcm.googleapis.com/v1/projects/agentmeister/messages:send")
         body = _json.loads(sent[1][1])
         self.assertEqual(body["message"]["data"], {"kind": "waiting"})
