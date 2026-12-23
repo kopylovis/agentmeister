@@ -1,6 +1,26 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Поля с адресами ретранслятора и ссылки в QR. Пока их не правят, они идут за настройками: кнопка сохраняет оба сразу, и
+/// устаревший адрес в одном увел бы Mac на прежний ретранслятор.
+struct RelayAddresses: Equatable {
+    var relay = "", page = ""
+    private var saved = ["", ""]
+
+    var edited: Bool { saved != [relay, page] }
+
+    /// Адреса в настройках поменялись. Поле, которое правят, не трогаем, второе идет за настройками и тогда.
+    mutating func follow(relay: String?, page: String?) {
+        let fresh = [relay ?? "", page ?? ""]
+        if self.relay == saved[0] { self.relay = fresh[0] }
+        if self.page == saved[1] { self.page = fresh[1] }
+        saved = fresh
+    }
+
+    /// Эти адреса сохранены. Настройки могли записать их чуть иначе, и поля это возьмут.
+    mutating func stored(_ sent: RelayAddresses) { saved = [sent.relay, sent.page] }
+}
+
 /// Настройки удаленного доступа с телефона (remote/PROTOCOL.md): ретранслятор, адрес ссылки в QR, токен,
 /// сопряжение по QR с вводом кода и список телефонов. Изменения идут командами agentmeister remote, мост
 /// (RemoteBridge) подхватывает их сам.
@@ -10,9 +30,7 @@ struct RemotePane: View {
     private var backend: Backend { Backend.main! }
     let data: SettingsData?
     let reload: () async -> Void
-    @State private var relay = ""
-    @State private var page = ""
-    @State private var edited = false
+    @State private var addresses = RelayAddresses()
     @State private var error: String?
     @State private var secret: SecretRequest?
     @State private var pickingPushKey = false
@@ -30,10 +48,11 @@ struct RemotePane: View {
 
     var l: L { L(settings.state.lang) }
 
-    private func run(_ args: [String]) {
+    private func run(_ args: [String], done: @escaping () -> Void = {}) {
         Task {
             let r = await Task.detached(priority: .userInitiated) { Backend.runForText(args) }.value
             error = r.ok ? nil : (r.text.isEmpty ? l.t("Не получилось", "It didn't work") : r.text)
+            if r.ok { done() }
             // отозванное устройство теряет связь сразу, а не при следующем опросе
             bridge.poll()
             await reload()
@@ -197,15 +216,14 @@ struct RemotePane: View {
             Text(l.t("\(p.title(l)) потеряет доступ сразу. Подключить его снова можно новым кодом.",
                      "\(p.title(l)) loses access right away. You can connect it again with a new code."))
         }
+        // «Общий», терминал или другое окно настроек: адрес поменялся не из этих полей
+        .onChange(of: [r.relay, r.page], initial: true) { addresses.follow(relay: r.relay, page: r.page) }
         .onAppear {
-            relay = r.relay ?? ""
-            page = r.page ?? ""
             // без ключа подключиться нельзя, поэтому строка, где его задают, сразу раскрыта
             relayOpen = !hasKey(r) || Demo.scene == "settings-remote-details"
             pushOpen = Demo.scene == "settings-remote-details"
             if Demo.scene == "settings-remote-rename" { renaming = r.phones.last }
             if Demo.scene == "settings-remote" { journal = r.phones.first?.id }
-            DispatchQueue.main.async { edited = false }
         }
     }
 
@@ -272,7 +290,7 @@ struct RemotePane: View {
                         .buttonStyle(PillStyle(small: true))
                         .help(l.t("Общий ретранслятор Agentmeister, relay.monoroh.com", "The shared Agentmeister relay, relay.monoroh.com"))
                 }
-                field("https://relay.example", $relay)
+                field("https://relay.example", $addresses.relay)
             }
         }
         row(l.t("Ключ ретранслятора", "Relay key"),
@@ -292,14 +310,15 @@ struct RemotePane: View {
         if r.token, RelayAdminKey.available, let relay = r.relay { ProtectAdminRow(l: l, relay: relay, reload: reload) }
         row(l.t("Ссылка в QR", "QR link"),
             l.t("Открывает Agentmeister на телефоне, а без приложения страницу установки.", "Opens Agentmeister on the phone, or the install page without the app.")) {
-            field("https://phone.example", $page)
+            field("https://phone.example", $addresses.page)
         }
-        if edited {
+        if addresses.edited {
             HStack {
                 Spacer()
                 Button(l.t("Сохранить адреса", "Save addresses")) {
-                    edited = false
-                    run(["remote", "relay", relay, "--page", page])
+                    // не вышло: правка и кнопка остаются, можно нажать еще раз
+                    let sent = addresses
+                    run(["remote", "relay", sent.relay, "--page", sent.page]) { addresses.stored(sent) }
                 }
                 .buttonStyle(PillStyle(prominent: true, small: true))
             }
@@ -310,7 +329,6 @@ struct RemotePane: View {
         TextField(placeholder, text: text).textFieldStyle(.plain).font(.system(size: 12))
             .padding(.horizontal, 12).frame(width: 240, height: 28)
             .background(Capsule().fill(Ink.field)).overlay(Capsule().strokeBorder(Ink.fieldBorder))
-            .onChange(of: text.wrappedValue) { edited = true }
     }
 
     private func pushSummary(_ r: SettingsData.Remote) -> String {

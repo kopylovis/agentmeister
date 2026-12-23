@@ -165,6 +165,32 @@ import Testing
     #expect(RelayKeyTask.edit(mine).arguments(name: "New", role: .admin, limits: limits) == ["set", "bb", "--name=New"])
 }
 
+/// Ретранслятор сменили кнопкой «Общий»: поле идет за настройками, и сохранение ссылки не вернет Mac на прежний.
+@Test func relayAddressFieldsFollowTheSettings() {
+    var a = RelayAddresses()
+    a.follow(relay: "https://old.example", page: "https://phone.example")
+    #expect(!a.edited && a.relay == "https://old.example")
+    a.follow(relay: "https://mine.example", page: "https://phone.example")
+    #expect(!a.edited && a.relay == "https://mine.example")
+    // ссылку уже правят, и тут нажали «Общий»: правка остается, а адрес рядом новый
+    a.page = "https://new.example/"
+    a.follow(relay: "https://shared.example", page: "https://phone.example")
+    #expect(a.edited && a.page == "https://new.example/" && a.relay == "https://shared.example")
+    // сохранили, а пока команда шла, начали править и адрес: в настройках ссылка уже без косой черты, новая правка цела
+    let sent = a
+    a.relay = "https://mine"
+    a.stored(sent)
+    a.follow(relay: "https://shared.example", page: "https://new.example")
+    #expect(a.edited && a.page == "https://new.example" && a.relay == "https://mine")
+    a.relay = "https://shared.example"
+    #expect(!a.edited)
+    // вернули как было: сохранять нечего
+    a.relay = "x"
+    #expect(a.edited)
+    a.relay = "https://shared.example"
+    #expect(!a.edited)
+}
+
 @Test func codeCellsTakeSixDigits() {
     #expect(CodeCells.clean("482 193") == "482193")
     #expect(CodeCells.clean("a4-8") == "48")
