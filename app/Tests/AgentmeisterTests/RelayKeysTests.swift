@@ -78,6 +78,17 @@ import Testing
     #expect(!list.keys[0].isAdmin && list.keys[0].subtitle(L("en")) == "hasn't connected yet · no limits")
 }
 
+/// Новое имя у ключа своего Mac не приносит ему пределов: с ними он стал бы обычным ключом.
+@Test func renamingTheOwnKeyLeavesItWithoutLimits() throws {
+    let list = try #require(RelayKeyList.parse(#"{"required":true,"keys":[{"id":"aa","name":"Mac","role":"user","own":true},{"id":"bb","name":"Анна","role":"user"}]}"#))
+    let own = RelayKeyTask.edit(list.keys[0]), other = RelayKeyTask.edit(list.keys[1]), usual = RelayLimits(macs: 2, phones: 4, rate: 1_000_000)
+    let start = own.limits(usual)
+    #expect(own.arguments(name: "Студия", role: .user, limits: start) == ["set", "aa", "--name=Студия"] && !own.demotes(start))
+    // пределы выбрали сами: они уходят, и форма об этом предупреждает
+    #expect(own.demotes(usual) && own.arguments(name: "Mac", role: .user, limits: usual).contains("--macs"))
+    #expect(other.limits(usual) == usual && !other.demotes(usual) && other.arguments(name: "Анна", role: .user, limits: .unlimited).contains("--macs"))
+}
+
 @Test func relayTellsHowItIsDoing() throws {
     let list = try #require(RelayKeyList.parse(#"""
         {"required":true,"keys":[],"status":{"version":"1.84.1","build":"9f3c","uptime":525000,"macs":3,"phones":5,"waiting":1,

@@ -67,6 +67,8 @@ struct RelayLimits: Decodable, Equatable {
     static let standard = RelayLimits(macs: 3, phones: 4, rate: 2_000_000)
     /// Карточка "Гость" в окне ключа.
     static let guest = RelayLimits(macs: 1, phones: 2, rate: 1_000_000)
+    /// Ключ Mac хозяина ретранслятора.
+    static let unlimited = RelayLimits(macs: 0, phones: 0, rate: 0)
 
     static func speed(_ rate: Int, _ l: L) -> String {
         let mb = number(rate, l)
@@ -252,8 +254,20 @@ enum RelayKeyTask: Identifiable {
         switch self {
         case .new: return ["add"] + options + ["--", name]
         case .request(let r): return ["approve", r.id] + options
-        case .edit(let k): return ["set", k.id, "--name=" + name] + (k.isAdmin ? [] : limits.arguments)
+        // ключ Mac хозяина с пределами становится обычным и теряет свое место на полном ретрансляторе: без пределов и шлем без них
+        case .edit(let k): return ["set", k.id, "--name=" + name] + (k.isAdmin || k.own == true && limits == .unlimited ? [] : limits.arguments)
         }
+    }
+
+    /// Пределы, с которых открывается форма. У ключа своего Mac их нет, и карточки там не выбраны.
+    func limits(_ defaults: RelayLimits) -> RelayLimits {
+        guard case .edit(let k) = self else { return defaults }
+        return k.own == true ? .unlimited : k.limits ?? defaults
+    }
+
+    /// После сохранения ключ своего Mac станет обычным.
+    func demotes(_ limits: RelayLimits) -> Bool {
+        if case .edit(let k) = self { k.own == true && limits != .unlimited } else { false }
     }
 }
 
@@ -443,7 +457,8 @@ struct RelayKeysSection: View {
         } actions: {
             DotsMenu(help: l.t("Что сделать с ключом \(k.name)", "Actions for the \(k.name) key")) {
                 Button { task = .edit(k) } label: {
-                    Label(k.isAdmin ? l.t("Переименовать…", "Rename…") : l.t("Изменить пределы…", "Change the limits…"), systemImage: "pencil")
+                    Label(k.isAdmin ? l.t("Переименовать…", "Rename…") : k.own == true ? l.t("Переименовать или изменить пределы…", "Rename or change the limits…")
+                          : l.t("Изменить пределы…", "Change the limits…"), systemImage: "pencil")
                 }
                 Button { copy(k.name) } label: { Label(l.t("Скопировать имя", "Copy the name"), systemImage: "doc.on.doc") }
                 Divider()
@@ -546,11 +561,11 @@ struct RelayKeyForm: View {
 
     init(task: RelayKeyTask, defaults: RelayLimits, mails: Bool = false, l: L, save: @escaping (String, RelayRole, RelayLimits) async -> String?) {
         (self.task, self.mails, self.l, self.save, usual) = (task, mails, l, save, defaults)
-        var start = (name: "", role: RelayRole.user, limits: defaults)
+        var start = (name: "", role: RelayRole.user, limits: task.limits(defaults))
         switch task {
         case .new: break
         case .request(let r): start.name = r.email
-        case .edit(let k): start = (k.name, k.isAdmin ? .admin : .user, k.limits ?? defaults)
+        case .edit(let k): (start.name, start.role) = (k.name, k.isAdmin ? .admin : .user)
         }
         _name = State(initialValue: start.name)
         _role = State(initialValue: start.role)
@@ -595,6 +610,11 @@ struct RelayKeyForm: View {
                 }
             } else {
                 tuner
+                if task.demotes(limits) {
+                    Label(l.t("С пределами этот ключ станет обычным: на полном ретрансляторе место этому Mac уже не держится.",
+                              "With limits this becomes a regular key: a full relay no longer keeps a place for this Mac."), systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 12)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
+                }
             }
             if sendsMail {
                 Label(l.t("Ретранслятор сразу отправит письмо с ключом и инструкцией.", "The relay emails the key with instructions right away."), systemImage: "envelope")
