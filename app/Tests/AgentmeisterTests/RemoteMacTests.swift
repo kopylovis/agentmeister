@@ -922,6 +922,27 @@ private func repository(_ files: [String: String]) throws -> String {
     #expect(try String(contentsOfFile: file, encoding: .utf8) == "{")
 }
 
+/// Сопрягли заново: ключ, токен и phoneId новые, а имя и выключенные уведомления остались, как их поставил человек.
+@MainActor
+@Test func pairingAgainKeepsTheNameAndTheMutedAlerts() async throws {
+    let rig = try await AlertRig(), m = rig.mode
+    defer { rig.end() }
+    try m.rename(rig.mac, to: "Студия")
+    m.setAlerts(rig.mac, on: false)
+    let again = try await paired(rig.net, rig.keys)
+    #expect(again.id == rig.mac.id && again.phoneId != rig.mac.phoneId && again.name != "Студия" && again.alertsOn)
+    try m.save(again)
+    let saved = try #require(m.macs.first)
+    #expect(m.macs.count == 1 && saved.name == "Студия" && !saved.alertsOn)
+    #expect(saved.phoneId == again.phoneId && saved.key == again.key && saved.token == again.token)
+    m.enter(again)
+    #expect(m.mac?.name == "Студия")
+    // дальше это обычная запись: имя и уведомления меняются
+    try m.rename(saved, to: "Mac mini")
+    m.setAlerts(saved, on: true)
+    #expect(m.macs.first?.name == "Mac mini" && m.macs.first?.alertsOn == true && m.mac?.name == "Mac mini")
+}
+
 private func wire(_ o: [String: Any]) throws -> [String: Any] {
     try JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: o)) as! [String: Any]
 }

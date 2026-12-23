@@ -672,7 +672,7 @@ struct RemoteMacPairSheet: View {
                     .frame(maxWidth: .infinity)
                 CodeTimer(until: expires, l: l)
             case .paired(let mac):
-                Label(l.t("Подключено: ", "Paired: ") + mac.name, systemImage: "checkmark.circle.fill").foregroundStyle(Ink.teal)
+                Label(l.t("Подключено: ", "Paired: ") + RemoteMacMode.shared.fresh(mac).name, systemImage: "checkmark.circle.fill").foregroundStyle(Ink.teal)
                 Text(l.t("Агенты этого Mac продолжат работать, пока окно управляет другим.", "This Mac's agents keep running while the window controls the other one."))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
@@ -680,7 +680,8 @@ struct RemoteMacPairSheet: View {
                 Spacer()
                 if case .paired(let mac) = pairing.step {
                     Button(l.t("Позже", "Later")) { dismiss() }.buttonStyle(PillStyle()).keyboardShortcut(.cancelAction)
-                    Button(l.t("Управлять \(mac.name)", "Control \(mac.name)")) {
+                    let name = RemoteMacMode.shared.fresh(mac).name
+                    Button(l.t("Управлять \(name)", "Control \(name)")) {
                         RemoteMacMode.shared.enter(mac)
                         dismiss()
                     }
