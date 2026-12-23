@@ -351,7 +351,7 @@ struct RelayKeysSection: View {
 
     /// Перезапускает опрос, когда меняется ретранслятор или раздел раскрыли.
     private struct Poll: Equatable { let relay: String; let open: Bool; let locked: Bool }
-    private var locked: Bool { sealed && admin.token == nil }
+    private var locked: Bool { sealed && admin.token(for: relay) == nil }
 
     private var summary: String {
         if locked { return l.t("под Touch ID", "under Touch ID") }
@@ -387,7 +387,7 @@ struct RelayKeysSection: View {
                 }
                 ForEach(list.requests ?? []) { r in request(r) }
                 ForEach(list.keys) { k in row(k) }
-                if sealed, let token = admin.token {
+                if sealed, let token = admin.token(for: relay) {
                     HStack {
                         Text(l.t("Ключ администратора понадобится, чтобы управлять ключами с другого Mac.", "You'll need the admin key to manage keys from another Mac."))
                             .font(.system(size: 12)).foregroundStyle(Ink.muted)
@@ -474,9 +474,9 @@ struct RelayKeysSection: View {
     }
 
     private func command(_ args: [String]) async -> (ok: Bool, text: String) {
-        let token = sealed ? admin.token : nil
+        let key = sealed && admin.token(for: relay) != nil ? admin.opened : nil
         return await Task.detached(priority: .userInitiated) {
-            if let token { return Backend.runWithInput(["remote", "keys", "--admin-stdin"] + args, input: token + "\n") }
+            if let key { return Backend.runWithInput(["remote", "keys", "--admin-stdin"] + args, input: key.input) }
             return Backend.runForText(["remote", "keys"] + args)
         }.value
     }

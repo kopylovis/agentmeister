@@ -20,8 +20,18 @@ final class RelayAdminKey: ObservableObject {
         var box: String
     }
 
-    /// Открытый ключ. Живет, пока открыт раздел ключей, и не дольше блокировки экрана.
-    @Published private(set) var token: String?
+    /// Открытый ключ вместе с ретранслятором, для которого его открыли: Mac могли перевести на другой, пока раздел на экране.
+    struct Opened: Equatable {
+        let relay: String, token: String
+
+        func token(for relay: String) -> String? { relay == self.relay ? token : nil }
+        /// Что уходит в remote keys --admin-stdin: ключ и адрес, которому он предназначен. Адрес команда сверяет сама.
+        var input: String { token + "\n" + relay + "\n" }
+    }
+
+    /// Живет, пока открыт раздел ключей, и не дольше блокировки экрана.
+    @Published private(set) var opened: Opened?
+    func token(for relay: String) -> String? { opened?.token(for: relay) }
     static var available: Bool { SecureEnclave.isAvailable }
 
     private init() {
@@ -30,7 +40,7 @@ final class RelayAdminKey: ObservableObject {
         }
     }
 
-    func lock() { token = nil }
+    func lock() { opened = nil }
 
     // MARK: шифр
 
@@ -77,16 +87,41 @@ final class RelayAdminKey: ObservableObject {
         }
     }
 
-    private static func saved() -> Sealed? {
-        FileManager.default.contents(atPath: RemoteStore.path(fileName)).flatMap { try? JSONDecoder().decode(Sealed.self, from: $0) }
+    // MARK: файлы
+
+    /// В главном файле ключ ретранслятора, к которому Mac подключен. Ключ другого, который там лежал, уходит в свой файл:
+    /// зашифрованная копия единственная, и затертую не вернуть.
+    nonisolated static func sideName(_ relay: String) -> String {
+        "admin-sealed-" + Data(SHA256.hash(data: Data(relay.utf8))).hex.prefix(16) + ".json"
+    }
+
+    nonisolated static func saved(relay: String, dir: String = RemoteStore.dir) -> Sealed? {
+        [fileName, sideName(relay)].lazy.compactMap { read($0, dir)?.sealed }.first { $0.relay == relay }
+    }
+
+    nonisolated private static func read(_ name: String, _ dir: String) -> (data: Data, sealed: Sealed)? {
+        guard let data = FileManager.default.contents(atPath: (dir as NSString).appendingPathComponent(name)),
+              let s = try? JSONDecoder().decode(Sealed.self, from: data) else { return nil }
+        return (data, s)
+    }
+
+    /// Положить ключ в главный файл. Возвращает, как сделать все как было, если вход отдельным ключом не вышел.
+    nonisolated static func store(_ s: Sealed, dir: String = RemoteStore.dir) throws -> () -> Void {
+        let before = read(fileName, dir)
+        if let before, before.sealed.relay != s.relay { try RemoteStore.write(sideName(before.sealed.relay), before.data, dir: dir) }
+        try RemoteStore.write(fileName, JSONEncoder().encode(s), dir: dir)
+        return {
+            if let before { try? RemoteStore.write(fileName, before.data, dir: dir) }
+            else { try? FileManager.default.removeItem(atPath: (dir as NSString).appendingPathComponent(fileName)) }
+        }
     }
 
     /// Открыть ключ, чтобы посмотреть и поменять ключи ретранслятора. Текст ошибки или nil, при отмене пустой.
     func unlock(relay: String, _ l: L) async -> String? {
-        if token != nil { return nil }
-        guard let s = Self.saved(), s.relay == relay else { return Self.lost(l) }
+        if token(for: relay) != nil { return nil }
+        guard let s = Self.saved(relay: relay) else { return Self.lost(l) }
         do {
-            token = try await Self.ask(s, l.t("открыть ключ администратора ретранслятора", "open the relay's admin key"))
+            opened = Opened(relay: relay, token: try await Self.ask(s, l.t("открыть ключ администратора ретранслятора", "open the relay's admin key")))
             return nil
         } catch {
             return error as? RemoteMacError == .locked ? "" : Self.lost(l)
@@ -106,12 +141,12 @@ final class RelayAdminKey: ObservableObject {
         guard let admin = RemoteStore.adminToken() else { return Self.lost(l) }
         let bridge = RemoteBridge.shared
         guard bridge.status == .online else { return l.t("Нет связи с ретранслятором, попробуй позже.", "The relay is offline, try later.") }
-        let file = URL(fileURLWithPath: RemoteStore.path(Self.fileName))
+        let undo: () -> Void
         do {
             let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: Self.access())
             let s = try Self.seal(admin, relay: relay, key: key.dataRepresentation, to: key.publicKey)
             guard try await Self.ask(s, l.t("убрать ключ администратора под Touch ID", "put the admin key under Touch ID")) == admin else { throw RemoteMacError.keyLost }
-            try RemoteStore.write(Self.fileName, JSONEncoder().encode(s))
+            undo = try Self.store(s)
         } catch {
             return error as? RemoteMacError == .locked ? "" : l.t("Secure Enclave этого Mac ключ не принял, ничего не изменилось.", "This Mac's Secure Enclave didn't take the key, nothing has changed.")
         }
@@ -120,7 +155,7 @@ final class RelayAdminKey: ObservableObject {
         }
         let issued = await run(["login-key"])
         guard issued.ok, let id = issued.text.split(separator: "\n").last.map(String.init) else {
-            try? FileManager.default.removeItem(at: file)
+            undo()
             return issued.text.isEmpty ? l.t("Не получилось", "It didn't work") : issued.text
         }
         bridge.poll()
@@ -131,7 +166,7 @@ final class RelayAdminKey: ObservableObject {
         }
         // новый ключ связи не дал: вернуть вход ключом администратора, чтобы телефоны не остались без этого Mac
         let back = await run(["token"], admin)
-        if back.ok { try? FileManager.default.removeItem(at: file) }
+        if back.ok { undo() }
         bridge.poll()
         _ = await run(["keys", "revoke", id])
         return l.t("Ретранслятор не пустил этот Mac с отдельным ключом, вход прежний.", "The relay didn't let this Mac in with a separate key, it logs in as before.")

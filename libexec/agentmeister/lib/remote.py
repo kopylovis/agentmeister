@@ -9,6 +9,7 @@
                  сохранены admin-token или access-key. Другому ретранслятору они не уходят (RemoteBridge.login)
     admin-token  токен администратора ретранслятора или ключ администратора (ama_…)
     admin-sealed.json  ключ администратора, зашифрованный под Touch ID (RelayAdminKey в приложении): {"relay", …}
+    admin-sealed-<sha256 адреса>.json  то же для ретранслятора, от которого этот Mac ушел к другому своему
     access-key   ключ пользователя (amr_…): к чужому ретранслятору, его выдает хозяин ретранслятора, или к своему, если
                  ключ администратора убран под Touch ID
     mailboxes.json  {"<адрес ретранслятора>": {"mailbox", "secret"}}: на каждом ретрансляторе свой ящик и свой секрет.
@@ -193,16 +194,22 @@ def set_token(text):
     return "user" if key else "admin"
 
 
+def sealed_for(url):
+    """Есть ли зашифрованный ключ администратора этого ретранслятора: в главном файле или в своем (RelayAdminKey.sideName)."""
+    side = f"{SEALED.removesuffix('.json')}-{hashlib.sha256((url or '').encode()).hexdigest()[:16]}.json"
+    return bool(url) and any(read_json(path, {}).get("relay") == url for path in (SEALED, side))
+
+
 def is_sealed(r):
     """Ключ администратора этого ретранслятора убран под Touch ID."""
-    return bool(r["url"]) and not has_token() and read_json(SEALED, {}).get("relay") == r["url"]
+    return not has_token() and sealed_for(r["url"])
 
 
 def login_key():
     """Отдельный ключ для входа этого Mac вместо ключа администратора: пределов нет, но и управлять ключами он не может.
     Ключ администратора приложение перед этим убирает под Touch ID, без этого его здесь стереть нельзя."""
     r = relay()
-    if not has_token() or read_json(SEALED, {}).get("relay") != r["url"]:
+    if not has_token() or not sealed_for(r["url"]):
         raise RemoteError(tr("Сначала убери ключ администратора под Touch ID: Настройки › Удаленный доступ › Ретранслятор",
                              "Put the admin key under Touch ID first: Settings › Remote access › Relay"))
     if admin(op="keys").get("open") is False:
@@ -320,6 +327,10 @@ def keys_cli(args):
     global given
     if args[:1] == ["--admin-stdin"]:
         given, args = sys.stdin.readline().strip(), args[1:]
+        # второй строкой адрес, для которого ключ открыли: ретранслятор могли сменить, а чужому ключ не уходит
+        opened_for = sys.stdin.readline().strip()
+        if opened_for and opened_for != relay()["url"]:
+            given = None
     if not args or args == ["--json"]:
         got = admin(op="keys")
         if args:
