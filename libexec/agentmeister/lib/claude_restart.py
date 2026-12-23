@@ -71,9 +71,15 @@ def no_hook_reason(pid, term):
     if parent != "zsh":
         return head + tr(f"shell здесь {parent}, а хук есть только для zsh",
                          f"the shell here is {parent}, and the hook only exists for zsh")
-    from setup_cmd import ZSHRC, is_zsh_hook, zshrc_lines
-    hooked = any(is_zsh_hook(l) for l in zshrc_lines())
-    if not hooked:
+    from setup_cmd import ZSHRC, is_zsh_hook, lost_zsh_hook, zshrc_lines
+    lines = zshrc_lines()
+    lost = lost_zsh_hook(lines)
+    if lost:
+        return head + tr(f"строка в {tilde(ZSHRC)} ведет к {tilde(lost)}, а файла нет. Выполни agentmeister setup и открой "
+                         "новую вкладку",
+                         f"the line in {tilde(ZSHRC)} points to {tilde(lost)}, but the file is gone. Run agentmeister setup "
+                         "and open a new tab")
+    if not any(is_zsh_hook(l) for l in lines):
         return head + tr(f"в {tilde(ZSHRC)} нет строки с хуком. Выполни agentmeister setup и открой новую вкладку",
                          f"{tilde(ZSHRC)} has no hook line. Run agentmeister setup and open a new tab")
     return head + tr(f"в {tilde(ZSHRC)} он есть, но эта вкладка открыта раньше. Открой новую вкладку терминала "

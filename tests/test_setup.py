@@ -214,6 +214,76 @@ class Setup(unittest.TestCase):
             assert remove[2:] == ["remove", "--scope", "user", "claudemeister"]
         """)
 
+    def test_mcp_entry_of_a_removed_install_is_rewritten(self):
+        # agentmeister поставили в другое место: запись наша, а файла по старому пути нет
+        config = {"mcpServers": {"agentmeister": {"command": "/opt/gone/bin/agentmeister", "args": ["mcp"],
+                                                  "env": {"MODE": "test"}}}}
+        out, _ = sandbox({".claude.json": config}, """
+            import json, setup_cmd as s
+            from unittest.mock import patch
+            with patch.object(s.subprocess, "run") as run:
+                s.configure_mcp()
+            remove, add = [call.args[0] for call in run.call_args_list]
+            assert remove[2:] == ["remove", "--scope", "user", "agentmeister"], remove
+            assert add[2:6] == ["add-json", "--scope", "user", "agentmeister"], add
+            assert json.loads(add[-1]) == dict(command=s.CM, args=["mcp"], type="stdio", env={"MODE": "test"})
+        """)
+        self.assertIn("было /opt/gone/bin/agentmeister", out)
+
+    def test_mcp_entry_of_this_install_is_left_alone(self):
+        sandbox({}, """
+            import json, os, setup_cmd as s
+            from unittest.mock import patch
+            link = os.path.join(os.environ["HOME"], "agentmeister")
+            os.symlink(s.CM, link)
+            for command in (s.CM, link):
+                with open(os.path.join(os.environ["HOME"], ".claude.json"), "w") as f:
+                    json.dump({"mcpServers": {"agentmeister": {"command": command, "args": ["mcp"]}}}, f)
+                with patch.object(s.subprocess, "run") as run:
+                    s.configure_mcp()
+                run.assert_not_called()
+        """)
+
+    def test_mcp_entry_comes_back_when_the_new_one_is_refused(self):
+        old = {"command": "/opt/gone/bin/agentmeister", "args": ["mcp"]}
+        sandbox({".claude.json": {"mcpServers": {"agentmeister": old}}}, f"""
+            import json, subprocess, setup_cmd as s
+            from unittest.mock import patch
+            calls = []
+            def run(cmd, **kw):
+                calls.append(cmd)
+                if cmd[2] == "add-json" and json.loads(cmd[-1])["command"] == s.CM:
+                    raise subprocess.CalledProcessError(1, cmd)
+            with patch.object(s.subprocess, "run", side_effect=run):
+                try:
+                    s.configure_mcp()
+                except subprocess.CalledProcessError:
+                    pass
+                else:
+                    raise AssertionError("the refusal was lost")
+            assert json.loads(calls[-1][-1]) == {old!r}, calls
+        """)
+
+    def test_hooks_and_the_zsh_line_of_a_removed_install_are_found(self):
+        settings = current_hooks()
+        for entries in settings["hooks"].values():
+            for entry in entries:
+                for hook in entry["hooks"]:
+                    hook["command"] = "/opt/gone/bin/" + hook["command"]
+        line = '[ -f "/opt/gone/share/agentmeister/restart.zsh" ] && source "/opt/gone/share/agentmeister/restart.zsh"\n'
+        out, after = sandbox({RESTART: RESTART_MD, STATE: DONE, SETTINGS: settings, ".zshrc": line}, """
+            import doctor, setup_cmd, setup_steps
+            print(doctor.check_settings()[0][0], doctor.check_zsh()[0][0], setup_steps.pending()[0])
+            setup_cmd.notice_hook(True)
+            setup_cmd.install_restart_hook()
+            print("---")
+            print(doctor.check_settings()[0][0], doctor.check_zsh()[0][0], setup_steps.pending()[0])
+        """)
+        before, _, fixed = out.partition("---\n")
+        self.assertIn("bad warn ['hooks']", before)
+        self.assertEqual(fixed, "ok ok []\n")
+        self.assertNotIn("/opt/gone", after[".zshrc"])
+
     def test_foreign_mcp_name_collision_leaves_both_registrations(self):
         servers = {"agentmeister": {"command": "/bin/other", "args": []},
                    "claudemeister": {"command": "claudemeister", "args": ["mcp"]}}

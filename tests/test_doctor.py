@@ -19,7 +19,7 @@ def hooks(*commands):
 
 class Doctor(unittest.TestCase):
     def test_codex_hooks_count_only_enabled_and_trusted_handlers(self):
-        base = {"command": "/test/agentmeister humanize-hook --codex", "enabled": True,
+        base = {"command": "agentmeister humanize-hook --codex", "enabled": True,
                 "trustStatus": "trusted"}
         hooks = [dict(base, eventName="sessionStart"),
                  dict(base, eventName="userPromptSubmit", trustStatus="untrusted"),

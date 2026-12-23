@@ -137,10 +137,20 @@ def rows(cmd):
     return [r for r in HOOKS if r[1] == cmd]
 
 
+def lost_program(command):
+    """Путь программы хука, если он полный, а файла там больше нет: agentmeister переехал или его удалили."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    return words[0] if words and os.path.isabs(words[0]) and not os.access(words[0], os.X_OK) else None
+
+
 def missing(settings, wanted=HOOKS, exact=False):
-    """Строки wanted, которых нет в settings. exact: matcher и async тоже должны совпасть, иначе хук считается
-    старым (так PreToolUse buildlog-hook, бывший async, переставится синхронным: updatedInput от async не берется)."""
-    have = hook_entries(settings)
+    """Строки wanted, которых нет в settings. Хук, чьей программы больше нет, не считается. exact: matcher и async тоже
+    должны совпасть, иначе хук считается старым (так PreToolUse buildlog-hook, бывший async, переставится синхронным:
+    updatedInput от async не берется)."""
+    have = [h for h in hook_entries(settings) if not lost_program(h[2])]
     return [r for r in wanted if not any(ev == r[0] and (not exact or (m == r[3] and a == bool(r[2])))
                                          and is_hook(c, r[1]) for ev, m, c, a in have)]
 
@@ -189,7 +199,8 @@ def add_missing_hooks(settings, wanted):
     added = missing(settings, wanted)
     hooks = settings.setdefault("hooks", {})
     for event, cmd, run_async, matcher in added:
-        hooks.setdefault(event, []).append(entry(cmd, run_async, matcher))
+        # прежний хук той же команды мог остаться, если его программы больше нет
+        hooks[event] = without_hook(hooks.get(event, []), cmd) + [entry(cmd, run_async, matcher)]
     return [r[0] for r in added]
 
 

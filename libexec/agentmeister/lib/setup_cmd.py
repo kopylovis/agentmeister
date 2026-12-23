@@ -47,6 +47,13 @@ def is_zsh_hook(line):
     return any(m in line for m in ZSH_MARKERS)
 
 
+def lost_zsh_hook(lines):
+    """Файл, к которому ведут строки хука в ~/.zshrc, если его больше нет: agentmeister переехал или его удалили."""
+    files = [re.search(r'\bsource\s+"([^"]+)"', l) for l in lines if is_zsh_hook(l)]
+    paths = [os.path.expanduser(m.group(1)) if m else None for m in files]
+    return paths[-1] if paths and not any(p is None or os.path.exists(p) for p in paths) else None
+
+
 def hook_file():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
     m = re.match(r"(.*)/Cellar/(agentmeister|claudemeister)/[^/]+/(.*)", root)
@@ -237,6 +244,27 @@ def mcp_get(name):
     return True, ([command.group(1)] if command else []) + (args.group(1).split() if args else [])
 
 
+def is_our_cli(command):
+    """Команда ведет на этот agentmeister, и файл на месте. Имя без пути ищем в PATH, как это делает Claude Code."""
+    path = shutil.which(command or "")
+    return bool(path) and os.path.realpath(path) == os.path.realpath(CM)
+
+
+def add_mcp(entry):
+    subprocess.run([CLAUDE_BIN, "mcp", "add-json", "--scope", "user", MCP_NAME, json.dumps(entry)],
+                   check=True, stdout=subprocess.DEVNULL)
+
+
+def replace_mcp(old, entry):
+    """claude mcp add-json не пишет поверх записи с тем же именем: сначала убрать. Не добавилась новая: вернуть прежнюю."""
+    subprocess.run([CLAUDE_BIN, "mcp", "remove", "--scope", "user", MCP_NAME], check=True, stdout=subprocess.DEVNULL)
+    try:
+        add_mcp(entry)
+    except (OSError, subprocess.CalledProcessError):
+        add_mcp(old)
+        raise
+
+
 def configure_mcp(remove=False):
     config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or HOME
     path = os.path.join(config_dir, ".claude.json")
@@ -271,11 +299,13 @@ def configure_mcp(remove=False):
                for config in configs[1:]):
             raise ValueError("Existing MCP registrations have different settings")
         if MCP_NAME not in entries:
-            config = configs[0] if configs else {"command": CM, "args": ["mcp"], "type": "stdio"}
-            subprocess.run([CLAUDE_BIN, "mcp", "add-json", "--scope", "user", MCP_NAME, json.dumps(config)],
-                           check=True, stdout=subprocess.DEVNULL)
-        elif os.path.basename(entries[MCP_NAME]["command"]) != "agentmeister":
-            raise ValueError(f"Update the command for MCP {MCP_NAME} to {CM} mcp")
+            add_mcp(configs[0] if configs else {"command": CM, "args": ["mcp"], "type": "stdio"})
+        elif not is_our_cli(entries[MCP_NAME]["command"]):
+            # запись наша, но от прежней установки: agentmeister переехал или его там больше нет
+            old = entries[MCP_NAME]
+            replace_mcp(old, dict(old, type="stdio", command=CM, args=["mcp"]))
+            print("✓ " + tr(f"MCP {MCP_NAME}: было {tilde(old['command'])}, теперь {tilde(CM)}",
+                            f"MCP {MCP_NAME}: was {tilde(old['command'])}, now {tilde(CM)}"))
     for name in entries:
         if remove or name != MCP_NAME:
             subprocess.run([CLAUDE_BIN, "mcp", "remove", "--scope", "user", name], check=True,
