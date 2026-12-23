@@ -957,10 +957,12 @@ struct GeneralPane: View {
                         l.t("Те же семь шагов, что при первом запуске: папки проектов, агенты, proxy, вход, режимы и разрешения.",
                             "The same seven steps as on first launch: project folders, agents, proxy, sign-in, modes and permissions.")) {
                 Button {
-                    ui.onboardingStep = 0
-                    ui.showOnboarding = true
-                    openWindow(id: "main")
-                    Workspace.bringMainWindowForward()
+                    Workspace.openSheet {
+                        ui.onboardingStep = 0
+                        ui.showOnboarding = true
+                        openWindow(id: "main")
+                        Workspace.bringMainWindowForward()
+                    }
                 } label: { Label(l.t("Открыть мастер", "Open setup"), systemImage: "wand.and.stars") }
                     .buttonStyle(PillStyle(small: true))
             }

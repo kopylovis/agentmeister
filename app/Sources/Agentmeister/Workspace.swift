@@ -851,6 +851,16 @@ final class Workspace: ObservableObject {
     /// makeKeyAndOrderFront не вернет.
     static var openMainWindow: (() -> Void)?
 
+    /// Выполнить команду, которая открывает лист главного окна. Если там уже открыт лист, она только выводит его вперед:
+    /// второй поверх первого SwiftUI не показывает, а запоминает, и он выскочил бы сам, когда первый закроют. Зовут меню,
+    /// панель значка и другие окна. В UIState такой проверке не место: палитра просит следующий лист, пока ее собственный
+    /// закрывается.
+    static func openSheet(over window: NSWindow? = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true },
+                          _ open: () -> Void) {
+        guard let sheet = window?.attachedSheet else { return open() }
+        if !sheet.isKeyWindow { bringMainWindowForward() }
+    }
+
     /// Главное окно вперед, и свернутое тоже. Закрытое открывается заново, значок в Dock возвращает
     /// AppDelegate.guardCloseButtons.
     static func bringMainWindowForward() {

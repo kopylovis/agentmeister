@@ -183,6 +183,30 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
     #expect(published == 0)
 }
 
+private final class WindowWithSheet: NSWindow {
+    var opened: NSWindow?
+    override var attachedSheet: NSWindow? { opened }
+}
+
+private final class KeySheet: NSWindow {
+    override var isKeyWindow: Bool { true }
+}
+
+/// ⌘N при открытом листе запоминался, и новый лист выскакивал, когда первый закроют.
+@MainActor
+@Test func aMenuCommandDoesNotQueueASecondSheet() {
+    _ = NSApplication.shared
+    let window = WindowWithSheet(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+    var opened = 0
+    window.opened = KeySheet(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+    Workspace.openSheet(over: window) { opened += 1 }
+    #expect(opened == 0)
+    window.opened = nil
+    Workspace.openSheet(over: window) { opened += 1 }
+    Workspace.openSheet(over: nil) { opened += 1 }
+    #expect(opened == 2)
+}
+
 @Test func tabShellReturnsTheExitCodeOfTheAgent() throws {
     for (job, code) in [("", 7), ("/usr/bin/true", 7), ("", 0)] {
         let task = Process()

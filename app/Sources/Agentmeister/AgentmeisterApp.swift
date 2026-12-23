@@ -361,20 +361,24 @@ struct AppCommands: Commands {
         }
         CommandGroup(replacing: .newItem) {
             Button(l.newSession + "…") {
-                if mode.run(.newSession) { return }
-                ui.newSessionProject = workspace.projectInFront
-                ui.showNewSession = true
+                Workspace.openSheet {
+                    if mode.run(.newSession) { return }
+                    ui.newSessionProject = workspace.projectInFront
+                    ui.showNewSession = true
+                }
             }
             .shortcut(.newSession)
             .disabled(mode.disabled(.newSession))
             // лист с выбором агента и маршрута для проекта текущей вкладки. Без вкладок лист новой сессии
             Button(l.newTab + "…") {
-                if mode.run(.newTab) { return }
-                if workspace.visibleTab != nil {
-                    ui.showNewTab = true
-                } else {
-                    ui.newSessionProject = workspace.projectInFront
-                    ui.showNewSession = true
+                Workspace.openSheet {
+                    if mode.run(.newTab) { return }
+                    if workspace.visibleTab != nil {
+                        ui.showNewTab = true
+                    } else {
+                        ui.newSessionProject = workspace.projectInFront
+                        ui.showNewSession = true
+                    }
                 }
             }
             .shortcut(.newTab)
@@ -386,7 +390,7 @@ struct AppCommands: Commands {
                 if ui.screenOpen || workspace.current == nil {
                     let path = workspace.projectInFront ?? NSHomeDirectory()
                     let name = backend.state.projects.first { $0.path == path }?.name ?? (path as NSString).lastPathComponent
-                    workspace.launchTerminal(name: name, path: path, state: backend.state, ui: ui)
+                    Workspace.openSheet { workspace.launchTerminal(name: name, path: path, state: backend.state, ui: ui) }
                 } else {
                     workspace.openTerminalHere(state: backend.state)
                 }
@@ -395,9 +399,11 @@ struct AppCommands: Commands {
                 .disabled(mode.disabled(.newTerminal))
             // окно браузера без ссылки: где и через какой маршрут, сначала каскад
             Button(l.t("Браузер через proxy…", "Proxy browser…")) {
-                if mode.run(.browser) { return }
-                Workspace.bringMainWindowForward()
-                ui.showBrowser = true
+                Workspace.openSheet {
+                    if mode.run(.browser) { return }
+                    Workspace.bringMainWindowForward()
+                    ui.showBrowser = true
+                }
             }
             .shortcut(.browser)
             .disabled(mode.disabled(.browser))
@@ -424,9 +430,11 @@ struct AppCommands: Commands {
                 .disabled(!promptsReady)
             Divider()
             Button(l.t("Параллельная задача…", "Parallel task…")) {
-                if mode.run(.parallel) { return }
-                ui.newSessionProject = workspace.projectInFront
-                ui.showParallel = true
+                Workspace.openSheet {
+                    if mode.run(.parallel) { return }
+                    ui.newSessionProject = workspace.projectInFront
+                    ui.showParallel = true
+                }
             }
             .shortcut(.parallel)
             .disabled(mode.disabled(.parallel))
@@ -473,7 +481,7 @@ struct AppCommands: Commands {
             OpenUsageButton(title: l.t("Статистика", "Usage"))
         }
         CommandGroup(before: .sidebar) {
-            Button(l.t("Палитра команд", "Command palette")) { if !mode.run(.palette) { ui.showPalette = true } }
+            Button(l.t("Палитра команд", "Command palette")) { Workspace.openSheet { if !mode.run(.palette) { ui.showPalette = true } } }
                 .shortcut(.palette)
                 .disabled(mode.disabled(.palette))
             Divider()
@@ -487,15 +495,18 @@ struct AppCommands: Commands {
         }
         CommandGroup(replacing: .help) {
             Button(l.t("Что нового", "What's New")) {
-                Workspace.bringMainWindowForward()
                 // открытый лист закрылся бы вместе с тем, что в нем набрали
-                let main = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }
-                if main?.attachedSheet == nil { ui.news = WhatsNew.all }
+                Workspace.openSheet {
+                    Workspace.bringMainWindowForward()
+                    ui.news = WhatsNew.all
+                }
             }
             .disabled(WhatsNew.all.isEmpty)
             Button(l.t("Мастер первого запуска", "First-run setup")) {
-                ui.onboardingStep = 0
-                ui.showOnboarding = true
+                Workspace.openSheet {
+                    ui.onboardingStep = 0
+                    ui.showOnboarding = true
+                }
             }
         }
         CommandMenu(l.t("Вкладки", "Tabs")) {

@@ -577,11 +577,22 @@ extension Workspace {
     /// choose: спросить маршрут в любом режиме, прежний при этом уже выбран.
     func launch(_ spec: LaunchSpec, state: AppState, ui: UIState, choose: Bool = false) {
         if spec.needsOriModel { return askOriModel(project: spec.projectPath, ui: ui) }
-        let alreadyOpen = spec.resumeId.map { sid in liveElsewhere.contains(sid) || tabs.contains { $0.sessionId == sid && $0.running } } ?? false
-        guard choose || state.askRoute(spec.routeTarget) || spec.lostProxy(state), !alreadyOpen else { return open(spec) }
+        guard asksRoute(spec, state: state, choose: choose) else { return open(spec) }
         ui.choosingRoute = choose
         ui.pendingLaunch = spec
         ui.showNewTab = true
+    }
+
+    private func asksRoute(_ spec: LaunchSpec, state: AppState, choose: Bool = false) -> Bool {
+        let alreadyOpen = spec.resumeId.map { sid in liveElsewhere.contains(sid) || tabs.contains { $0.sessionId == sid && $0.running } } ?? false
+        return (choose || state.askRoute(spec.routeTarget) || spec.lostProxy(state)) && !alreadyOpen
+    }
+
+    /// launch из окна сессий и статистики: в главном окне может быть открыт лист, и вопрос о маршруте встал бы за ним в
+    /// очередь (openSheet). Вкладке без вопроса лист не мешает.
+    func launchFromAnotherWindow(_ spec: LaunchSpec, state: AppState, ui: UIState) {
+        guard spec.needsOriModel || asksRoute(spec, state: state) else { return open(spec) }
+        Self.openSheet { launch(spec, state: state, ui: ui) }
     }
 
     /// Ori Code без модели: вместо вкладки на openrouter/auto лист New session с Ori и выбором модели.
