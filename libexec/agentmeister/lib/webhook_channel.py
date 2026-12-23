@@ -62,6 +62,17 @@ def payload(agent, head, project, session, text, urgent, body="full"):
             "urgent": bool(urgent), "text": line, "content": line}
 
 
+def accepted(e, target):
+    """Вебхук принял запрос и отвечает переадресацией на страницу с итогом: так делает Google Apps Script. Не считается
+    ответ, который всего лишь переводит с http на https тот же хост или тот же путь (на www): тогда запрос не дошел."""
+    to = ntfy_alert.redirect_target(e, target)
+    if e.code not in (302, 303) or not to:
+        return False
+    asked = urllib.parse.urlparse(target)
+    return not (asked.scheme == "http" and to.scheme == "https"
+                and (asked.hostname == to.hostname or asked.path.rstrip("/") == to.path.rstrip("/")))
+
+
 def send(data):
     target = url()
     if not target:
@@ -73,9 +84,19 @@ def send(data):
         headers["Authorization"] = auth
     req = urllib.request.Request(target, data=json.dumps(data, ensure_ascii=False).encode(), method="POST", headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with ntfy_alert.open_post(req) as r:
             return r.status
     except urllib.error.HTTPError as e:
+        if accepted(e, target):
+            e.close()
+            return e.code
+        to = ntfy_alert.redirect_target(e, target)
+        if to:
+            # путь не показываем: в адресе вебхука часто сидит токен
+            raise WebhookError(tr(f"HTTP {e.code}, адрес теперь начинается с {to.scheme}://{to.hostname}, запрос не дошел. "
+                                  "Подключи вебхук заново с новым адресом",
+                                  f"HTTP {e.code}, the URL now starts with {to.scheme}://{to.hostname}, the request didn't "
+                                  "arrive. Connect the webhook again with the new URL")) from None
         detail = e.read().decode(errors="replace").strip()[:200]
         raise WebhookError(f"HTTP {e.code} {detail}".strip()) from None
     except (urllib.error.URLError, OSError, ValueError) as e:

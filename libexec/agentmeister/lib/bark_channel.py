@@ -119,9 +119,12 @@ def send(title, body, urgent=False):
     req = urllib.request.Request(server() + "/push", data=json.dumps(request(title, body, urgent)).encode(), method="POST",
                                  headers={"Content-Type": "application/json; charset=utf-8"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with ntfy_alert.open_post(req) as r:
             return r.status
     except urllib.error.HTTPError as e:
+        gone = ntfy_alert.moved(e, req.full_url, "/push")
+        if gone:
+            raise BarkError(gone) from None
         try:
             detail = json.loads(e.read().decode(errors="replace")).get("message", "")
         except ValueError:

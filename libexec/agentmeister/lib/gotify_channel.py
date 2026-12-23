@@ -63,9 +63,12 @@ def send(title, message, urgent=False):
     req = urllib.request.Request(server() + "/message", data=json.dumps(data).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "X-Gotify-Key": token()})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with ntfy_alert.open_post(req) as r:
             return r.status
     except urllib.error.HTTPError as e:
+        gone = ntfy_alert.moved(e, req.full_url, "/message")
+        if gone:
+            raise GotifyError(gone) from None
         if e.code in (401, 403):
             raise GotifyError(tr(f"HTTP {e.code}, сервер не принял токен. Нужен токен приложения из Apps, "
                                  "а не токен клиента",
