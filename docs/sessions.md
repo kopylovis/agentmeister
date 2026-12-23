@@ -19,7 +19,8 @@ or delete it.
 
 - `mv <id> <folder>` moves the files into the new folder's storage and rewrites `cwd` inside the session, including
   subagents. Nothing else in the file changes, the date included.
-- `rm <id>...` deletes the session together with its `file-history` and its lines in `history.jsonl`.
+- `rm <id>...` deletes the session together with its `file-history`, its lines in `history.jsonl` and the links to it from
+  the folders of other projects.
 - `clean` removes broken symlinks, sessions where Claude never answered, and folders of projects that no longer exist
   on disk (with their `memory`). It also finds folders misnamed by the old `mv`, which Claude Code can't see, and
   moves their sessions to correctly named ones. It asks about each group separately, and

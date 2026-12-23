@@ -221,5 +221,6 @@ def claude_version(path=None):
 
 
 def session_path(sid):
+    """Файл переписки. Ссылка на нее из папки другого проекта берется, только если самого файла нет."""
     found = glob.glob(os.path.join(glob.escape(os.path.join(CLAUDE, "projects")), "*", sid + ".jsonl"))
-    return found[0] if found else None
+    return min(found, key=os.path.islink, default=None)
