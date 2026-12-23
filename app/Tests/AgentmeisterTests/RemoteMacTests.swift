@@ -1894,8 +1894,8 @@ private func uploadsDir(_ net: Net) -> String {
     defer { tab.terminate() }
     workspace.tabs = [tab]
     workspace.selected = tab.id
-    #expect(workspace.frontTab(remote: false) == tab.id.uuidString.lowercased())
-    #expect(workspace.frontTab(remote: true).isEmpty)
+    #expect(workspace.visibleTab(remote: false) === tab)
+    #expect(workspace.visibleTab(remote: true) == nil)
 }
 
 private func screen(_ rows: Range<Int>, oldest: Int = 0) -> RemoteScreen {

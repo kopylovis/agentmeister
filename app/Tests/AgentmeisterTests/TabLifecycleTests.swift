@@ -48,6 +48,40 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
     #expect(workspace.nextWaiting() == nil)
 }
 
+/// Экран проекта или превью сессии закрыли выбранную вкладку: на нее не смотрят, и об ее агенте надо сказать.
+@MainActor
+@Test func aTabUnderAnotherScreenIsNotInFront() {
+    _ = NSApplication.shared
+    let workspace = Workspace(), ui = UIState()
+    workspace.ui = ui
+    let tab = TerminalTab(spec: spec())
+    defer { tab.terminate() }
+    workspace.tabs = [tab]
+    workspace.selected = tab.id
+    #expect(workspace.visibleTab === tab)
+    tab.markCompletion()
+    #expect(!tab.rang)
+    for cover in [{ ui.projectScreen = "/tmp" }, { ui.sessionPreview = "session" }] {
+        cover()
+        #expect(workspace.visibleTab == nil && workspace.current === tab)
+        tab.markCompletion()
+        #expect(tab.rang == (TerminalPrefs.bell == "tab"))
+        tab.rang = false
+        ui.projectScreen = nil
+        #expect(workspace.visibleTab === tab)
+    }
+    // окно закрыли или свернули: вид его прежний, но на вкладку не смотрят
+    workspace.windowShown = false
+    #expect(workspace.visibleTab === tab && workspace.watchedTab == nil)
+    tab.markCompletion()
+    #expect(tab.rang == (TerminalPrefs.bell == "tab"))
+    tab.rang = true
+    workspace.selected = tab.id
+    #expect(tab.rang)
+    workspace.windowShown = true
+    #expect(workspace.watchedTab === tab && !tab.rang)
+}
+
 @Test func tabShellReturnsTheExitCodeOfTheAgent() throws {
     for (job, code) in [("", 7), ("/usr/bin/true", 7), ("", 0)] {
         let task = Process()

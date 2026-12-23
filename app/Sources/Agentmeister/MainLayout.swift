@@ -170,7 +170,7 @@ struct MainHeader: View {
             SidebarToggle()
                 .padding(3)
                 .glassEffect(.regular, in: .capsule)
-            let tab = ui.projectScreen == nil && ui.sessionPreview == nil ? workspace.current : nil
+            let tab = workspace.visibleTab
             if let tab {
                 InfoBar(tab: tab, density: density)
             } else {

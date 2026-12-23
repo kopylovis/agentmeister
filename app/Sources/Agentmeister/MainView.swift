@@ -348,19 +348,18 @@ struct MainView: View {
             }
             workspace.focusFromURL(tab: tab, session: query?.first(where: { $0.name == "session" })?.value, state: backend.state)
         }
-        .onChange(of: remoteMac.active) { _, remote in
+        // перед глазами другая вкладка: выбрали ее, открыли или закрыли экран проекта, перевели окно на другой Mac
+        .onChange(of: workspace.visibleTab?.id) {
             workspace.writeFront(active: NSApp.isActive)
-            if !remote { workspace.current?.rang = false }
+            // прозвенела, пока ее что-то закрывало: теперь ее видно
+            if let tab = workspace.watchedTab, tab.rang { tab.rang = false }
         }
         // экран или лист этого Mac открыли из строки меню, библиотеки или по ссылке
         .onChange(of: [ui.projectScreen, ui.sessionPreview, ui.showNewSession ? "new" : nil, ui.showParallel ? "parallel" : nil,
                        ui.showNewTab ? "tab" : nil]) { _, local in
             if local.contains(where: { $0 != nil }) { remoteMac.leave() }
         }
-        .onChange(of: workspace.selected) {
-            workspace.writeFront(active: NSApp.isActive)
-            ui.projectScreen = nil
-        }
+        .onChange(of: workspace.selected) { ui.projectScreen = nil }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             workspace.writeFront(active: true)
         }

@@ -526,8 +526,7 @@ struct SessionRow: View {
         let live = liveSessions.list.first { $0.sessionId == session.id }
         let status = tab?.status ?? live?.status
         // пока открыт экран проекта, выделен он, а не вкладка
-        let current = ui.sessionPreview == session.id
-            || (tab != nil && tab?.id == workspace.selected && !ui.screenOpen)
+        let current = ui.sessionPreview == session.id || (tab != nil && tab === workspace.visibleTab)
         Button {
             // открытая во вкладке сессия сразу переключает на вкладку, закрытая сначала показывает превью
             if tab != nil {
