@@ -15,7 +15,7 @@ import presence
 import pushover_channel
 import telegram
 import webhook_channel
-from mnrhlib import CACHE, write_json
+from mnrhlib import CACHE, locked, write_json
 
 MODES = ("off", "away", "always")
 # последняя ошибка отправки по каналам: окно настроек показывает ее в строке канала, удачная отправка стирает
@@ -49,6 +49,10 @@ class Channel:
 
     def mode(self):
         raise NotImplementedError
+
+    def on(self):
+        """Включен ли канал. Быстрая проверка для хука, без запуска чужих программ."""
+        return self.mode() != "off"
 
     def send(self, msg):
         raise NotImplementedError
@@ -100,6 +104,9 @@ class Tossling(Channel):
         # сначала config: configured() запускает программу tossling, а у выключенного канала незачем ее ждать
         value = ntfy_alert.phone_mode()
         return value if value != "off" and self.configured() else "off"
+
+    def on(self):
+        return ntfy_alert.phone_mode() != "off"
 
     def send(self, msg):
         mode = ntfy_alert.body_mode()
@@ -228,6 +235,10 @@ def by_name(name):
     return next((ch for ch in ALL if ch.name == name), None)
 
 
+def any_on():
+    return any(ch.on() for ch in ALL)
+
+
 def targets(approval_pending=lambda: False):
     """Каналы, в которые это сообщение надо отправить сейчас. Проверка "не за Mac" дергает ioreg, поэтому
     делается один раз и только если какому-то каналу она нужна. approval_pending зовется лишь для каналов,
@@ -264,16 +275,15 @@ def last_errors():
 
 
 def record(name, error=None):
-    """Запомнить итог отправки в канал: текст ошибки или None после удачной."""
-    data = last_errors()
-    if error is None:
-        if name not in data:
-            return
-        data.pop(name)
-    else:
-        data[name] = {"at": int(time.time()), "text": str(error)[:300]}
+    """Запомнить итог отправки в канал: текст ошибки или None после удачной. Под замком: сессии шлют одновременно."""
+    if error is None and name not in last_errors():
+        return
     try:
-        os.makedirs(os.path.dirname(STATUS), exist_ok=True)
-        write_json(STATUS, data)
+        with locked(STATUS):
+            data = last_errors()
+            data.pop(name, None)
+            if error is not None:
+                data[name] = {"at": int(time.time()), "text": str(error)[:300]}
+            write_json(STATUS, data)
     except OSError:
         pass

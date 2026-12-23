@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mnrhlib import CACHE, HOME, UUID_RE, read_config, settings_name, settings_path, tilde, tr, write_config, write_json
@@ -974,46 +975,98 @@ def hook(codex=False, agy=False, ori=False, payload=None):
     elif (codex or agy or ori) and tty and bundle not in TERMINALS:
         front = front_bundle()
         bundle = front if front in TERMINALS else ""
-    native = native_push(payload)
-    phone = [] if native else channels.targets(lambda: approval_pending(payload, sid))
-    on_mac = not tty or not watching(bundle, tty)
-    if not on_mac and not phone:
-        return 0
     head, body = what
     agent = "Codex" if codex else "Antigravity" if agy else "Ori Code" if ori else "Claude Code"
     cwd = payload.get("cwd") or ""
     project = "~" if cwd.rstrip("/") == HOME else os.path.basename(cwd.rstrip("/")) or agent
-    title = (payload.get("title") or "") if ori else "" if codex or agy else session_title(sid, transcript)
-    sent = False
-    if on_mac:
-        if ensure_app(background=True):
-            cm = cm_path()
-            click = f"{shlex.quote(cm)} focus {shlex.quote(tty)} {shlex.quote(bundle)}" if cm and tty and bundle else None
-            if click and tab:
-                click += f" {shlex.quote(sid)}"
-            result = post(f"{project}: {head}", title, body, sid, click)
-        else:
-            result = fallback_post(f"{project}: {head}", title, body)
-        sent = result == "ok"
-        if not sent:
-            log_error(result)
-    long = message_for(payload, st, codex, text=full_text) if phone else None
-    msg = channels.Message(agent, head, project if cwd else "", title, body, urgent=event != "Stop",
-                           full=long[1] if long else "")
-    for ch in phone:
+    title = None
+    # каналы раньше баннера: их ведет отдельный процесс, и проверка вкладки или баннер его уже не задержат
+    if not native_push(payload) and channels.any_on():
+        title = notice_title(payload, codex or agy, ori)
+        long = message_for(payload, st, codex, text=full_text)
+        msg = channels.Message(agent, head, project if cwd else "", title, body, urgent=event != "Stop",
+                               full=long[1] if long else "")
+        start_delivery({"payload": {k: payload.get(k) for k in DELIVERY_KEYS}, "prompt_at": st.get("prompt_at"),
+                        "msg": msg._asdict()})
+    if tty and watching(bundle, tty):
+        return 0
+    if title is None:
+        title = notice_title(payload, codex or agy, ori)
+    if ensure_app(background=True):
+        cm = cm_path()
+        click = f"{shlex.quote(cm)} focus {shlex.quote(tty)} {shlex.quote(bundle)}" if cm and tty and bundle else None
+        if click and tab:
+            click += f" {shlex.quote(sid)}"
+        result = post(f"{project}: {head}", title, body, sid, click)
+    else:
+        result = fallback_post(f"{project}: {head}", title, body)
+    if result == "ok":
+        mark(sid, st.get("prompt_at"), notified=True)
+    else:
+        log_error(result)
+    return 0
+
+
+def notice_title(payload, untitled, ori):
+    """Название сессии для уведомления: у Ori Code оно приходит с событием, у Codex и Antigravity его нет."""
+    if untitled:
+        return ""
+    return (payload.get("title") or "") if ori else session_title(payload.get("session_id"), payload.get("transcript_path"))
+
+
+def mark(sid, prompt_at, **values):
+    """Отметить в состоянии сессии, если за это время не начался новый запрос: его состояние прежним не затираем."""
+    current = load_state(sid)
+    if current.get("prompt_at") == prompt_at:
+        save_state(sid, dict(current, **values))
+
+
+# что из события нужно процессу отправки
+DELIVERY_KEYS = ("session_id", "hook_event_name", "notification_type", "cwd", "transcript_path", "tool_name")
+
+
+def start_delivery(job):
+    """Отдать отправку в каналы отдельному процессу. Хук Claude Code живет 10 секунд, хук Antigravity держит ход, а канал,
+    который не отвечает, ждут дольше: он съел бы остальные каналы вместе со своей ошибкой."""
+    try:
+        child = subprocess.Popen([sys.executable, os.path.abspath(__file__), "deliver"], stdin=subprocess.PIPE,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd="/")
+        with child.stdin:
+            child.stdin.write(json.dumps(job).encode())
+    except OSError as exc:
+        log_error(f"deliver: {exc}")
+        deliver(job)
+
+
+def deliver(job):
+    """Процесс отправки: разослать сообщение в каналы, которым оно нужно сейчас."""
+    payload = job["payload"]
+    sid = payload["session_id"]
+    if send_to(channels.targets(lambda: approval_pending(payload, sid)), channels.Message(**job["msg"])):
+        mark(sid, job.get("prompt_at"), notified=True)
+
+
+def send_to(chans, msg):
+    """Отправить во все каналы сразу, чтобы зависший не задерживал остальные. True, если дошло хотя бы в один."""
+    def attempt(ch):
         try:
             ch.send(msg)
-            sent = True
-            channels.record(ch.name)
         except Exception as e:  # сбой одного канала не отменяет остальные и отметку об отправке
-            log_error(f"{ch.name}: {e}")
-            channels.record(ch.name, e)
-    # пока уведомление уходило, мог начаться новый запрос: его состояние прежним не затираем
-    current = load_state(sid)
-    if sent and current.get("prompt_at") == st.get("prompt_at"):
-        current["notified"] = True
-        save_state(sid, current)
-    return 0
+            return e
+        return None
+
+    if not chans:
+        return False
+    sent = False
+    with ThreadPoolExecutor(len(chans)) as pool:
+        # итоги записываются отсюда по одному, а не из потоков: файл ошибок общий
+        for ch, error in zip(chans, pool.map(attempt, chans)):
+            if error is None:
+                sent = True
+            else:
+                log_error(f"{ch.name}: {error}")
+            channels.record(ch.name, error)
+    return sent
 
 
 def log_error(text):
@@ -1192,6 +1245,13 @@ def main():
     cmd = args[0] if args else ""
     if cmd == "notify-hook":
         return hook(codex=args[1:] == ["--codex"], agy=args[1:] == ["--agy"])
+    if cmd == "deliver":  # отправка в каналы, которую запустил хук
+        try:
+            deliver(json.load(sys.stdin))
+        except Exception as exc:  # вывода у процесса нет, поэтому сбой виден только в errors.log
+            log_error(f"deliver: {type(exc).__name__}: {exc}")
+            return 1
+        return 0
     if cmd == "build-app":  # фоновая сборка из хука
         return 0 if ensure_app() else 1
     if cmd == "focus":

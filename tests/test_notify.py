@@ -38,7 +38,13 @@ _CONFIG = mock.patch("mnrhlib.CONFIG", os.path.join(_CONFIG_DIR, "config"))
 _STATUS = mock.patch("channels.STATUS", os.path.join(_CONFIG_DIR, "channels.json"))
 
 
+# отправка в каналы идет отдельным процессом, а тесты смотрят на нее здесь же. Задание проходит через JSON, как в жизни
+_START_DELIVERY = notify.start_delivery
+_DELIVERY = mock.patch.object(notify, "start_delivery", lambda job: notify.deliver(json.loads(json.dumps(job))))
+
+
 def setUpModule():
+    _DELIVERY.start()
     _TERMINAL_ENV.start()
     _HEADSUP.start()
     _CONFIG.start()
@@ -53,6 +59,7 @@ def tearDownModule():
     shutil.rmtree(_CONFIG_DIR, True)
     _HEADSUP.stop()
     _TERMINAL_ENV.stop()
+    _DELIVERY.stop()
 
 
 def pin_lang(case, lang):
@@ -420,6 +427,60 @@ class PhoneTargets(unittest.TestCase):
         self.assertEqual(notify.channels.last_errors(), {})
         msg = good.send.call_args.args[0]
         self.assertEqual((msg.agent, msg.project, msg.urgent), ("Claude Code", "agentmeister", True))
+
+
+class Delivery(unittest.TestCase):
+    """Отправка в каналы отдельным процессом: хук не ждет сеть, а зависший канал не мешает остальным."""
+
+    def test_a_silent_channel_does_not_hold_the_others(self):
+        slow, fast = PhoneTargets.Fake("slow", "always"), PhoneTargets.Fake("fast", "always")
+        got = threading.Event()
+        # slow дождется, пока fast получит свое: по очереди такого не случилось бы
+        slow.send = lambda msg: (_ for _ in ()).throw(notify.channels.SendError("timed out" if got.wait(5) else "no fast"))
+        fast.send = lambda msg: got.set()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(notify, "STATE", tmp):
+            self.assertTrue(notify.send_to([slow, fast], None))
+            with open(os.path.join(tmp, "errors.log")) as f:
+                self.assertIn("slow: timed out", f.read())
+        self.addCleanup(notify.channels.record, "slow")
+        self.assertEqual(notify.channels.last_errors()["slow"]["text"], "timed out")
+
+    def test_the_hook_leaves_the_job_to_a_detached_process(self):
+        """Настоящий процесс: канал молчит дольше, чем живет хук, а вебхук все равно доходит."""
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        out = os.path.join(root, "sent")
+        # подставной канал пишет в файл вместо сети, sitecustomize подменяет список каналов в процессе отправки
+        with open(os.path.join(root, "sitecustomize.py"), "w") as f:
+            f.write(f"""import sys, time
+sys.path.insert(0, {os.path.dirname(notify.__file__)!r})
+import channels
+class Fake(channels.Channel):
+    name = "fake"
+    def mode(self): return "always"
+    def send(self, msg):
+        time.sleep(1)
+        open({out!r}, "w").write(msg.head + " " + msg.body)
+channels.ALL = (Fake(),)
+""")
+        env = {"HOME": root, "XDG_CONFIG_HOME": root, "PYTHONPATH": root}
+        job = {"payload": {"session_id": "c812d4fa-e535-463a-8369-f1433fa25652"}, "prompt_at": None,
+               "msg": notify.channels.Message("Codex", "Готово", "app", "", "Текст", False)._asdict()}
+        with mock.patch.dict(os.environ, env):
+            started = time.monotonic()
+            _START_DELIVERY(job)
+            self.assertLess(time.monotonic() - started, 0.9)
+        deadline = time.monotonic() + 20
+        while not (os.path.exists(out) and os.path.getsize(out)) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        with open(out) as f:
+            self.assertEqual(f.read(), "Готово Текст")
+
+    def test_a_process_that_does_not_start_sends_from_the_hook(self):
+        with mock.patch.object(notify.subprocess, "Popen", side_effect=OSError("fork")), \
+                mock.patch.object(notify, "log_error"), mock.patch.object(notify, "deliver") as deliver:
+            _START_DELIVERY({"payload": {}})
+        deliver.assert_called_once()
 
 
 def empty_config(case):
