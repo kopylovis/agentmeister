@@ -29,6 +29,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mnrhlib import CACHE, HOME, HOOK_TIMEOUTS, UUID_RE, read_switches, tilde, tr, write_json, write_switches  # noqa: E402
+import allow_rules  # noqa: E402
 import remote_approve  # noqa: E402
 import telegram  # noqa: E402
 
@@ -89,13 +90,16 @@ def mask(text, depth=0):
 
 
 def short(text, n=SHOW):
-    """(текст, показан ли он не целиком): длинный обрезан, ключи и пароли скрыты."""
-    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(text)).strip()
+    """(текст, показан ли он не целиком): длинный обрезан, ключи, пароли и управляющие знаки скрыты."""
+    raw = str(text).replace("\r\n", "\n")
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", raw)
+    dropped = text != raw
+    text = text.strip()
     # огромный текст все равно не показать, а искать ключи в нем целиком долго
     whole = len(text) <= n * 30
     text, hidden = mask(text[: n * 30])
     if whole and len(text) <= n:
-        return text, hidden
+        return text, hidden or dropped
     return text[:n] + "…", True
 
 
@@ -149,9 +153,11 @@ def guard_warning(tool, inp, cwd):
     """Почему guard придержал этот вызов (ключи и секреты), если придержал: пусть это будет видно и в Telegram."""
     try:
         import claude_guard
-        found = claude_guard.check(tool, inp if isinstance(inp, dict) else {}, cwd)
+        # команду Monitor guard придерживает как Bash, а сюда она приходит под своим именем
+        found = claude_guard.check("Bash" if tool == "Monitor" else tool, inp if isinstance(inp, dict) else {}, cwd)
     except Exception:
-        return ""
+        # не проверил: пусть это тоже будет видно, и "больше не спрашивать" к такому запросу не предложат
+        return tr("этот вызов проверить не удалось", "this call could not be checked")
     return found[1] if found else ""
 
 
@@ -572,9 +578,11 @@ def hook(stdin=sys.stdin, out=sys.stdout, codex=False):
         if phone:
             tool = str(payload.get("tool_name") or "?")
             call = tool, payload.get("tool_input"), payload.get("cwd")
+            # Codex таких предложений не присылает, а его ответ хука про них не знает
+            offer = None if codex else allow_rules.offer(tool, payload.get("permission_suggestions"), lambda t: short(t) == (t, False))
             want = remote_approve.request(rid, payload, title, render,
                                           "\n".join(w for w in (guard_warning(*call), unsandboxed(*call)) if w),
-                                          project_name(payload.get("cwd")))
+                                          project_name(payload.get("cwd")), offer)
         if tg:
             tokens = ask_telegram()
         elif later:

@@ -32,7 +32,7 @@ struct WaitingButton: View {
     @ObservedObject private var liveSessions = LiveSessions.shared
     @ObservedObject private var mode = RemoteMacMode.shared
     @ObservedObject private var alerts = RemoteMacMode.shared.alerts
-    @State private var open = Demo.active && Demo.scene == "waiting-list"
+    @State private var open = Demo.active && Demo.scene.hasPrefix("waiting-")
 
     private var l: L { L(lang) }
 
@@ -154,8 +154,21 @@ private struct WaitingRow: View {
                     if !ask.warning.isEmpty {
                         Text(ask.warning).font(.system(size: 11)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
                     }
+                    // правило Claude Code: Codex таких не понимает
+                    let offer = long || tab.spec.agent != .claude ? nil : ask.offer
+                    if let offer {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(l.t("Правило для «Больше не спрашивать»:", "Rule for “Don't ask again”:"))
+                                .font(.system(size: 11)).foregroundStyle(Ink.muted)
+                            Text(offer.rules.joined(separator: "\n"))
+                                .font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.text2)
+                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     HStack(spacing: 8) {
-                        Spacer()
+                        if let offer { dontAsk(ask, offer) }
+                        Spacer(minLength: 0)
                         if long {
                             PillButton(title: l.t("Посмотреть целиком", "See all of it"), prominent: true, small: true, action: open)
                         } else {
@@ -169,8 +182,33 @@ private struct WaitingRow: View {
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 9).fill(Ink.card))
                 .padding(.leading, 24)
+                // пришел другой запрос: меню, открытое на прежнем, к нему не относится
+                .id(ask.rid)
             }
         }
+    }
+
+    /// Третий ответ: разрешить и записать правило, которое показано над кнопками.
+    private func dontAsk(_ ask: RemoteApproval, _ offer: RemoteApproval.Offer) -> some View {
+        Menu {
+            ForEach(offer.destinations, id: \.self) { place in
+                Button(place == .session ? l.t("Да, до конца сессии", "Yes, until the session ends")
+                                         : l.t("Да, всегда в этом проекте", "Yes, always in this project")) {
+                    if RemoteBridge.shared.approvals.allow(ask.rid, adding: place) { answered = ask.rid }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(l.t("Больше не спрашивать", "Don't ask again"))
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.muted)
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(PillStyle(small: true))
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(l.t("Разрешить и записать правило в Claude Code. Правило предложил он сам, убрать его можно командой /permissions",
+                  "Allow and save the rule in Claude Code. Claude Code suggested it, /permissions removes it"))
     }
 
     private func answer(_ ask: RemoteApproval, _ allow: Bool) {

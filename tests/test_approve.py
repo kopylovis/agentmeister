@@ -720,6 +720,7 @@ class PhoneApprovals(unittest.TestCase):
         req, ans = os.path.join(self.dir, "req"), os.path.join(self.dir, "ans")
         os.makedirs(ans)
         patches = [mock.patch.object(ta, "DIR", os.path.join(self.dir, "tg")),
+                   mock.patch.object(ta.allow_rules, "managed_only", lambda: False),
                    mock.patch.object(ta, "enabled", lambda: False),
                    mock.patch.object(ta, "session_title", lambda p: "Сессия"),
                    mock.patch.object(ta.time, "sleep", lambda s: None),
@@ -775,6 +776,61 @@ class PhoneApprovals(unittest.TestCase):
                 mock.patch.object(ta, "guard_warning", lambda *call: "ключи"), self.app_answers("allow"):
             self.assertEqual(self.hook()["hookSpecificOutput"]["decision"]["behavior"], "allow")
         self.assertEqual(self.seen["warning"], "ключи\nмимо песочницы")
+
+    SUGGESTED = [{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "swift build:*"}], "behavior": "allow",
+                  "destination": "localSettings"}]
+
+    def app_grants(self, destination):
+        """Как приложение после "Да, и больше не спрашивать": к хешам добавлен hash3 с показанным правилом."""
+        orig = remote_approve.request
+
+        def request(rid, *a, **kw):
+            want = orig(rid, *a, **kw)
+            with open(os.path.join(self.req, f"{rid}.json")) as f:
+                self.seen = r = json.load(f)
+            shown = [r[k] for k in ("rid", "sid", "tool", "text", "note", "warning", "project")]
+            tail = [r["cut"], r["title"], r["agent"]]
+            with open(os.path.join(self.ans, f"{rid}.json"), "w") as f:
+                json.dump({"decision": "allow", "hash": remote_approve.digest(*shown), "hash2": remote_approve.digest2(*shown, *tail),
+                           "hash3": remote_approve.digest3(*shown, *tail, destination, (r.get("offer") or {}).get("rules", []))}, f)
+            return want
+        return mock.patch.object(remote_approve, "request", request)
+
+    def build(self, command="swift build", **kw):
+        return payload(tool_input={"command": command}, **dict({"permission_suggestions": self.SUGGESTED}, **kw))
+
+    def test_do_not_ask_again_hands_claude_its_own_rule(self):
+        for where in ("session", "localSettings"):
+            with self.app_grants(where):
+                d = self.hook(self.build())["hookSpecificOutput"]["decision"]
+            self.assertEqual(self.seen["offer"], {"rules": ["Bash(swift build:*)"], "destinations": ["session", "localSettings"]})
+            self.assertEqual(d, {"behavior": "allow", "updatedPermissions": [dict(self.SUGGESTED[0], destination=where)]})
+        with self.app_answers("allow"):  # простое "да" и приложение старее правила не записывают
+            self.assertEqual(self.hook(self.build())["hookSpecificOutput"]["decision"], {"behavior": "allow"})
+
+    def test_no_rule_for_a_held_cut_or_masked_command(self):
+        def no_offer(p, **kw):
+            with self.app_answers("allow"):
+                self.hook(p, **kw)
+            self.assertNotIn("offer", self.seen)
+        no_offer(self.build("cat .env"))
+        self.assertIn(".env", self.seen["warning"])
+        no_offer(self.build("swift build " + "x" * 700))
+        no_offer(self.build("swift build --token abcdef0123456789"))
+        no_offer(self.build("swift build \x1b[2J"))  # управляющий знак не показан
+        self.assertTrue(self.seen["cut"])
+        no_offer(self.build("swift build \u202e#x"))  # с этим знаком команда на экране читается иначе
+        no_offer(self.build("cat .env", tool_name="Monitor"))  # guard держит ее как Bash
+        self.assertIn(".env", self.seen["warning"])
+        no_offer(payload())  # Claude Code ничего не предложил
+        import claude_guard
+        with mock.patch.object(claude_guard, "check", side_effect=RuntimeError):
+            no_offer(self.build())
+        with mock.patch.object(ta, "unsandboxed", lambda *call: "мимо песочницы"):
+            no_offer(self.build())
+        with self.app_answers("allow"):
+            self.codex_hook(lambda: True, self.build(turn_id="t1"))
+        self.assertNotIn("offer", self.seen)
 
     def test_long_russian_plan_and_title_fit_the_app(self):
         """Приложение меряет байты и слишком длинный запрос не показывает совсем."""

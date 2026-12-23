@@ -55,7 +55,15 @@ question says which ones aren't strict and which flags loosen their protection.
   `/autocompact` setting, so it is approximate.
 - When a session asks you something, an amber "2 waiting" button appears in the header. It lists who is waiting on this Mac,
   in other windows and on your other Macs, and which tabs have finished since you last looked. A permission request can be
-  answered Yes or No right in the list. A long one opens in its tab first, so that you see all of it.
+  answered Yes or No right in the list. A long one opens in its tab first, so that you see all of it. Requests get into the
+  list while [remote access](remote.md) is on and at least one device is paired.
+- When Claude Code offers a rule for such a request, the list has "Don't ask again" next to Yes and No, with the exact rule
+  above it, for example `Bash(swift build *)`. "Yes, until the session ends" lasts while this Claude Code is open, and a
+  restart of the tab drops it. "Yes, always in this project" saves the rule in the project's `.claude/settings.local.json`,
+  for a worktree in the main checkout. `/permissions` in Claude Code shows the rules and removes them. There is no such
+  button when guard held the command, when the command isn't shown in full or has something hidden, when Claude Code also
+  wants to change the mode or add a folder, when the rule is too broad (`Bash(python3 *)` allows any code), and for Codex.
+  The phone and Telegram answer only yes or no.
 - ⌘J goes to the next waiting tab, round and round. When no one is waiting, it goes to the next finished one.
 - On a project's screen the right panel belongs to that project: its backlog, parallel tasks and latest commits. ⌘K acts on
   the open project too.

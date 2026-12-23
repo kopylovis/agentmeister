@@ -19,6 +19,7 @@ import os
 import re
 import time
 
+import allow_rules
 from mnrhlib import CACHE, REMOTE_ANSWERS_DIR, UUID_RE, write_json
 
 REQ_DIR = os.path.join(CACHE, "remote", "requests")
@@ -76,6 +77,14 @@ def digest2(rid, sid, tool, text, note, warning, project, cut, title, agent):
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
 
+def digest3(rid, sid, tool, text, note, warning, project, cut, title, agent, destination, rules):
+    """Хеш v3: ответ "да, и больше не спрашивать". К показанному добавлены место и сами правила строками, как их видел
+    пользователь. Тот же счет в приложении: RemoteApproval.digest3, ответ несет его в hash3."""
+    parts = ["agentmeister-approval/3", rid, sid, tool, text, note, warning, project, "1" if cut else "0", title, agent,
+             destination, *rules]
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()
+
+
 def questions_of(inp):
     """Вопросы AskUserQuestion в том виде, в каком их покажет телефон: только нужные поля, строки."""
     out = []
@@ -107,34 +116,53 @@ def shown(tool, inp, render):
     return render(tool, inp, private=True)
 
 
-def request(rid, payload, title, render, warning, project):
-    """Положить запрос для приложения. Возвращает хеш, который ждет хук."""
+def request(rid, payload, title, render, warning, project, offer=None):
+    """Положить запрос для приложения. Возвращает хеши, которые ждет хук: (v1, v2, [(v3, запись правила)]).
+    offer: какие правила можно записать вместе с ответом (allow_rules.offer). К запросу с предупреждением, показанному
+    не целиком или с невидимыми знаками их не прикладываем."""
     tool = str(payload.get("tool_name") or "?")
     text, note, cut = shown(tool, payload.get("tool_input"), render)
     note, warning, project, title = fit(note, NOTE_MAX), fit(warning, WARNING_MAX), fit(project, PROJECT_MAX), fit(title, TITLE_MAX)
     sid = str(payload.get("session_id"))
     req = {"rid": rid, "sid": sid, "tool": tool, "text": text, "note": note, "cut": bool(cut), "warning": warning,
            "project": project, "title": title, "agent": fit(payload.get("agent_type"), AGENT_MAX), "at": time.time()}
+    grants = []
+    # невидимые знаки в самой команде: показано не то, что выполнится
+    plain = all(c.isprintable() or c in "\n\t" for c in text + note)
+    if offer and plain and not cut and not warning and tool not in (QUESTION, PLAN):
+        rules = [allow_rules.text(r) for r in offer["rules"]]
+        req["offer"] = {"rules": rules, "destinations": offer["destinations"]}
+        grants = [(digest3(rid, sid, tool, text, note, warning, project, req["cut"], title, req["agent"], where, rules),
+                   allow_rules.update(offer["rules"], where)) for where in offer["destinations"]]
     os.makedirs(REQ_DIR, exist_ok=True)
     write_json(os.path.join(REQ_DIR, f"{rid}.json"), req)
     return (digest(rid, sid, tool, text, note, warning, project),
-            digest2(rid, sid, tool, text, note, warning, project, req["cut"], title, req["agent"]))
+            digest2(rid, sid, tool, text, note, warning, project, req["cut"], title, req["agent"]), grants)
 
 
 def answer(rid, want):
-    """Ответ приложения на этот самый запрос: {'decision', 'answers'?, 'message'?} или None. want: хеш из request,
-    пара (v1, v2) или строка v1 (host_run). Ответ с hash2 сверяется по v2, без него (приложение старее) по v1."""
+    """Ответ приложения на этот самый запрос: {'decision', 'grant'?, 'answers'?, 'message'?} или None. want: хеши из
+    request или строка v1 (host_run). Ответ с hash2 сверяется по v2, без него (приложение старее) по v1. Ответ с
+    правилом несет hash3: правило хук берет свое, из памяти, а по хешу узнает, что показано и выбрано именно оно."""
     a = _read(os.path.join(ANSWERS_DIR, f"{rid}.json"))
     if a.get("decision") not in DECISIONS or not isinstance(a.get("hash"), str):
         return None
     import secrets
-    want1, want2 = (want, None) if isinstance(want, str) else want
-    if want2 and isinstance(a.get("hash2"), str):
+    want1, want2, grants = (want, None, []) if isinstance(want, str) else want
+    grant = None
+    if "hash3" in a:
+        got = str(a["hash3"]).encode()
+        grant = next((g for h, g in grants if secrets.compare_digest(got, h.encode())), None)
+        if not grant or a["decision"] != "allow":
+            return None
+    elif want2 and isinstance(a.get("hash2"), str):
         if not secrets.compare_digest(a["hash2"].encode(), want2.encode()):
             return None
     elif not secrets.compare_digest(a["hash"].encode(), want1.encode()):
         return None
     out = {"decision": a["decision"]}
+    if grant:
+        out["grant"] = grant
     if isinstance(a.get("answers"), dict):
         out["answers"] = {str(k): str(v)[:ANSWER_MAX] for k, v in a["answers"].items() if isinstance(v, str)}
     if isinstance(a.get("message"), str) and a["message"].strip():
@@ -144,7 +172,8 @@ def answer(rid, want):
 
 def decision(tool, inp, got):
     """Решение хука PermissionRequest по ответу с телефона. У вопроса ответы идут в updatedInput.answers
-    (вопрос → выбранная подпись или свой текст), у плана отказ несет пояснение."""
+    (вопрос → выбранная подпись или свой текст), у плана отказ несет пояснение. Правило, с которым разрешили, идет в
+    updatedPermissions: записывает его сам Claude Code."""
     from mnrhlib import tr
     d = {"behavior": got["decision"]}
     if tool == QUESTION and got["decision"] == "allow":
@@ -153,6 +182,8 @@ def decision(tool, inp, got):
         if not answers:
             return None
         d["updatedInput"] = dict(inp, answers=answers)
+    elif got["decision"] == "allow" and got.get("grant"):
+        d["updatedPermissions"] = [got["grant"]]
     elif got["decision"] == "deny":
         d["message"] = got.get("message") or (
             tr("Пользователь отклонил план на телефоне", "The user rejected the plan on the phone") if tool == PLAN else

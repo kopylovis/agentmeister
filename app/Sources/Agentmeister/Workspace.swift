@@ -181,6 +181,10 @@ final class Workspace: ObservableObject {
                 spec.resumeId = item.session
                 open(spec, select: item.selected ?? false)
             }
+            // сцена waiting-rule: Claude Code просит разрешения и предлагает правило
+            if Demo.scene.hasPrefix("waiting-rule") {
+                tabs.last { $0.spec.agent == .claude && !$0.spec.terminal }?.status = "waiting"
+            }
             // сцена waiting-list: одна вкладка ждет ответа, другая закончила
             if Demo.scene == "waiting-list" {
                 tabs.first { $0.spec.agent == .codex }?.status = "waiting"
