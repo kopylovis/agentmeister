@@ -22,7 +22,7 @@ struct RemotePath: Equatable {
         case .offline(_, true):
             // ретранслятор ответил, что того Mac у него нет, или Mac промолчал
             (toRelay, relay, toMac) = (.on, .on, .broken)
-        case .online:
+        case .online, .alertsOnly:
             (toRelay, relay, toMac, there) = (.on, .on, .on, .on)
         case .connecting, .paused, .locked, .keyLost:
             switch step {

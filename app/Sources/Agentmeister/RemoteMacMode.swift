@@ -209,6 +209,13 @@ final class RemoteMacMode: ObservableObject {
         s.onScreen = { [weak self] tab in
             if let feed = self?.feed, feed.tab == tab { feed.changed() }
         }
+        s.onAlertsOnly = { [weak self, weak s] in
+            guard let self, let s else { return }
+            // вкладок окно не покажет, поэтому пропущенные события виденными не считаем: их дошлет канал уведомлений
+            self.alerts.seen(s.mac, at: nil)
+            self.registerAlerts(s)
+            await self.registering?.value
+        }
         // до сопряжения заметки копились без этого Mac, новыми они не считаются
         notesSeen = max(Int(s.mac.pairedAt), defaults.integer(forKey: Self.seenKey(s.mac)))
         s.$tabs.sink { [weak self] in self?.tabsChanged($0) }.store(in: &sessionWatch)
@@ -222,7 +229,7 @@ final class RemoteMacMode: ObservableObject {
         s.$tabs.combineLatest(s.$connection).map { tabs, connection in
             connection == .online ? MenuBarStatus.sum(tabs.map(RemoteMenuSessions.status)) : .idle
         }.removeDuplicates().sink { [weak self] in self?.menuStatus = $0 }.store(in: &sessionWatch)
-        // заперто или на паузе: сеанса нет, уведомления снова идут своим каналом
+        // заперто, на паузе или не пускают к вкладкам: сеанса нет, уведомления снова идут своим каналом
         s.$connection.map(Self.holds).removeDuplicates().sink { [weak self] in
             guard let self else { return }
             self.busy = $0 ? self.mac?.id : nil
@@ -238,7 +245,7 @@ final class RemoteMacMode: ObservableObject {
     private static func holds(_ c: RemoteMacSession.Connection) -> Bool {
         switch c {
         case .connecting, .online, .offline: true
-        case .paused, .locked, .keyLost: false
+        case .paused, .locked, .keyLost, .alertsOnly: false
         }
     }
 
@@ -315,6 +322,7 @@ final class RemoteMacMode: ObservableObject {
         sessionWatch = []
         session?.onAlert = { _ in }
         session?.onScreen = { _ in }
+        session?.onAlertsOnly = {}
         feed?.stop()
         feed = nil
         session = nil

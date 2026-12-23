@@ -143,7 +143,8 @@ again after the screen locks. To close access, revoke this Mac in the other one'
 device slot, like a phone.
 
 While it connects, the window draws the path from this Mac through the relay to the other one. If the connection fails,
-the break is on the part that didn't answer.
+the break is on the part that didn't answer. If the other Mac allows this one notifications only, the window says so
+and stops trying until you press Retry.
 
 ### Working with its tabs
 

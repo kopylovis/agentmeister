@@ -124,6 +124,9 @@ struct RemoteMenuSessions: View {
         case .keyLost:
             (l.t("Ключ не открывается", "The key can't be opened"), l.t("Этот Mac нужно подключить заново", "This Mac needs pairing again"),
              l.t("В окне", "In the window"), { open(nil) })
+        case .alertsOnly:
+            (l.t("Только уведомления", "Notifications only"), l.t("Права для вкладок меняют на том Mac", "Access to tabs is changed on that Mac"),
+             l.t("Повторить", "Retry"), { session.start() })
         }
     }
 }

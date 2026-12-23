@@ -24,7 +24,7 @@ extension RemoteMacMode {
         let connection: RemoteMacSession.Connection = scene == "remote-mac-connecting" ? .connecting
             : scene == "remote-mac-no-relay" ? .offline(retryIn: 8, noAccess: false)
             : scene == "remote-mac-offline" || scene == "remote-mac-silent" ? .offline(retryIn: 8, noAccess: true)
-            : scene == "remote-mac-locked" ? .locked : .online
+            : scene == "remote-mac-locked" ? .locked : scene == "remote-mac-alerts-only" ? .alertsOnly : .online
         var approvals: [RemoteApproval] = []
         if scene == "remote-mac-question" {
             let options = [["label": l.t("Экспоненциальная пауза", "Exponential backoff"),
