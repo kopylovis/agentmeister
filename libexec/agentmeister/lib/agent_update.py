@@ -373,8 +373,16 @@ def switch_channel(agent, value):
             if code != 0:
                 run_step([b, "install", "--cask", name])
     if code != 0:
-        line = tr(f"claude: канал не сменился (код {code}), остался {name} {before or '?'}",
-                  f"claude: the channel didn't change (exit {code}), still {name} {before or '?'}")
+        now = binary_path(agent)
+        if now and brew_package(os.path.realpath(now), agent):
+            line = tr(f"claude: канал не сменился (код {code}), остался {name} {before or '?'}",
+                      f"claude: the channel didn't change (exit {code}), still {name} {before or '?'}")
+        else:
+            # старый пакет снят, а обратно не встал
+            line = tr(f"claude: канал не сменился (код {code}), и Claude Code из Homebrew сейчас не установлен. "
+                      f"Поставь его: brew install --cask {target}",
+                      f"claude: the channel didn't change (exit {code}), and Claude Code from Homebrew isn't installed now. "
+                      f"Install it: brew install --cask {target}")
         print(line)
         write_status(agent, phase="failed", started=started, command=command, code=code, line=line)
         return code
