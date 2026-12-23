@@ -51,6 +51,30 @@ struct SubscriptionSwitchMenu: View {
     }
 }
 
+/// Меню маршрута вкладки: через какую подписку proxy она идет или напрямую. Любой выбор сначала спрашивает.
+struct TabRouteMenu: View {
+    @EnvironmentObject var backend: Backend
+    @ObservedObject var tab: TerminalTab
+
+    /// Менять есть что: вкладка агента или терминала, а proxy настроен или вкладка уже через него.
+    static func available(_ tab: TerminalTab, proxy: AppState.Proxy?) -> Bool {
+        tab.spec.utility == nil && (tab.spec.proxied || proxy?.configured == true)
+    }
+
+    var body: some View {
+        let l = L(backend.state.lang)
+        Text(l.t("Сейчас ", "Now ") + tab.spec.routeLabel(l, proxy: backend.state.proxy))
+        if !SubscriptionSwitchMenu.options(tab: tab, proxy: backend.state.proxy).isEmpty {
+            SubscriptionSwitchMenu(tab: tab, inline: true)
+        } else if !tab.spec.proxied {
+            Button(l.t("Через proxy…", "Through the proxy…")) { DispatchQueue.main.async { tab.askProxy() } }
+        }
+        if tab.spec.proxied {
+            Button(l.t("Напрямую, без proxy…", "Direct, without the proxy…")) { DispatchQueue.main.async { tab.askDirect() } }
+        }
+    }
+}
+
 /// QR-код и ссылка на сессию Remote Control: открыть ее на телефоне, не ища в списке сессий.
 /// proxied: вкладка идет через proxy. Тогда окно предупреждает, что телефон откроет claude.ai со своего адреса.
 struct RemoteControlQR: View {
@@ -112,12 +136,27 @@ private struct HeaderLabelStyle: LabelStyle {
 
 /// Активная вкладка в заголовке окна: название, папка, ветка и маршрут, справа ее кнопки. Раньше это был отдельный ряд
 /// чипов под вкладками.
+/// Сколько места у шапки. Шире своей колонки она быть не должна: иначе вся средняя часть окна уезжает под боковую панель.
+enum HeaderDensity {
+    case full
+    /// Поиск, новая сессия и Heads up без слов.
+    case compact
+    /// Еще и редкие кнопки вкладки в меню «…», а от контекста только процент.
+    case tight
+
+    /// Ширина названия вкладки, при которой ступень еще годится.
+    var title: CGFloat { self == .full ? 190 : self == .compact ? 140 : 70 }
+}
+
 struct InfoBar: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     @ObservedObject var tab: TerminalTab
+    var density = HeaderDensity.full
     @Environment(\.openSettings) private var openSettings
+    /// Процент на полоске контекста, переключатель в ее меню.
+    @AppStorage("contextPercent") private var showPercent = true
     /// Ветку только что скопировали: чип полторы секунды показывает "Скопировано".
     @State private var copied = false
     /// Ветка папки сейчас, из .git/HEAD. Читается вне главного потока раз в 5 секунд, пока строка видна,
@@ -292,9 +331,9 @@ struct InfoBar: View {
                 Button(l.t("Открыть папку в Finder", "Open the folder in Finder")) { revealFolder() }
                 Button(l.t("Скопировать путь", "Copy path")) { copy(tab.spec.projectPath) }
             }
+            .frame(idealWidth: density.title, maxWidth: .infinity, alignment: .leading)
             .layoutPriority(1)
-            Spacer(minLength: 0)
-            SessionHeadsUpChip(tab: tab)
+            SessionHeadsUpChip(tab: tab, compact: density != .full)
                 .fixedSize()
             controls
                 .fixedSize()
@@ -371,11 +410,11 @@ extension InfoBar {
                     }
                 }
             }
-            if tab.spec.utility == nil {
+            if tab.spec.utility == nil, density != .tight {
                 Button {
                     tab.setAwake(!tab.spec.awake)
                 } label: {
-                    Label(l.t("Не спать", "Stay awake"), systemImage: "timer")
+                    Label(l.t("Не спать", "Stay awake"), systemImage: tab.spec.awake ? "cup.and.saucer.fill" : "cup.and.saucer")
                 }
                 .buttonStyle(ChipStyle(on: tab.spec.awake, iconOnly: true))
                 .accessibilityLabel(l.t("Не спать", "Stay awake"))
@@ -388,38 +427,52 @@ extension InfoBar {
             if tab.spec.agent == .ori, tab.spec.utility == nil, let session = tab.oriSession {
                 oriChip(session)
             }
-            // перезапуск той же сессии тем же маршрутом. Напрямую уходят только из меню вкладки, с вопросом:
-            // кнопка рядом с перезапуском снимала бы proxy одним случайным нажатием
-            Button { tab.askRestart() } label: { Label(l.restart, systemImage: "arrow.clockwise") }
-                .buttonStyle(ChipStyle(iconOnly: true))
-                .accessibilityLabel(l.restart)
-                .help(restartHelp)
-            if tab.spec.utility == nil {
-                // обратно на proxy можно одной кнопкой: это безопасная сторона
-                if !tab.spec.proxied {
-                    let title = l.t("Перезапустить через proxy", "Restart via proxy")
-                    Button { tab.askProxy() } label: { Label(title, systemImage: "shield") }
-                        .buttonStyle(ChipStyle(iconOnly: true))
-                        .accessibilityLabel(title)
-                        .help(tab.spec.agent == .agy ? l.t("Открыть новую сессию Antigravity", "Open a new Antigravity session")
-                              : title + ". " + l.t("Та же сессия в песочнице, сеть через mihomo", "The same session in the sandbox, network through mihomo"))
-                }
-                if !SubscriptionSwitchMenu.options(tab: tab, proxy: backend.state.proxy).isEmpty {
-                    let route = tab.spec.proxied ? tab.spec.routeLabel(l, proxy: backend.state.proxy) : l.t("Подписка", "Subscription")
+            if density == .tight {
+                moreMenu
+            } else {
+                Button { tab.askRestart() } label: { Label(l.restart, systemImage: "arrow.clockwise") }
+                    .buttonStyle(ChipStyle(iconOnly: true))
+                    .accessibilityLabel(l.restart)
+                    .help(restartHelp)
+                if TabRouteMenu.available(tab, proxy: backend.state.proxy) {
+                    let route = tab.spec.routeLabel(l, proxy: backend.state.proxy)
                     Menu {
-                        SubscriptionSwitchMenu(tab: tab, inline: true)
+                        TabRouteMenu(tab: tab)
                     } label: {
-                        Label(route, systemImage: "point.3.connected.trianglepath.dotted")
+                        Label(l.t("Сменить маршрут", "Change the route"), systemImage: "arrow.left.arrow.right")
                     }
                     .menuStyle(.button)
                     .buttonStyle(ChipStyle(iconOnly: true))
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .accessibilityLabel(route)
-                    .help(route + ". " + l.t("Перезапустить вкладку через другую подписку proxy", "Restart the tab through another proxy subscription"))
+                    .accessibilityLabel(l.t("Сменить маршрут", "Change the route"))
+                    .accessibilityValue(route)
+                    .help(l.t("Сменить маршрут. Сейчас ", "Change the route. Now ") + route)
                 }
             }
         }
+    }
+
+    /// В тесном окне сюда уходят «не спать», перезапуск и маршрут.
+    private var moreMenu: some View {
+        Menu {
+            if tab.spec.utility == nil {
+                Toggle(l.t("Не спать", "Stay awake"), isOn: Binding(get: { tab.spec.awake }, set: { tab.setAwake($0) }))
+            }
+            // вопрос задаем, когда меню уже закрылось
+            Button(l.restart + "…") { DispatchQueue.main.async { tab.askRestart() } }
+            if TabRouteMenu.available(tab, proxy: backend.state.proxy) {
+                Menu(l.t("Маршрут", "Route")) { TabRouteMenu(tab: tab) }
+            }
+        } label: {
+            Label(l.t("Еще", "More"), systemImage: "ellipsis")
+        }
+        .menuStyle(.button)
+        .buttonStyle(ChipStyle(on: tab.spec.awake, iconOnly: true))
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(l.t("Еще", "More"))
+        .help(l.t("Не спать, перезапуск и маршрут", "Stay awake, restart and route"))
     }
 
     /// Полоска заполнения окна модели, цифры в подсказке. Если окно неизвестно, вместо полоски число токенов.
@@ -454,13 +507,16 @@ extension InfoBar {
         let over = usage.over
         let numbers = SessionContext.short(usage.used) + (usage.size.map { " / " + SessionContext.short($0) } ?? "")
         return Chip(foreground: over ? Ink.amber : Ink.text2, action: tab.running && tab.sessionId != nil ? { contextOpen = true } : nil) {
-            if let size = usage.size {
-                Capsule().fill(Ink.hairline)
-                    .frame(width: 36, height: 4)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(over ? Ink.amberDot : Ink.text2.opacity(0.6))
-                            .frame(width: 36 * min(1, Double(usage.used) / Double(size)), height: 4)
-                    }
+            if let size = usage.size, let percent = usage.percent {
+                if density != .tight || !showPercent {
+                    Capsule().fill(Ink.hairline)
+                        .frame(width: 36, height: 4)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(over ? Ink.amberDot : Ink.text2.opacity(0.6))
+                                .frame(width: 36 * min(1, Double(usage.used) / Double(size)), height: 4)
+                        }
+                }
+                if showPercent { Text("\(percent)%").monospacedDigit() }
             } else {
                 Text(numbers).monospacedDigit()
             }
