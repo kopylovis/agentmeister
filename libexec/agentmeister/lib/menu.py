@@ -102,7 +102,7 @@ def fit_hint(hint, w):
 
 def write_all(fd, text):
     """Записать все: кадр с картинками весит десятки килобайт, и os.write может взять только часть."""
-    write_bytes(fd, text.encode())
+    write_bytes(fd, text.encode("utf-8", "replace"))
 
 
 def write_bytes(fd, data):

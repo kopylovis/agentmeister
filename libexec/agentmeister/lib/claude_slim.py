@@ -11,6 +11,7 @@ import uuid
 
 from claude_search import agent_files
 from mnrhlib import CACHE, tilde, tr
+from session_store import dump
 
 BACKUPS = os.path.join(CACHE, "slim-backup")
 BACKUP_DAYS = 14
@@ -159,10 +160,6 @@ def slim_line(o, stats):
         if isinstance(att.get("prompt"), list):
             o = dict(o, attachment=dict(att, prompt=slim_blocks(att["prompt"], stats)))
     return o
-
-
-def dump(o):
-    return json.dumps(o, ensure_ascii=False, separators=(",", ":"))
 
 
 def write_slim(src, dst, info, prot, rename=None):

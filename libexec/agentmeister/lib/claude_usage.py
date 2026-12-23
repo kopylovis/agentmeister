@@ -16,7 +16,7 @@ import time
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import HOME, has_flag, tr, write_json  # noqa: E402
+from mnrhlib import HOME, has_flag, tr, whole, write_json  # noqa: E402
 import claude_search  # noqa: E402
 
 from mnrhlib import CACHE_HOME, CONFIG_HOME, STATE_HOME, app_dir  # noqa: E402
@@ -203,7 +203,7 @@ def read_file(data, key, path, st):
                 c = CWD.search(raw)
                 if c:
                     try:
-                        data["cwd"] = json.loads(b'"' + c.group(1) + b'"')
+                        data["cwd"] = whole(json.loads(b'"' + c.group(1) + b'"'))
                     except ValueError:
                         pass
             note_title(data, raw)
@@ -243,7 +243,7 @@ def note_title(data, raw):
             except ValueError:
                 return
             if isinstance(o, dict) and o.get(field):
-                data[key] = o[field]
+                data[key] = whole(o[field])
             return
 
 

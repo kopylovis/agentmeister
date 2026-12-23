@@ -7,7 +7,7 @@ import shlex
 from datetime import datetime
 
 import stemmer
-from mnrhlib import CLAUDE_HOME, HOME, UUID_RE, tilde, tr, write_json
+from mnrhlib import CLAUDE_HOME, HOME, UUID_RE, tilde, tr, whole, write_json
 
 CLAUDE = CLAUDE_HOME
 PROJECTS = os.path.join(CLAUDE, "projects")
@@ -189,12 +189,12 @@ def index_line(data, raw):
     for k, field, key in (("custom-title", "customTitle", "custom"), ("ai-title", "aiTitle", "ai"),
                           ("last-prompt", "lastPrompt", "prompt")):
         if kind == k and isinstance(o.get(field), str) and o[field]:
-            data[key] = o[field]
+            data[key] = whole(o[field])
     if data["cwd"] is None and isinstance(o.get("cwd"), str) and o["cwd"]:
-        data["cwd"] = o["cwd"]
+        data["cwd"] = whole(o["cwd"])
     ts = o.get("timestamp") if isinstance(o.get("timestamp"), str) else None
     for role, text in extract(o):
-        data["msgs"].append([role, ts, text])
+        data["msgs"].append([role, ts, whole(text)])
         if ts:
             data["first"] = data["first"] or ts
             data["last"] = ts
@@ -219,7 +219,7 @@ def refresh():
 def title(sid, data):
     try:
         with open(os.path.join(os.path.dirname(data["path"]), sid, "custom-title.json")) as f:
-            custom = json.load(f).get("customTitle")
+            custom = whole(json.load(f).get("customTitle"))
             if custom:
                 return custom
     except (OSError, ValueError, AttributeError):

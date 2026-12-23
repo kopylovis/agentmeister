@@ -439,6 +439,7 @@ def usage():
 
 
 def main(argv):
+    mnrhlib.soft_stdout()
     limit, as_json = 20, False
     args = list(argv)
     while args:

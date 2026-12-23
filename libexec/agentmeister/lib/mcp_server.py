@@ -9,7 +9,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CM, HOME, lang, tilde, tr  # noqa: E402
+from mnrhlib import CM, HOME, lang, soft_stdout, tilde, tr  # noqa: E402
 from claude_proc import RestartError, current_sid  # noqa: E402
 from claude_restart import restart, slim_current  # noqa: E402
 import claude_open  # noqa: E402
@@ -300,6 +300,7 @@ def lines_from(fd, carry=b""):
 
 
 def mcp():
+    soft_stdout()  # send() молчит про ошибки записи, и вызов инструмента остался бы без ответа
     out_lock = threading.Lock()
     calls = []  # потоки tools/call, которые ещё работают
 

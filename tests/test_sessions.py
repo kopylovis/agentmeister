@@ -522,6 +522,69 @@ class LinkCopies(unittest.TestCase):
         """)
 
 
+class HalfEmoji(unittest.TestCase):
+    """Текст, обрезанный посередине эмодзи: такая строка в UTF-8 не пишется."""
+    HALF = """
+        import claude_search as search, claude_sessions as cs, claude_usage as usage, session_store as s
+        half = json.loads('"cut \\\\ud83d"')
+        def bad(sid, *lines):
+            with open(os.path.join(pdir, sid + ".jsonl"), "a") as f:
+                f.writelines(json.dumps(l) + "\\n" for l in lines)
+        bad(ids["real"], {"type": "ai-title", "aiTitle": half}, {"type": "last-prompt", "lastPrompt": half},
+            {"type": "user", "timestamp": "2026-01-01T00:00:00Z", "message": {"content": half}},
+            {"type": "assistant", "timestamp": "2026-01-01T00:00:01Z", "message": {"id": "m", "model": "x",
+             "usage": {"output_tokens": 1}, "content": [{"type": "tool_use", "name": "Bash", "input": {"command": half}}]}})
+    """
+
+    def check(self, code):
+        r, _ = with_sessions(textwrap.dedent(self.HALF) + textwrap.dedent(code))
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        return r.stdout
+
+    def test_everything_read_from_a_transcript_can_be_written(self):
+        self.check("""
+            import app_state
+            from pathlib import Path
+            real = s.by_id(ids["real"])[0]
+            for value in (real, app_state.sessions(), cs.details(real), usage.report(days=0),
+                          search.read(ids["real"]), search.search("cut"), search.update(ids["real"], real["path"])):
+                json.dumps(value, ensure_ascii=False, default=str).encode("utf-8")
+            assert real["title"] == "cut ?", real["title"]
+            os.makedirs(os.path.join(pdir, ids["other"]))
+            with open(os.path.join(pdir, ids["other"], "custom-title.json"), "w") as f:
+                json.dump({"customTitle": half}, f)
+            assert s.by_id(ids["other"])[0]["title"] == "cut ?"
+            import claude_live
+            claude_live.row({"name": half}).encode("utf-8")  # название открытой сессии для agentmeister ps
+            assert search.title(ids["other"], {"path": os.path.join(pdir, ids["other"] + ".jsonl")}) == "cut ?"
+        """)
+
+    def test_list_prints_such_a_session(self):
+        out = self.check("""
+            sys.argv = ["sessions", "-l"]
+            print(cs.main())
+        """)
+        self.assertIn("cut ?", out)
+
+    def test_output_survives_what_slipped_through(self):
+        self.check("""
+            import io, menu, mnrhlib
+            r, w = os.pipe()
+            menu.write_all(w, "a" + half)
+            assert os.read(r, 100) == b"acut ?"
+            raw = io.BytesIO()
+            real, sys.stdout = sys.stdout, io.TextIOWrapper(raw, encoding="utf-8")
+            mnrhlib.soft_stdout()
+            json.dump({"title": half}, sys.stdout, ensure_ascii=False)
+            sys.stdout.flush()
+            got, sys.stdout = raw.getvalue(), real
+            assert json.loads(got) == {"title": "cut ?"}, got
+            sys.stdout = io.StringIO()
+            mnrhlib.soft_stdout()  # у подмененного вывода настройки нет
+            sys.stdout = real
+        """)
+
+
 class Lookup(unittest.TestCase):
     def test_by_id_matches_load(self):
         r, _ = with_sessions("""

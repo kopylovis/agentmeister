@@ -202,6 +202,16 @@ class SideFolder(unittest.TestCase):
             with open(p) as f:
                 self.assertEqual(f.read(), self.agent_text)
 
+    def test_line_with_half_an_emoji_is_compacted(self):
+        with open(self.path) as f:
+            rows = [json.loads(raw) for raw in f]
+        rows[0]["message"]["content"] = "z" * 30000 + "\ud83d"
+        with open(self.path, "w") as f:
+            f.writelines(json.dumps(o) + "\n" for o in rows)
+        self.assertEqual(slim.apply(self.path, self.sid)["changed"], 1)
+        with open(self.path) as f:
+            self.assertTrue(json.loads(f.readline())["message"]["content"].endswith("z\ud83d"))
+
     def test_context_tokens(self):
         self.assertEqual(slim.context_tokens(self.path), 250005)
         with open(self.path, "a") as f:
