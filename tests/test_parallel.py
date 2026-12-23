@@ -336,6 +336,25 @@ class ParallelPr(ParallelFixture):
             self.assertTrue(os.path.exists(os.path.join(path, "wip.txt")), action)
         self.assertIn("незакоммичено ?", p.listing(self.root)[0])
 
+    def test_untracked_files_hidden_by_git_settings_still_count(self):
+        path = self.task()
+        sh(self.root, "config", "status.showUntrackedFiles", "no")
+        with open(os.path.join(path, "new.txt"), "w") as f:
+            f.write("not in git\n")
+        self.assertEqual([e["dirty"] for e in p.entries(self.root)], [1])
+        for action in ("merge", "drop", "pr"):
+            text, bad = p.handle("parallel_finish", {"branch": "fix", "action": action, "project": self.root})
+            self.assertTrue(bad, text)
+            self.assertTrue(os.path.exists(os.path.join(path, "new.txt")), action)
+        self.assertEqual(self.calls(), [])
+
+    def test_untracked_files_in_the_main_folder_do_not_block_a_merge(self):
+        self.task()
+        with open(os.path.join(self.root, "note.txt"), "w") as f:
+            f.write("mine\n")
+        text, bad = p.finish("fix", "merge", self.root)
+        self.assertFalse(bad, text)
+
     def test_unknown_action_deletes_nothing(self):
         path = self.task()
         for action in ("Drop", "", None):
