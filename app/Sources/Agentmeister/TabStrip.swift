@@ -550,7 +550,7 @@ struct TabMenu: View {
         let claude = tab.spec.utility == nil && tab.spec.agent == .claude
         Button(l.restart) { tab.askRestart() }
         if claude && tab.sessionId != nil {
-            Button(l.slim) { tab.slim(note: l.slimming) }
+            Button(l.slim) { tab.askSlim() }
             Button(l.rename + "…") { ui.renaming = tab }
         }
         if tab.spec.utility == nil {

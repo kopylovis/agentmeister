@@ -46,8 +46,8 @@ question says which ones aren't strict and which flags loosen their protection.
 
 - The window header shows the open tab: its title, then the folder, branch and route, Heads up notes and the tab's controls.
 - Every tab shows the country of its route next to the project, for example KZ, or direct. The tooltip has the full route.
-- A restart, another subscription, a switch to or from the proxy and strict mode ask first: what stops and which route comes
-  next. Esc cancels, Enter does nothing.
+- A restart, Slim, Fresh start, another subscription, a switch to or from the proxy and strict mode ask first: what stops
+  and which route comes next. Esc cancels, Enter does nothing.
 - The tab's buttons in the header: phone, stay awake (a cup), context with its percentage, restart and route (two arrows). In
   a narrow window the rarely used ones move to the "…" menu.
 - A click on the context opens the condense menu. It also shows the mark at which Claude Code condenses the conversation on

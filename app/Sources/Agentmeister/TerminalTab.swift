@@ -742,7 +742,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// Пока команда идет, во вкладке видно, что происходит.
     private func whileStopped(_ note: String, _ args: [String], then: @escaping @MainActor ((ok: Bool, text: String)) -> Void) {
         // команда идет только после выхода агента: иначе Claude Code еще дописывает переписку
-        afterStop {
+        let started = afterStop {
             self.commandFailed = nil
             self.view.feed(text: "\r\n\u{1b}[2m" + note + "\u{1b}[0m\r\n")
             let command = self.runCommand
@@ -754,6 +754,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
                 }
             }
         }
+        // вкладка в этот момент перезапускалась: молча это выглядело бы выполненным
+        if !started { NSSound.beep() }
     }
 
     /// Команда над сессией вкладки не прошла: сессию не удалили или не сжали. Вкладка говорит об этом баннером.
@@ -885,7 +887,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
 
     /// Новая сессия в той же вкладке. Нынешняя остается в списке сессий.
     func fresh() {
-        afterStop(keepsSession: false) { self.startFresh() }
+        if !afterStop(keepsSession: false, { self.startFresh() }) { NSSound.beep() }
     }
 
     private func startFresh() {

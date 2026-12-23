@@ -264,13 +264,13 @@ struct TabInspector: View {
         if claude && tab.sessionId != nil {
             tiles.append(ActionTile(icon: "arrow.down.right.and.arrow.up.left", title: l.slim,
                                     hint: l.t("убрать старые скриншоты и длинные выводы", "drop old screenshots and long outputs")) {
-                tab.slim(note: l.slimming)
+                tab.askSlim()
             })
         }
         if tab.spec.utility == nil {
             tiles.append(ActionTile(icon: "sparkles", title: l.t("С чистого листа", "Fresh start"),
                                     hint: l.t("пустой контекст, эта сессия останется в /resume", "empty context, this one stays in /resume")) {
-                tab.fresh()
+                tab.askFresh()
             })
         }
         if claude {
