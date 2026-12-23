@@ -91,8 +91,8 @@ More subscriptions can be added next to the main one. Each gets its own name and
 ```bash
 agentmeister proxy add home 'https://…/sub/…' --country KZ   # same --country and --only as setup
 agentmeister proxy list                                       # names, ports and -x flags
-agentmeister kcalm -x home                                    # only through home, no switching
-agentmeister kcalm -x                                         # through all of them in order
+agentmeister orbit -x home                                    # only through home, no switching
+agentmeister orbit -x                                         # through all of them in order
 ```
 
 Plain `-x` uses the subscriptions in order (the cascade). The main one goes first, and the next one only when no

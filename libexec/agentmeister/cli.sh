@@ -78,7 +78,7 @@ Start
   agentmeister ... -x --no-strict  not strict, even with proxy strict on
   agentmeister ... --new           new session, don't offer saved ones
   agentmeister ... -i              nothing written to disk: no transcript, no prompt history
-  agentmeister ... -- <args>       arguments for claude: agentmeister kcalm -- --continue
+  agentmeister ... -- <args>       arguments for claude: agentmeister orbit -- --continue
   agentmeister sessions            saved sessions: resume, move, delete (sessions -h)
   agentmeister ps                  running sessions: who is waiting for a reply, jump to the tab
   agentmeister restore             reopen sessions that were open before a reboot or crash
@@ -159,7 +159,7 @@ EOF
   agentmeister ... -x --no-strict  не строго, даже при включенном proxy strict
   agentmeister ... --new           новая сессия, не предлагать сохраненные
   agentmeister ... -i              без записи на диск: ни переписки, ни истории промптов
-  agentmeister ... -- <аргументы>  аргументы для claude: agentmeister kcalm -- --continue
+  agentmeister ... -- <аргументы>  аргументы для claude: agentmeister orbit -- --continue
   agentmeister sessions            сохраненные сессии: продолжить, перенести, удалить (sessions -h)
   agentmeister ps                  запущенные сессии: кто ждет ответа, перейти во вкладку
   agentmeister restore             вернуть сессии, открытые до перезагрузки или сбоя

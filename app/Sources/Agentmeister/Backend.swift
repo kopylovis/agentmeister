@@ -384,7 +384,7 @@ struct AppState: Decodable, Equatable {
             return subscriptions?.first { $0.name == subscription }?.port
         }
 
-        /// Выход вкладки: страна и протокол ("GE, vless") и IP сервера, у каскада общие, у вкладки через одну
+        /// Выход вкладки: страна и протокол ("KZ, vless") и IP сервера, у каскада общие, у вкладки через одну
         /// подписку из ее порта. Nil, если выход неизвестен.
         func exitHop(for subscription: String?) -> (title: String, ip: String?)? {
             var country = exit, proto = self.protocol, address = ip
@@ -397,7 +397,7 @@ struct AppState: Decodable, Equatable {
             return (title, address.flatMap { $0.isEmpty ? nil : $0 })
         }
 
-        /// Выход для коротких подписей: страна и IP сервера без протокола, "GE 185.163.203.91". Nil, если неизвестен.
+        /// Выход для коротких подписей: страна и IP сервера без протокола, "KZ 203.0.113.24". Nil, если неизвестен.
         func exitShort(for subscription: String?) -> String? {
             var country = exit, address = ip
             if let subscription {

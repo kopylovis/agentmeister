@@ -120,7 +120,7 @@ and `/slim <id>` slims one of them.
 ## Searching past sessions
 
 Claude gets the same search as `agentmeister sessions search` through the MCP tools `session_search` and
-`session_read`. Ask "how did we set up RuStore signing in sightra?" and Claude finds it in past sessions and reads the
+`session_read`. Ask "how did we set up RuStore signing in recipes?" and Claude finds it in past sessions and reads the
 right spot.
 
 The index covers your prompts, Claude's answers, the commands it ran (`$ …`, or the file or pattern for other tools),
@@ -153,7 +153,7 @@ including through `/forget` and `sessions rm`, its index goes with it.
 
 `agentmeister usage [--days N] [--project P] [--top N]` reports local Claude Code and Codex usage over the last N days
 (7 by default, today included; `--days 0` means all time). Claude gets the same report through the `usage_report` MCP
-tool ("how many tokens did kcalm take this week?").
+tool ("how many tokens did orbit take this week?").
 
 <img src="screenshots/settings-usage-dark.png#gh-dark-mode-only" width="900" alt="Usage by project, model and day"><img src="screenshots/settings-usage-light.png#gh-light-mode-only" width="900" alt="Usage by project, model and day">
 
@@ -253,7 +253,7 @@ deletes it. The model doesn't see it. That's why `/forget` starts the new sessio
 
 ## Opening Claude in another project
 
-Ask "open Claude in kcalm", and Claude uses the `open_claude` tool. Without a project it returns the list of projects
+Ask "open Claude in orbit", and Claude uses the `open_claude` tool. Without a project it returns the list of projects
 (branch, last commit) and modes to the chat, and Claude asks which one. Then it opens a tab in the current iTerm2
 window or a new Terminal window with `agentmeister <project> -k|-n`. Use `placement: window` for a separate iTerm2
 window. From a tab of the Agentmeister app the session opens as a new app tab instead.

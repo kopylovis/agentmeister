@@ -20,7 +20,7 @@ To take a newer tag:
 git -C ~/Developer/kitmeister archive v0.16.0 kitmeister-web/kit.css kitmeister-web/fonts | tar -x --strip-components=1 -C remote/page/kit && echo v0.16.0 > remote/page/kit/VERSION
 ```
 
-It is served by nginx in the relay container (CT 120, `/var/www/phone`, config in the homelab repo). To update:
+It is served by nginx in the relay container, from `/var/www/phone`. To update:
 
 ```sh
 COPYFILE_DISABLE=1 tar --no-xattrs -C remote/page --exclude=./README.md -cf - . | ssh <host> 'cat > /tmp/phone.tar && pct push <id> /tmp/phone.tar /tmp/phone.tar'

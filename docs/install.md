@@ -65,7 +65,7 @@ brew install kopylovis/tap/agentmeister
 agentmeister
 ```
 
-The formula also installs mihomo for `agentmeister -x` and `am`, a short name for `agentmeister`. `am kcalm`, `am ps`
+The formula also installs mihomo for `agentmeister -x` and `am`, a short name for `agentmeister`. `am orbit`, `am ps`
 and `am proxy` work the same. If `am` is missing, `agentmeister alias on` or the "Short name am" menu item adds it.
 Neither touches an `am` that belongs to another program, and `agentmeister alias off` removes only its own.
 

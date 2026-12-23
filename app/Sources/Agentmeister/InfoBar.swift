@@ -224,7 +224,7 @@ struct InfoBar: View {
     private var routeHelp: String {
         // порт этой вкладки: у вкладки только через одну подписку он свой
         let port = backend.state.proxy?.port(for: tab.spec.subscription) ?? backend.state.proxy?.port ?? 17890
-        // куда вкладка выходит в конце маршрута: " → GE, vless 185.163.203.91", пусто, если выход неизвестен
+        // куда вкладка выходит в конце маршрута: " → KZ, vless 203.0.113.24", пусто, если выход неизвестен
         let exitHop = backend.state.proxy?.exitHop(for: tab.spec.subscription)
         let exit = exitHop.map { " → " + ([$0.title, $0.ip].compactMap { $0 }.joined(separator: " ")) } ?? ""
         if tab.spec.utility != nil {

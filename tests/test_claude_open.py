@@ -109,27 +109,27 @@ class ShellLine(unittest.TestCase):
 class HostOpenCommand(unittest.TestCase):
     def test_defaults_and_flags(self):
         loose = {"proxy": True, "strict": False, "flags": []}
-        cmd = claude_open.host_open_command(["kcalm"], loose)
-        self.assertEqual(cmd[1:], ["open", "kcalm", "-k", "-x", "--new"])
-        cmd = claude_open.host_open_command(["kcalm", "-n", "-i", "--new", "--", "--continue", "-d"], loose)
-        self.assertEqual(cmd[1:], ["open", "kcalm", "-n", "-x", "--new", "-i", "--", "--continue", "-d"])
+        cmd = claude_open.host_open_command(["orbit"], loose)
+        self.assertEqual(cmd[1:], ["open", "orbit", "-k", "-x", "--new"])
+        cmd = claude_open.host_open_command(["orbit", "-n", "-i", "--new", "--", "--continue", "-d"], loose)
+        self.assertEqual(cmd[1:], ["open", "orbit", "-n", "-x", "--new", "-i", "--", "--continue", "-d"])
 
     def test_strictness_comes_from_the_runner(self):
         # клиент строгой сессии промолчал про --strict, а о неизвестном клиенте исполнитель ничего не знает
         for record in ({"proxy": True, "strict": True, "flags": []}, None):
             with self.subTest(record=record):
-                self.assertEqual(claude_open.host_open_command(["kcalm", "--", "hi"], record)[1:],
-                                 ["open", "kcalm", "-k", "-x", "--strict", "--new", "--", "hi"])
-        self.assertNotIn("--strict", claude_open.host_open_command(["kcalm"], vouched=True))
+                self.assertEqual(claude_open.host_open_command(["orbit", "--", "hi"], record)[1:],
+                                 ["open", "orbit", "-k", "-x", "--strict", "--new", "--", "hi"])
+        self.assertNotIn("--strict", claude_open.host_open_command(["orbit"], vouched=True))
 
     def test_loosening_claude_flags_are_refused(self):
         for tail in (["--dangerously-skip-permissions"], ["--settings", "/tmp/s.json"], ["hi", "--mcp-config=/tmp/m.json"],
                      ["--permission-mode", "bypassPermissions"]):
             with self.subTest(tail=tail), self.assertRaisesRegex(ValueError, tail[-2] if len(tail) > 1 and tail[0] != "hi" else tail[-1]):
-                claude_open.host_open_command(["kcalm", "--", *tail])
+                claude_open.host_open_command(["orbit", "--", *tail])
 
     def test_refuses(self):
-        for argv in ([], ["--", "x"], ["kcalm", "-d"], ["kcalm", "--direct"], ["kcalm", "--bogus"], ["a", "b"]):
+        for argv in ([], ["--", "x"], ["orbit", "-d"], ["orbit", "--direct"], ["orbit", "--bogus"], ["a", "b"]):
             with self.subTest(argv=argv), self.assertRaises(ValueError):
                 claude_open.host_open_command(argv)
 

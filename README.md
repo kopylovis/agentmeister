@@ -98,8 +98,8 @@ Install the iPhone app [from TestFlight](https://testflight.apple.com/join/vsGDy
 Run `agentmeister` without arguments to get a menu. These commands are used most often.
 
 ```
-agentmeister kcalm          open Claude Code in a project, the start of its name is enough
-agentmeister kcalm -x       the same through the proxy
+agentmeister orbit          open Claude Code in a project, the start of its name is enough
+agentmeister orbit -x       the same through the proxy
 agentmeister sessions       resume, search, move or delete saved sessions
 agentmeister ps             running sessions and the ones waiting for you
 agentmeister restore        reopen sessions after a reboot

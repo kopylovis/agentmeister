@@ -57,11 +57,11 @@ enum Demo {
         }
         if args.starts(with: ["proxy", "test"]) {
             let head = ru
-                ? "✓ настроен: ~/.config/agentmeister/proxy/config.yaml, порт 17890\n✓ mihomo 1.19.34 из Homebrew\n✓ mihomo запущен (pid 81091), сессий через proxy 2\n✓ сторож сети запущен\n  При запуске mihomo взял сервер Georgia-georgia, протокол vless\n"
-                : "✓ set up: ~/.config/agentmeister/proxy/config.yaml, port 17890\n✓ mihomo 1.19.34 from Homebrew\n✓ mihomo is running (pid 81091), proxied sessions 2\n✓ the network watcher is running\n  At start mihomo used server Georgia-georgia, protocol vless\n"
+                ? "✓ настроен: ~/.config/agentmeister/proxy/config.yaml, порт 17890\n✓ mihomo 1.19.34 из Homebrew\n✓ mihomo запущен (pid 81091), сессий через proxy 2\n✓ сторож сети запущен\n  При запуске mihomo взял сервер kz-almaty-1, протокол vless\n"
+                : "✓ set up: ~/.config/agentmeister/proxy/config.yaml, port 17890\n✓ mihomo 1.19.34 from Homebrew\n✓ mihomo is running (pid 81091), proxied sessions 2\n✓ the network watcher is running\n  At start mihomo used server kz-almaty-1, protocol vless\n"
             if scene == "command-running" { return (head, 0) }
-            return (head + (ru ? "✓ напрямую не открылось, через proxy 185.163.203.91 (GE)\n"
-                               : "✓ direct didn't open, via proxy 185.163.203.91 (GE)\n"), 0)
+            return (head + (ru ? "✓ напрямую не открылось, через proxy 203.0.113.24 (KZ)\n"
+                               : "✓ direct didn't open, via proxy 203.0.113.24 (KZ)\n"), 0)
         }
         if args.starts(with: ["notify", "telegram", "setup"]) {
             if scene == "telegram-shared" && !args.contains("--force") {

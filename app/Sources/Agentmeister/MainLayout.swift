@@ -314,7 +314,7 @@ struct SidebarRail: View {
         return (tabs.count + others.count, status)
     }
 
-    /// Две буквы проекта: "Ag" для agentmeister, "TM" для tossling-mobile.
+    /// Две буквы проекта: "Ag" для agentmeister, "OI" для orbit-ios.
     private func initials(_ name: String) -> String {
         let parts = name.split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == "." || $0 == " " })
         if parts.count >= 2, let a = parts[0].first, let b = parts[1].first { return (String(a) + String(b)).uppercased() }
