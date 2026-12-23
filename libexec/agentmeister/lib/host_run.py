@@ -17,6 +17,7 @@
 """
 import fcntl
 import hashlib
+import io
 import json
 import os
 import re
@@ -55,10 +56,14 @@ CONFIRM_TIMEOUT = 120
 # сюда писать не может, как и в папку ответов приложения (remote_approve.ANSWERS_DIR), поэтому ни запрос, ни ответ
 # из песочницы не подделать.
 PHONE_DIR = os.path.join(STATE, "phone")
+# Просьбы сессий открыть вкладку в приложении Agentmeister. Кладет их сюда исполнитель, а сессия в песочнице не может:
+# поэтому приложение верит полю asker, по нему и берутся вкладка и строгость.
+APP_OPEN = os.path.join(STATE, "app-open")
+APP_ANSWER_MAX = 180  # дольше ответа приложения не ждем, что бы ни попросила сессия
 RESERVED = ("list", "status", "serve", "stop", "help", "-h", "--help", "add", "remove", "open")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 EDITS = ("add", "remove")
-OPS = (*EDITS, "open")
+OPS = (*EDITS, "open", "app")
 # Переменные proxy сессии: команда из списка ходит в сеть напрямую, как в обычном терминале.
 PROXY_VARS = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy",
               "no_proxy", "MNRH_PROXY", "MNRH_PROXY_SUB", "MNRH_PROXY_DNS", "PROMPTSILL_PROXY_LABEL", "PROMPTSILL_PROXY_DETAIL", "PROMPTSILL_PROXY_URL", "PROMPTSILL_PROXY_FILE",
@@ -752,6 +757,9 @@ class Server:
             if request.get("op") == "open":
                 self.open(conn, request)
                 return
+            if request.get("op") == "app":
+                self.app(conn, request)
+                return
             if request.get("op") in EDITS:
                 self.change(conn, request)
                 return
@@ -826,6 +834,34 @@ class Server:
         try:
             send_frame(conn, b"o" if not failed else b"e", text.encode() + (b"\n" if not failed else b""))
             send_frame(conn, b"x", b"1" if failed else b"0")
+        except OSError:
+            pass
+
+    def app(self, conn, request):
+        """Вкладка в приложении Agentmeister по просьбе сессии: ее запрос с тем, кто она на самом деле. Код 3: приложение
+        запрос не взяло."""
+        asked, wait = request.get("request"), request.get("wait")
+        try:
+            if not isinstance(asked, dict):
+                raise ValueError(tr("нужен request", "request is required"))
+            wait = min(APP_ANSWER_MAX, max(0, float(wait or 0)))
+        except (TypeError, ValueError) as e:
+            send_frame(conn, b"e", str(e).encode())
+            send_frame(conn, b"x", b"2")
+            return
+        pid = peer_pid(conn)
+        with self.lock:
+            self.jobs += 1  # человек может отвечать минуты: ensure() новой версии не остановит нас посреди вопроса
+        try:
+            answer = put_app_request(asked, wait, pid, *client_launch(pid))
+        finally:
+            with self.lock:
+                self.jobs -= 1
+        log(f"app: {'not taken' if answer is None else 'ok' if answer.get('ok') else 'refused'}")
+        try:
+            if answer is not None:
+                send_frame(conn, b"o", json.dumps(answer).encode())
+            send_frame(conn, b"x", b"3" if answer is None else b"0")
         except OSError:
             pass
 
@@ -1103,6 +1139,37 @@ def exchange(request, path=SOCK, out=None, err=None):
                 print(f"agentmeister host-run: {payload.decode(errors='replace')}", file=err)
             elif kind == b"x":
                 return int(payload)
+
+
+def put_app_request(request, wait, pid, record, vouched):
+    """Запрос приложению в закрытую папку. asker: процесс, который просит, и строгая ли его сессия; то, что написала о
+    себе она сама, не берем."""
+    import claude_open
+    import launch_policy
+    plan = launch_policy.decide({"proxy": True, "strict": False, "flags": []}, record, vouched, opening=True)
+    try:
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        os.makedirs(APP_OPEN, mode=0o700, exist_ok=True)
+    except OSError:
+        return None
+    return claude_open.ask_app(dict(request, asker={"pid": pid, "strict": plan.strict}), wait, folder=APP_OPEN)
+
+
+def ask_app(request, wait=0.0, path=SOCK):
+    """Просьба сессии открыть вкладку в приложении. -> (взялся ли за нее исполнитель, ответ приложения или None).
+    Вне песочницы исполнитель не нужен: закрытая папка открыта и нам."""
+    if not sandboxed(os.getpid()):
+        return True, put_app_request(request, wait, os.getpid(), None, True)
+    out = io.BytesIO()
+    try:
+        code = exchange({"op": "app", "request": request, "wait": wait}, path, out, io.StringIO())
+        if code == 3:
+            return True, None
+        # 2 отвечает исполнитель прежней версии, 125 значит, что его нет или он закрыт для этой сессии (Codex, Ori)
+        answer = json.loads(out.getvalue()) if code == 0 else None
+    except (OSError, ValueError):
+        return False, None
+    return isinstance(answer, dict), answer if isinstance(answer, dict) else None
 
 
 def add_usage():

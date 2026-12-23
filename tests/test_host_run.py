@@ -185,7 +185,7 @@ class Roundtrip(unittest.TestCase):
         self.assertEqual(info["pid"], os.getpid())
         self.assertEqual(info["jobs"], 0)
         self.assertEqual(info["code"], host_run.CODE)
-        self.assertEqual(info["ops"], ["add", "remove", "open"])
+        self.assertEqual(info["ops"], ["add", "remove", "open", "app"])
 
     def test_client_gone_stops_command(self):
         conn = socket.socket(socket.AF_UNIX)
@@ -455,6 +455,85 @@ class OpenTab(unittest.TestCase):
         code, out, err, _ = self.open(["tossling"], ("iTerm2 не открыл вкладку (нет окна).", True))
         self.assertEqual((code, out), (1, ""))
         self.assertIn("не открыл", err)
+
+
+class AppTab(unittest.TestCase):
+    """Вкладка в приложении по просьбе сессии: кто просит, говорит исполнитель, а не сама сессия."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(self.tmp.cleanup)
+        self.sock = str(Path(self.tmp.name) / "s")
+        self.folder = os.path.join(self.tmp.name, "state", "app-open")
+        listener = host_run.listen(self.sock)
+        self.addCleanup(listener.close)
+        threading.Thread(target=host_run.Server(self.sock, str(Path(self.tmp.name) / "none")).serve_forever,
+                         args=(listener,), daemon=True).start()
+
+    def app(self, answer, seen):
+        for _ in range(200):
+            names = [n for n in os.listdir(self.folder) if n.endswith(".json") and not n.endswith(".reply.json")] \
+                if os.path.isdir(self.folder) else []
+            if names:
+                path = os.path.join(self.folder, names[0])
+                seen.append(json.loads(Path(path).read_text()))
+                os.remove(path)
+                Path(path[:-5] + ".reply.json").write_text(json.dumps(answer))
+                return
+            time.sleep(0.02)
+
+    def ask(self, request, client, answer={"ok": True, "tab": "x"}, sandboxed=True, path=None):  # noqa: B006
+        seen = []
+        app = threading.Thread(target=self.app, args=(answer, seen), daemon=True)
+        if answer is not None:
+            app.start()
+        with patch.object(host_run, "STATE", os.path.dirname(self.folder)), patch.object(host_run, "APP_OPEN", self.folder), \
+                patch.object(host_run, "sandboxed", return_value=sandboxed), \
+                patch.object(host_run, "client_launch", return_value=client), patch.object(claude_open, "APP_WAIT", 0.5):
+            result = host_run.ask_app(request, 0, path or self.sock)
+        if answer is not None and seen:
+            app.join()
+        return result, seen
+
+    def test_the_runner_says_who_asks(self):
+        lie = {"path": "/tmp/p", "from": "someone else", "asker": {"pid": 1, "strict": False}}
+        for client, strict in ((({"proxy": True, "strict": True, "flags": []}, False), True),
+                               (({"proxy": True, "strict": False, "flags": []}, False), False),
+                               ((None, False), True)):  # отвязалась от родителей: чья она, не видно
+            with self.subTest(client=client):
+                result, seen = self.ask(lie, client)
+                self.assertEqual(result, (True, {"ok": True, "tab": "x"}))
+                self.assertEqual(seen[0]["asker"], {"pid": os.getpid(), "strict": strict})
+                self.assertEqual((seen[0]["path"], seen[0]["from"]), ("/tmp/p", "someone else"))
+        self.assertEqual(os.stat(self.folder).st_mode & 0o777, 0o700)
+
+    def test_refusal_and_silence_of_the_app(self):
+        self.assertEqual(self.ask({}, (None, False), {"ok": False, "error": "no"})[0], (True, {"ok": False, "error": "no"}))
+        # приложение закрыто: вкладку откроет терминал, второй раз файлом не просим
+        self.assertEqual(self.ask({}, (None, False), None)[0], (True, None))
+        self.assertEqual(os.listdir(self.folder), [])
+
+    def test_a_new_version_does_not_stop_the_runner_mid_question(self):
+        asking = threading.Thread(target=self.ask, args=({}, (None, False), None), daemon=True)
+        asking.start()
+        seen = set()
+        while asking.is_alive():
+            seen.add(host_run.ping(self.sock)["jobs"])
+            time.sleep(0.02)
+        self.assertIn(1, seen)
+        self.assertEqual(host_run.ping(self.sock)["jobs"], 0)
+
+    def test_a_session_without_the_sandbox_needs_no_runner(self):
+        result, seen = self.ask({"path": "/tmp/p"}, (None, True), sandboxed=False, path="/tmp/no-such-socket")
+        self.assertEqual(result, (True, {"ok": True, "tab": "x"}))
+        self.assertEqual(seen[0]["asker"], {"pid": os.getpid(), "strict": False})
+
+    def test_without_the_runner_the_old_way_is_left(self):
+        self.assertEqual(self.ask({}, (None, False), None, path="/tmp/no-such-socket")[0], (False, None))
+        # исполнитель прежней версии просьбы не знает
+        with patch.object(host_run.Server, "app", lambda self, conn, request: (
+                host_run.send_frame(conn, b"e", b"name and args are required"), host_run.send_frame(conn, b"x", b"2"))):
+            self.assertEqual(self.ask({}, (None, False), None)[0], (False, None))
 
 
 class Restart(unittest.TestCase):

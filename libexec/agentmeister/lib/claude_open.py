@@ -348,6 +348,8 @@ from mnrhlib import CACHE_HOME, CONFIG_HOME, STATE_HOME, app_dir  # noqa: E402
 APP_OPEN_DIR = os.path.join(app_dir(CACHE_HOME), "app", "open")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 APP_WAIT = 6.0  # приложение забирает запросы раз в секунду
+# Приложение ставит вкладке 1, если забирает запросы и из закрытой папки исполнителя (host_run.APP_OPEN)
+APP_ASKS = "AGENTMEISTER_ASKS_HOST"
 
 
 def app_tab():
@@ -361,19 +363,30 @@ def via_app(request, answer_wait=0.0):
     """Попросить десктопный Agentmeister открыть вкладку. -> ответ dict или None, если сессия не во вкладке
     приложения или оно не ответило (старая версия, приложение закрыто): тогда открываем как раньше, в терминале."""
     tab = app_tab()
-    return ask_app(dict(request, **{"from": tab}), answer_wait) if tab else None
+    if not tab:
+        return None
+    request = dict(request, **{"from": tab})
+    if os.environ.get(APP_ASKS) == "1":
+        # id вкладки сессия из песочницы может назвать любой, поэтому просит за нее исполнитель host-run: он узнает ее
+        # по pid. Без исполнителя запрос уходит файлом в APP_OPEN_DIR, и приложение этому id не верит
+        import host_run
+        taken, answer = host_run.ask_app(request, answer_wait)
+        if taken:
+            return answer
+    return ask_app(request, answer_wait)
 
 
-def ask_app(request, answer_wait=0.0):
-    """Запрос приложению файлом в APP_OPEN_DIR: приложение забирает его раз в секунду и пишет ответ
+def ask_app(request, answer_wait=0.0, folder=None):
+    """Запрос приложению файлом в folder (APP_OPEN_DIR): приложение забирает его раз в секунду и пишет ответ
     <id>.reply.json. -> ответ dict или None, если его никто не взял.
     answer_wait: сколько еще ждать ответа, когда приложение запрос уже взяло, но спрашивает пользователя."""
     import uuid
+    folder = folder or APP_OPEN_DIR
     rid = str(uuid.uuid4())
-    req = os.path.join(APP_OPEN_DIR, rid + ".json")
-    reply = os.path.join(APP_OPEN_DIR, rid + ".reply.json")
+    req = os.path.join(folder, rid + ".json")
+    reply = os.path.join(folder, rid + ".reply.json")
     try:
-        os.makedirs(APP_OPEN_DIR, exist_ok=True)
+        os.makedirs(folder, exist_ok=True)
         tmp = req + ".tmp"
         with open(tmp, "w") as f:
             json.dump(dict(request, at=time.time()), f)

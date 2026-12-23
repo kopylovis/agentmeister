@@ -852,26 +852,34 @@ final class Workspace: ObservableObject {
     // MARK: Вкладки по просьбе агента
 
     static let openDir = (appDir as NSString).appendingPathComponent("open")
+    /// Просьбы, которые передал исполнитель host-run (host_run.APP_OPEN). Сессии в песочнице писать сюда не могут,
+    /// поэтому полю asker в них можно верить.
+    static var vouchedOpenDir: String { AppDirs.state + "/host-run/app-open" }
 
     /// Забрать запросы agentmeister open_claude и parallel из вкладок этого окна: open/<id>.json. На каждый
     /// пишем ответ <id>.reply.json, CLI ждет его несколько секунд, а без ответа открывает терминал как раньше.
     func takeOpenRequests(state: AppState) {
         guard restored, pendingRestore == nil else { return }
+        takeOpenRequests(in: Self.vouchedOpenDir, vouched: true, state: state)
+        takeOpenRequests(in: Self.openDir, vouched: false, state: state)
+    }
+
+    private func takeOpenRequests(in folder: String, vouched: Bool, state: AppState) {
         let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: Self.openDir) else { return }
+        guard let names = try? fm.contentsOfDirectory(atPath: folder) else { return }
         for name in names where name.hasSuffix(".json") && !name.hasSuffix(".reply.json") {
             let id = String(name.dropLast(5))
-            let path = (Self.openDir as NSString).appendingPathComponent(name)
+            let path = (folder as NSString).appendingPathComponent(name)
             guard id.range(of: Self.sessionPattern, options: .regularExpression) != nil,
                   let data = fm.contents(atPath: path) else { continue }
             try? fm.removeItem(atPath: path)
             if let reply = browserRequest(data, state: state) {
-                Self.writeOpenReply(id, reply)
+                Self.writeOpenReply(id, reply, in: folder)
                 continue
             }
             // nil: ответ придет позже, после вопроса пользователю
-            if let result = openRequest(data, state: state, later: { Self.writeOpenReply(id, $0) }) {
-                Self.writeOpenReply(id, result)
+            if let result = openRequest(data, vouched: vouched, state: state, later: { Self.writeOpenReply(id, $0, in: folder) }) {
+                Self.writeOpenReply(id, result, in: folder)
             }
         }
     }
@@ -887,7 +895,7 @@ final class Workspace: ObservableObject {
         return opened ? ["ok": true] : ["ok": false, "error": "there's no such subscription"]
     }
 
-    private static func writeOpenReply(_ id: String, _ result: Result<TerminalTab, OpenRefusal>) {
+    private static func writeOpenReply(_ id: String, _ result: Result<TerminalTab, OpenRefusal>, in folder: String) {
         var reply: [String: Any] = ["ok": false]
         switch result {
         case .success(let tab):
@@ -896,12 +904,12 @@ final class Workspace: ObservableObject {
                      "route": AskRoute.key(direct: tab.spec.direct, subscription: tab.spec.subscription)]
         case .failure(let error): reply["error"] = error.text
         }
-        writeOpenReply(id, reply)
+        writeOpenReply(id, reply, in: folder)
     }
 
-    private static func writeOpenReply(_ id: String, _ reply: [String: Any]) {
+    private static func writeOpenReply(_ id: String, _ reply: [String: Any], in folder: String) {
         if let out = try? JSONSerialization.data(withJSONObject: reply) {
-            try? out.write(to: URL(fileURLWithPath: (openDir as NSString).appendingPathComponent(id + ".reply.json")), options: .atomic)
+            try? out.write(to: URL(fileURLWithPath: (folder as NSString).appendingPathComponent(id + ".reply.json")), options: .atomic)
         }
     }
 
@@ -914,8 +922,10 @@ final class Workspace: ObservableObject {
     /// после подтверждения пользователя: тогда ответ nil, а итог приходит в later. Папку Codex и терминала запрос
     /// несет в cwd, а не в path: приложение, которое еще не знает agent, такой запрос отклонит, а не откроет вместо
     /// них Claude.
-    private func openRequest(_ data: Data, state: AppState,
-                             later: @escaping (Result<TerminalTab, OpenRefusal>) -> Void) -> Result<TerminalTab, OpenRefusal>? {
+    /// vouched: запрос передал исполнитель host-run и назвал в asker процесс, который просит, и строгая ли его сессия.
+    /// Без него id вкладки сессия могла взять чужой, поэтому при открытой строгой вкладке Claude Code новая строгая.
+    func openRequest(_ data: Data, vouched: Bool, state: AppState,
+                     later: @escaping (Result<TerminalTab, OpenRefusal>) -> Void) -> Result<TerminalTab, OpenRefusal>? {
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return .failure(OpenRefusal(text: "bad request"))
         }
@@ -925,8 +935,11 @@ final class Workspace: ObservableObject {
             return .failure(OpenRefusal(text: "bad request"))
         }
         if let at = o["at"] as? Double, Date().timeIntervalSince1970 - at > 30 { return .failure(OpenRefusal(text: "stale request")) }
-        guard let from = (o["from"] as? String).flatMap(UUID.init(uuidString:)),
-              let requester = tabs.first(where: { $0.id == from && $0.running }) else {
+        let asker = vouched ? o["asker"] as? [String: Any] : nil
+        let from = (o["from"] as? String).flatMap(UUID.init(uuidString:))
+        // отвязанный от вкладки процесс по pid не находится: тогда вкладка по id, а строгость все равно из asker
+        guard let requester = (asker?["pid"] as? Int).flatMap({ pid in tabs.first { $0.running && isDescendant(pid_t(clamping: pid), of: $0.shellPid) } })
+                ?? tabs.first(where: { $0.id == from && $0.running }) else {
             return .failure(OpenRefusal(text: "the requesting tab isn't open in Agentmeister"))
         }
         let folder = (path as NSString).standardizingPath
@@ -951,6 +964,7 @@ final class Workspace: ObservableObject {
         let subtask = o["subtask"] as? Bool == true
         var spec = LaunchSpec(projectName: name, projectPath: folder, agent: kind == "codex" ? .codex : .claude)
         spec.route(for: requester.spec, inherit: inherit || subtask, state: state)
+        if asker.map({ $0["strict"] as? Bool != false }) ?? tabs.contains(where: { $0.running && $0.spec.strictSandbox }) { spec.strict = true }
         spec.firstPrompt = (o["prompt"] as? String) ?? ""
         spec.extraFlags = flags
         // current: caffeinate и Remote Control как у вкладки, которая просит, если их не задали явно

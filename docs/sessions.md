@@ -290,6 +290,11 @@ record the launcher left before the sandbox, not in what the session says. Claud
 (`--dangerously-skip-permissions`, `--permission-mode bypassPermissions`, `--settings`, `--mcp-config`, `--plugin-dir`
 and others) are refused, while `--model`, `--effort`, `--permission-mode auto` or `--resume <id>` pass.
 
+Tabs of the Agentmeister app work the same way: the runner passes the request on and tells the app which session asks,
+so a strict session gets a strict tab. Codex and Ori Code can't reach the runner, and a session started by an older
+version doesn't ask it. The app doesn't know for certain who sent such a request, so while a strict Claude Code tab is
+open, it opens the new one strict too.
+
 ### Folders Claude Code doesn't trust
 
 If Claude Code doesn't trust the folder yet (no `hasTrustDialogAccepted` for it or a parent in `~/.claude.json`), no
