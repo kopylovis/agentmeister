@@ -50,10 +50,17 @@ struct RemoteMacStore {
         try RemoteStore.write(Self.fileName, encoder.encode(File(macs: macs)), dir: dir)
     }
 
-    /// Новое сопряжение с тем же Mac заменяет прежнюю запись на ее месте.
+    /// Новое сопряжение с тем же Mac заменяет прежнюю запись на ее месте. Имя и выключенные уведомления выбирал человек:
+    /// новый phoneId их не сбрасывает.
     func put(_ mac: RemoteMac) throws {
         var macs = try load()
-        if let i = macs.firstIndex(where: { $0.id == mac.id }) { macs[i] = mac } else { macs.append(mac) }
+        if let i = macs.firstIndex(where: { $0.id == mac.id }) {
+            var mac = mac
+            if macs[i].phoneId != mac.phoneId { (mac.name, mac.alerts) = (macs[i].name, macs[i].alerts) }
+            macs[i] = mac
+        } else {
+            macs.append(mac)
+        }
         try save(macs)
     }
 

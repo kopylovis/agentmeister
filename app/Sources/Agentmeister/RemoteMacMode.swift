@@ -179,7 +179,7 @@ final class RemoteMacMode: ObservableObject {
         // тот же ящик с новым сопряжением это уже другой ключ, сеанс нужен новый
         if self.mac?.phoneId == mac.phoneId { return }
         session?.stop()
-        let s = RemoteMacSession(mac, keys: keys, dial: dial, now: now)
+        let s = RemoteMacSession(fresh(mac), keys: keys, dial: dial, now: now)
         attach(s)
         s.start()
     }
@@ -275,7 +275,8 @@ final class RemoteMacMode: ObservableObject {
 
     private var registering: Task<Void, Never>?
 
-    private func fresh(_ mac: RemoteMac) -> RemoteMac { macs.first { $0.id == mac.id && $0.phoneId == mac.phoneId } ?? mac }
+    /// Запись из списка: после повторного сопряжения в ней прежнее имя, а не то, что прислал тот Mac.
+    func fresh(_ mac: RemoteMac) -> RemoteMac { macs.first { $0.id == mac.id && $0.phoneId == mac.phoneId } ?? mac }
 
     /// Поменять запись Mac, если она еще от того же сопряжения.
     private func update(_ mac: RemoteMac, _ change: (inout RemoteMac) -> Void) {
