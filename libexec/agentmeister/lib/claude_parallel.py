@@ -261,12 +261,30 @@ def pick(branch, project=None, cwd=None):
     return root, match[0], None
 
 
-def forget_task(root, e, delete="-D"):
-    """Убрать worktree, ветку и записи о задаче."""
-    subprocess.run(["git", "-C", root, "worktree", "remove", "--force", e["path"]], capture_output=True)
-    git(root, "branch", delete, e["branch"])
+def forget_task(root, e, merged_into=None):
+    """Убрать worktree, ветку и записи о задаче. Ответ: что осталось и почему, пусто, если убрано все. Записи уходят
+    вместе с веткой: у оставшейся задачи должны быть и описание, и исходная ветка.
+    merged_into: ветка, в которой уже должны быть все коммиты задачи. git branch -d тут не помощник: у ветки,
+    отправленной на GitHub, он сверяет коммиты с GitHub, а не с тем, куда ее влили."""
+    def attempt(*args):
+        r = subprocess.run([*GIT, "-C", root, *args], capture_output=True, text=True)
+        return r.returncode == 0, " ".join(out_of(r, 300).split())
+
+    name, left = e["branch"], []
+    ok, why = attempt("worktree", "remove", "--force", e["path"])
+    if not ok:
+        left.append(tr(f"папка {tilde(e['path'])} осталась: {why}", f"the folder {tilde(e['path'])} is still there: {why}"))
+    if merged_into and not attempt("merge-base", "--is-ancestor", f"refs/heads/{name}", f"refs/heads/{merged_into}")[0]:
+        left.append(tr(f"ветка {name} осталась: в ней есть коммиты, которых нет в {merged_into}",
+                       f"the branch {name} is still there: it has commits that aren't in {merged_into}"))
+        return left
+    ok, why = attempt("branch", "-D", name)
+    if not ok:
+        left.append(tr(f"ветка {name} осталась: {why}", f"the branch {name} is still there: {why}"))
+        return left
     for key in ("mnrhBase", "mnrhTask"):
-        git(root, "config", "--unset", f"branch.{e['branch']}.{key}")
+        git(root, "config", "--unset", f"branch.{name}.{key}")
+    return left
 
 
 def finish(branch, action, project=None, cwd=None, force=False):
@@ -306,7 +324,14 @@ def finish(branch, action, project=None, cwd=None, force=False):
             tail = (r.stdout + r.stderr).strip()[-1500:]
             return tr(f"Слить без конфликтов не вышло, слияние отменено:\n{tail}",
                       f"Couldn't merge without conflicts, the merge was aborted:\n{tail}"), True
-    forget_task(root, e, "-d" if action == "merge" else "-D")
+    left = forget_task(root, e, e["base"] if action == "merge" else None)
+    if left:
+        why = "; ".join(left)
+        if action == "merge":
+            return tr(f"Влил {e['branch']} в {e['base']} ({e['ahead']} коммитов), но убрал не все: {why}. Запушь сам.",
+                      f"Merged {e['branch']} into {e['base']} ({e['ahead']} commits), but couldn't clean up: {why}. "
+                      f"Push it yourself."), True
+        return tr(f"Выбросил {e['branch']} не полностью: {why}.", f"Couldn't fully drop {e['branch']}: {why}."), True
     if action == "merge":
         return tr(f"Влил {e['branch']} в {e['base']} ({e['ahead']} коммитов), worktree и ветку убрал. Пушить — сам.",
                   f"Merged {e['branch']} into {e['base']} ({e['ahead']} commits), removed the worktree and the branch. "
@@ -492,8 +517,11 @@ def pr(branch, project=None, cwd=None, merge=True, log=None):
                     f"{tilde(path)} and the branch {name}: {why}. When you've sorted it out: "
                     f"agentmeister parallel drop {name} --force.")]
     else:
-        forget_task(root, e)
-        lines = [tr(f"Слил PR #{num} в {base} ({how[2:]}), ветку на GitHub удалил, worktree и локальную ветку убрал.",
+        left = "; ".join(forget_task(root, e))
+        lines = [tr(f"Слил PR #{num} в {base} ({how[2:]}), ветку на GitHub удалил, но на Mac убрал не все: {left}.",
+                    f"Merged PR #{num} into {base} ({how[2:]}), deleted the branch on GitHub, but couldn't clean up on "
+                    f"the Mac: {left}.") if left else
+                 tr(f"Слил PR #{num} в {base} ({how[2:]}), ветку на GitHub удалил, worktree и локальную ветку убрал.",
                     f"Merged PR #{num} into {base} ({how[2:]}), deleted the branch on GitHub, removed the worktree "
                     f"and the local branch.")]
     subprocess.run(["git", "-C", root, "fetch", "--no-tags", "-q", remote, base], capture_output=True, timeout=300)
