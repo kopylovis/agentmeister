@@ -279,6 +279,24 @@ class Store(unittest.TestCase):
         # у другого ретранслятора этот ключ ни при чем
         remote.set_relay("https://other.example")
         self.assertFalse(remote.state()["adminSealed"])
+        # там тоже убрали ключ, и первый ушел в свой файл (RelayAdminKey.store): вернулись, и он на месте
+        os.rename(remote.SEALED, remote.SEALED.replace(".json", "-5b1ee9f74124d862.json"))
+        with open(remote.SEALED, "w") as f:
+            json.dump({"relay": "https://other.example"}, f)
+        self.assertTrue(remote.state()["adminSealed"])
+        # ключ открыли для первого, а Mac уже перевели: второму он не уходит
+        self.Answer.auth = None
+        with mock.patch.object(remote, "_no_redirects", lambda: self.Answer()):
+            code, _, err = self.run_cli("keys", "--admin-stdin", "--json", stdin="ama_first\nhttps://relay.example\n")
+            self.assertEqual((code, self.Answer.auth), (1, None))
+            self.assertIn("Touch ID", err)
+            self.assertEqual(self.run_cli("keys", "--admin-stdin", "--json", stdin="ama_second\nhttps://other.example\n")[0], 0)
+        self.assertEqual(self.Answer.auth, "Bearer ama_second")
+        remote.given = None
+        remote.set_relay("https://relay.example")
+        self.assertTrue(remote.state()["adminSealed"])
+        remote.set_relay("https://third.example")
+        self.assertFalse(remote.state()["adminSealed"])
 
     class Answer:
         """Вместо ретранслятора: запоминает заголовок и отвечает пустым списком."""

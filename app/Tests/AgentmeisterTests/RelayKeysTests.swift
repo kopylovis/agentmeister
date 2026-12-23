@@ -73,6 +73,34 @@ import Testing
     #expect(throws: (any Error).self) { try RelayAdminKey.open(moved) { try mine.sharedSecretFromKeyAgreement(with: $0) } }
 }
 
+/// Ключ второго ретранслятора не затирает ключ первого: зашифрованная копия у него единственная.
+@Test func adminKeysOfTwoRelaysLiveSideBySide() throws {
+    let dir = NSTemporaryDirectory() + "relay-admin-" + UUID().uuidString, a = "https://a.example", b = "https://b.example"
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    func key(_ relay: String, _ box: String) -> RelayAdminKey.Sealed { .init(relay: relay, key: "k", ephemeral: "e", box: box) }
+    func saved(_ relay: String) -> String? { RelayAdminKey.saved(relay: relay, dir: dir)?.box }
+    func main() -> [String: String]? {
+        FileManager.default.contents(atPath: dir + "/" + RelayAdminKey.fileName).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+    }
+    // вход отдельным ключом не вышел: файла снова нет
+    try RelayAdminKey.store(key(a, "a0"), dir: dir)()
+    #expect(saved(a) == nil && main() == nil)
+    _ = try RelayAdminKey.store(key(a, "a1"), dir: dir)
+    let undo = try RelayAdminKey.store(key(b, "b1"), dir: dir)
+    #expect(saved(a) == "a1" && saved(b) == "b1" && main()?["relay"] == b)
+    undo()
+    #expect(saved(a) == "a1" && saved(b) == nil && main()?["relay"] == a)
+    // новый ключ того же ретранслятора важнее старого в отдельном файле
+    _ = try RelayAdminKey.store(key(b, "b2"), dir: dir)
+    _ = try RelayAdminKey.store(key(a, "a2"), dir: dir)
+    #expect(saved(a) == "a2" && saved(b) == "b2" && saved("https://c.example") == nil)
+    // открытый ключ одного ретранслятора другому не подходит, хотя закрыты оба
+    let opened = RelayAdminKey.Opened(relay: a, token: "ama_a")
+    #expect(opened.token(for: a) == "ama_a" && opened.token(for: b) == nil && opened.input == "ama_a\nhttps://a.example\n")
+    // это имя ищет и agentmeister remote (remote.py, sealed_for)
+    #expect(RelayAdminKey.sideName("https://relay.example") == "admin-sealed-5b1ee9f74124d862.json")
+}
+
 @Test func ownKeyOfAMacHasNoLimits() throws {
     let list = try #require(RelayKeyList.parse(#"{"required":true,"keys":[{"id":"aa","name":"Mac","role":"user","own":true,"macs":0,"phones":0,"rate":0}]}"#))
     #expect(!list.keys[0].isAdmin && list.keys[0].subtitle(L("en")) == "hasn't connected yet · no limits")

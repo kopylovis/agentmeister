@@ -176,7 +176,7 @@ The Mac uses `GET /v1/mailbox/{id}/host`, a WebSocket without an `Origin` header
    A user key from the relay's owner goes in the same place, `{"claim": "…", "key": "amr_…"}`. An admin key takes the
    token's place, `{"admin": "ama_…"}`. With `--require-key`, coming without a valid key or
    token gets a 4403 close. On the Mac the user key is in `remote/access-key` and the admin key in
-   `remote/admin-token` or, encrypted by the Secure Enclave and opened with Touch ID, in `remote/admin-sealed.json`; then the Mac logs in with its own user key. On the relay there is only their SHA-256. With an admin token or key the Mac sends the mailbox
+   `remote/admin-token` or, encrypted by the Secure Enclave and opened with Touch ID, in `remote/admin-sealed.json` (`admin-sealed-<hash of the address>.json` for a relay the Mac has moved away from); then the Mac logs in with its own user key. On the relay there is only their SHA-256. With an admin token or key the Mac sends the mailbox
    secret too, `{"admin": "…", "claim": "…"}`. The relay then remembers the owner, and anyone else who took the mailbox
    while the Mac was away is disconnected with 4401.
 2. The answer is a binary frame `00` (READY) with a flags byte. Bit 0 means that the relay sends push, bit 1 that it understands PUSH_BOX (push with encrypted text), bit 2 that it understands PROBE. Without bit 1 the Mac sends only PUSH. If the mailbox is already held by another connection, the answer is a
