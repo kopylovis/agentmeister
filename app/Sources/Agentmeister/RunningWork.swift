@@ -69,6 +69,8 @@ struct RunningWork: Equatable {
                      children: (pid_t) -> [pid_t] = ProcessTree.children(of:),
                      arguments: (pid_t) -> [String]? = ProcessTree.arguments(of:),
                      path: (pid_t) -> String? = ProcessTree.path(of:)) -> [String] {
+        // процесс вкладки не создался, а от нулевого идет дерево всей системы: назвались бы программы из чужих окон
+        guard root > 0 else { return [] }
         func name(_ args: [String]) -> String { ((args.first ?? "") as NSString).lastPathComponent }
         var queue = children(root), seen: Set<pid_t> = [root], found: pid_t?
         while !queue.isEmpty, seen.count < 1024 {

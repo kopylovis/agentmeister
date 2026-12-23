@@ -992,6 +992,22 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
             DispatchQueue.main.async { Workspace.main?.close(id) }
             return
         }
+        showExit()
+    }
+
+    /// Процесс не создался: у системы кончились процессы, терминалы или открытые файлы. processTerminated тогда не
+    /// приходит, и без этого вкладка считалась бы идущей, а перезапуск вечно ждал бы выхода. Причину SwiftTerm уже
+    /// написал в терминал.
+    func processFailedToStart(source: TerminalView, error: LocalProcessError) {
+        running = false
+        restarting = false
+        pendingAfterExit = nil
+        exitCode = nil
+        status = nil
+        showExit()
+    }
+
+    private func showExit() {
         let code = exitCode.map(String.init) ?? "?"
         let key = ShortcutStore.shared.label(.restart)
         view.feed(text: "\r\n\u{1b}[2m[exit \(code)" + (exitHint && !key.isEmpty ? ". " + key : "") + "]\u{1b}[0m\r\n")

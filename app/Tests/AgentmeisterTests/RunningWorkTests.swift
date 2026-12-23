@@ -28,6 +28,13 @@ struct RunningWorkTests {
         #expect(jobs([]).isEmpty)
     }
 
+    /// У вкладки, чей процесс не создался, pid 0, а под ним все программы Mac.
+    @Test func tabWithoutAProcessNamesNothing() {
+        let tree: [(pid_t, pid_t, String)] = [(1, 0, "launchd"), (2, 1, "zsh"), (3, 2, "vim")]
+        #expect(RunningWork.jobs(under: 0, shell: "zsh", children: { pid in tree.filter { $0.1 == pid }.map(\.0) },
+                                 arguments: { pid in tree.first { $0.0 == pid }.map { [$0.2, $0.2] } }).isEmpty)
+    }
+
     @Test func serverBehindTheProxyLauncherIsNamedOnce() {
         // оболочка под agentmeister proxy run, npm и его node: называем только npm
         #expect(jobs([(2, 1, ["/usr/bin/python3", "python3", "proxy.py"]), (3, 2, ["/bin/zsh", "/bin/zsh", "-l"]),
