@@ -85,6 +85,25 @@ class Browse(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(browse.BrowseError):
                 self.run_browse(**kwargs)
 
+    def test_stray_bracket_is_not_an_address(self):
+        import bark_channel
+        import ntfy_channel
+        import webhook_channel
+        for url in ("http://[abc", "https://a]b/", "https://example.com]", "example.com]", "https://example.com:x"):
+            with self.subTest(url), self.assertRaises(browse.BrowseError):
+                browse.address(url)
+        for url in ("http://[abc", "https://example.com]"):
+            self.assertFalse(ntfy_channel.valid_server(url) or webhook_channel.valid(url))
+            self.assertEqual(bark_channel.parse_key(url), (None, ""))
+            with patch.object(bark_channel, "configured", return_value=True), patch("builtins.print"), \
+                    patch.object(bark_channel, "write_config") as write:
+                self.assertEqual(bark_channel.main(["server", url]), 2)
+            write.assert_not_called()
+        for url in ("https://example.com/x]", "https://example.com)", "http://[::1]:8080/"):
+            self.assertEqual(browse.address(url), url)
+        with patch("sys.stderr"), patch("sys.stdout"):
+            self.assertEqual(browse.main(["https://example.com]"]), 1)
+
     def test_single_subscription_has_only_cascade(self):
         state = dict(STATE, subscriptions=[{"name": "main", "port": None, "blocked": False}])
         with self.assertRaises(browse.BrowseError):
