@@ -1,3 +1,4 @@
+import errno
 import glob
 import gzip
 import hashlib
@@ -23,6 +24,13 @@ MARK = "mnrh slim"
 
 class SlimError(Exception):
     pass
+
+
+def reason(e):
+    """Почему не вышло, словами для человека: SlimError или ошибка диска."""
+    if isinstance(e, OSError):
+        return tr("на диске нет места", "the disk is full") if e.errno in (errno.ENOSPC, errno.EDQUOT) else e.strerror or str(e)
+    return str(e)
 
 
 def kb(n):
@@ -312,10 +320,16 @@ def side_plan(path, prot, run=False, backup_to=None):
     try:
         if run and (drop or rewrites):
             tar = backup_to + ".side.tar.gz"
-            with tarfile.open(tar, "w:gz", compresslevel=1) as t:
-                for p in drop + [a for a, _ in rewrites]:
-                    t.add(p, arcname=os.path.relpath(p, folder))
-            os.chmod(tar, 0o600)
+            try:
+                with tarfile.open(tar, "w:gz", compresslevel=1) as t:
+                    for p in drop + [a for a, _ in rewrites]:
+                        t.add(p, arcname=os.path.relpath(p, folder))
+                os.chmod(tar, 0o600)
+            except BaseException:
+                # папка еще не тронута, а на недописанном архиве споткнулся бы --undo
+                if os.path.exists(tar):
+                    os.remove(tar)
+                raise
             out["side_backup"] = tar
             for p in drop:
                 os.remove(p)
