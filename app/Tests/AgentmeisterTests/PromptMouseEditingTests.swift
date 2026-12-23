@@ -269,7 +269,8 @@ private func redrawn(_ above: String, input: String) -> String {
     // курсор дошел до начала выделенного, а поле за это время уехало еще на строку
     codex.view.feed(text: redrawn("answer text\r\nmore\r\nand more\r\nlast\r\none", input: "alpha beta gamma\u{1b}[6;9H"))
     sent = ""
-    try await wait()
+    // очередь главного потока делят все тесты, и за одну паузу обработчик может не успеть
+    for _ in 0..<50 where sent.isEmpty { try await wait(0.1) }
     #expect(sent == String(repeating: "\u{1b}[3~", count: 4))
     #expect(!codex.view.selectionActive)
 }
