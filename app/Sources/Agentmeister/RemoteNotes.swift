@@ -32,7 +32,7 @@ struct RemoteNote: Equatable {
 
     static func from(_ e: HeadsUpData.Entry, tab: String?, read: Bool = false) -> RemoteNote {
         RemoteNote(id: id(e.ts, e.headline), tag: e.tag ?? "Heads up", headline: String(e.headline.prefix(600)),
-                   project: e.project ?? "", tab: tab, at: Int(e.ts ?? 0), detail: e.detail.map { String($0.prefix(3000)) },
+                   project: e.project ?? "", tab: tab, at: Int(untrusted: e.ts ?? 0) ?? 0, detail: e.detail.map { String($0.prefix(3000)) },
                    read: read || e.detail != nil || e.read == true, times: e.times ?? 1)
     }
 

@@ -1385,6 +1385,19 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(RemoteMeter.isoDate("2026-12-10T12:59:59.909211+00:00")?.timeIntervalSince1970 == 1_796_907_599)
 }
 
+/// Файлы в ~/.cache может писать сессия: число, которого не бывает, считается отсутствующим и приложение не роняет.
+@Test func hugeNumbersInCachesAreIgnored() throws {
+    let now = Date(timeIntervalSince1970: 1_797_150_000)
+    for bad in [1e300, -1e300, 9.3e18, .infinity, .nan] {
+        #expect(RemoteMeter.parse(["five_hour": ["used_percentage": 12, "resets_at": bad]], now: now) == [.init(kind: "five_hour", used: 12, resets: 0)])
+        let e = HeadsUpData.Entry(ts: bad, headline: "x", project: nil, cwd: nil, session: nil, tag: nil, times: nil, detail: nil, read: nil)
+        #expect(RemoteNote.from(e, tab: nil).at == 0)
+    }
+    // время заметки дробное, секунды остаются
+    let line = #"{"ts": 1797145727.913, "headline": "x"}"#
+    #expect(RemoteNote.from(try JSONDecoder().decode(HeadsUpData.Entry.self, from: Data(line.utf8)), tab: nil).at == 1_797_145_727)
+}
+
 @Test func remoteScreenFindsTheClaudeDialogTop() {
     let rule = String(repeating: "─", count: 40)
     let permission = ["⏺ Готово", "", "⏺ Bash(rm -rf build)", "", rule, " Bash command", "   rm -rf build", "", " Do you want to proceed?",

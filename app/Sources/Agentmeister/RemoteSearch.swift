@@ -98,7 +98,7 @@ extension Workspace {
             let saved = state.session(id: r.id), project = saved.flatMap { state.project(containing: $0.cwd) }
             return RemoteFound(id: r.id, title: line(r.title, 200), agent: (saved?.kind ?? .claude).rawValue,
                                folder: project?.name ?? (r.home as NSString).lastPathComponent, project: project.map { RemoteProject.id($0.path) },
-                               at: Int(r.last ?? 0), count: r.count, hits: r.hits.prefix(3).map { .init(role: $0.role, text: line($0.snippet, 400)) },
+                               at: Int(untrusted: r.last ?? 0) ?? 0, count: r.count, hits: r.hits.prefix(3).map { .init(role: $0.role, text: line($0.snippet, 400)) },
                                tab: open[r.id], elsewhere: open[r.id] == nil && elsewhere.contains(r.id))
         }
         return .success(RemoteSearchResults(items: items, exact: found.exact).fit())
@@ -109,7 +109,7 @@ extension Workspace {
         // agentmeister находит сессию и по началу id: сверяем то, что нашлось, а не то, что просили
         guard let id = found.id, id == session, !RemoteBridge.shared.hiddenSessions.contains(id), let messages = found.messages else { return .failure(.gone) }
         return .success(RemoteTranscript(title: String((found.title ?? "").prefix(200)), total: found.total ?? messages.count, messages: messages.map {
-            .init(n: $0.at, role: $0.role, at: $0.time.map { Int($0) }, text: $0.text)
+            .init(n: $0.at, role: $0.role, at: $0.time.flatMap { Int(untrusted: $0) }, text: $0.text)
         }).fit())
     }
 }
