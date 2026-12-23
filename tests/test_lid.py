@@ -170,6 +170,40 @@ class Lid(unittest.TestCase):
         popen.assert_called_once()
         self.assertFalse(os.path.exists(path))
 
+    def test_mode_is_on_only_after_the_rule_is_installed(self):
+        config = {}
+        saved = mock.patch.object(lid, "write_config", side_effect=lambda **kw: config.update(kw))
+        with saved, mock.patch.object(lid, "ready", return_value=False), mock.patch.object(lid, "sessions", return_value=[]), \
+                mock.patch.object(lid.subprocess, "run") as run, mock.patch("builtins.print"):
+            run.return_value = subprocess.CompletedProcess([], 1, "", "a terminal is required")
+            for args in (["on"], ["on", "--gui"]):
+                with self.assertRaises(SystemExit):
+                    lid.main(args)
+                self.assertEqual(config, {})
+            # у приложения терминала нет, пароль спрашивает окно macOS
+            self.assertEqual(run.call_args.args[0][0], "/usr/bin/osascript")
+            run.return_value = subprocess.CompletedProcess([], 0, "", "")
+            self.assertFalse(lid.main(["on", "--gui"]))
+            self.assertEqual(config, {"lid": "on"})
+
+    def test_on_from_a_proxied_session_does_not_reinstall_the_rule(self):
+        # правило там не проверить (ready None), а поставить заново все равно не вышло бы
+        with mock.patch.object(lid, "ready", return_value=None), mock.patch.object(lid, "sessions", return_value=[]), \
+                mock.patch.object(lid, "write_config") as write, mock.patch.object(lid, "setup") as setup, mock.patch("builtins.print"):
+            self.assertFalse(lid.main(["on"]))
+        setup.assert_not_called()
+        write.assert_called_once_with(lid="on")
+
+    def test_remove_turns_the_mode_off_only_when_the_rule_is_gone(self):
+        with mock.patch.object(lid, "release"), mock.patch.object(lid, "read_config", return_value={"lid": "on"}), \
+                mock.patch.object(lid, "write_config") as write, mock.patch("builtins.print"), \
+                mock.patch.object(lid.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as run:
+            self.assertEqual(lid.main(["remove"]), 1)
+            write.assert_not_called()
+            run.return_value = subprocess.CompletedProcess([], 0)
+            self.assertFalse(lid.main(["remove"]))
+            write.assert_called_once_with(lid=None)
+
     def test_unknown_command(self):
         self.assertEqual(lid.main(["nope"]), 2)
 

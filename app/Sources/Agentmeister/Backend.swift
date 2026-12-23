@@ -680,6 +680,7 @@ final class Backend: ObservableObject {
     private var refreshQueued = false
     private var loading = false
     private var pendingRefresh: Task<Void, Never>?
+    private var switchingModes: Set<String> = []
     private var activation: NSObjectProtocol?
 
     /// Опрос в два темпа. Статусы открытых сессий меняются часто, а читаются дешево: это несколько маленьких
@@ -868,12 +869,19 @@ final class Backend: ObservableObject {
         return state
     }
 
-    /// Переключить режим так же, как это делает меню: agentmeister <режим> on|off.
+    /// Переключить режим так же, как это делает меню: agentmeister <режим> on|off. Отказ виден окном: плитка после него
+    /// остается как была. Пока команда идет, второй клик не нужен: у lid в это время открыто окно пароля.
     func setMode(_ name: String, on: Bool) {
-        Task.detached(priority: .userInitiated) {
-            _ = Self.run([name, on ? "on" : "off"])
-            await MainActor.run { self.refresh() }
+        guard switchingModes.insert(name).inserted else { return }
+        Task {
+            _ = await perform(Self.modeCommand(name, on: on))
+            switchingModes.remove(name)
         }
+    }
+
+    /// lid без правила sudoers спрашивает пароль, а терминала у приложения нет: пусть спросит окно macOS.
+    nonisolated static func modeCommand(_ name: String, on: Bool) -> [String] {
+        [name, on ? "on" : "off"] + (name == "lid" && on ? ["--gui"] : [])
     }
 
     /// Поиск по всем сессиям: agentmeister app-state search.
