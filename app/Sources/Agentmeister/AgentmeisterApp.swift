@@ -112,13 +112,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Вопрос перед закрытием вкладки, в которой агент может быть посреди ответа: как confirmQuit при выходе.
     @MainActor static func confirmClose(_ tab: TerminalTab, _ work: RunningWork) -> Bool {
         let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
-        let alert = NSAlert()
-        alert.messageText = l.t("Закрыть вкладку «\(tab.title)»?", "Close the “\(tab.title)” tab?")
-        alert.informativeText = work.text(l) + " " + (tab.spec.terminal ? l.t("Все это остановится.", "All of it stops.")
-                                                      : l.t("Все это остановится, переписка сохранится.", "All of it stops, the transcript is kept."))
-        alert.addButton(withTitle: l.t("Отмена", "Cancel"))
-        alert.addButton(withTitle: l.t("Закрыть", "Close"))
-        return alert.runModal() == .alertSecondButtonReturn
+        return Question(title: l.t("Закрыть вкладку «\(tab.title)»?", "Close the “\(tab.title)” tab?"),
+                        text: work.text(l) + " " + (tab.spec.terminal ? l.t("Все это остановится.", "All of it stops.")
+                                                    : l.t("Все это остановится, переписка сохранится.", "All of it stops, the transcript is kept.")),
+                        button: l.t("Закрыть", "Close"), destructive: true).ask()
     }
 
     /// Есть ли текст на живом экране терминала (нижние строки, даже если вывод прокручен вверх).
@@ -131,14 +128,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor private static func confirmQuit(_ work: [(title: String, work: RunningWork)]) -> Bool {
         let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
-        let alert = NSAlert()
-        alert.messageText = l.t("Закрыть Agentmeister?", "Quit Agentmeister?")
-        alert.informativeText = describe(work, l) + "\n\n"
-            + l.t("Все это остановится. Переписки сохранятся, вкладки вернутся при следующем запуске.",
-                  "All of it stops. Transcripts are kept and tabs come back next launch.")
-        alert.addButton(withTitle: l.t("Отмена", "Cancel"))
-        alert.addButton(withTitle: l.t("Закрыть", "Quit"))
-        return alert.runModal() == .alertSecondButtonReturn
+        return Question(title: l.t("Закрыть Agentmeister?", "Quit Agentmeister?"),
+                        text: describe(work, l) + "\n\n"
+                            + l.t("Все это остановится. Переписки сохранятся, вкладки вернутся при следующем запуске.",
+                                  "All of it stops. Transcripts are kept and tabs come back next launch."),
+                        button: l.t("Закрыть", "Quit"), destructive: true).ask()
     }
 
     /// Крестик главного окна ведет в closeMain. Раньше окно закрывалось сразу, приложение без окон шло к выходу,

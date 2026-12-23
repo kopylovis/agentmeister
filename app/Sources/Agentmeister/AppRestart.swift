@@ -39,23 +39,19 @@ extension AppDelegate {
     /// replaced: приложение заменили на диске, и обновления ждут перезапуска (Updates).
     @MainActor static func askRestart(l: L, replaced: Bool = false) {
         let work = runningWork()
-        let alert = NSAlert()
-        alert.messageText = replaced ? l.t("Чтобы обновиться, перезапусти Agentmeister", "Restart Agentmeister to update")
+        let title = replaced ? l.t("Чтобы обновиться, перезапусти Agentmeister", "Restart Agentmeister to update")
             : l.t("Перезапустить Agentmeister?", "Restart Agentmeister?")
         var info = replaced ? l.t("Приложение заменили на диске, пока оно работало, и macOS не даст ему обновиться. После перезапуска обновления снова заработают.",
                                   "The app was replaced on disk while it was running, so macOS won't let it update. Updates work again after a restart.") + " " : ""
         info += l.t("Приложение закроется и откроется снова, вкладки и сессии вернутся.",
                        "The app quits and opens again, tabs and sessions come back.")
         if !work.isEmpty { info += "\n\n" + l.t("Остановится:", "This stops:") + "\n" + describe(work, l) }
-        alert.informativeText = info
-        alert.showsSuppressionButton = !replaced
-        alert.suppressionButton?.title = l.t("Очистить кэш (индекс поиска, список сессий, кэш приложения)",
-                                             "Clear the cache (search index, session list, app cache)")
-        alert.suppressionButton?.state = .off
-        alert.addButton(withTitle: l.t("Перезапустить", "Restart"))
-        alert.addButton(withTitle: l.t("Отмена", "Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        if alert.suppressionButton?.state == .on { AppCache.clear() }
+        let question = Question(title: title, text: info, button: l.t("Перезапустить", "Restart"),
+                                option: replaced ? nil : l.t("Очистить кэш (индекс поиска, список сессий, кэш приложения)",
+                                                             "Clear the cache (search index, session list, app cache)"))
+        let answer = question.askWithOption()
+        guard answer.agreed else { return }
+        if answer.option { AppCache.clear() }
         restarting = true
         relaunch()
     }

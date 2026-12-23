@@ -211,59 +211,6 @@ struct MainView: View {
                                     set: { if !$0 { agentUpdates.showing = false } })) {
             AgentUpdatesSheet()
         }
-        .alert(l.t("Перезапустить без proxy?", "Restart without the proxy?"),
-               isPresented: Binding(get: { ui.confirmingDirect != nil }, set: { if !$0 { ui.confirmingDirect = nil } }),
-               presenting: ui.confirmingDirect) { tab in
-            Button(l.t("Перезапустить без proxy", "Restart without proxy"), role: .destructive) {
-                tab.switchRoute()
-                ui.confirmingDirect = nil
-            }
-            Button(l.cancel, role: .cancel) { ui.confirmingDirect = nil }
-        } message: { _ in
-            Text(l.t("""
-                Сессия продолжится вне песочницы, и ее трафик пойдет напрямую с этого Mac, мимо mihomo.
-
-                Anthropic, OpenAI и другие сервисы увидят настоящий IP и страну. Если аккаунт обычно работает \
-                из другой страны, внезапная смена может закончиться проверкой или блокировкой.
-
-                Агент и его команды смогут ходить в сеть напрямую, а правила mihomo на них перестанут действовать.
-
-                Запрет на правку списка host-run и настроек proxy тоже снимается.
-
-                Вернуть proxy можно кнопкой "Перезапустить через proxy".
-                """, """
-                The session continues outside the sandbox, and its traffic goes straight from this Mac, past mihomo.
-
-                Anthropic, OpenAI and other services see your real IP and country. If the account usually works \
-                from another country, the sudden change can lead to a check or a block.
-
-                The agent and its commands can reach the network directly, and the mihomo rules stop applying to them.
-
-                The lock on the host-run list and the proxy settings is lifted too.
-
-                Restart via proxy brings the proxy back.
-                """))
-        }
-        .alert(ui.confirmingRemote?.spec.remoteControl == false ? l.t("Отключить Remote Control сейчас?", "Disconnect Remote Control now?")
-                                                                : l.t("Подключить Remote Control сейчас?", "Connect Remote Control now?"),
-               isPresented: Binding(get: { ui.confirmingRemote != nil }, set: { if !$0 { ui.confirmingRemote = nil } }),
-               presenting: ui.confirmingRemote) { tab in
-            Button(tab.spec.remoteControl ? l.t("Перезапустить с Remote Control", "Restart with Remote Control")
-                                          : l.t("Перезапустить без Remote Control", "Restart without Remote Control")) {
-                tab.restart()
-                ui.confirmingRemote = nil
-            }
-            Button(l.t("При следующем запуске", "On next start"), role: .cancel) { ui.confirmingRemote = nil }
-        } message: { tab in
-            Text(l.t("Claude Code ждет ответа в диалоге или в строке ввода есть текст, поэтому приложение не стало вписывать /remote-control. ",
-                     "Claude Code is waiting for an answer in a dialog or the prompt has text, so the app did not type /remote-control. ")
-                 + (tab.spec.remoteControl
-                    ? l.t("Можно перезапустить ту же сессию с Remote Control или подождать до следующего запуска.",
-                          "You can restart the same session with Remote Control or wait for the next start.")
-                    : l.t("Пока сессию не перезапустят, она остается подключенной. Можно перезапустить ее без Remote Control сейчас.",
-                          "The session stays connected until it restarts. You can restart it without Remote Control now."))
-                 + (tab.status == "busy" ? l.t(" Ответ, который агент пишет сейчас, прервется.", " The answer the agent is writing now will stop.") : ""))
-        }
         .sheet(item: $ui.renaming) { tab in
             RenameSheet(tab: tab)
         }

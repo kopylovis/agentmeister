@@ -556,7 +556,7 @@ struct TabMenu: View {
         if tab.spec.utility == nil {
             Button {
                 // напрямую только после вопроса: proxy снимается с той же сессии
-                if tab.spec.proxied { ui.confirmingDirect = tab } else { tab.askProxy() }
+                DispatchQueue.main.async { if tab.spec.proxied { tab.askDirect() } else { tab.askProxy() } }
             } label: {
                 Text(tab.spec.proxied ? l.t("Перейти напрямую", "Switch to direct") : l.t("Перейти на proxy", "Switch to proxy"))
                 Text(tab.spec.agent == .agy ? l.t("новая сессия Antigravity", "new Antigravity session")
