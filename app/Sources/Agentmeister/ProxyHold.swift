@@ -181,6 +181,12 @@ final class ProxyHold {
         try? hold.stdin.fileHandleForWriting.close()
     }
 
+    /// Билет держит этот маршрут, и держатель работает: брать маршрут заново незачем.
+    func holds(_ ticket: Ticket, via: String?) -> Bool {
+        guard ticket.key == Self.key(via), let hold = holds[ticket.key], hold.generation == ticket.generation else { return false }
+        return hold.ready && hold.process.isRunning && hold.users[ticket.id] != nil
+    }
+
     /// Сколько пользователей у маршрута сейчас: для тестов.
     func users(via: String?) -> Int { holds[Self.key(via)]?.users.count ?? 0 }
 }
