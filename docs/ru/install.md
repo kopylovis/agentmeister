@@ -57,7 +57,8 @@ Catppuccin Mocha и Latte, Tokyo Night, Nord, One Dark, Rosé Pine и Rosé Pine
 Dark и Light, Gruvbox Dark и Light, Solarized Dark и Light, Tomorrow Night и Dracula.
 
 Импорт темы читает файл `.itermcolors` из iTerm2 или тему Ghostty (строки `background`, `foreground` и
-`palette = N=#rrggbb`), свою тему удаляет правый клик по ней. Свои темы лежат в
+`palette = N=#rrggbb`), свою тему удаляет правый клик по ней. Тему, которая уже есть, импорт не заменяет: с теми же
+цветами выбирается она сама, а другие цвета под тем же именем получают номер. Свои темы лежат в
 `~/.config/agentmeister/terminal-themes/`.
 
 ## Только командная строка

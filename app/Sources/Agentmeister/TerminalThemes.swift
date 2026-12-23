@@ -91,7 +91,9 @@ enum TerminalThemes {
                                     "#002b36", "#cb4b16", "#586e75", "#657b83", "#839496", "#6c71c4", "#93a1a1", "#fdf6e3"]
 
     /// Свои темы, собранные в редакторе или импортированные из iTerm2 и Ghostty: по файлу JSON на тему.
-    static var userDir: String { (AppDirs.config as NSString).appendingPathComponent("terminal-themes") }
+    static var userDir: String { testDir ?? (AppDirs.config as NSString).appendingPathComponent("terminal-themes") }
+    /// Папка вместо userDir в тестах.
+    static var testDir: String?
 
     /// Свои темы читаются с диска один раз: resolve зовется при каждой отрисовке вкладки. Импорт и удаление
     /// сбрасывают кеш, а раздел "Терминал" перечитывает папку, когда открывается.
@@ -197,11 +199,13 @@ enum TerminalThemes {
     }
 
     /// Тема из файла .itermcolors (plist) или темы Ghostty (строки "ключ = значение"). Сохраняется в userDir.
+    /// Темы с похожим названием ("My Theme" и "my-theme") дают один id. Ту, что уже есть, импорт не трогает: ее могли
+    /// поправить в редакторе. Те же цвета второй копией не ложатся, другие встают рядом под своим номером.
     @discardableResult
     static func importFile(_ url: URL) throws -> TerminalTheme {
         guard let data = try? Data(contentsOf: url) else { throw ImportError.unreadable }
         let base = url.deletingPathExtension().lastPathComponent
-        let theme: TerminalTheme
+        var theme: TerminalTheme
         if let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
             theme = try fromITerm(plist, name: base)
         } else if let text = String(data: data, encoding: .utf8) {
@@ -209,8 +213,22 @@ enum TerminalThemes {
         } else {
             throw ImportError.unreadable
         }
+        let known = reloadUser()
+        if let same = known.first(where: { isCopy($0.id, of: theme.id) && fingerprint($0) == fingerprint(theme) }) { return same }
+        theme.id = newId(base)
+        // номер и в названии: в сетке две темы с одним именем не различить
+        var n = 2
+        while known.contains(where: { $0.name == theme.name }) {
+            theme.name = "\(base) \(n)"
+            n += 1
+        }
         try save(theme)
         return theme
+    }
+
+    /// id той же темы или ее копии с номером из newId: user-my-theme и user-my-theme-2.
+    private static func isCopy(_ id: String, of base: String) -> Bool {
+        id == base || (id.hasPrefix(base + "-") && Int(id.dropFirst(base.count + 1)) != nil)
     }
 
     /// Пишет свою тему в userDir под ее id. Тема с тем же id перезаписывается.
