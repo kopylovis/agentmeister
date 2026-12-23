@@ -4,6 +4,8 @@
 #
 #   ./release.sh            результат в app/build/release/Agentmeister-<версия>.dmg, сборка для Apple Silicon и Intel
 #
+# Собирает только коммит, на котором стоит подписанный тег v<версия>: тег ставится до сборки.
+#
 # Подпись берется из AGENTMEISTER_SIGN или первой Developer ID Application из связки ключей. Нотаризация идет через
 # профиль notarytool из AGENTMEISTER_NOTARY_PROFILE, по умолчанию tossling-notary (ключ App Store Connect API той же
 # команды разработчика). Свой профиль создает
@@ -18,12 +20,26 @@ identity=${AGENTMEISTER_SIGN:-$(security find-identity -v -p codesigning 2>/dev/
   | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1 || true)}
 
 die() { echo "release.sh: $*" >&2; exit 1; }
-[[ $identity == "Developer ID Application:"* ]] || die "нет сертификата Developer ID Application в связке ключей"
-# в DMG идет закоммиченное: bundle.sh берет файлы из рабочей копии, и незакоммиченная правка уехала бы подписанной
-dirty=$(git -C "$root" status --porcelain -- bin libexec share VERSION app/Sources app/Package.swift app/Package.resolved \
-  app/bundle.sh app/release.sh app/sparkle-public-key)
-[[ -z $dirty ]] || die "есть незакоммиченные изменения, сначала закоммить их:
+# В DMG идет ровно то, на чем стоит подписанный тег: из него же берет команду Homebrew. С другим коммитом у приложения
+# и команды был бы один номер версии и разный код, а bundle.sh берет файлы из рабочей копии вместе с правками в ней.
+tag=v$version
+check_tree() {
+  local dirty tagged
+  tagged=$(git -C "$root" rev-parse -q --verify "refs/tags/$tag^{commit}") \
+    || die "нет тега $tag. Сначала поставь его на merge-коммит версии и запушь: git tag -m $tag $tag <sha>"
+  [[ $(git -C "$root" cat-file tag "refs/tags/$tag" 2>/dev/null) == *"-----BEGIN "*" SIGNATURE-----"* ]] || die "тег $tag без подписи"
+  commit=$(git -C "$root" rev-parse HEAD)
+  [[ $commit == "$tagged" ]] || die "HEAD на $commit, а тег $tag на $tagged. Перейди на него: git checkout --detach $tag"
+  dirty=$(git -C "$root" status --porcelain -- bin libexec share VERSION app/Sources app/Package.swift app/Package.resolved \
+    app/bundle.sh app/release.sh app/sparkle-public-key)
+  [[ -z $dirty ]] || die "есть незакоммиченные изменения, в теге их нет:
 $dirty"
+}
+check_tree
+news=$(/usr/bin/python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))[0]["version"])' \
+  "$root/share/agentmeister/whats-new.json") || die "не прочитал share/agentmeister/whats-new.json"
+[[ $news == "$version" ]] || die "первая запись whats-new.json про $news, а версия $version: окно \"Что нового\" осталось бы пустым"
+[[ $identity == "Developer ID Application:"* ]] || die "нет сертификата Developer ID Application в связке ключей"
 # Sparkle: sign_update подписывает DMG для appcast секретным ключом из связки (generate_keys --account agentmeister).
 # Инструменты из архива Sparkle той же версии, что в Package.swift, архив сверяется по sha256.
 sparkle_version=2.10.0
@@ -74,6 +90,7 @@ mkdir -p "$out"
 cleanup() { rm -rf "$out" "${stage:-}"; }
 trap cleanup EXIT
 AGENTMEISTER_SIGN="$identity" ./bundle.sh "$binary" "$out" >/dev/null
+check_tree  # сборка идет минуты, за это время папку могли переключить
 app=$out/Agentmeister.app
 codesign --verify --strict --deep "$app"
 
@@ -122,3 +139,4 @@ rm -rf "$final"
 mv "$out" "$final"
 echo "$final/Agentmeister-$version.dmg"
 if [[ -f $final/appcast.xml ]]; then echo "$final/appcast.xml"; fi
+echo "тег $tag, коммит $commit, он же revision в формуле Homebrew"
