@@ -325,4 +325,16 @@ extension LaunchSpec {
         let exit = name.flatMap { n in subs.first { $0.name == n }?.exit } ?? (subscription == nil ? proxy?.exit : nil)
         return ([l.proxy, name, exit].compactMap { $0 }).joined(separator: " ")
     }
+
+    /// Маршрут для вкладки в ленте: только код страны выхода ("KZ") или "direct". Страна неизвестна: имя подписки, а
+    /// без него "proxy".
+    func routeCode(_ l: L, proxy: AppState.Proxy?) -> String {
+        guard proxied else { return "direct" }
+        let subs = proxy?.subscriptions ?? []
+        let name = subscription ?? proxy?.current ?? (subs.count == 1 ? subs[0].name : nil)
+        let sub = subs.first { $0.name == name }
+        let known = (subscription == nil ? [proxy?.exit, sub?.exit, sub?.country] : [sub?.exit, sub?.country]).compactMap { $0 }
+        let code = known.first { !$0.isEmpty } ?? name ?? l.proxy
+        return proxy?.isBlocked(subscription) == true ? code + " " + l.t("закрыто", "closed") : code
+    }
 }

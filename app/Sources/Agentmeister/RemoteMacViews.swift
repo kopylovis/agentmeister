@@ -63,6 +63,11 @@ enum RemoteMacText {
         let via = t.cascade ? l.t("каскад", "cascade") : t.subscription
         return ["proxy", via, t.exit].compactMap { $0 }.joined(separator: " ")
     }
+
+    /// Маршрут для вкладки в ленте, как LaunchSpec.routeCode: страна выхода или direct.
+    static func routeCode(_ t: RemoteTab) -> String {
+        t.direct ? "direct" : [t.exit, t.subscription].compactMap { $0 }.first { !$0.isEmpty } ?? "proxy"
+    }
 }
 
 /// Каким Mac управляет окно. Стоит вверху боковой панели в обоих режимах, поэтому место возврата всегда одно.
@@ -736,7 +741,7 @@ struct RemoteTabChip: View {
                         RemoteProjectIcon(session: session, icon: tab.icon, size: 12)
                         Text(tab.project).lineLimit(1).layoutPriority(-1)
                         Text("·").foregroundStyle(Ink.faint)
-                        Text(tab.readOnly ? l.t("только просмотр", "view only") : RemoteMacText.route(tab, l))
+                        Text(tab.readOnly ? l.t("только просмотр", "view only") : RemoteMacText.routeCode(tab))
                             .foregroundStyle(tab.readOnly ? Ink.faint : tab.direct ? Ink.direct : Ink.teal).fixedSize()
                     }
                     .font(.system(size: 10.5))
