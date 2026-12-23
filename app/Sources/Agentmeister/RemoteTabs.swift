@@ -314,6 +314,8 @@ protocol RemoteTabSource: AnyObject {
     /// Сообщения из очереди Claude Code на правку, как ↑ в пустом поле на Mac: они уходят из очереди, поле на Mac
     /// очищается, а [done] получает их текст для поля ввода телефона. Отказ сразу или nil, а потом [done].
     func remoteQueueEdit(_ id: String, done: @escaping @MainActor (Result<String, RemoteRefusal>) -> Void) -> RemoteRefusal?
+    /// Забранное из очереди некому отдать: вернуть в поле вкладки, не отправляя.
+    func remoteQueueBack(_ id: String, text: String)
     /// Модели, на которые можно перевести вкладку Claude Code или Codex, с отметкой у текущей.
     func remoteModels(_ id: String) -> Result<[RemoteModelItem], RemoteRefusal>
     /// Сменить модель вкладки командой /model в поле агента.
@@ -350,6 +352,7 @@ extension RemoteTabSource {
     func remoteSubtaskStop(_ id: String, kind: String, item: String) async -> Result<Bool, RemoteRefusal> { .failure(.noTab) }
     func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal? { .noTab }
     func remoteQueueEdit(_ id: String, done: @escaping @MainActor (Result<String, RemoteRefusal>) -> Void) -> RemoteRefusal? { .noTab }
+    func remoteQueueBack(_ id: String, text: String) {}
     func remoteModels(_ id: String) -> Result<[RemoteModelItem], RemoteRefusal> { .failure(.noTab) }
     func remoteModelSet(_ id: String, model: String) -> RemoteRefusal? { .noTab }
     func remoteProject(_ id: String) async -> Result<RemoteProjectInfo, RemoteRefusal> { .failure(.noProject) }
@@ -1821,5 +1824,17 @@ extension Workspace: RemoteTabSource {
         }
         step()
         return nil
+    }
+
+    func remoteQueueBack(_ id: String, text: String) { queueBack(id, text: text, tries: 600) }
+
+    /// В открытый диалог или переписку не печатаем: буквы стали бы ответом или командами. Ждем, пока закроют, до 10 минут.
+    private func queueBack(_ id: String, text: String, tries: Int) {
+        guard tries > 0, let clean = RemoteInput.clean(text), let t = tabs.first(where: { $0.id.uuidString == id }), t.running else { return }
+        guard !transcriptOpen(id), !dialogOpen(t) else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.queueBack(id, text: text, tries: tries - 1) }
+            return
+        }
+        t.view.send(txt: RemoteInput.typed(remoteScreen(id, from: nil, to: nil)?.draft == nil ? clean : "\n\n" + clean))
     }
 }

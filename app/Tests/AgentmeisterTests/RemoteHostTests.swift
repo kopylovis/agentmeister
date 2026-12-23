@@ -384,9 +384,14 @@ final class FakeTabs: RemoteTabSource {
         guard id == "a" else { return .noTab }
         guard let text = queue else { return .gone }
         queue = nil
-        done(.success(text))
+        if queueSlow { queueDone = { done(.success(text)) } } else { done(.success(text)) }
         return nil
     }
+    /// Забирать не сразу: текст отдаст queueDone.
+    var queueSlow = false
+    var queueDone: (() -> Void)?
+    var queueBack: [String] = []
+    func remoteQueueBack(_ id: String, text: String) { queueBack.append(id + " " + text) }
     var model = "Opus"
     func remoteModels(_ id: String) -> Result<[RemoteModelItem], RemoteRefusal> {
         id == "a" ? .success(RemoteModels.items(agent: "claude", now: RemoteModel(name: model), codex: [])) : .failure(.noTab)
@@ -1012,6 +1017,119 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(taken["t"] as? String == "queue-text" && taken["text"] as? String == "fix the flaky test")
     #expect(try ask(["t": "queue-edit", "id": 3, "tab": "a"])["error"] as? String == "gone")
     #expect(try ask(["t": "queue-edit", "id": 4, "tab": "zz"])["error"] as? String == "no-tab")
+    // с номером: ответ потерялся, и повтор получает тот же текст
+    tabs.queue = "второе"
+    #expect(try ask(["t": "queue-edit", "id": 5, "tab": "a", "req": "q1"])["repeat"] == nil)
+    let again = try ask(["t": "queue-edit", "id": 6, "tab": "a", "req": "q1"])
+    #expect(again["text"] as? String == "второе" && again["repeat"] as? Bool == true && tabs.queueBack.isEmpty)
+    #expect(try ask(["t": "queue-edit", "id": 7, "tab": "a", "req": "q2"])["error"] as? String == "gone")
+}
+
+/// Связь оборвалась, пока текст забирали из очереди: он достается повтору, а если телефон не вернулся, полю вкладки.
+@MainActor
+@Test func queuedMessageIsNotLostWithTheConnection() async throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))]), tabs = FakeTabs()
+    rig.host.source = tabs
+    rig.host.queueHold = 0.05
+    tabs.queueSlow = true
+    func connect(_ sid: UInt32) throws {
+        rig.t = rig.t.addingTimeInterval(1)
+        rig.open(sid)
+        rig.data(sid, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+        try phone.finish(try #require(rig.lastData(sid)))
+    }
+    func take(_ sid: UInt32, _ text: String, req: String? = nil) throws {
+        tabs.queue = text
+        rig.data(sid, try phone.seal(["t": "queue-edit", "id": 1, "tab": "a"].merging(req.map { ["req": $0] } ?? [:]) { a, _ in a }))
+    }
+    // старый телефон без номера: повтора не будет, текст сразу возвращается в поле
+    try connect(1)
+    try take(1, "первое")
+    rig.host.receive(RelayFrame.sid(RelayFrame.close, 1))
+    tabs.queueDone?()
+    #expect(tabs.queueBack == ["a первое"])
+
+    // повтор пришел, пока текст еще забирают: ответ уходит в новый канал
+    try connect(2)
+    try take(2, "второе", req: "q1")
+    rig.host.receive(RelayFrame.sid(RelayFrame.close, 2))
+    try connect(3)
+    rig.data(3, try phone.seal(["t": "queue-edit", "id": 7, "tab": "a", "req": "q1"]))
+    tabs.queueDone?()
+    let late = try phone.open(try #require(rig.lastData(3)))
+    #expect(late["text"] as? String == "второе" && late["id"] as? Int == 7)
+
+    // и после того, как его забрали: в поле он уже не встает
+    try take(3, "третье", req: "q2")
+    rig.host.receive(RelayFrame.sid(RelayFrame.close, 3))
+    tabs.queueDone?()
+    try connect(4)
+    rig.data(4, try phone.seal(["t": "queue-edit", "id": 8, "tab": "a", "req": "q2"]))
+    let kept = try phone.open(try #require(rig.lastData(4)))
+    #expect(kept["text"] as? String == "третье" && kept["repeat"] as? Bool == true)
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(tabs.queueBack == ["a первое"])
+
+    // телефон не вернулся
+    try take(4, "четвертое", req: "q3")
+    rig.host.receive(RelayFrame.sid(RelayFrame.close, 4))
+    tabs.queueDone?()
+    #expect(tabs.queueBack.count == 1)
+    for _ in 0..<200 where tabs.queueBack.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(tabs.queueBack.last == "a четвертое")
+}
+
+/// Ответ ушел, а канал к этому времени уже умер молча: телефон в нем больше ничего не прислал, и текст возвращается.
+@MainActor
+@Test func queuedMessageComesBackWhenTheAnswerWasLost() async throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))]), tabs = FakeTabs()
+    rig.host.source = tabs
+    rig.host.queueHold = 0.05
+    func connect(_ sid: UInt32) throws {
+        rig.t = rig.t.addingTimeInterval(1)
+        rig.open(sid)
+        rig.data(sid, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+        try phone.finish(try #require(rig.lastData(sid)))
+    }
+    func say(_ sid: UInt32, _ message: [String: Any]) throws -> [String: Any] {
+        rig.data(sid, try phone.seal(message.merging(["id": 1]) { $1 }))
+        return try phone.open(try #require(rig.lastData(sid)))
+    }
+    func close(_ sid: UInt32) { rig.host.receive(RelayFrame.sid(RelayFrame.close, sid)) }
+    // старый телефон без номера
+    try connect(1)
+    tabs.queue = "первое"
+    #expect(try say(1, ["t": "queue-edit", "tab": "a"])["text"] as? String == "первое")
+    close(1)
+    #expect(tabs.queueBack == ["a первое"])
+
+    // после ответа телефон отозвался: текст у него, и обрыв ничего не меняет
+    try connect(2)
+    tabs.queue = "второе"
+    _ = try say(2, ["t": "queue-edit", "tab": "a"])
+    _ = try say(2, ["t": "hello"])
+    close(2)
+    #expect(tabs.queueBack.count == 1)
+
+    // с номером: повтор пришел раньше, чем старый канал признали мертвым, и в поле текст не встает
+    try connect(3)
+    tabs.queue = "третье"
+    _ = try say(3, ["t": "queue-edit", "tab": "a", "req": "q1"])
+    try connect(4)
+    #expect(try say(4, ["t": "queue-edit", "tab": "a", "req": "q1"])["text"] as? String == "третье")
+    _ = try say(4, ["t": "hello"])
+    close(3)
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(tabs.queueBack.count == 1)
+
+    // повтора не было, а вместе с каналом пропал и ретранслятор
+    tabs.queue = "четвертое"
+    _ = try say(4, ["t": "queue-edit", "tab": "a", "req": "q2"])
+    rig.host.disconnected()
+    for _ in 0..<200 where tabs.queueBack.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(tabs.queueBack.last == "a четвертое")
 }
 
 @Test func remoteModelReadsClaudeTranscript() {

@@ -32,6 +32,8 @@ struct RemoteMacHello: Equatable {
     var canMoveToClaude = false
     /// Повтор просьбы открыть вкладку с тем же req тот Mac узнает и второй раз ее не открывает.
     var canRepeatOpen = false
+    /// Повтор «Править» с тем же req получает прежний текст.
+    var canRepeatQueue = false
     /// Что тот Mac разрешил этому.
     var access = RemoteAccess.all
     /// Клавиши, которые тот Mac понимает сверх первых версий.
@@ -61,6 +63,7 @@ struct RemoteMacHello: Equatable {
         canNewFiles = o["newFiles"] as? Bool ?? false
         canMoveToClaude = o["moveToClaude"] as? Bool ?? false
         canRepeatOpen = o["openReq"] as? Bool ?? false
+        canRepeatQueue = o["queueReq"] as? Bool ?? false
         keys = Set((o["keys"] as? [Any] ?? []).prefix(32).compactMap { $0 as? String })
         at = (o["at"] as? NSNumber)?.doubleValue
         agents = (o["agents"] as? [Any] ?? []).compactMap { $0 as? String }.filter { $0.count <= 16 }
