@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Agentmeister
 
@@ -53,4 +54,14 @@ import Testing
     #expect(off.arguments.contains("--no-strict"))
     // напрямую строгого режима не бывает
     #expect(!LaunchSpec(projectName: "app", projectPath: "/tmp/app", direct: true).strictSandbox)
+}
+
+/// Мастер узнает вкладку, которую открыл для входа в agy, и второй рядом не заводит. Другие вкладки не она.
+@MainActor
+@Test func setupKnowsItsAntigravitySignInTab() {
+    let home = NSHomeDirectory()
+    #expect(OnboardingView.isAgySignIn(LaunchSpec(projectName: "me", projectPath: home, agent: .agy)))
+    #expect(!OnboardingView.isAgySignIn(LaunchSpec(projectName: "me", projectPath: home)))
+    #expect(!OnboardingView.isAgySignIn(LaunchSpec(projectName: "app", projectPath: home + "/app", agent: .agy)))
+    #expect(!OnboardingView.isAgySignIn(LaunchSpec.terminal(name: "me", path: home, direct: true, command: "ori login")))
 }

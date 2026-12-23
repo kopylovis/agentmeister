@@ -517,8 +517,8 @@ struct OnboardingView: View {
             signInCard(.codex, data?.codex, ready: ready)
             signInCard(.agy, data?.agy, ready: ready)
             signInCard(.ori, data?.ori, ready: ready)
-            Note(text: l.t("Claude Code и Antigravity хранят вход в связке ключей macOS, Codex в ~/.codex/auth.json, Ori Code в ~/.ori. Сессии через proxy продлевают его через тот же proxy. Antigravity входит в своем окне: кнопка откроет его во вкладке. Ori входит через браузер: кнопка откроет ori login во вкладке терминала. Поставь лимит трат на ключ OpenRouter.",
-                           "Claude Code and Antigravity keep their sign-in in the macOS keychain, Codex in ~/.codex/auth.json, Ori Code in ~/.ori. Proxied sessions refresh it through the same proxy. Antigravity signs in inside its own window: the button opens it in a tab. Ori signs in through the browser: the button opens ori login in a terminal tab. Set a spending limit on the OpenRouter key."))
+            Note(text: l.t("Claude Code и Antigravity хранят вход в связке ключей macOS, Codex в ~/.codex/auth.json, Ori Code в ~/.ori. Сессии через proxy продлевают его через тот же proxy. Antigravity входит в своем окне: кнопка откроет вкладку, она останется за мастером. Ori входит через браузер: кнопка откроет ori login во вкладке терминала. Поставь лимит трат на ключ OpenRouter.",
+                           "Claude Code and Antigravity keep their sign-in in the macOS keychain, Codex in ~/.codex/auth.json, Ori Code in ~/.ori. Proxied sessions refresh it through the same proxy. Antigravity signs in inside its own window: the button opens a tab, it stays behind this setup. Ori signs in through the browser: the button opens ori login in a terminal tab. Set a spending limit on the OpenRouter key."))
         }
     }
 
@@ -560,6 +560,10 @@ struct OnboardingView: View {
                                       busyTitle: l.t("Выхожу", "Signing out"), onFinish: { await reload() })
                             .disabled(!ready)
                             .fixedSize()
+                    } else if agent == .agy, !info.signedInValue, workspace.tabs.contains(where: { $0.running && Self.isAgySignIn($0.spec) }) {
+                        Text(l.t("Вкладка открыта, войди в ней после мастера", "The tab is open, sign in there after setup"))
+                            .font(.system(size: 12)).foregroundStyle(Ink.teal)
+                            .multilineTextAlignment(.trailing)
                     } else if !info.signedInValue {
                         // способ, маршрут и где открыть вход выбираются в диалоге, по умолчанию через proxy
                         Button { if agent == .agy { signInAgy() } else if agent == .ori { signInOri() } else { signingIn = agent } } label: {
@@ -578,6 +582,11 @@ struct OnboardingView: View {
         let home = NSHomeDirectory()
         workspace.open(LaunchSpec.terminal(name: (home as NSString).lastPathComponent, path: home, direct: true,
                                            command: "ORI_TELEMETRY=0 ori login"))
+    }
+
+    /// Вкладка для входа в agy из signInAgy. Она открывается за мастером, поэтому вторую рядом не заводим.
+    nonisolated static func isAgySignIn(_ spec: LaunchSpec) -> Bool {
+        spec.agent == .agy && !spec.terminal && spec.utility == nil && spec.projectPath == NSHomeDirectory()
     }
 
     /// Вход в agy есть только в нем самом: вкладка agy в домашней папке маршрутом по умолчанию.
