@@ -112,6 +112,7 @@ Project tools (Claude also calls them on its own)
   agentmeister brief               where we left off: git, last session, backlog (/where)
   agentmeister todo                project backlog across sessions (/todo, todo -h)
   agentmeister parallel "<…>"      task in its own branch and worktree, in a second window (/parallel)
+  agentmeister pr [project]        open pull requests on GitHub and their CI checks (pr -h)
   agentmeister ask <proj> <…>      ask a separate Claude about another project (/ask)
   agentmeister review [project]    a second agent reviews the uncommitted changes; --agent, --size (review -h)
   agentmeister release-notes       material for "What's New" in a release (/release-notes)
@@ -194,6 +195,7 @@ EOF
   agentmeister brief               где мы остановились: git, прошлая сессия, бэклог (/where)
   agentmeister todo                бэклог проекта между сессиями (/todo, todo -h)
   agentmeister parallel "<…>"      задача в своей ветке и worktree, во втором окне (/parallel)
+  agentmeister pr [проект]         открытые pull request на GitHub и их проверки CI (pr -h)
   agentmeister ask <пр> <…>        спросить отдельный Claude про другой проект (/ask)
   agentmeister review [проект]     второй агент проверит незакоммиченные изменения; --agent, --size (review -h)
   agentmeister release-notes       материал для "Что нового" к релизу (/release-notes)
@@ -308,6 +310,7 @@ case "${1:-}" in
   lid) shift; exec /usr/bin/python3 "$(dirname "$MENU")/claude_lid.py" "$@" ;;
   alias) shift; exec /usr/bin/python3 "$(dirname "$MENU")/alias.py" "$@" ;;
   parallel) exec /usr/bin/python3 "$(dirname "$MENU")/claude_parallel.py" "$@" ;;
+  pr) shift; exec /usr/bin/python3 "$LIB/pr_status.py" "$@" ;;
   ask) exec /usr/bin/python3 "$(dirname "$MENU")/claude_ask.py" "$@" ;;
   review) shift; exec /usr/bin/python3 "$LIB/review.py" "$@" ;;
   release-notes) exec /usr/bin/python3 "$(dirname "$MENU")/release_notes.py" "$@" ;;

@@ -66,6 +66,7 @@ agentmeister remote         remote access from the phone: relay, token, on|off, 
 agentmeister brief          where we left off: git, last session, backlog
 agentmeister todo           project backlog between sessions
 agentmeister parallel       a task in its own worktree, with a second Claude
+agentmeister pr [project]   open pull requests on GitHub and their CI checks
 agentmeister ask            ask a read-only Claude about another project
 agentmeister review         a second agent reviews the uncommitted changes; --agent codex, --size (review -h)
 agentmeister release-notes  material for "What's new" in a release

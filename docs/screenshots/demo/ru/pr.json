@@ -1,0 +1,116 @@
+{
+ "state": "ok",
+ "repo": "example/ledger-api",
+ "error": "",
+ "pulls": [
+  {
+   "number": 41,
+   "title": "webhooks: retry 5xx and timeouts with backoff",
+   "url": "https://github.com/example/ledger-api/pull/41",
+   "branch": "webhook-retries",
+   "base": "main",
+   "draft": false,
+   "commit": "0000000000000000000000000000000000000029",
+   "state": "failed",
+   "ended": 0,
+   "checks": [
+    {
+     "name": "unit tests (node 24)",
+     "workflow": "CI",
+     "state": "fail",
+     "log": true,
+     "link": "https://github.com/example/ledger-api/actions/runs/41/job/0"
+    },
+    {
+     "name": "integration (postgres 17)",
+     "workflow": "CI",
+     "state": "pending",
+     "log": false,
+     "link": "https://github.com/example/ledger-api/actions/runs/41/job/1"
+    },
+    {
+     "name": "lint",
+     "workflow": "CI",
+     "state": "pass",
+     "log": false,
+     "link": "https://github.com/example/ledger-api/actions/runs/41/job/2"
+    },
+    {
+     "name": "typecheck",
+     "workflow": "CI",
+     "state": "pass",
+     "log": false,
+     "link": "https://github.com/example/ledger-api/actions/runs/41/job/3"
+    },
+    {
+     "name": "CodeQL",
+     "workflow": "Security",
+     "state": "pass",
+     "log": false,
+     "link": "https://github.com/example/ledger-api/actions/runs/41/job/4"
+    },
+    {
+     "name": "publish preview",
+     "workflow": "Deploy",
+     "state": "skip",
+     "log": false,
+     "link": "https://github.com/example/ledger-api/actions/runs/41/job/5"
+    }
+   ]
+  },
+  {
+   "number": 39,
+   "title": "api: 429 with Retry-After for bursts",
+   "url": "https://github.com/example/ledger-api/pull/39",
+   "branch": "rate-limit-headers",
+   "base": "main",
+   "draft": false,
+   "commit": "0000000000000000000000000000000000000027",
+   "state": "running",
+   "ended": 0,
+   "checks": [
+    {
+     "name": "unit tests (node 24)",
+     "workflow": "CI",
+     "state": "pending",
+     "log": false,
+     "link": "https://github.com/example/ledger-api/actions/runs/39/job/0"
+    },
+    {
+     "name": "lint",
+     "workflow": "CI",
+     "state": "pass",
+     "log": false,
+     "link": "https://github.com/example/ledger-api/actions/runs/39/job/1"
+    },
+    {
+     "name": "typecheck",
+     "workflow": "CI",
+     "state": "pass",
+     "log": false,
+     "link": "https://github.com/example/ledger-api/actions/runs/39/job/2"
+    }
+   ]
+  },
+  {
+   "number": 36,
+   "title": "docs: how reconciliation works",
+   "url": "https://github.com/example/ledger-api/pull/36",
+   "branch": "docs-reconciliation",
+   "base": "main",
+   "draft": true,
+   "commit": "0000000000000000000000000000000000000024",
+   "state": "passed",
+   "ended": 0,
+   "checks": [
+    {
+     "name": "lint",
+     "workflow": "CI",
+     "state": "pass",
+     "log": false,
+     "link": "https://github.com/example/ledger-api/actions/runs/36/job/0"
+    }
+   ]
+  }
+ ]
+}

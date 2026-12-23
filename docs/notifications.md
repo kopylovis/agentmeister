@@ -22,6 +22,9 @@ your next prompt it's removed from Notification Center.
 
 `agentmeister notify test` sends a test notification, and `notify off` and `on` turn them off and on.
 
+The desktop app also notifies you when the [CI checks](claude-code.md#pull-requests-and-ci-checks) of the open tab's pull
+request fail or all pass, once per commit and through the same phone channels.
+
 ### Sounds
 
 `notify sound off` mutes the Prompt chime. The desktop app also plays a shorter, higher and quieter chime when a
@@ -163,7 +166,8 @@ but the button allows it just like the terminal prompt would.
 installed on the Mac and connected to that server ([install](https://tossling.github.io/docs/install/)), agentmeister
 takes the server and token from `tossling config`. Subscribe to `agentmeister` in Tossling's notification settings.
 The icon is the round one from `docs/icon-round.png`. Questions and permission requests use high priority. While the
-[Agentmeister phone app](remote.md) gets its own push, Tossling stays silent so the same events don't arrive twice.
+[Agentmeister phone app](remote.md) gets its own push, Tossling stays silent so the same events don't arrive twice. The
+phone app doesn't report CI checks, so those still come through Tossling.
 
 `agentmeister notify tossling away` sends when you're away from the Mac, `tossling always` every time, `tossling off`
 turns it off, `tossling test` sends a test (`notify phone ...` is the old name and still works). `tossling body title`

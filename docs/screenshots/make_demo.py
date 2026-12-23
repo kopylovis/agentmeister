@@ -331,6 +331,21 @@ def build(out):
         "parallel": [{"branch": "rate-limit-headers", "task": t("Return Retry-After on 429", "Отдавать Retry-After при 429"), "ahead": "2",
                       "dirty": 0, "running": True, "path": D + "/ledger-api/.worktrees/rate-limit-headers"}],
         "tools": {"releaseSince": "v2.4.0"}}
+    # agentmeister pr --json: открытые PR ledger-api. Один ответ и для ветки вкладки, и для экрана проекта
+    def pr(number, title, branch, state, checks, draft=False):
+        url = f"https://github.com/example/ledger-api/pull/{number}"
+        return {"number": number, "title": title, "url": url, "branch": branch, "base": "main", "draft": draft,
+                "commit": f"{number:040x}", "state": state, "ended": 0,
+                "checks": [{"name": name, "workflow": flow, "state": st, "log": st == "fail",
+                            "link": f"https://github.com/example/ledger-api/actions/runs/{number}/job/{i}"}
+                           for i, (name, flow, st) in enumerate(checks)]}
+    pulls = {"state": "ok", "repo": "example/ledger-api", "error": "", "pulls": [
+        pr(41, "webhooks: retry 5xx and timeouts with backoff", "webhook-retries", "failed",
+           [("unit tests (node 24)", "CI", "fail"), ("integration (postgres 17)", "CI", "pending"), ("lint", "CI", "pass"),
+            ("typecheck", "CI", "pass"), ("CodeQL", "Security", "pass"), ("publish preview", "Deploy", "skip")]),
+        pr(39, "api: 429 with Retry-After for bursts", "rate-limit-headers", "running",
+           [("unit tests (node 24)", "CI", "pending"), ("lint", "CI", "pass"), ("typecheck", "CI", "pass")]),
+        pr(36, "docs: how reconciliation works", "docs-reconciliation", "passed", [("lint", "CI", "pass")], draft=True)]}
     notes = [(NOW - 8 * 60, "ledger-api", "Heads up", 1,
               t("The new retry test waits for real seconds between tries, so the suite gets slower with every retry case.",
                 "Новый тест повторов ждет настоящие секунды между попытками, и с каждым таким случаем набор тестов идет дольше.")),
@@ -436,7 +451,7 @@ def build(out):
     for name, data in (("app-state.json", state), ("app-state-settings.json", settings), ("tabs.json", tabs),
                        ("app-state-search.json", search), ("app-state-usage.json", usage),
                        ("app-state-traffic.json", traffic), ("app-state-claude-limits.json", limits),
-                       ("app-state-project.json", project), ("app-state-headsup.json", headsup),
+                       ("app-state-project.json", project), ("pr.json", pulls), ("app-state-headsup.json", headsup),
                        ("app-state-doctor.json", doctor), ("app-state-skills.json", skills), ("sessions-clean.json", clean)):
         with open(os.path.join(out, name), "w") as f:
             json.dump(data, f, indent=1, ensure_ascii=False)
