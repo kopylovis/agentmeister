@@ -30,6 +30,9 @@ release comes out while a downloaded version waits for the quit, the next check 
 old download and fetches the latest one, so you never step through versions one by one. The "Restart to Update to"
 item with the new version in the Agentmeister menu installs a downloaded update right away and reopens the tabs.
 
+After an update the What's New window opens once, with the changes of every version you skipped, starting from 1.85.0.
+Restoring tabs, agent updates and other sheets wait until you close it. You can open it again from the Help menu.
+
 After an update, if agentmeister or promptsill came from Homebrew, the app runs `brew update` and `brew upgrade` for
 them in the background, so the terminal and the status line get the new version too. The log is in
 `~/Library/Logs/Agentmeister/brew-upgrade.log`.
