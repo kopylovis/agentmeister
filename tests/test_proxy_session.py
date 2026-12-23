@@ -365,13 +365,13 @@ class LaunchFolder(unittest.TestCase):
             popen.return_value.pid = 1
             proxy.run(["claude"], claude=True)
             launch = popen.call_args.kwargs["env"]["AGENTMEISTER_LAUNCH"]
-            self.assertEqual(os.listdir(self.launches), [launch])
+            self.assertEqual(set(os.listdir(self.launches)), {launch, launch + ".json"})
             self.assertIn(f"OWN0={os.path.join(self.launches, launch)}", popen.call_args.args[0])
             self.assertEqual(restart_job.launch_record("ttys001")["launch"], launch)
             stdin.isatty.return_value = False  # без терминала перезапускать нечего: ни записи, ни папки
             proxy.run(["claude"], claude=True)
             self.assertNotIn("AGENTMEISTER_LAUNCH", popen.call_args.kwargs["env"])
-            self.assertEqual(os.listdir(self.launches), [launch])
+            self.assertEqual(set(os.listdir(self.launches)), {launch, launch + ".json"})
 
     @unittest.skipUnless(sys.platform == "darwin" and host_run.nested_sandbox_ok(), "requires the macOS sandbox")
     def test_a_session_signs_only_for_itself(self):
@@ -390,6 +390,7 @@ attempts = {
     "link the tab record": lambda: os.link(os.path.join(state, "tabs", "ttys001"), os.path.join(own, "x")),
     "write through a link": lambda: (os.symlink(os.path.join(state, "tabs"), os.path.join(own, "l")),
                                      open(os.path.join(own, "l", "ttys001"), "w")),
+    "change its launch record": lambda: open(own + ".json", "w"),
     "change the tab record": lambda: open(os.path.join(state, "tabs", "ttys001"), "w"),
     "write a receipt": lambda: open(os.path.join(state, "restart-ok"), "w"),
 }
@@ -404,6 +405,7 @@ for name, action in attempts.items():
         for path in (own, other, restart_job.TABS):
             os.makedirs(path)
         Path(restart_job.TABS, "ttys001").write_text("{}")
+        Path(own + ".json").write_text("{}")
         for kind in ({"claude": True}, {"claude": True, "strict": True}, {}):
             with self.subTest(kind):
                 command = proxy.session_command(17890, [sys.executable, "-c", client, self.state, own, other],

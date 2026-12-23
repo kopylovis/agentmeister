@@ -278,12 +278,13 @@ class Confine(Read):
         for launch in (dead, busy):
             os.utime(os.path.join(rj.LAUNCHES, launch), (1, 1))
         renamed = f"4242-{busy.split('-')[1]}"
-        os.rename(os.path.join(rj.LAUNCHES, busy), os.path.join(rj.LAUNCHES, renamed))
+        for end in ("", ".json"):
+            os.rename(os.path.join(rj.LAUNCHES, busy + end), os.path.join(rj.LAUNCHES, renamed + end))
         os.makedirs(os.path.join(rj.PROXY_STATE, "holders"))
         open(os.path.join(rj.PROXY_STATE, "holders", "4242"), "w").close()
-        self.assertEqual(sorted(os.listdir(rj.LAUNCHES)), sorted([renamed, dead]))
+        self.assertEqual(set(os.listdir(rj.LAUNCHES)), {renamed, renamed + ".json", dead, dead + ".json"})
         fresh = rj.new_launch()
-        self.assertEqual(sorted(os.listdir(rj.LAUNCHES)), sorted([renamed, fresh]))
+        self.assertEqual(set(os.listdir(rj.LAUNCHES)), {renamed, renamed + ".json", fresh})
 
     def test_claude_after_codex_is_strict(self):
         launch = self.launched("kz", False, kind="other")

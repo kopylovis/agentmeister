@@ -104,6 +104,63 @@ class Lost(unittest.TestCase):
         """)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_record_of_a_proxied_session_comes_back_as_it_was_launched(self):
+        """Две сессии через proxy: нестрогая со своими флагами и строгая. Строгая вписывает в свою запись вкладку и
+        запуск нестрогой, но подписать ее в чужой папке не может."""
+        r, _ = in_sandbox("""
+            import contextlib, io, json, os, claude_live as l, restart_job as rj
+            from unittest.mock import patch
+            os.makedirs(os.path.dirname(rj.PROXY_CONFIG))
+            open(rj.PROXY_CONFIG, "w").close()
+            flags = ["--dangerously-skip-permissions", "--settings", "/s.json"]
+            sids = ["11111111-0000-0000-0000-00000000000" + n for n in "12"]
+            loose, strict = rj.new_launch(), rj.new_launch()
+            rj.note_launch("/dev/ttys001", True, False, ["claude", *flags], launch=loose)
+            rj.note_launch("/dev/ttys002", True, True, ["claude"], launch=strict)
+            real = rj.write_private
+            def remember(launch, sid, tty, strictly, argv):
+                def closed(path, data):
+                    if not path.startswith(os.path.join(rj.LAUNCHES, launch) + os.sep):
+                        raise PermissionError(path)
+                    real(path, data)
+                with patch.object(rj, "write_private", closed), patch.dict(os.environ, {rj.LAUNCH_VAR: launch}), \\
+                        patch("claude_proc.argv_of", return_value=argv), patch("claude_proc.caffeinate_args", return_value=None):
+                    l.remember(sid, "/w/app", 1, tty, "", True, strictly)
+                with open(l.record_path(sid)) as f:
+                    return json.load(f)
+            def plan(r):
+                p = l.launch_plan(r)
+                return p.proxy, p.strict, p.flags
+            mine = remember(loose, sids[0], "/dev/ttys001", False, ["claude", *flags])
+            # терминал после перезагрузки достался другому запуску, а запись о своем осталась
+            rj.note_launch("/dev/ttys001", True, True, ["claude"], launch=rj.new_launch())
+            assert plan(mine) == (True, False, flags), plan(mine)
+            rj.note_launch("/dev/ttys001", True, False, ["claude", *flags], launch=loose)
+
+            forged = remember(strict, sids[1], "/dev/ttys002", True, ["claude", *flags])
+            assert plan(forged) == (True, True, []), plan(forged)
+            for change in ({"tty": "/dev/ttys001"}, {"tty": "/dev/ttys001", "launch": loose}, {"launch": "../tabs"}, {"launch": 5}):
+                bad = dict(forged, strict=False, **change)
+                assert plan(bad) == (True, True, []), (change, plan(bad))
+                bad.pop("launch")
+                assert plan(bad) == (True, True, []), (change, plan(bad))
+
+            # в списке видно, что откроется без строгого режима и с какими флагами
+            out = io.StringIO()
+            with patch.object(l, "lost", return_value=[mine, dict(forged, cwd="/w/\\x1b[2Kapp")]), \\
+                    patch.object(l, "confirm", return_value=False), patch("session_store.by_id", return_value=[]), \\
+                    contextlib.redirect_stdout(out):
+                l.restore_cmd([])
+            lines = out.getvalue().splitlines()
+            assert "без строгого режима" in lines[1] and "--settings /s.json" in lines[2], lines
+            assert ", strict" in lines[3] and "\\x1b[2K" not in out.getvalue(), lines
+            assert l.shown("a\\u00a0b\\nc \\U0001f468\\u200d\\U0001f4bb \\u202e\\x1b") == "a b c \\U0001f468\\u200d\\U0001f4bb ??"
+            for sid in sids:
+                l.forget(sid)
+            assert not os.listdir(os.path.join(rj.LAUNCHES, loose)) and not os.listdir(os.path.join(rj.LAUNCHES, strict))
+        """)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_only_dead_sessions_with_a_transcript_come_back(self):
         r, _ = in_sandbox("""
             import json, os, time, claude_live as l

@@ -8,10 +8,13 @@ caffeinate, прокси, строгость и флаги запуска. Sessi
 Хук сессии через proxy идет в ее песочнице, и запись могла написать сама сессия. Поэтому хук вне песочницы кладет
 рядом расписку в папке состояния proxy (OPEN_VOUCHES), куда песочница писать не может. Запись без расписки restore
 проверяет по тому же правилу, что и перезапуск (launch_policy): только через proxy, не слабее строгостью, чем
-запускалась вкладка, и без флагов, ослабляющих защиту, если с ними ее не запускали.
+запускалась сессия, и без флагов, ослабляющих защиту, если с ними ее не запускали. Запуск называет сама запись
+(launch), а верно ли, видно по подписи в папке этого запуска: положить ее могла только его сессия (restart_job.sign).
+Терминалу из записи верить нельзя: сессия вписала бы туда вкладку с другими правами.
 """
 import json
 import os
+import shlex
 import shutil
 import sys
 import time
@@ -46,18 +49,27 @@ def remember(sid, cwd, pid, tty, bundle, proxy, strict=False):
     record = {"sid": sid, "cwd": cwd, "pid": pid, "tty": tty, "bundle": bundle, "proxy": proxy,
               "strict": bool(strict and proxy), "caffeinate": caffeinate_args(pid) is not None, "flags": flags,
               "at": time.time()}
+    launch = os.environ.get(restart_job.LAUNCH_VAR)
+    if proxy and launch:
+        record["launch"] = launch
     write_json(record_path(sid), record)
     try:
-        # из песочницы proxy папка расписок закрыта: там записи остаются без расписки
         restart_job.write_private(os.path.join(OPEN_VOUCHES, os.path.basename(sid)), {"sha": restart_job.digest(record)})
     except OSError:
-        pass
+        # из песочницы proxy папка расписок закрыта, открыта только папка этого запуска
+        restart_job.sign(sid, record)
 
 
 def forget(sid):
-    for path in (record_path(sid), os.path.join(OPEN_VOUCHES, os.path.basename(sid))):
+    try:
+        with open(record_path(sid)) as f:
+            launch = json.load(f).get("launch")
+    except (OSError, ValueError, AttributeError):
+        launch = None
+    for path in (record_path(sid), os.path.join(OPEN_VOUCHES, os.path.basename(sid)), restart_job.signature(launch, sid)):
         try:
-            os.remove(path)
+            if path:
+                os.remove(path)
         except OSError:
             pass
 
@@ -70,13 +82,22 @@ def vouched(r):
 
 def launch_plan(r):
     """Как открыть запись заново: launch_policy.Launch или Refused. Запись без расписки могла написать сессия из
-    песочницы, поэтому ее сверяют с записью лаунчера той же вкладки."""
+    песочницы, поэтому ее сверяют с записью лаунчера о ее запуске."""
     flags = r.get("flags") if isinstance(r.get("flags"), list) else []
     request = {"proxy": r.get("proxy") or False, "strict": r.get("strict") is True, "flags": flags}
     ok = vouched(r)
-    tty = r.get("tty")
-    record = restart_job.launch_record(tty) if not ok and isinstance(tty, str) and tty else None
+    record = None if ok else launcher_record(r)
     return launch_policy.decide(request, record, ok, proxy_ready=os.path.isfile(restart_job.PROXY_CONFIG))
+
+
+def launcher_record(r):
+    """Запись лаунчера о запуске, который назван в записи сессии и подписан ею, или None. Сессия, открытая прежней
+    версией, запуска не знает, тогда годится запись вкладки, но тоже только от прежней версии."""
+    launch, tty = r.get("launch"), r.get("tty")
+    if launch is not None:
+        return restart_job.launch_record(launch=launch) if restart_job.signed(launch, str(r.get("sid") or ""), r) else None
+    record = restart_job.launch_record(tty) if isinstance(tty, str) and tty else None
+    return record if record is None or record["launch"] is None else dict(record, foreign=True)
 
 
 def alive(pid, sid):
@@ -270,6 +291,12 @@ def reopen(r):
                 os.environ[name] = value
 
 
+def shown(text):
+    """Текст из записи сессии для терминала: управляющие символы могли бы переписать строку списка."""
+    # неразрывный пробел и склейка эмодзи (U+200D) бывают в обычных заголовках
+    return "".join(" " if c.isspace() else c if c.isprintable() or c == "\u200d" else "?" for c in text)
+
+
 def restore_cmd(args):
     from session_store import by_id
     todo = lost()
@@ -284,10 +311,14 @@ def restore_cmd(args):
         except launch_policy.Refused:  # об этом скажет reopen
             plan = launch_policy.Launch(True, False, [])
         mode = (("caffeinate" if r.get("caffeinate") else tr("обычная", "normal"))
-                + (tr(", через proxy", ", via proxy") if plan.proxy else "") + (", strict" if plan.strict else ""))
-        print(f"  {r['sid'][:8]}  {tilde(r.get('cwd') or '?'):30} {(s.get('title') or '')[:40]:40} {mode}")
+                + (tr(", через proxy", ", via proxy") if plan.proxy else "")
+                + ("" if not plan.proxy else ", strict" if plan.strict else tr(", без строгого режима", ", not strict")))
+        print(f"  {shown(r['sid'][:8])}  {shown(tilde(r.get('cwd') or '?')):30} {shown(s.get('title') or '')[:40]:40} {mode}")
+        loose = [a for g in restart_job.flag_groups(plan.flags) if not launch_policy.allowed(g) for a in g]
+        if loose:
+            print(f"            {paint(shown(tr('с флагами', 'with flags') + ' ' + shlex.join(loose)), '33')}")
         for note in plan.notes:
-            print(f"            {paint(note, '2')}")
+            print(f"            {paint(shown(note), '2')}")
     if not confirm(tr("Открыть их заново, каждую в своем окне?", "Open them again, each in its own window?"), "-y" in args):
         return 0
     bad = 0
