@@ -195,10 +195,12 @@ def report():
             if item["differs"]:
                 item["newer"] = max(AGENTS, key=lambda a: newest(live[a]))
         problems = []
+        # заголовок строго читает только Codex: без него на этом Mac или у скилла одного Claude Code это не ошибка
+        strict = os.path.realpath(live["codex"]) if "codex" in live and shutil.which("codex") else None
         for path in dict.fromkeys(os.path.realpath(p) for p in live.values()):
             fields, problem = header(read(os.path.join(path, "SKILL.md")))
             item.setdefault("description", fields.get("description", "").strip("'\""))
-            problems += [problem] if problem else []
+            problems += [problem] if problem and path == strict else []
             problems += [tr(f"нет {ref}", f"{ref} doesn't exist") for ref in missing(path)]
         item.update(state=state, problems=list(dict.fromkeys(notes + problems)),
                     weight=sum(len(s.encode()) for s in (name, item.get("description", ""))))
@@ -320,6 +322,9 @@ def main(args):
         if args[:1] == ["link"] and len(args) == 4 and args[2] == "--from":
             at, target, kept = link(args[1], args[3])
             print(f"{OK} {tilde(at)} → {tilde(target)}" + (tr(f", прежнее в {tilde(kept)}", f", the old one is in {tilde(kept)}") if kept else ""))
+            problem = header(read(os.path.join(target, "SKILL.md")))[1] if args[3] == "claude" else None
+            if problem:
+                print(f"{WARN} {problem}")
             return 0
         if args[:1] == ["unlink"] and len(args) == 2:
             for path, kept in unlink(args[1]):
