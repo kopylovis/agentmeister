@@ -328,6 +328,34 @@ class Setup(unittest.TestCase):
             assert {"notify-app", "proxy"} <= set(setup_steps.pending()[0])
         """, promptsill=True)
 
+    def test_broken_settings_json_fails_the_hooks_step(self):
+        for state in ({"done": [], "skipped": []}, DONE):
+            out, _ = sandbox({SETTINGS: '{"model": "opus",}', STATE: state, RESTART: RESTART_MD}, """
+                import json, os, setup_cmd as s, setup_steps
+                s.CLAUDE_BIN = "sh"
+                assert s.setup(["--steps", "hooks"]) == 1
+                print("hooks" in setup_steps.read()[0], "hooks" in setup_steps.pending()[0])
+                with open(s.SETTINGS, "w") as f:
+                    f.write("{}")
+                print("hooks" in setup_steps.pending()[0])
+                assert s.setup(["--steps", "hooks"]) == 0
+                print("hooks" in setup_steps.read()[0], "hooks" in setup_steps.pending()[0])
+            """)
+            self.assertIn("не читается как JSON", out)
+            # не сделано, но пока файл битый, при запуске не предлагаем: setup упал бы на нем же
+            flags = [line for line in out.splitlines() if line.startswith(("True", "False"))]
+            self.assertEqual(flags, ["False False", "True", "True False"])
+
+    def test_remove_says_when_the_hooks_stayed(self):
+        out, after = sandbox({SETTINGS: "{oops"}, """
+            import setup_cmd as s
+            s.CLAUDE_BIN = "sh"
+            s.configure_mcp = lambda remove: []
+            print(s.setup(["--remove"]))
+        """)
+        self.assertEqual(out.splitlines()[-1], "1")
+        self.assertEqual(after[SETTINGS], "{oops")
+
     def test_yes_installs_promptsill_without_a_terminal(self):
         out, _ = sandbox({}, """
             import os, setup_steps
