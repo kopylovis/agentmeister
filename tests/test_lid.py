@@ -143,6 +143,14 @@ class Lid(unittest.TestCase):
             self.assertIsNone(lid.watcher_pid())
         self.assertFalse(os.path.exists(path))
 
+    def test_release_says_when_sleep_stays_off(self):
+        with mock.patch.object(lid, "watcher_pid", return_value=None), \
+                mock.patch.object(lid, "disabled", return_value=True), mock.patch("builtins.print") as out:
+            for allowed, code in ((True, 0), (False, 1)):
+                with mock.patch.object(lid, "set_disabled", return_value=allowed):
+                    self.assertEqual(lid.main(["release"]), code)
+        self.assertIn("sudo pmset -a disablesleep 0", out.call_args.args[0])
+
     def test_release_does_not_signal_foreign_process(self):
         self.pidfile(os.getpid())
         lid.run = lambda c, **kw: "/usr/sbin/cupsd -l\n"

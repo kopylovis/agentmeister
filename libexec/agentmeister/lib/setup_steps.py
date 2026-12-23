@@ -219,6 +219,11 @@ def proxy_step(country="", only="", yes=False):
     return "done" if code == 0 else "failed"
 
 
+def brew():
+    return shutil.which("brew") or next((p for p in ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")
+                                         if os.access(p, os.X_OK)), None)
+
+
 def promptsill_step(yes=False):
     """Шаг setup про promptsill. Возвращает "done", "skipped" или None (не поставлен и не спрашивали).
     yes (setup --yes, так ставит приложение): шаг уже выбран, ставить без вопроса и без терминала."""
@@ -236,13 +241,12 @@ def promptsill_step(yes=False):
         print(f"{WARN} " + tr(f"promptsill пропущен. Поставить потом: {PROMPTSILL_HINT}, затем agentmeister setup",
                               f"promptsill skipped. Install later: {PROMPTSILL_HINT}, then agentmeister setup"))
         return "skipped"
-    brew = shutil.which("brew") or next((p for p in ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")
-                                         if os.access(p, os.X_OK)), None)
-    if not brew:
+    program = brew()
+    if not program:
         print(f"{WARN} " + tr(f"нет Homebrew. Поставь его с https://brew.sh, потом {PROMPTSILL_HINT}",
                               f"Homebrew is missing. Install it from https://brew.sh, then {PROMPTSILL_HINT}"))
         return "failed"
-    r = subprocess.run([brew, "install", "kopylovis/tap/promptsill"])
+    r = subprocess.run([program, "install", "kopylovis/tap/promptsill"])
     if r.returncode != 0 or not promptsill_path():
         print(f"{WARN} " + tr(f"promptsill не поставился. Попробуй сам: {PROMPTSILL_HINT}",
                               f"promptsill didn't install. Try it yourself: {PROMPTSILL_HINT}"))

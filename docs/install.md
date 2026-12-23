@@ -92,7 +92,8 @@ this version, the hooks, transcript retention, the status line, the MCP server a
 the notification app, the proxy, the lid mode and which modes are on. If the hooks still call the old iTerm2
 `cc-status`, it warns that iTerm2 3.7.7 installs `it2 handle-agent-hook` instead. It exits with 1 when something is
 broken and says what fixes it. If you work only with Codex, Antigravity or Ori Code, one line says that Claude Code
-isn't installed, and its checks are skipped.
+isn't installed, and its checks are skipped. In Settings › Diagnostics the Fix button runs the command for that
+row, and a row that no command fixes has no button.
 
 For Codex it checks the CLI, the MCP response, the `$agentmeister` skill and the footer fields. Each enabled hook mode
 needs trusted handlers for its events. Diagnostics lists disabled modes and checks lid support under Mac.

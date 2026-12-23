@@ -254,6 +254,11 @@ def is_our_cli(command):
     return bool(path) and os.path.realpath(path) == os.path.realpath(CM)
 
 
+def mcp_is_ours(registered):
+    """Запись [команда, аргументы...] под именем agentmeister ставил setup, пусть и другой установки."""
+    return registered[1:] == ["mcp"] and os.path.basename(registered[0]) in ("agentmeister", "claudemeister")
+
+
 def add_mcp(entry):
     subprocess.run([CLAUDE_BIN, "mcp", "add-json", "--scope", "user", MCP_NAME, json.dumps(entry)],
                    check=True, stdout=subprocess.DEVNULL)
@@ -285,11 +290,11 @@ def configure_mcp(remove=False):
             if name in OLD_MCP_NAMES:
                 names.append(name)
             continue
-        binary = os.path.basename(entry.get("command") or "")
+        registered = [entry.get("command") or "", *(entry.get("args") or [])]
         if name == "mnrh":
-            owned = binary == "mnrh" and entry.get("args") == ["claude", "mcp"]
+            owned = os.path.basename(registered[0]) == "mnrh" and registered[1:] == ["claude", "mcp"]
         else:
-            owned = binary in ("agentmeister", "claudemeister") and entry.get("args") == ["mcp"]
+            owned = mcp_is_ours(registered)
         if not owned:
             if name == MCP_NAME and not remove:
                 raise ValueError(f"MCP {MCP_NAME} already exists with a different command")

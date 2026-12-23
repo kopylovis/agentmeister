@@ -3,122 +3,150 @@
   {
    "check": "install",
    "level": "ok",
-   "text": "agentmeister 1.32.1"
+   "text": "agentmeister 1.32.1",
+   "fix": []
   },
   {
    "check": "install",
    "level": "ok",
-   "text": "Claude Code 2.1.326"
+   "text": "Claude Code 2.1.326",
+   "fix": []
   },
   {
    "check": "commands",
    "level": "ok",
-   "text": "команды /restart, /forget и еще 11 на месте"
+   "text": "команды /restart, /forget и еще 11 на месте",
+   "fix": []
   },
   {
    "check": "settings",
    "level": "ok",
-   "text": "хуки Claude Code на месте"
+   "text": "хуки Claude Code на месте",
+   "fix": []
   },
   {
    "check": "settings",
    "level": "ok",
-   "text": "переписки хранятся 365 дней"
+   "text": "переписки хранятся 365 дней",
+   "fix": []
   },
   {
    "check": "statusline",
    "level": "ok",
-   "text": "строка состояния Promptsill"
+   "text": "строка состояния Promptsill",
+   "fix": []
   },
   {
    "check": "mcp",
    "level": "ok",
-   "text": "MCP-сервер agentmeister отвечает, 22 инструмента"
+   "text": "MCP-сервер agentmeister отвечает, 22 инструмента",
+   "fix": []
   },
   {
    "check": "iterm",
    "level": "ok",
-   "text": "статус iTerm2: it2 handle-agent-hook"
+   "text": "статус iTerm2: it2 handle-agent-hook",
+   "fix": []
   },
   {
    "check": "restart",
    "level": "ok",
-   "text": "хук перезапуска в ~/.zshrc"
+   "text": "хук перезапуска в ~/.zshrc",
+   "fix": []
   },
   {
    "check": "codex",
    "level": "ok",
-   "text": "Codex 0.172.0"
+   "text": "Codex 0.172.0",
+   "fix": []
   },
   {
    "check": "codex",
    "level": "ok",
-   "text": "Codex MCP отвечает, 6 инструментов"
+   "text": "Codex MCP отвечает, 6 инструментов",
+   "fix": []
   },
   {
    "check": "codex",
    "level": "off",
-   "text": "Codex translate выключен"
+   "text": "Codex translate выключен",
+   "fix": []
   },
   {
    "check": "codex",
    "level": "ok",
-   "text": "Codex humanize, доверенных хуков 3 из 3"
+   "text": "Codex humanize, доверенных хуков 3 из 3",
+   "fix": []
   },
   {
    "check": "agy",
    "level": "ok",
-   "text": "Antigravity CLI 1.5.20"
+   "text": "Antigravity CLI 1.5.20",
+   "fix": []
   },
   {
    "check": "agy",
    "level": "ok",
-   "text": "Вход в Antigravity выполнен"
+   "text": "Вход в Antigravity выполнен",
+   "fix": []
   },
   {
    "check": "agy",
    "level": "ok",
-   "text": "Antigravity humanize, хук стоит"
+   "text": "Antigravity humanize, хук стоит",
+   "fix": []
   },
   {
    "check": "agy",
    "level": "ok",
-   "text": "MCP agentmeister в Antigravity отвечает, инструментов 6"
+   "text": "MCP agentmeister в Antigravity отвечает, инструментов 6",
+   "fix": []
   },
   {
    "check": "ori",
    "level": "ok",
-   "text": "Ori 0.18.5"
+   "text": "Ori 0.18.5",
+   "fix": []
   },
   {
    "check": "ori",
    "level": "ok",
-   "text": "Вход в OpenRouter выполнен"
+   "text": "Вход в OpenRouter выполнен",
+   "fix": []
   },
   {
    "check": "ori",
    "level": "ok",
-   "text": "MCP agentmeister в Ori Code отвечает, инструментов 6"
+   "text": "MCP agentmeister в Ori Code отвечает, инструментов 6",
+   "fix": []
   },
   {
    "check": "proxy",
    "level": "ok",
-   "text": "прокси настроен (проверить выход: agentmeister proxy test)"
+   "text": "прокси настроен (проверить выход: agentmeister proxy test)",
+   "fix": []
   },
   {
    "check": "notify",
    "level": "ok",
-   "text": "уведомления: ~/Library/Application Support/Agentmeister/agentmeister Notify.app"
+   "text": "уведомления: ~/Library/Application Support/Agentmeister/agentmeister Notify.app",
+   "fix": []
   },
   {
    "check": "lid",
    "level": "warn",
-   "text": "крышка: закрытая крышка усыпит Mac и в caffeinate-сессии (agentmeister lid setup)"
+   "text": "крышка: закрытая крышка усыпит Mac и в caffeinate-сессии (agentmeister lid setup)",
+   "fix": [
+    "lid",
+    "setup",
+    "--gui"
+   ]
   },
   {
    "check": "modes",
    "level": "ok",
-   "text": "режимы: humanize вкл, translate выкл, guard выкл, notify вкл, buildlog вкл, lid вкл"
+   "text": "режимы: humanize вкл, translate выкл, guard выкл, notify вкл, buildlog вкл, lid вкл",
+   "fix": []
   }
  ]
 }

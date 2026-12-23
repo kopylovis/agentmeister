@@ -224,6 +224,7 @@ def keep():
 
 
 def release():
+    """Снять сторожа и запрет сна. False, если запрет остался: без правила sudoers его снимает только root."""
     pid = watcher_pid()
     if pid:
         os.kill(pid, signal.SIGTERM)
@@ -231,8 +232,7 @@ def release():
             if not watcher_pid():
                 break
             time.sleep(0.25)
-    if disabled():
-        set_disabled(False)
+    return set_disabled(False) if disabled() else True
 
 
 def install_script(rule):
@@ -384,7 +384,10 @@ def main(args):
         print(tr("Выключено: крышка снова усыпляет Mac. Правило sudoers осталось, agentmeister lid on вернет режим.",
                  "Off: closing the lid puts the Mac to sleep again. The sudoers rule stays, agentmeister lid on brings the mode back."))
     elif cmd == "release":
-        release()
+        if not release():
+            print(tr("Не отпустил, правила sudoers для pmset нет. Сон вернет sudo pmset -a disablesleep 0",
+                     "Not released, there's no sudoers rule for pmset. sudo pmset -a disablesleep 0 brings sleep back"), file=sys.stderr)
+            return 1
         print(tr("Отпустил: крышка снова усыпляет Mac, до следующей caffeinate-сессии.",
                  "Let go: closing the lid puts the Mac to sleep again, until the next caffeinate session."))
     elif cmd == "status":

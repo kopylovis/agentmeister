@@ -389,7 +389,8 @@ def build(out):
                               "крышка: закрытая крышка усыпит Mac и в caffeinate-сессии (agentmeister lid setup)")),
             ("modes", "ok", t("modes: humanize on, translate off, guard off, notify on, buildlog on, lid on",
                               "режимы: humanize вкл, translate выкл, guard выкл, notify вкл, buildlog вкл, lid вкл"))]
-    doctor = {"rows": [{"check": c, "level": lv, "text": text} for c, lv, text in rows]}
+    doctor = {"rows": [{"check": c, "level": lv, "text": text, "fix": ["lid", "setup", "--gui"] if c == "lid" else []}
+                       for c, lv, text in rows]}
     # раздел "Правила и скиллы": одна папка на двоих, разошедшиеся копии, сломанная ссылка и скиллы одного агента
     def skill(name, state, agents, description, problems=(), **more):
         homes = {"claude": H + "/.claude/skills/", "codex": H + "/.agents/skills/"}

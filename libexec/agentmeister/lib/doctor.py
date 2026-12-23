@@ -8,7 +8,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import BAD, CM, OK, ROOT, WARN, is_hook, promptsill_path, read_config, tilde, tr  # noqa: E402
+from mnrhlib import (BAD, CM, OK, PROMPTSILL_HINT, ROOT, WARN, is_hook, promptsill_path, read_config, tilde,  # noqa: E402
+                     tr)
 from claude_proc import CLAUDE_BIN  # noqa: E402
 import claude_settings  # noqa: E402
 import codex_harness  # noqa: E402
@@ -17,6 +18,24 @@ USAGE = """agentmeister doctor    проверить установку Claude C
                        уведомления, promptsill, прокси, крышку, хранение переписок, скиллы. Код выхода 1, если что-то сломано"""
 USAGE_EN = """agentmeister doctor    check the Claude Code, Codex and Antigravity install, hooks, iTerm2 status, MCP server, zsh hook,
                        notifications, promptsill, proxy, lid, transcript retention, skills. Exit code 1 if something is broken"""
+
+
+# Проверка возвращает строки (уровень, текст) или (уровень, текст, исправление). Исправление это аргументы agentmeister,
+# после которых строка уйдет: их запускает кнопка "Исправить" в приложении. Нет такой команды, нет и кнопки.
+CODEX_FIX = ["--harness", "codex", "setup"]
+AGY_FIX = ["--harness", "agy", "setup"]
+ORI_FIX = ["--harness", "ori", "setup"]
+
+
+def setup_fix(*steps):
+    """Только названные шаги setup и без вопросов: остальное человек мог убрать сам."""
+    return ["setup", "--yes", "--steps", ",".join(steps)]
+
+
+def fields(row):
+    """(уровень, текст, исправление) строки проверки; [] вместо исправления, если команды нет."""
+    level, text, *fix = row
+    return level, text, list(fix[0] or []) if fix else []
 
 
 def run(cmd, timeout=15, stdin=None):
@@ -92,10 +111,11 @@ def check_commands():
             missing.append(name)
     if missing:
         return [("bad", tr(f"нет команд {', '.join(missing)}: agentmeister setup",
-                           f"missing commands {', '.join(missing)}: agentmeister setup"))]
+                           f"missing commands {', '.join(missing)}: agentmeister setup"), setup_fix("commands"))]
     if stale:
         return [("warn", tr(f"команды {', '.join(stale)} от другой версии: agentmeister setup обновит их",
-                            f"commands {', '.join(stale)} are from another version: agentmeister setup updates them"))]
+                            f"commands {', '.join(stale)} are from another version: agentmeister setup updates them"),
+                 setup_fix("commands"))]
     return [("ok", tr(f"команды /restart, /forget и еще {len(pages) - 2} на месте",
                       f"commands /restart, /forget and {len(pages) - 2} more in place"))]
 
@@ -112,16 +132,23 @@ def check_settings():
     if lost:
         names = sorted({f"{event} {cmd}" for event, cmd, _, _ in lost})
         rows.append(("bad", tr(f"нет хуков или они старые: {', '.join(names)}. agentmeister setup поставит",
-                               f"hooks missing or outdated: {', '.join(names)}. agentmeister setup installs them")))
+                               f"hooks missing or outdated: {', '.join(names)}. agentmeister setup installs them"),
+                     setup_fix("hooks")))
     else:
         rows.append(("ok", tr("хуки Claude Code на месте", "Claude Code hooks in place")))
     days = settings.get("cleanupPeriodDays")
-    rows.append(("ok", tr(f"переписки хранятся {days} дней", f"transcripts kept for {days} days"))
-                if isinstance(days, int) and days >= 90 else
-                ("warn", tr(f"переписки удаляются через {days or 30} дней, поиск по сессиям их потеряет. "
-                            "agentmeister setup поставит 365",
-                            f"transcripts are deleted after {days or 30} days and session search loses them. "
-                            "agentmeister setup sets 365")))
+    if isinstance(days, int) and days >= 90:
+        rows.append(("ok", tr(f"переписки хранятся {days} дней", f"transcripts kept for {days} days")))
+    elif "cleanupPeriodDays" in settings:
+        # свое значение setup не меняет
+        rows.append(("warn", tr(f"переписки удаляются через {days} дней, поиск по сессиям их потеряет. Срок задан в "
+                                f"cleanupPeriodDays в {tilde(claude_settings.PATH)}",
+                                f"transcripts are deleted after {days} days and session search loses them. "
+                                f"cleanupPeriodDays in {tilde(claude_settings.PATH)} sets the period")))
+    else:
+        rows.append(("warn", tr("переписки удаляются через 30 дней, поиск по сессиям их потеряет. agentmeister setup поставит 365",
+                                "transcripts are deleted after 30 days and session search loses them. agentmeister setup sets 365"),
+                     setup_fix("hooks")))
     line = claude_settings.statusline_command(settings)
     if "promptsill" in line:
         rows.append(("ok", tr("строка состояния promptsill", "promptsill status line")))
@@ -129,10 +156,13 @@ def check_settings():
         rows.append(("ok", tr(f"строка состояния своя: {line[:60]}", f"custom status line: {line[:60]}")))
     elif promptsill_path():
         rows.append(("warn", tr("promptsill стоит, но statusLine пустая: promptsill install",
-                                "promptsill is installed, but statusLine is empty: promptsill install")))
+                                "promptsill is installed, but statusLine is empty: promptsill install"),
+                     setup_fix("hooks") if not settings.get("statusLine") else []))
     else:
+        import setup_steps
         rows.append(("warn", tr("строки состояния нет: brew install kopylovis/tap/promptsill && promptsill install",
-                                "no status line: brew install kopylovis/tap/promptsill && promptsill install")))
+                                "no status line: brew install kopylovis/tap/promptsill && promptsill install"),
+                     setup_fix("promptsill", "hooks") if setup_steps.brew() and not settings.get("statusLine") else []))
     return rows
 
 
@@ -177,13 +207,17 @@ def check_mcp():
     listed, registered = setup_cmd.mcp_get(MCP_NAME)
     if not listed:
         return [("bad", tr(f"MCP-сервер {MCP_NAME} не подключен: agentmeister setup",
-                           f"MCP server {MCP_NAME} isn't connected: agentmeister setup"))]
-    rows = []
-    if registered[1:] != ["mcp"] or not setup_cmd.is_our_cli(registered[0]):
+                           f"MCP server {MCP_NAME} isn't connected: agentmeister setup"), setup_fix("mcp"))]
+    rows, fix = [], []
+    if not setup_cmd.mcp_is_ours(registered):
+        rows.append(("warn", tr(f"под именем {MCP_NAME} в Claude Code подключен другой MCP-сервер: {' '.join(registered)}",
+                                f"another MCP server is connected in Claude Code as {MCP_NAME}: {' '.join(registered)}")))
+    elif not setup_cmd.is_our_cli(registered[0]):
+        fix = setup_fix("mcp")
         rows.append(("warn", tr(f"MCP-сервер подключен к {' '.join(registered)}, а не к {tilde(CM)} mcp. "
                                 "agentmeister setup перепишет",
                                 f"MCP server points to {' '.join(registered)}, not {tilde(CM)} mcp. "
-                                "agentmeister setup rewrites it")))
+                                "agentmeister setup rewrites it"), fix))
     req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
     code, out = run(registered or [CM, "mcp"], timeout=20, stdin=req)
     try:
@@ -192,7 +226,7 @@ def check_mcp():
                               f"MCP server {MCP_NAME} responding, {count} tools")))
     except (ValueError, KeyError, IndexError):
         rows.append(("bad", tr(f"MCP-сервер не ответил на tools/list: {out.strip()[:120] or code}",
-                               f"MCP server didn't answer tools/list: {out.strip()[:120] or code}")))
+                               f"MCP server didn't answer tools/list: {out.strip()[:120] or code}"), fix))
     return rows
 
 
@@ -205,13 +239,13 @@ def check_zsh():
         return [("warn", tr(f"хук перезапуска в {tilde(setup_cmd.ZSHRC)} ведет к {tilde(lost)}, а файла нет. "
                             "agentmeister setup перепишет",
                             f"the restart hook in {tilde(setup_cmd.ZSHRC)} points to {tilde(lost)}, but the file is gone. "
-                            "agentmeister setup rewrites it"))]
+                            "agentmeister setup rewrites it"), setup_fix("zsh"))]
     if any(setup_cmd.is_zsh_hook(line) for line in lines):
         return [("ok", tr(f"хук перезапуска в {tilde(setup_cmd.ZSHRC)}", f"restart hook in {tilde(setup_cmd.ZSHRC)}"))]
     return [("warn", tr(f"нет хука перезапуска в {tilde(setup_cmd.ZSHRC)}: /restart вернется во вкладку только в "
                         "Terminal и iTerm2. agentmeister setup добавит",
                         f"no restart hook in {tilde(setup_cmd.ZSHRC)}: /restart returns to the tab only in "
-                        "Terminal and iTerm2. agentmeister setup adds it"))]
+                        "Terminal and iTerm2. agentmeister setup adds it"), setup_fix("zsh"))]
 
 
 CODEX_SETUP = "agentmeister --harness codex setup"
@@ -219,12 +253,17 @@ CODEX_SETUP = "agentmeister --harness codex setup"
 
 def check_codex_mcp(config):
     entry = (config.get("mcp_servers") or {}).get(codex_harness.MCP)
-    if not entry or not entry.get("enabled", True):
-        return "bad", tr(f"Codex MCP выключен или не подключен. Проверь {CODEX_SETUP}",
-                         f"Codex MCP is off or not connected. Check {CODEX_SETUP}")
+    if not entry:
+        return "bad", tr(f"Codex MCP не подключен. Запусти {CODEX_SETUP}",
+                         f"Codex MCP isn't connected. Run {CODEX_SETUP}"), CODEX_FIX
+    if not entry.get("enabled", True):
+        return "bad", tr(f"Codex MCP выключен: enabled = false у {codex_harness.MCP} в config.toml",
+                         f"Codex MCP is off: enabled = false for {codex_harness.MCP} in config.toml")
     command = shutil.which(entry.get("command") or "")
     if not command or os.path.realpath(command) != os.path.realpath(CM) or entry.get("args") != codex_harness.MCP_ARGS:
-        return "warn", tr("Codex MCP указывает на другую команду.", "Codex MCP points to another command.")
+        # запись от прежней установки setup переписывает, чужую с тем же именем не трогает
+        ours = os.path.basename(entry.get("command") or "") == "agentmeister" and entry.get("args") in (codex_harness.MCP_ARGS, ["mcp"])
+        return "warn", tr("Codex MCP указывает на другую команду.", "Codex MCP points to another command."), CODEX_FIX if ours else []
     req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
     code, out = run([command, *codex_harness.MCP_ARGS], timeout=5, stdin=req)
     try:
@@ -243,7 +282,7 @@ def check_codex_hooks(hooks, name="humanize-hook"):
         count = codex_harness.configured_hooks(name)
         if count is not None and count < len(events):
             return "bad", tr(f"{label}, настроено {count} из {len(events)} хуков. Запусти {CODEX_SETUP}.",
-                             f"{label}, {count} of {len(events)} hooks installed. Run {CODEX_SETUP}.")
+                             f"{label}, {count} of {len(events)} hooks installed. Run {CODEX_SETUP}."), CODEX_FIX
         shown = count if count is not None else '?'
         return "warn", tr(f"{label}, настроено {shown} из {len(events)} хуков. Статус доверия виден в /hooks.",
                           f"{label}, {shown} of {len(events)} hooks set up. Trust status is in /hooks.")
@@ -263,8 +302,9 @@ def check_codex_hooks(hooks, name="humanize-hook"):
         fix = (tr(f"Запусти {CODEX_SETUP} для {', '.join(missing)}, затем открой /hooks.",
                   f"Run {CODEX_SETUP} for {', '.join(missing)}, then open /hooks.") if missing else
                tr("Проверь этот хук в /hooks.", "Review this hook in /hooks."))
+        # доверие к хуку дает только человек в /hooks
         return "bad", tr(f"{label}, подтверждено {count} из {len(events)} хуков. {fix}",
-                         f"{label}, {count} of {len(events)} hooks trusted. {fix}")
+                         f"{label}, {count} of {len(events)} hooks trusted. {fix}"), CODEX_FIX if missing else []
     return "ok", tr(f"{label}, подтверждено {count} из {len(events)} хуков",
                     f"{label}, {count} of {len(events)} hooks trusted")
 
@@ -307,7 +347,7 @@ def check_codex():
         skill.get("name") == "agentmeister" and skill.get("enabled")
         for group in skills for skill in group["skills"]
     ) else ("warn", tr(f"Codex не видит навык $agentmeister. Запусти {CODEX_SETUP}",
-                       f"Codex doesn't see the $agentmeister skill. Run {CODEX_SETUP}")))
+                       f"Codex doesn't see the $agentmeister skill. Run {CODEX_SETUP}"), CODEX_FIX))
     footer = (config.get("tui") or {}).get("status_line")
     rows.append(("ok", tr(f"Строка состояния Codex, полей {len(footer)}", f"Codex status line, {len(footer)} fields"))
                 if footer else
@@ -317,6 +357,11 @@ def check_codex():
 
 
 AGY_SETUP = "agentmeister --harness agy setup"
+
+
+def mcp_fix(entry, args, fix):
+    """Чужой сервер с нашим именем setup не трогает, поэтому исправления у него нет."""
+    return [] if isinstance(entry, dict) and entry.get("args") != args else fix
 
 
 def check_agy():
@@ -349,14 +394,16 @@ def check_agy():
             rows.append(("ok", tr(f"Antigravity {mode}, хук стоит", f"Antigravity {mode}, hook installed")))
         else:
             rows.append(("bad", tr(f"Antigravity {mode}: хука нет в {tilde(agy_harness.HOOKS_FILE)}. Запусти {AGY_SETUP}",
-                                   f"Antigravity {mode}: no hook in {tilde(agy_harness.HOOKS_FILE)}. Run {AGY_SETUP}")))
+                                   f"Antigravity {mode}: no hook in {tilde(agy_harness.HOOKS_FILE)}. Run {AGY_SETUP}"),
+                         AGY_FIX))
     try:
         servers = agy_harness.read_json(agy_harness.MCP_FILE).get("mcpServers") or {}
     except (OSError, ValueError):
         servers = {}
     if servers.get(agy_harness.MCP) != agy_harness.mcp_entry():
         rows.append(("warn", tr(f"MCP agentmeister в Antigravity не подключен. Запусти {AGY_SETUP}",
-                                f"The agentmeister MCP isn't connected in Antigravity. Run {AGY_SETUP}")))
+                                f"The agentmeister MCP isn't connected in Antigravity. Run {AGY_SETUP}"),
+                     mcp_fix(servers.get(agy_harness.MCP), agy_harness.MCP_ARGS, AGY_FIX)))
     else:
         req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
         code, out = run([CM, *agy_harness.MCP_ARGS], timeout=5, stdin=req)
@@ -377,9 +424,12 @@ def check_agy():
         rows.append(("ok", tr("Строка состояния Antigravity: promptsill", "Antigravity status line: promptsill")))
     elif isinstance(line, dict) and line.get("command"):
         rows.append(("ok", tr("У Antigravity своя строка состояния", "Antigravity has its own status line")))
-    else:
+    elif promptsill_path():
         rows.append(("warn", tr(f"Строка состояния Antigravity не настроена. Запусти {AGY_SETUP}",
-                                f"The Antigravity status line isn't set up. Run {AGY_SETUP}")))
+                                f"The Antigravity status line isn't set up. Run {AGY_SETUP}"), AGY_FIX))
+    else:
+        rows.append(("warn", tr(f"Строки состояния Antigravity нет, ее рисует promptsill: {PROMPTSILL_HINT}, потом {AGY_SETUP}",
+                                f"No Antigravity status line, promptsill draws it: {PROMPTSILL_HINT}, then {AGY_SETUP}")))
     return rows
 
 
@@ -433,7 +483,8 @@ def check_ori():
         servers = {}
     if servers.get(ori_harness.MCP) != {"command": CM, "args": ori_harness.MCP_ARGS}:
         rows.append(("warn", tr(f"MCP agentmeister в Ori Code не подключен. Запусти {ORI_SETUP}",
-                                f"The agentmeister MCP isn't connected in Ori Code. Run {ORI_SETUP}")))
+                                f"The agentmeister MCP isn't connected in Ori Code. Run {ORI_SETUP}"),
+                     mcp_fix(servers.get(ori_harness.MCP), ori_harness.MCP_ARGS, ORI_FIX)))
     else:
         req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
         code, out = run([CM, *ori_harness.MCP_ARGS], timeout=5, stdin=req)
@@ -456,7 +507,8 @@ def check_notify():
     if os.path.isdir(notify.AGENT.app):
         return [("ok", tr(f"уведомления: {tilde(notify.AGENT.app)}", f"notifications: {tilde(notify.AGENT.app)}"))]
     return [("bad", tr("уведомления включены, но приложения нет: agentmeister setup --steps notify-app соберет его (нужен swiftc)",
-                       "notifications are on, but the app is missing: agentmeister setup --steps notify-app builds it (needs swiftc)"))]
+                       "notifications are on, but the app is missing: agentmeister setup --steps notify-app builds it (needs swiftc)"),
+             setup_fix("notify-app"))]
 
 
 def check_proxy():
@@ -471,7 +523,10 @@ def check_shield():
     import proxy_shield
     info = proxy_shield.status()
     # выключенный щит не проблема, строки о нем нет
-    return [("ok" if info["ok"] else "warn", proxy_shield.describe(info))] if info["on"] else []
+    if not info["on"]:
+        return []
+    return [("ok", proxy_shield.describe(info)) if info["ok"] else
+            ("warn", proxy_shield.describe(info), ["proxy", "shield", "on", "--gui"])]
 
 
 def check_lid():
@@ -485,15 +540,21 @@ def check_lid():
         return [("ok", tr("крышка: из proxy-сессии sudo не запустить, проверь в обычном терминале (agentmeister doctor)",
                           "lid: sudo can't run from a proxy session, check in a regular terminal (agentmeister doctor)"))]
     if claude_lid.disabled() and not claude_lid.watcher_pid():
-        return [("warn", tr("сон отключен (pmset disablesleep 1), а сторожа нет: agentmeister lid release",
-                            "sleep is disabled (pmset disablesleep 1) with no watcher: agentmeister lid release"))]
+        if ready:
+            return [("warn", tr("сон отключен (pmset disablesleep 1), а сторожа нет: agentmeister lid release",
+                                "sleep is disabled (pmset disablesleep 1) with no watcher: agentmeister lid release"),
+                     ["lid", "release"])]
+        # без правила sudoers release сон не вернет
+        return [("warn", tr("сон отключен (pmset disablesleep 1), а сторожа нет: sudo pmset -a disablesleep 0",
+                            "sleep is disabled (pmset disablesleep 1) with no watcher: sudo pmset -a disablesleep 0"))]
     if ready:
         return [("ok", tr(f"крышка: caffeinate-сессии не уснут и с закрытой крышкой (на батарее до "
                           f"{claude_lid.low_battery()}% заряда)",
                           f"lid: caffeinate sessions stay awake with the lid closed (on battery down to "
                           f"{claude_lid.low_battery()}%)"))]
     return [("warn" if read_config().get("lid") == "on" else "ok", tr("крышка: закрытая крышка усыпит Mac и в caffeinate-сессии (agentmeister lid setup)",
-                      "lid: closing the lid puts the Mac to sleep even in caffeinate sessions (agentmeister lid setup)"))]
+                      "lid: closing the lid puts the Mac to sleep even in caffeinate sessions (agentmeister lid setup)"),
+             ["lid", "setup", "--gui"])]
 
 
 def check_skills():
@@ -544,7 +605,7 @@ def main(args):
         except Exception as e:
             name = check.__name__[6:]
             rows = [("bad", tr(f"{name}: проверка упала ({e!r})", f"{name}: the check crashed ({e!r})"))]
-        for level, text in rows:
+        for level, text, _ in map(fields, rows):
             print(f"{marks[level]} {text}")
             if level == "bad" or (level == "warn" and worst == "ok"):
                 worst = level

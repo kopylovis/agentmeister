@@ -267,11 +267,16 @@ class SettingsAndDoctor(unittest.TestCase):
         def check_boom():
             raise RuntimeError("boom")
 
-        with patch.object(doctor, "CHECKS", [check_ok, check_boom]):
+        def check_fixable():
+            return [("warn", "не совсем", ["lid", "release"])]
+
+        with patch.object(doctor, "CHECKS", [check_ok, check_boom, check_fixable]):
             rows = app_state.doctor()["rows"]
-        self.assertEqual(rows[0], {"check": "ok", "level": "ok", "text": "все хорошо"})
-        self.assertEqual(rows[1]["level"], "bad")
+        # fix есть у каждой строки: по пустому приложение знает, что кнопки нет, а без поля это прежний CLI
+        self.assertEqual(rows[0], {"check": "ok", "level": "ok", "text": "все хорошо", "fix": []})
+        self.assertEqual((rows[1]["level"], rows[1]["fix"]), ("bad", []))
         self.assertIn("boom", rows[1]["text"])
+        self.assertEqual(rows[2]["fix"], ["lid", "release"])
 
     def test_settings_report_a_broken_part_and_keep_the_rest(self):
         import claude_guard
