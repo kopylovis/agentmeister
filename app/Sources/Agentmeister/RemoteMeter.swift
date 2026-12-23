@@ -1,5 +1,11 @@
 import Foundation
 
+extension Int {
+    /// Целая часть числа из чужого файла: кэш может писать сессия в песочнице. nil: в Int оно не влезает, а обычный Int()
+    /// на таком роняет приложение.
+    init?(untrusted value: Double) { self.init(exactly: value.rounded(.towardZero)) }
+}
+
 /// Контекст сессии и лимиты подписки для экрана вкладки на телефоне (remote/PROTOCOL.md, `screen`, поле `meter`).
 /// Контекст свой у каждой вкладки, лимиты общие на аккаунт агента.
 struct RemoteMeter: Equatable {
@@ -43,7 +49,7 @@ struct RemoteMeter: Equatable {
     static func parse(_ dict: [String: Any], now: Date) -> [Limit] {
         windows.compactMap { key in
             guard let w = dict[key] as? [String: Any], let used = number(w["used_percentage"]), (0...100).contains(used) else { return nil }
-            let resets = number(w["resets_at"]).map { Int($0) } ?? 0
+            let resets = number(w["resets_at"]).flatMap { Int(untrusted: $0) } ?? 0
             // окно уже сбросилось, а нового Claude Code еще не сообщил: новое окно пустое, полоска на телефоне не
             // пропадает, а стоит на нуле без времени сброса
             if resets > 0, Double(resets) <= now.timeIntervalSince1970 { return Limit(kind: key, used: 0, resets: 0) }

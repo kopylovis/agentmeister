@@ -159,7 +159,7 @@ struct RemoteSession: Equatable {
         sessions.sorted { $0.mtime > $1.mtime }.prefix(limit).map { s in
             let title = s.title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
             let tab = tabs[s.id]
-            return RemoteSession(id: s.id, title: String(title.prefix(200)), agent: s.kind.rawValue, at: Int(s.mtime),
+            return RemoteSession(id: s.id, title: String(title.prefix(200)), agent: s.kind.rawValue, at: Int(untrusted: s.mtime) ?? 0,
                                  branch: s.branch.isEmpty ? nil : s.branch, tab: tab,
                                  elsewhere: tab == nil && elsewhere.contains(s.id))
         }
