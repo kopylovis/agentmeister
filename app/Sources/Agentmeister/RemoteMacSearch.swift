@@ -141,7 +141,9 @@ struct RemoteSearchSheet: View {
     private var footer: some View {
         HStack(spacing: 8) {
             if let chosen, chosen.tab == nil {
-                if chosen.elsewhere || chosen.project == nil || routes == nil {
+                if !session.hello.canManage {
+                    Text(RemoteMacText.limited(l)).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                } else if chosen.elsewhere || chosen.project == nil || routes == nil {
                     Text(chosen.elsewhere ? l.t("Открыта на том Mac в другом окне, отсюда ее не продолжить", "Open in another window on that Mac, it can't be resumed from here")
                          : chosen.project == nil ? l.t("Проекта этой сессии нет в списке того Mac", "This session's project isn't in that Mac's list")
                          : l.t("На том Mac не настроен proxy", "The proxy isn't set up on that Mac"))
@@ -161,7 +163,7 @@ struct RemoteSearchSheet: View {
 
     private var ready: Bool {
         guard let chosen, online, !busy else { return false }
-        return chosen.tab != nil || (!chosen.elsewhere && chosen.project != nil && routes != nil && via != nil)
+        return chosen.tab != nil || (session.hello.canManage && !chosen.elsewhere && chosen.project != nil && routes != nil && via != nil)
     }
 
     private func resetRoute() { via = routes.flatMap { RemoteNewSessionSheet.initialRoute($0, agent: chosen?.agent ?? "claude") } }

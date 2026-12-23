@@ -1072,6 +1072,25 @@ private final class AlertRig {
     func end() { try? mode.forget(mac) }
 }
 
+/// «Смотреть и отвечать»: листы, которые кончились бы отказом, не открываются ни кнопкой, ни сочетанием.
+@MainActor
+@Test func remoteMacAtTheAnswerLevelOffersNoManagement() async throws {
+    let rig = try await AlertRig(), net = rig.net, m = rig.mode
+    defer { rig.end() }
+    net.host.update(phones: net.phones.map { var p = $0; p.access = "answer"; return p })
+    m.enter(rig.mac)
+    try await until("вкладки") { m.connected && m.selected != nil }
+    let hello = try #require(m.session?.hello)
+    #expect(!hello.canManage && !hello.canParallel && !hello.canRestart && hello.canReview)
+    m.askNewSession()
+    m.askBrowser()
+    #expect(!m.showNewSession && !m.showBrowser && [.newSession, .newTab, .closeTab, .browser].allSatisfy(m.disabled) && !m.disabled(.palette))
+    net.host.update(phones: net.phones.map { var p = $0; p.access = nil; return p })
+    try await until("права вернули") { m.connected && m.session?.hello.canManage == true }
+    m.askNewSession()
+    #expect(m.showNewSession && !m.disabled(.closeTab))
+}
+
 /// Тот Mac оставил этому только уведомления: окно говорит об этом и не долбится, а уведомления приходят.
 @MainActor
 @Test func remoteMacThatAllowsOnlyAlertsSaysSo() async throws {

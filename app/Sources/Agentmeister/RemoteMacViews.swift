@@ -47,6 +47,12 @@ enum RemoteMacText {
         }
     }
 
+    /// Почему здесь нет новой сессии, браузера и закрытия вкладок.
+    static func limited(_ l: L) -> String {
+        l.t("Тот Mac разрешил этому только смотреть и отвечать. Права меняют там: Настройки → Удаленный доступ",
+            "The other Mac lets this one only view and answer. Change it there: Settings → Remote access")
+    }
+
     static func status(_ c: RemoteMacSession.Connection, _ l: L) -> String {
         switch c {
         case .paused: l.t("отключен", "disconnected")
@@ -243,29 +249,41 @@ struct RemoteMacHeader: View {
                     .accessibilityLabel(l.t("Найти в переписках", "Search conversations"))
                     .disabled(session.connection != .online)
             }
-            Chip(height: 28, action: { RemoteMacMode.shared.askBrowser() }) { Image(systemName: "globe") }
-                .fixedSize()
-                .accessibilityLabel(l.t("Браузер", "Browser"))
-                .help(l.t("Браузер через proxy на \(session.mac.name)", "Browser through the proxy on \(session.mac.name)"))
-                .disabled(session.connection != .online)
+            if session.hello.canManage {
+                Chip(height: 28, action: { RemoteMacMode.shared.askBrowser() }) { Image(systemName: "globe") }
+                    .fixedSize()
+                    .accessibilityLabel(l.t("Браузер", "Browser"))
+                    .help(l.t("Браузер через proxy на \(session.mac.name)", "Browser through the proxy on \(session.mac.name)"))
+                    .disabled(session.connection != .online)
+            }
             if !session.shownNotes.isEmpty { RemoteNotesChip(session: session) }
+            if session.hello.access == .answer {
+                Chip(height: 28) {
+                    Image(systemName: "eye")
+                    Text(RemoteAccess.answer.title(l))
+                }
+                .fixedSize()
+                .help(RemoteMacText.limited(l))
+            }
             Button(l.t("Вернуться на этот Mac", "Back to this Mac")) { RemoteMacMode.shared.leave() }
                 .buttonStyle(PillStyle(small: true))
-            Button {
-                RemoteMacMode.shared.askNewSession(project: nil)
-            } label: {
-                Label(l.newSession, systemImage: "plus").labelStyle(.titleAndIcon).fixedSize()
-                    .fontWeight(.medium)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .frame(height: 28)
-                    .background(Capsule().fill(Color.accentColor))
-                    .contentShape(Capsule())
+            if session.hello.canManage {
+                Button {
+                    RemoteMacMode.shared.askNewSession(project: nil)
+                } label: {
+                    Label(l.newSession, systemImage: "plus").labelStyle(.titleAndIcon).fixedSize()
+                        .fontWeight(.medium)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Color.accentColor))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.hoverCapsule(.brighten))
+                .shortcutHelp(l.t("Новая сессия на \(session.mac.name)", "New session on \(session.mac.name)"), .newSession)
+                .disabled(session.connection != .online)
+                .opacity(session.connection == .online ? 1 : 0.5)
             }
-            .buttonStyle(.hoverCapsule(.brighten))
-            .shortcutHelp(l.t("Новая сессия на \(session.mac.name)", "New session on \(session.mac.name)"), .newSession)
-            .disabled(session.connection != .online)
-            .opacity(session.connection == .online ? 1 : 0.5)
         }
         .frame(height: 40)
         .padding(.top, 2)
@@ -343,15 +361,17 @@ struct RemoteMacSidebar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(place == nil ? fresh : l.t("Изменения, задачи и коммиты \(name)", "Changes, tasks and commits of \(name)"))
+        .help(place != nil ? l.t("Изменения, задачи и коммиты \(name)", "Changes, tasks and commits of \(name)") : session.hello.canManage ? fresh : "")
         .overlay(alignment: .trailing) {
-            Button { mode.askNewSession(project: id) } label: {
-                Image(systemName: "plus").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.faint).frame(width: 22, height: 22)
+            if session.hello.canManage {
+                Button { mode.askNewSession(project: id) } label: {
+                    Image(systemName: "plus").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.faint).frame(width: 22, height: 22)
+                }
+                .buttonStyle(.hoverCircle())
+                .help(fresh)
+                .accessibilityLabel(fresh)
+                .padding(.trailing, 4)
             }
-            .buttonStyle(.hoverCircle())
-            .help(fresh)
-            .accessibilityLabel(fresh)
-            .padding(.trailing, 4)
         }
     }
 
@@ -478,15 +498,18 @@ struct RemoteModes: View {
     let l: L
 
     var body: some View {
+        let canManage = session.hello.canManage
         ModeGrid(keys: SidebarFooter.order.filter { status.modes[$0] != nil }) { key in
             let on = status.modes[key] ?? false, switching = mode.switching.contains(key)
+            let off = switching || session.connection != .online || !canManage
             // пока тот Mac переключает, плитка уже показывает новое положение
-            ModeTile(name: key, on: switching ? !on : on, hint: SidebarFooter.hint(key, l, translateKey: session.hello.canTranslate), l: l,
+            ModeTile(name: key, on: switching ? !on : on,
+                     hint: canManage ? SidebarFooter.hint(key, l, translateKey: session.hello.canTranslate) : RemoteMacText.limited(l), l: l,
                      warning: key == "translate" && !session.hello.canTranslate) {
                 mode.setMode(key, on: !on)
             }
-            .disabled(switching || session.connection != .online)
-            .opacity(switching || session.connection != .online ? 0.6 : 1)
+            .disabled(off)
+            .opacity(off ? 0.6 : 1)
         }
     }
 }
@@ -511,14 +534,14 @@ struct RemoteUpdateRow: View {
     }
 
     var body: some View {
-        let (text, active) = Self.text(update, l)
+        let (text, ready) = Self.text(update, l), active = ready && session.hello.canManage
         Button {
             if let ready = update.ready { RemoteMacMode.shared.confirmingUpdate = ready } else { RemoteMacMode.shared.perform { try await $0.update(install: false) } }
         } label: {
             FooterRow(arrow: active) {
                 if update.ready != nil {
                     Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
-                } else if !active {
+                } else if !ready {
                     ProgressView().controlSize(.mini)
                 } else {
                     Image(systemName: update.state == .current ? "checkmark.circle" : "arrow.triangle.2.circlepath")
@@ -528,7 +551,8 @@ struct RemoteUpdateRow: View {
         }
         .buttonStyle(.hover(8, .overlay))
         .disabled(!active || session.connection != .online)
-        .help(l.t("На \(session.mac.name) стоит Agentmeister \(update.version)", "\(session.mac.name) runs Agentmeister \(update.version)"))
+        .help(l.t("На \(session.mac.name) стоит Agentmeister \(update.version)", "\(session.mac.name) runs Agentmeister \(update.version)")
+            + (session.hello.canManage ? "" : "\n" + RemoteMacText.limited(l)))
     }
 }
 
@@ -597,7 +621,7 @@ struct RemoteMacDetail: View {
                 } description: {
                     Text(l.t("На \(session.mac.name) вкладок нет или они скрыты от подключений.", "No tabs on \(session.mac.name), or they are hidden from connections."))
                 } actions: {
-                    Button(l.newSession) { mode.askNewSession() }.buttonStyle(PillStyle(prominent: true))
+                    if session.hello.canManage { Button(l.newSession) { mode.askNewSession() }.buttonStyle(PillStyle(prominent: true)) }
                 }
             } else {
                 RemoteConnectingView(session: session, l: l)
@@ -704,14 +728,16 @@ struct RemoteTabStrip: View {
                     if let id { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id) } }
                 }
             }
-            Button { mode.askNewSession() } label: {
-                Image(systemName: "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text2)
-                    .frame(width: 32, height: 32).contentShape(Circle())
+            if session.hello.canManage {
+                Button { mode.askNewSession() } label: {
+                    Image(systemName: "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text2)
+                        .frame(width: 32, height: 32).contentShape(Circle())
+                }
+                .buttonStyle(.hoverCircle())
+                .disabled(session.connection != .online)
+                .help(l.newSession)
+                .accessibilityLabel(l.newSession)
             }
-            .buttonStyle(.hoverCircle())
-            .disabled(session.connection != .online)
-            .help(l.newSession)
-            .accessibilityLabel(l.newSession)
         }
         .padding(4)
         .glassEffect(.regular, in: Capsule())
@@ -735,7 +761,7 @@ struct RemoteTabChip: View {
 
     var body: some View {
         // терминалы тот Mac отсюда закрыть не даст
-        let closable = hover && online && !tab.readOnly
+        let closable = hover && online && !tab.readOnly && session.hello.canManage
         let ring = batch.segments(live)
         Button { RemoteMacMode.shared.select(tab.id) } label: {
             HStack(spacing: 9) {
@@ -802,11 +828,13 @@ struct RemoteTabChip: View {
             if tab.agent == "codex", !tab.readOnly, RemoteMacMode.shared.session?.hello.canMoveToClaude == true {
                 Button(l.moveToClaude) { RemoteMacMode.shared.moving = tab }.disabled(!online)
             }
-            if !tab.readOnly {
-                RemoteTabToggles(tab: tab, l: l).disabled(!online || tab.status == "exited")
-                Divider()
+            if session.hello.canManage {
+                if !tab.readOnly {
+                    RemoteTabToggles(tab: tab, l: l).disabled(!online || tab.status == "exited")
+                    Divider()
+                }
+                Button(l.closeTab + "…") { RemoteMacMode.shared.closing = tab }.disabled(!online || tab.readOnly)
             }
-            Button(l.closeTab + "…") { RemoteMacMode.shared.closing = tab }.disabled(!online || tab.readOnly)
         }
         .onChange(of: live, initial: true) { _, now in batch.update(now) }
         .task(id: batch.hideAt) {

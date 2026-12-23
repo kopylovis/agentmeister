@@ -60,6 +60,7 @@ extension RemoteMacMode {
         hello.canReview = true
         hello.canParallel = true
         hello.canSearch = true
+        if scene == "remote-mac-answer" { hello = RemoteMacHello(RemoteAccess.answer.hello(["translate": true, "changes": true, "search": true])) }
         demo(mac: mac, connection: connection, hello: hello, tabs: tabs, approvals: approvals,
              projects: [.init(id: "1", name: "ledger-api", icon: "ledger-api"), .init(id: "2", name: "storefront", icon: "atlas-web"), .init(id: "3", name: "infra", icon: "infra")],
              notes: [

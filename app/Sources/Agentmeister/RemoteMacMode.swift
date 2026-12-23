@@ -532,7 +532,7 @@ final class RemoteMacMode: ObservableObject {
     }
 
     func askNewSession(project: String? = nil, branch: String? = nil) {
-        guard connected else { return }
+        guard connected, session?.hello.canManage == true else { return }
         newSessionProject = project
         newSessionBranch = branch
         showNewSession = true
@@ -540,7 +540,7 @@ final class RemoteMacMode: ObservableObject {
 
     /// Браузер через proxy того Mac, без вкладки агента.
     func askBrowser() {
-        guard connected else { return }
+        guard connected, session?.hello.canManage == true else { return }
         showBrowser = true
     }
 
@@ -588,7 +588,7 @@ final class RemoteMacMode: ObservableObject {
         case .off: return true
         case .there:
             guard connected else { return true }
-            let all = session?.hello.access == .all
+            let all = session?.hello.canManage == true
             return switch action {
             // поверх вкладки экран проекта: ⌘W закрывает его, а не агента под ним
             case .closeTab: review == nil && (tab?.readOnly != false || !all)

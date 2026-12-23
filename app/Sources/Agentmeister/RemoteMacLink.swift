@@ -36,6 +36,8 @@ struct RemoteMacHello: Equatable {
     var canRepeatQueue = false
     /// Что тот Mac разрешил этому.
     var access = RemoteAccess.all
+    /// Открывать и закрывать вкладки, менять режимы, ходить через его proxy. Без этого он на все такое ответит отказом.
+    var canManage: Bool { access == .all }
     /// Клавиши, которые тот Mac понимает сверх первых версий.
     var keys: Set<String> = []
     /// Его часы в момент ответа.

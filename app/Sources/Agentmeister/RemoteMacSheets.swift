@@ -113,7 +113,7 @@ struct RemoteComposer: View {
 
     /// Текст, который уже стоит в поле на том Mac, когда здесь пусто: например, заметка из Claude Code. Отправка нажимает
     /// там Enter.
-    private var waiting: String? { text.isEmpty && files.items.isEmpty ? feed.screen?.draft : nil }
+    private var waiting: String? { text.isEmpty && files.items.isEmpty && session.hello.canManage ? feed.screen?.draft : nil }
 
     /// Claude Code показывает всю переписку (⌃O).
     private var transcript: Bool {
@@ -210,7 +210,9 @@ struct RemoteComposer: View {
             Text(l.t("Открыта вся переписка. Новый запрос ее закроет", "The full transcript is open. A new prompt closes it"))
                 .font(.system(size: 12)).foregroundStyle(Ink.text2).lineLimit(1)
             Spacer(minLength: 8)
-            Button(l.t("Закрыть  ⌃O", "Close  ⌃O")) { feed.press("ctrl-o") }.buttonStyle(PillStyle(small: true)).disabled(feed.sending)
+            if session.hello.canManage {
+                Button(l.t("Закрыть  ⌃O", "Close  ⌃O")) { feed.press("ctrl-o") }.buttonStyle(PillStyle(small: true)).disabled(feed.sending)
+            }
         }
     }
 

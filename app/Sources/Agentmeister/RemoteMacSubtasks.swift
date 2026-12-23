@@ -99,7 +99,7 @@ struct RemoteSubtaskRow: View {
         }
         .contextMenu {
             Button(l.t("Открыть вкладку", "Open the tab")) { RemoteMacMode.shared.select(t.id) }
-            if let tab = session.tabs.first(where: { $0.id == t.id }) {
+            if session.hello.canManage, let tab = session.tabs.first(where: { $0.id == t.id }) {
                 Button(l.closeTab + "…") { RemoteMacMode.shared.closing = tab }.disabled(session.connection != .online)
             }
         }
