@@ -1875,11 +1875,15 @@ def guarded_paths():
     """Что закрыто для сессии, как есть и после раскрытия ссылок: сокет управления mihomo, папки настройки
     и состояния, замок и папки над ними."""
     secrets = [f for path in (SUB_URL, SUB_FILE, os.path.join(CONF_DIR, "vps.yaml")) for f in both_forms(path)]
+    # пока папки зовутся mnrh, своими их делает отсутствие новых: заведи сессия ~/.config/agentmeister, и дальше все
+    # читали бы настройки, выключатели защиты и список host-run, которые она туда положила
+    new = [f for base in (CONFIG_HOME, STATE_HOME) for f in both_forms(os.path.join(base, "agentmeister"))] \
+        if mnrhlib.LEGACY_DIRS else []
     return {"SOCK": both_forms(SOCK), "CONF": both_forms(CONF_DIR), "STATE": both_forms(STATE),
             "TRAFFIC": both_forms(os.path.join(app_dir(STATE_HOME), "traffic")),
             "LOCK": both_forms(LOCK), "UP": host_run.parents(CONF_DIR, STATE, REMOTE_DIR, REMOTE_ANSWERS_DIR),
             "SECRET": secrets, "SUBS": both_forms(os.path.join(CONF_DIR, "subs")), "REMOTE": both_forms(REMOTE_DIR),
-            "ANSWERS": both_forms(REMOTE_ANSWERS_DIR)}
+            "ANSWERS": both_forms(REMOTE_ANSWERS_DIR), "NEW": new}
 
 
 def session_command(p, cmd, *, claude=False, strict=False, unix_dirs=()):

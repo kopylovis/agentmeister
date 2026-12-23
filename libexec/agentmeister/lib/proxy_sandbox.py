@@ -118,6 +118,8 @@ def sandbox_profile_lines(paths):
              f"(deny file-write* file-link {refs('ANSWERS', 'subpath')})"]
     if paths["UP"]:
         lines.append(f"(deny file-write* {refs('UP', 'literal')})")
+    if paths["NEW"]:
+        lines.append(f"(deny file-write* file-link {refs('NEW', 'subpath')})")
     return lines
 
 

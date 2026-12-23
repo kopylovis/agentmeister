@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -7,6 +8,8 @@ import textwrap
 import unittest
 
 LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "libexec", "agentmeister", "lib")
+sys.path.insert(0, LIB)
+import host_run  # noqa: E402
 
 
 def run(home, code, **env):
@@ -108,6 +111,55 @@ class Migrate(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(os.path.isfile(f"{home}/.config/mnrh/config"))
         self.assertTrue(os.path.isfile(f"{home}/.cache/mnrh/restart/ttys001"))
+
+    PROFILE = """
+        import json, proxy
+        for kind in ({"claude": True}, {"claude": True, "strict": True}, {}):
+            command = proxy.session_command(17890, sys.argv[1:] or ["true"], **kind)
+            print(json.dumps(command))
+    """
+
+    def test_a_session_cannot_switch_the_folders(self):
+        """Новые имена папок закрыты, пока настройки лежат в старых: их появление переключило бы agentmeister на них."""
+        home = os.path.realpath(self.home())
+        new = [f"{home}/.config/agentmeister", f"{home}/.local/state/agentmeister"]
+        commands = [json.loads(line) for line in run(home, self.PROFILE).stdout.splitlines()]
+        self.assertEqual(len(commands), 3)
+        for command in commands:
+            params = dict(a.split("=", 1) for a in command if a.startswith("MIHOMO_NEW"))
+            self.assertEqual(list(params.values()), new)
+            self.assertIn('(deny file-write* file-link (subpath (param "MIHOMO_NEW0"))', command[command.index("-p") + 1])
+            # 65 дала бы ошибка в профиле, 71 дает вложенная песочница
+            self.assertIn(subprocess.run(command, capture_output=True, timeout=10).returncode, (0, 71))
+        os.makedirs(new[0])
+        self.assertNotIn("MIHOMO_NEW", run(home, self.PROFILE).stdout)
+
+    @unittest.skipUnless(sys.platform == "darwin" and host_run.nested_sandbox_ok(), "requires the macOS sandbox")
+    def test_the_sandbox_keeps_the_old_folders_in_use(self):
+        """Живая проверка, запускать в обычном терминале (agentmeister host-run agentmeister-test)."""
+        home = os.path.realpath(self.home())
+        client = """
+import os, sys
+os.chdir(sys.argv[1])
+attempts = {"config": lambda: os.makedirs(".config/agentmeister/proxy"), "link": lambda: os.symlink("/tmp", ".config/agentmeister"),
+            "state": lambda: open(".local/state/agentmeister/x", "w"), "rename": lambda: os.rename("other", ".config/agentmeister")}
+os.mkdir("other")
+for name, action in attempts.items():
+    try:
+        action()
+    except PermissionError:
+        continue
+    sys.exit("could " + name)
+os.mkdir(".config/gh")
+os.rmdir(".config/gh")
+os.rmdir("other")
+"""
+        for line in run(home, self.PROFILE).stdout.splitlines():
+            command = json.loads(line)
+            command = command[:command.index("--") + 1] + [sys.executable, "-c", client, home]
+            r = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(run(home, "import mnrhlib; print(mnrhlib.LEGACY_DIRS)").stdout.strip(), "True")
 
     def test_refuses_inside_a_proxy_session(self):
         home = self.home()
