@@ -58,6 +58,11 @@ class Alias(unittest.TestCase):
         self.assertEqual(a.main(["off"]), 1)
         self.assertTrue(os.path.isfile(other) and not os.path.islink(other))
 
+    def test_menu_icon_shows_the_same_name(self):
+        icon = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "share", "agentmeister", "icons", "alias.svg")
+        with open(icon, encoding="utf-8") as f:
+            self.assertIn(f">{a.NAME}</text>", f.read())
+
     def test_unknown_command(self):
         self.assertEqual(a.main(["sideways"]), 2)
 
