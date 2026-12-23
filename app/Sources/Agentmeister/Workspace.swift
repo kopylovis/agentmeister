@@ -632,7 +632,8 @@ final class Workspace: ObservableObject {
     @discardableResult
     func trackSubtasks(_ list: @escaping @Sendable (String) -> ([SubAgent], [BackgroundShell]) = Workspace.subtasks(of:)) -> Task<Void, Never>? {
         var asks: [(id: UUID, sid: String)] = []
-        for tab in roots {
+        // и вкладки подзадач: кольца у них нет, но вопрос перед закрытием называет, что в них идет (RunningWork)
+        for tab in tabs {
             if let sid = tab.sessionId, tab.spec.agent == .claude, tab.spec.utility == nil {
                 asks.append((tab.id, sid))
             } else {
