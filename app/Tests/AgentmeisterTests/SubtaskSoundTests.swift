@@ -72,3 +72,23 @@ private func shell(_ id: String, _ status: String?) -> BackgroundShell {
     tab.sessionId = nil
     #expect(workspace.trackSubtasks { _ in ([], [running]) } == nil && tab.shells.isEmpty)
 }
+
+/// Вкладка подзадачи закрывалась без вопроса, хотя в ней шел сервер: фоновые команды читались только у корневых вкладок.
+@MainActor
+@Test func workInsideASubtaskTabIsSeen() async throws {
+    let workspace = Workspace()
+    let parent = TerminalTab(spec: LaunchSpec(projectName: "parent", projectPath: "/tmp", demoScreen: "/dev/null"))
+    let child = TerminalTab(spec: LaunchSpec(projectName: "child", projectPath: "/tmp", demoScreen: "/dev/null"))
+    defer { [parent, child].forEach { $0.terminate() } }
+    child.spec.parent = parent.id
+    workspace.tabs = [parent, child]
+    child.sessionId = "subtask-tab-test"
+    let server = BackgroundShell(id: "s", description: "", command: "npm run dev", output: nil, started: Date(), status: nil, exitCode: nil, finishedAt: nil)
+    #expect(RunningWork(child).isEmpty)
+    // опрос пропускается, если то же окно спросил соседний тест
+    for _ in 0..<100 where child.shells.isEmpty {
+        await workspace.trackSubtasks { _ in ([], [server]) }?.value
+        if child.shells.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    }
+    #expect(RunningWork(child) == RunningWork(commands: ["npm run dev"]) && RunningWork(parent).isEmpty)
+}
