@@ -504,9 +504,9 @@ Android keystores and SSH keys stay readable because dev servers, debug builds a
 
 The OpenRouter key that `ori login` saves (`~/.ori/credentials.json`, `~/.ori/auth`, with its decryption key in a plain
 file next to it) and the Ori Code sockets in `~/.ori/agent` are closed to Claude Code, Codex and terminal tabs that go
-through the proxy. Such a tab can't read the key or drive an Ori Code server, which runs commands without a password.
-Direct and Antigravity tabs run without the sandbox, so this doesn't apply to them. A spending limit on the key in
-OpenRouter covers the rest.
+through the proxy. Such a tab can't read the key, drive an Ori Code server, which runs commands without a password, or
+put a socket of its own among them. Direct and Antigravity tabs run without the sandbox, so this doesn't apply to them.
+A spending limit on the key in OpenRouter covers the rest.
 
 ## mihomo
 
