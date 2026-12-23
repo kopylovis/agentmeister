@@ -191,6 +191,13 @@ enum ProcessTree {
         return out
     }
 
+    /// Программа процесса. Отвечает и о процессах других пользователей, а о завершившихся нет.
+    nonisolated static func path(of pid: pid_t) -> String? {
+        var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let size = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        return size > 0 ? String(decoding: buffer.prefix(Int(size)), as: UTF8.self) : nil
+    }
+
     /// argv процесса из KERN_PROCARGS2: argc, путь программы, нули выравнивания, затем argc строк.
     /// Первым элементом идет путь программы, чтобы узнать codex и тогда, когда argv[0] у него node.
     nonisolated static func arguments(of pid: pid_t) -> [String]? {
