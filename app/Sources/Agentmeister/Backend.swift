@@ -516,6 +516,8 @@ struct AppState: Decodable, Equatable {
         let wanted = AgentPrefs.preferredAgent
         return hasAgent(wanted) ? wanted : availableAgents.first ?? wanted
     }
+    /// Есть ли у CLI команда review. Старый CLI принял бы это слово за имя проекта, поэтому без пометки кнопки нет.
+    var review: Bool?
     /// Сколько дней Claude Code хранит переписки.
     var retentionDays: Int?
     /// Модель и усилие из настроек агентов, "opus high" и "gpt-5.5 high". Nil, если не выбраны.
@@ -1005,8 +1007,9 @@ final class Backend: ObservableObject {
     /// окно показывает ошибку и спрашивает снова, а не остается без проектов и сессий.
     nonisolated static let stateTimeout: TimeInterval = 60
 
-    /// timeout nil: команда идет, сколько ей нужно.
-    nonisolated static func run(_ args: [String], handle: RunHandle? = nil, timeout: TimeInterval? = nil) -> Result<Data, Error> {
+    /// timeout nil: команда идет, сколько ей нужно. anyStatus: вывод нужен и у неудачной команды, причина в нем.
+    nonisolated static func run(_ args: [String], handle: RunHandle? = nil, timeout: TimeInterval? = nil,
+                                anyStatus: Bool = false) -> Result<Data, Error> {
         if Demo.active { return Demo.response(args) }  // демо для скриншотов: готовые ответы, ничего не запускается
         guard LoginEnvironment.found else {
             return .failure(NSError(domain: "agentmeister", code: 127, userInfo: [NSLocalizedDescriptionKey:
@@ -1022,7 +1025,7 @@ final class Backend: ObservableObject {
             // отмена могла прийти между attach и start, пока процесс еще не шел
             if handle?.isCancelled == true { task.terminate() }
             let out = running.finish(timeout: timeout)
-            if out.status != 0 {
+            if out.status != 0, !anyStatus || out.timedOut || out.data.isEmpty {
                 let why = out.timedOut ? "didn't answer in \(Int(timeout ?? 0)) s" : "exited with code \(out.status)"
                 return .failure(NSError(domain: "agentmeister", code: Int(out.status),
                                         userInfo: [NSLocalizedDescriptionKey: "agentmeister \(args.joined(separator: " ")) \(why)"]))

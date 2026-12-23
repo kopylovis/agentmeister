@@ -60,6 +60,20 @@ def project_directory(project):
     return cwd
 
 
+def direct_env(env=None):
+    """Окружение прямой сессии: без адресов и пометок proxy, со своим часовым поясом и языком."""
+    env = dict(os.environ if env is None else env)
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+                 "http_proxy", "https_proxy", "all_proxy", "no_proxy", "MNRH_PROXY", "MNRH_PROXY_SUB", "MNRH_PROXY_DNS",
+                 "PROMPTSILL_PROXY_LABEL", "PROMPTSILL_PROXY_DETAIL", "PROMPTSILL_PROXY_URL", "PROMPTSILL_PROXY_FILE",
+                 "AGENTMEISTER_METER_PORT"):
+        env.pop(name, None)
+    drop_proxy_tz(env)
+    env.pop("MNRH_PROXY_STRICT", None)
+    drop_proxy_locale(env)
+    return env
+
+
 def exec_session(cmd, cwd, mode, net, *, sandbox=True, unix_dirs=()):
     """sandbox=False: через proxy без sandbox-exec agentmeister, только переменные proxy. Для агента со своей
     песочницей (agy): вложенную песочницу macOS не дает, и его команды падали бы с кодом 71.
@@ -76,16 +90,7 @@ def exec_session(cmd, cwd, mode, net, *, sandbox=True, unix_dirs=()):
             [a for d in unix_dirs for a in ("--unix-dir", d)] + ["--"] + cmd
     if cwd:
         os.chdir(cwd)
-    env = dict(os.environ)
-    if net == "direct":
-        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-                     "http_proxy", "https_proxy", "all_proxy", "no_proxy", "MNRH_PROXY", "MNRH_PROXY_SUB", "MNRH_PROXY_DNS",
-                     "PROMPTSILL_PROXY_LABEL", "PROMPTSILL_PROXY_DETAIL", "PROMPTSILL_PROXY_URL", "PROMPTSILL_PROXY_FILE",
-                     "AGENTMEISTER_METER_PORT"):
-            env.pop(name, None)
-        drop_proxy_tz(env)
-        env.pop("MNRH_PROXY_STRICT", None)
-        drop_proxy_locale(env)
+    env = direct_env() if net == "direct" else dict(os.environ)
     if net == "direct" and env.get("AGENTMEISTER_METER_AGENT") == "1":
         cmd = [sys.executable, str(Path(__file__).with_name("agent_traffic.py")), "direct", *cmd]
     os.execvpe(cmd[0], cmd, env)

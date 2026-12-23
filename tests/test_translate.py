@@ -88,6 +88,10 @@ class Hook(unittest.TestCase):
     def event(self, prompt):
         return json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "abcdef12-0000", "prompt": prompt})
 
+    def test_agent_of_ask_and_review_is_not_translated(self):
+        with mock.patch.dict(os.environ, {"MNRH_CHILD": "1"}):
+            self.assertEqual(self.run_hook(self.event("проверь дифф"), ("check the diff", {})), ("", []))
+
     def test_translates(self):
         out, calls = self.run_hook(self.event("Исправь баг"), result="Fix the bug")
         self.assertEqual(calls, ["Исправь баг"])

@@ -74,15 +74,19 @@ struct MainView: View {
             case "browser-start":
                 // окно браузера без ссылки на каскаде: стартовая страница выхода и бейдж маршрута
                 ProxyBrowser.shared.open(nil)
-            case "changes", "changes-narrow":
+            case let scene where scene.hasPrefix("changes"):
                 // окно изменений с замечаниями к строкам
                 guard let root = workspace.current?.spec.projectPath else { return }
-                Demo.fillChanges(root, store: .shared, l: l)
+                if scene.hasPrefix("changes-review"), scene != "changes-review-sheet" {
+                    Demo.fillReview(root, store: .shared, l: l)
+                } else {
+                    Demo.fillChanges(root, store: .shared, l: l)
+                }
                 ChangesFocus.shared.show("src/webhooks/retry.ts", in: root)
                 openWindow(id: "changes", value: root)
                 try? await Task.sleep(for: .seconds(1))
                 if let window = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("changes") == true }) {
-                    window.setFrame(NSRect(x: 80, y: 80, width: Demo.scene == "changes" ? 1060 : 620, height: 720), display: true)
+                    window.setFrame(NSRect(x: 80, y: 80, width: scene.hasSuffix("-narrow") ? 620 : 1060, height: 720), display: true)
                 }
             case "browser-tabs":
                 ProxyBrowser.shared.open(nil)

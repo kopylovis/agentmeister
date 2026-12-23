@@ -234,7 +234,7 @@ def build(out):
     state = {
         "version": "1.23.0", "lang": LANG, "langSetting": LANG, "projectsDir": D, "projectsDirs": [D],
         "sessionDefaults": {"mode": "caffeinate", "remoteControl": True, "restartUpdate": True, "askModel": "sonnet", "compactHintK": 200},
-        "generatedAt": NOW, "errors": {},
+        "review": True, "generatedAt": NOW, "errors": {},
         "projects": [{"name": n, "path": f"{D}/{n}"} for n in ("atlas-web", "infra", "ledger-api", "orbit-ios")],
         "sessions": [
             session(1, "ledger-api", t("Retry with backoff for payment webhooks", "Повторы с паузой для платежных вебхуков"), "webhook-retries", 120, 2_400_000, running=True),

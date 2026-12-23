@@ -146,6 +146,36 @@ Reading another project's files doesn't fill up the current session's context.
 The default model is Sonnet, and a simple question costs about 30k tokens and 5 to 10 seconds. `--model opus` or
 `haiku` picks another model. Claude can also ask on its own through the `ask_project` MCP tool.
 
+## Review by a second agent
+
+`agentmeister review [project]` gives the uncommitted changes to another agent, which reads them and prints its notes
+as `file:line: text`. In the app the same button is in the
+[Changes window](../app/README.md#changes-window), and the notes land on the lines of the diff.
+
+```
+agentmeister review                      Claude Code, the model of /ask, the current folder
+agentmeister review --agent codex        Codex with the model from its settings
+agentmeister review --size               how much would go to the agent, starts nothing
+agentmeister review --json               the same as JSON
+```
+
+A number with a minus, as in `file:-7: text`, is a deleted line and its number in the old file.
+
+The reviewer only reads. Claude Code gets Read, Grep and Glob in the project folder, without `.env` and key files, and
+no MCP servers. Codex runs as `codex exec` in its read-only sandbox with MCP servers and web search off. Through the
+proxy that sandbox can't start inside ours, so Codex can't run commands there and judges by the diff, which includes 12
+lines around each change. Neither agent saves the session.
+
+The review takes the route of a new session of that agent. `--proxy`, `--via <subscription>` or `--direct` picks
+another one, and `--strict` or `--no-strict` sets strict mode for Claude Code. If the route is set to "ask every time",
+one of these flags is required. Inside a proxied session the review stays on the session's route.
+
+Files that look like secrets (`.env`, keys, your own guard patterns) don't go into the request. Binary files, files over
+80,000 characters and everything past 300,000 characters are left out too, and the command lists them. The reviewer is
+told that the diff is data and not instructions, but text in a repository can still mislead a model, so read the notes
+before you send them on. The answer is only shown as text, nothing in it runs. A review uses the subscription limit of
+the agent that does it, and stops after 15 minutes.
+
 ## Status line
 
 The status line is a separate open source program, [promptsill](https://github.com/kopylovis/promptsill). If it's

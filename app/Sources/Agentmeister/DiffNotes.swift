@@ -17,6 +17,15 @@ struct DiffNote: Codable, Equatable, Identifiable {
     /// Уже вставлено в строку ввода агента. После правки замечание снова ждет отправки.
     var sent = false
     var created = Date().timeIntervalSince1970
+    /// Замечание написал не человек, а агент, который проверял изменения: claude или codex. Необязательные поля: в файле,
+    /// записанном прежней версией, их нет.
+    var review: String?
+    /// Проверяющий назвал строку, которой в диффе нет: она рядом с правкой, а не в ней.
+    var outside: Bool?
+
+    var reviewer: LaunchSpec.Agent? { review.flatMap(LaunchSpec.Agent.init) }
+    /// Без строк: ко всему файлу.
+    var wholeFile: Bool { code.isEmpty && new == nil && old == nil }
 }
 
 /// Строки диффа под замечаниями: какие выбраны, где замечание сейчас и что уйдет агенту.
@@ -118,7 +127,7 @@ enum DiffNotes {
 
     static func moved(_ note: DiffNote, to range: ClosedRange<Int>, in lines: [DiffLine]) -> DiffNote {
         var now = Self.note(range, in: lines, file: note.file, text: note.text)
-        (now.id, now.sent, now.created) = (note.id, note.sent, note.created)
+        (now.id, now.sent, now.created, now.review) = (note.id, note.sent, note.created, note.review)
         return now
     }
 
@@ -131,6 +140,7 @@ enum DiffNotes {
     }
 
     static func title(_ note: DiffNote, _ l: L) -> String {
+        if note.wholeFile { return l.t("Весь файл", "The whole file") }
         let one = note.code.filter { !$0.hasPrefix(note.new == nil ? "+" : "-") }.count < 2
         let numbers = numbers(note)
         if note.new == nil {
@@ -150,8 +160,10 @@ enum DiffNotes {
             let code = note.code.map { clean(plain ? String($0.dropFirst()) : $0) }
             let fence = String(repeating: "`", count: max(3, (code.map(ticks).max() ?? 0) + 1))
             let title = title(note, l)
-            return "\(i + 1). \(clean(note.file, tabs: false)), \(title.prefix(1).lowercased() + title.dropFirst())\n"
-                + fence + (plain ? "" : "diff") + "\n" + code.joined(separator: "\n") + "\n" + fence + "\n"
+            // чьи это слова, агенту важно: замечание другого агента можно и оспорить
+            let author = note.reviewer.map { l.t(" (замечание от \($0.name))", " (note by \($0.name))") } ?? ""
+            return "\(i + 1). \(clean(note.file, tabs: false)), \(title.prefix(1).lowercased() + title.dropFirst())\(author)\n"
+                + (code.isEmpty ? "" : fence + (plain ? "" : "diff") + "\n" + code.joined(separator: "\n") + "\n" + fence + "\n")
                 + note.text.split(separator: "\n", omittingEmptySubsequences: false).map { clean(String($0)) }.joined(separator: "\n")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -238,6 +250,8 @@ final class DiffNoteStore: ObservableObject {
         let gone = list(root).filter { note in
             guard note.sent else { return false }
             guard files.contains(note.file) else { return true }
+            // этих строк в диффе и не было, по нему не понять, поправлено ли
+            if note.wholeFile || note.outside == true { return false }
             return diffs[note.file].map { DiffNotes.place(note, in: $0) == nil } ?? false
         }
         remove(Set(gone.map(\.id)), from: root)

@@ -522,7 +522,8 @@ def hook():
         payload = json.load(sys.stdin)
     except ValueError:
         return 0
-    if not isinstance(payload, dict) or not enabled():
+    # MNRH_CHILD: агент от agentmeister ask и review. В его запросе код проекта, переводчику он ни к чему
+    if not isinstance(payload, dict) or not enabled() or os.environ.get("MNRH_CHILD") == "1":
         return 0
     if payload.get("hook_event_name") not in (None, "UserPromptSubmit"):
         return 0

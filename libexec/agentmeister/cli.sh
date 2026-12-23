@@ -113,6 +113,7 @@ Project tools (Claude also calls them on its own)
   agentmeister todo                project backlog across sessions (/todo, todo -h)
   agentmeister parallel "<…>"      task in its own branch and worktree, in a second window (/parallel)
   agentmeister ask <proj> <…>      ask a separate Claude about another project (/ask)
+  agentmeister review [project]    a second agent reviews the uncommitted changes; --agent, --size (review -h)
   agentmeister release-notes       material for "What's New" in a release (/release-notes)
   agentmeister shot                screenshot of an app window (/shot)
 
@@ -194,6 +195,7 @@ EOF
   agentmeister todo                бэклог проекта между сессиями (/todo, todo -h)
   agentmeister parallel "<…>"      задача в своей ветке и worktree, во втором окне (/parallel)
   agentmeister ask <пр> <…>        спросить отдельный Claude про другой проект (/ask)
+  agentmeister review [проект]     второй агент проверит незакоммиченные изменения; --agent, --size (review -h)
   agentmeister release-notes       материал для "Что нового" к релизу (/release-notes)
   agentmeister shot                снимок окна приложения (/shot)
 
@@ -307,6 +309,7 @@ case "${1:-}" in
   alias) shift; exec /usr/bin/python3 "$(dirname "$MENU")/alias.py" "$@" ;;
   parallel) exec /usr/bin/python3 "$(dirname "$MENU")/claude_parallel.py" "$@" ;;
   ask) exec /usr/bin/python3 "$(dirname "$MENU")/claude_ask.py" "$@" ;;
+  review) shift; exec /usr/bin/python3 "$LIB/review.py" "$@" ;;
   release-notes) exec /usr/bin/python3 "$(dirname "$MENU")/release_notes.py" "$@" ;;
   statusline) shift; exec /usr/bin/python3 "$(dirname "$MENU")/claude_status.py" "$@" ;;
   translate-hook) grep -qsx "translate=on" "$CONF" || exit 0; exec /usr/bin/python3 "$(dirname "$MENU")/translate.py" "$@" ;;
