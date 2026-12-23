@@ -82,6 +82,8 @@ final class UIState: ObservableObject {
     @Published var mainKey = true
     /// Вкладка, сессию которой просят забыть. Пока не nil, окно спрашивает подтверждение.
     @Published var forgetting: TerminalTab?
+    /// Команда host-run, чей вывод открыт листом.
+    @Published var hostRunOutput: HostRunTarget?
     /// Вкладка, сессию которой переименовывают.
     @Published var renaming: TerminalTab?
     /// Агент, в которого входят через диалог входа из баннера вкладки. Лист висит на окне, а не на баннере:

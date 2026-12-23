@@ -72,8 +72,9 @@ or a branch switch in one affects the other. A worktree and a submodule are sepa
   menu names the agents and opens their tabs. The new session sheet and the project's screen say the same before you
   start, with a "Start in its own worktree" button. It's only a hint, you can start in the same folder.
 - ⌘J goes to the next waiting tab, round and round. When no one is waiting, it goes to the next finished one.
-- On a project's screen the right panel belongs to that project: its backlog, open pull requests, parallel tasks,
-  [working copies](claude-code.md#every-working-copy-of-the-project) and latest commits. ⌘K acts on the open project too.
+- On a project's screen the right panel belongs to that project: its backlog, open pull requests, host-run commands,
+  parallel tasks, [working copies](claude-code.md#every-working-copy-of-the-project) and latest commits. ⌘K acts on the
+  open project too.
 - The modes at the bottom of the sidebar are tiles, a click turns one on or off. The tooltip says what the mode does.
 - Settings have a search field. It finds a single setting by its name in Russian or English, opens its section and
   scrolls to it. ⌘K finds settings as well.

@@ -1,0 +1,73 @@
+[
+ {
+  "record": {
+   "id": "1798065786000-00000008",
+   "name": "ledger-api-image",
+   "cwd": "/Users/demo/Developer/ledger-api",
+   "run": [
+    "docker",
+    "build",
+    "-t",
+    "ledger-api",
+    "."
+   ],
+   "session": true,
+   "start": -132,
+   "end": null,
+   "code": null
+  },
+  "log": "#8 [4/6] RUN npm ci --omit=dev\n#8 6.214 added 212 packages in 6s\n#8 DONE 6.9s\n#9 [5/6] COPY src ./src\n#9 DONE 0.1s\n#10 [6/6] RUN npm run build\n#10 1.022 > ledger-api@2.5.0 build\n#10 1.022 > tsc -p tsconfig.build.json\n"
+ },
+ {
+  "record": {
+   "id": "1798064598000-00000009",
+   "name": "ledger-api-e2e",
+   "cwd": "/Users/demo/Developer/ledger-api",
+   "run": [
+    "npm",
+    "run",
+    "test:e2e"
+   ],
+   "session": false,
+   "start": -1320,
+   "end": -1280,
+   "code": 1
+  },
+  "log": "> ledger-api@2.5.0 test:e2e\n> vitest run --config vitest.e2e.ts\n\n RUN  v3.2.4 ~/Developer/ledger-api\n\n ✓ e2e/transfers.test.ts (9 tests) 4120ms\n ✓ e2e/idempotency.test.ts (5 tests) 2310ms\n ❯ e2e/webhooks.test.ts (6 tests | 1 failed) 31044ms\n   ✓ delivers a signed payload\n   ✓ retries a 503\n   × gives up after five tries\n\n FAIL  e2e/webhooks.test.ts > gives up after five tries\nAssertionError: expected 6 to be 5\n ❯ e2e/webhooks.test.ts:88:28\n\n Test Files  1 failed | 2 passed (3)\n      Tests  1 failed | 19 passed (20)\n   Duration  38.02s\n"
+ },
+ {
+  "record": {
+   "id": "1798047918000-00000004",
+   "name": "ledger-api-deploy",
+   "cwd": "/Users/demo/Developer/ledger-api",
+   "run": [
+    "fly",
+    "deploy",
+    "--config",
+    "fly.toml"
+   ],
+   "session": false,
+   "start": -18000,
+   "end": -17904,
+   "code": 0
+  },
+  "log": "==> Building image\n==> Pushing image done\n✓ Machine e286 updated\nVisit your newly deployed app\n"
+ },
+ {
+  "record": {
+   "id": "1797972318000-00000009",
+   "name": "ledger-api-e2e",
+   "cwd": "/Users/demo/Developer/ledger-api",
+   "run": [
+    "npm",
+    "run",
+    "test:e2e"
+   ],
+   "session": false,
+   "start": -93600,
+   "end": -93559,
+   "code": 0
+  },
+  "log": "> ledger-api@2.5.0 test:e2e\n> vitest run --config vitest.e2e.ts\n\n RUN  v3.2.4 ~/Developer/ledger-api\n\n ✓ e2e/transfers.test.ts (9 tests) 4120ms\n ✓ e2e/idempotency.test.ts (5 tests) 2310ms\n\n Test Files  3 passed (3)\n"
+ }
+]

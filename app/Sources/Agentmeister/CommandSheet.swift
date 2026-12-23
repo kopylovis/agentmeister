@@ -16,7 +16,8 @@ struct CommandSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             header
             status
-            log
+            CommandLog(lines: run.lines.suffix(2000), empty: run.phase == .running ? "" :
+                        l.t("Команда ничего не вывела.", "The command printed nothing."))
             footer
             if run.phase == .running {
                 Text(l.t("Скрыть оставляет команду идти. Кнопка, которой ее запустили, показывает индикатор и по клику открывает лист снова. Если команда упадет, лист откроется сам.",
@@ -87,29 +88,6 @@ struct CommandSheet: View {
         if run.stopped { return l.t("Остановлено", "Stopped") }
         let head = l.t("Не прошло, код \(run.code ?? 1)", "Failed, exit code \(run.code ?? 1)")
         return run.reason.map { head + ". " + $0 } ?? head
-    }
-
-    private var log: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(Self.colored(run.lines.suffix(2000), empty: run.phase == .running ? "" :
-                                        l.t("Команда ничего не вывела.", "The command printed nothing.")))
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Color.clear.frame(height: 1).id("end")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-            }
-            .frame(height: 260)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Ink.terminalBg))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.fieldBorder))
-            .onChange(of: run.output) { proxy.scrollTo("end", anchor: .bottom) }
-            .onAppear { proxy.scrollTo("end", anchor: .bottom) }
-        }
     }
 
     private var footer: some View {
@@ -186,6 +164,36 @@ struct CommandSheet: View {
             if i < lines.count - 1 { out += AttributedString("\n") }
         }
         return out
+    }
+}
+
+/// Вывод команды в листе, прокрученный к концу.
+struct CommandLog: View {
+    let lines: ArraySlice<String>
+    let empty: String
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(CommandSheet.colored(lines, empty: empty))
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+            // точка сверху и снизу: иначе край прокрученной строки выглядывал над рамкой
+            .frame(height: 258)
+            .padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Ink.terminalBg))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.fieldBorder))
+            .onChange(of: lines) { proxy.scrollTo("end", anchor: .bottom) }
+            .onAppear { proxy.scrollTo("end", anchor: .bottom) }
+        }
     }
 }
 

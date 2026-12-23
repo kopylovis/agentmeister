@@ -56,7 +56,7 @@ agentmeister lid            stay awake with the lid closed; setup, remove
 
 # Session proxy
 agentmeister proxy          status; setup, add, list, test, update, restart, remove, run
-agentmeister host-run <name>  a listed command outside the proxy sandbox
+agentmeister host-run <name>  a listed command outside the proxy sandbox; log [name] shows recent runs, stop <name> stops one
 agentmeister browse [url]   Agentmeister browser through the proxy, --via <sub>, --chrome (browse -h)
 
 # Phone

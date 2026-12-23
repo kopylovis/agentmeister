@@ -13,6 +13,11 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "demo")
 H = "/Users/demo"
 D = H + "/Developer"
 NOW = time.time()
+# белый список host-run: имя, папка, команда
+HOST_RUN = [("ledger-api-deploy", D + "/ledger-api", "fly deploy --config fly.toml"),
+            ("ledger-api-e2e", D + "/ledger-api", "npm run test:e2e"),
+            ("ledger-api-image", D + "/ledger-api", "docker build -t ledger-api ."),
+            ("orbit-ios-build", D + "/orbit-ios", "xcodebuild -scheme Orbit build")]
 
 E = "\x1b["
 R, B, DIM = E + "0m", E + "1m", E + "2m"
@@ -252,7 +257,8 @@ def build(out):
         "codexSessions": [dict(session(7, "orbit-ios", t("Snapshot tests for the launch list", "Снимочные тесты списка запусков"), "snapshots", 300, 1_100_000,
                                        agent="codex", running=True), created=NOW - 3000)],
         "live": [], "proxy": proxy, "modes": modes,
-        "hostRun": {"running": True, "commands": 4, "log": H + "/.local/state/mnrh/host-run/host-run.log"},
+        "hostRun": {"running": True, "commands": 4, "log": H + "/.local/state/mnrh/host-run/host-run.log",
+                    "list": [{"name": name, "cwd": cwd, "run": run.split(), "args": False} for name, cwd, run in HOST_RUN]},
         "signedIn": {"claude": True, "codex": True, "agy": True, "ori": True}, "retentionDays": 30,
         "models": {"claude": "opus", "codex": "gpt-5.5"}}
     settings = {
@@ -471,7 +477,8 @@ def build(out):
          "hits": [hit(4, "user", 5 * 86400, t("the timeline provider gets a 5 s timeout, keep the request short",
                                               "у timeline provider таймаут 5 с, запрос должен быть коротким"))]}]}
     usage, traffic, limits = usage_demo()
-    for name, data in (("app-state.json", state), ("app-state-settings.json", settings), ("tabs.json", tabs), ("tabs-busy.json", busy),
+    for name, data in (("app-state.json", state), ("host-runs.json", host_runs()), ("app-state-settings.json", settings), ("tabs.json", tabs),
+                       ("tabs-busy.json", busy),
                        ("app-state-search.json", search), ("app-state-usage.json", usage),
                        ("app-state-traffic.json", traffic), ("app-state-claude-limits.json", limits),
                        ("app-state-project.json", project), ("pr.json", pulls), ("app-state-headsup.json", headsup),
@@ -644,6 +651,30 @@ Timeouts and signatures are in `deliver.ts`.
         got = tuple(sum(line.startswith(sign) for line in lines) for sign in "+-")
         assert got == want, f"{path}: {got}, а в Demo.changes {want}"
     return found
+
+
+def host_runs():
+    """Запуски команд host-run (HostRuns.demoRuns): новые первыми, время в секундах назад от показа."""
+    commands = {name: (cwd, run.split()) for name, cwd, run in HOST_RUN}
+
+    def run(name, start, end, code, log, session=False):
+        cwd, argv = commands[name]
+        return {"record": {"id": f"{int(NOW) * 1000 + start * 1000:013d}-0000000{len(log) % 10}", "name": name, "cwd": cwd, "run": argv,
+                           "session": session, "start": start, "end": end, "code": code}, "log": "\n".join(log) + "\n"}
+
+    layers = ["#8 [4/6] RUN npm ci --omit=dev", "#8 6.214 added 212 packages in 6s", "#8 DONE 6.9s", "#9 [5/6] COPY src ./src",
+              "#9 DONE 0.1s", "#10 [6/6] RUN npm run build", "#10 1.022 > ledger-api@2.5.0 build", "#10 1.022 > tsc -p tsconfig.build.json"]
+    e2e = ["> ledger-api@2.5.0 test:e2e", "> vitest run --config vitest.e2e.ts", "", " RUN  v3.2.4 ~/Developer/ledger-api", "",
+           " ✓ e2e/transfers.test.ts (9 tests) 4120ms", " ✓ e2e/idempotency.test.ts (5 tests) 2310ms",
+           " ❯ e2e/webhooks.test.ts (6 tests | 1 failed) 31044ms", "   ✓ delivers a signed payload", "   ✓ retries a 503",
+           "   × gives up after five tries", "", " FAIL  e2e/webhooks.test.ts > gives up after five tries",
+           "AssertionError: expected 6 to be 5", " ❯ e2e/webhooks.test.ts:88:28", "", " Test Files  1 failed | 2 passed (3)",
+           "      Tests  1 failed | 19 passed (20)", "   Duration  38.02s"]
+    return [run("ledger-api-image", -132, None, None, layers, session=True),
+            run("ledger-api-e2e", -22 * 60, -21 * 60 - 20, 1, e2e),
+            run("ledger-api-deploy", -5 * 3600, -5 * 3600 + 96, 0,
+                ["==> Building image", "==> Pushing image done", "✓ Machine e286 updated", "Visit your newly deployed app"]),
+            run("ledger-api-e2e", -26 * 3600, -26 * 3600 + 41, 0, e2e[:7] + ["", " Test Files  3 passed (3)"])]
 
 
 def usage_demo():

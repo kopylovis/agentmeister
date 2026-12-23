@@ -486,6 +486,16 @@ struct AppState: Decodable, Equatable {
         var starting: Bool? = nil
         let commands: Int
         let log: String?
+        /// Сами команды. Nil у agentmeister, который отдает только их число.
+        var list: [Command]? = nil
+
+        struct Command: Decodable, Hashable {
+            let name: String
+            let cwd: String
+            let run: [String]
+
+            var line: String { run.joined(separator: " ") }
+        }
 
         var isStarting: Bool { !running && starting == true }
 
