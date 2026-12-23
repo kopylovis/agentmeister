@@ -6,6 +6,7 @@ import SwiftUI
 struct MarkdownText: View {
     let text: String
     var size: CGFloat = 13
+    @Environment(\.textOrigin) private var origin
 
     var body: some View {
         let blocks = MarkdownBlocks.parse(text)
@@ -18,10 +19,7 @@ struct MarkdownText: View {
         // ссылки идут тем же путем, что клик в терминале: окно Agentmeister через proxy, Chrome через proxy
         // или браузер системы, по настройке или с вопросом. Иначе SwiftUI отдал бы их браузеру системы напрямую, а
         // файл из ссылки запустил бы. Поэтому .systemAction здесь нет
-        .environment(\.openURL, OpenURLAction { url in
-            TextLink(url).open { LinkOpener.open($0, place: BrowserSettings.linkPlace, window: NSApp.keyWindow) }
-            return .handled
-        })
+        .environment(\.openURL, origin.action)
     }
 
     @ViewBuilder

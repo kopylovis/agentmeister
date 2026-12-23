@@ -615,6 +615,7 @@ struct RemoteMacDetail: View {
                     RemoteSubtaskSlot(session: session, tab: tab, feed: feed, l: l)
                     RemoteTabBody(session: session, tab: tab, feed: feed).id(tab.id)
                 }
+                .environment(\.textOrigin, tab.origin(session.mac))
             } else if session.connection == .online {
                 ContentUnavailableView {
                     Label(l.noTabs, systemImage: "terminal")

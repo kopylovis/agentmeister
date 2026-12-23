@@ -330,6 +330,7 @@ struct InputEditorView: View {
                 if model.preview {
                     Divider()
                     MarkdownPreview(text: model.text, l: l).frame(maxWidth: .infinity)
+                        .environment(\.textOrigin, model.tab?.spec.textOrigin ?? .here)
                 }
             }
             Divider()

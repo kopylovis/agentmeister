@@ -466,6 +466,7 @@ struct HeadsUpRow: View {
 /// Пояснение Learn more: строки markdown, пункты "- " с маркером, жирное и код внутри строки как есть.
 struct HeadsUpDetail: View {
     let text: String
+    @Environment(\.textOrigin) private var origin
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -484,7 +485,7 @@ struct HeadsUpDetail: View {
         .font(.system(size: 12))
         .foregroundStyle(Ink.text2)
         .textSelection(.enabled)
-        .environment(\.openURL, TextLink.action)
+        .environment(\.openURL, origin.action)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -525,7 +526,9 @@ struct SessionHeadsUpChip: View {
                 .help(l.t("Заметки Heads up этой сессии", "Heads up notes from this session"))
                 .accessibilityLabel("Heads up, " + l.count(notes.count, "заметка", "заметки", "заметок", "note", "notes")
                                     + (fresh ? l.t(", есть новые", ", new ones") : ""))
-                .popover(isPresented: $open, arrowEdge: .bottom) { popover(sid, notes) }
+                .popover(isPresented: $open, arrowEdge: .bottom) {
+                    popover(sid, notes).environment(\.textOrigin, tab.spec.textOrigin)
+                }
                 .onChange(of: open) { if !open { store.markSeen(session: sid) } }
                 .sheet(item: $sheet) { filter in HeadsUpSheet(initial: filter) }
                 .onAppear {

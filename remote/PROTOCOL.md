@@ -531,11 +531,12 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
 The browser in the phone app goes online through the Mac's proxy, like proxy browser. The WebView points at a local proxy on the
 phone (`127.0.0.1`), which carries each of its connections as a stream over the channel to the mihomo HTTP port on the Mac. mihomo itself
 parses CONNECT and regular requests, the Mac only moves bytes. It is off until "Browser through this Mac's proxy" is turned on
-on the Mac (Settings › Remote access). Another Mac opens links from tabs or a browser without a tab the same way, through
-its own port on `127.0.0.1` and a window with its own cookies. The local proxy asks for a random password that only its own
-browser window has and answers the rest with 407. It removes `Proxy-Authorization` from the first request of a connection
-and passes the bytes after it as they are. The window opens every connection with `CONNECT`, plain `http` too, so what
-follows already belongs to the site. `localhost` doesn't open from there, because WebKit reaches it bypassing the proxy.
+on the Mac (Settings › Remote access). Another Mac opens links from tabs, reports, plans, notes and found conversations, or a
+browser without a tab, the same way, through its own port on `127.0.0.1` and a window with its own cookies. The local proxy asks
+for a random password that only its own browser window has and answers the rest with 407. It removes `Proxy-Authorization` from
+the first request of a connection and passes the bytes after it as they are. The window opens every connection with `CONNECT`,
+plain `http` too, so what follows already belongs to the site. `localhost` doesn't open from there, because WebKit reaches it
+bypassing the proxy.
 
 mihomo sends private IPv4 addresses (10/8, 172.16/12, 192.168/16, 169.254/16) straight to the Mac's home network. The Mac can't tell from the bytes
 which page asks for them, so the side with the browser guards them. Such an address opens only if the person typed it, or from a page that
