@@ -3,6 +3,7 @@ import filecmp
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -662,10 +663,8 @@ def pending_calls(transcript, tail=262144):
 SUBAGENT_TOOLS = ("Agent", "Task")
 
 
-def subagent_calls(transcript, tool=""):
-    """Ожидающие вызовы в переписке субагента, с tool только этого инструмента. Claude Code пишет ее рядом с главной, в
-    <сессия>/subagents/. Субагентов может работать несколько: разрешения ждет тот, чья переписка менялась последней,
-    ведь его вызов записан только что."""
+def subagent_files(transcript):
+    """Переписки субагентов, свежие первыми. Claude Code пишет их рядом с главной, в <сессия>/subagents/."""
     if not isinstance(transcript, str) or not transcript.endswith(".jsonl"):
         return []
     folder = os.path.join(transcript[: -len(".jsonl")], "subagents")
@@ -674,7 +673,13 @@ def subagent_calls(transcript, tool=""):
         files.sort(key=os.path.getmtime, reverse=True)
     except OSError:
         return []
-    for path in files[:8]:
+    return files[:8]
+
+
+def subagent_calls(transcript, tool=""):
+    """Ожидающие вызовы в переписке субагента, с tool только этого инструмента. Субагентов может работать несколько:
+    разрешения ждет тот, чья переписка менялась последней, ведь его вызов записан только что."""
+    for path in subagent_files(transcript):
         calls = [c for c in pending_calls(path) if c[0] not in SUBAGENT_TOOLS and tool in ("", c[0])]
         if calls:
             return calls
@@ -694,6 +699,13 @@ def asked_calls(transcript, tool=""):
         elif tool in ("", name):
             return [c for c in calls[i:] if c[0] not in SUBAGENT_TOOLS and tool in ("", c[0])]
     return []
+
+
+def unanswered(transcript, tool):
+    """Есть ли еще вызов этого инструмента без ответа, в главной переписке или у субагента. Без переписки считаем, что есть."""
+    if not isinstance(transcript, str) or not os.path.isfile(transcript):
+        return True
+    return any(name == tool for path in [transcript, *subagent_files(transcript)] for name, _ in pending_calls(path))
 
 
 def describe_call(name, inp, full=False):
@@ -864,7 +876,7 @@ def message_for(payload, st, codex=False, text=plain):
         return tr("Нужно разрешение", "Permission needed"), (tool or text(msg))
     if kind in ("elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"):
         return tr("Нужен ответ", "Answer needed"), text(msg) or tr("Claude задаёт вопрос", "Claude has a question")
-    if kind == "idle_prompt" and not st.get("notified"):
+    if kind == "idle_prompt":
         return (tr("Ждёт тебя", "Waiting for you"),
                 text(st.get("last") or "") or tr("Claude ждёт ответа", "Claude is waiting for your reply"))
     return None
@@ -886,12 +898,16 @@ def native_push(payload):
     return claude_settings.setting("inputNeededNotifEnabled", payload.get("cwd")) is True
 
 
-def approval_pending(payload, sid):
-    """Запрос разрешения уже ушел в Telegram с кнопками (approve-hook): второе сообщение о нем там не нужно."""
+def approval_pending(payload, sid, later=False):
+    """Запрос разрешения уже ушел в Telegram с кнопками (approve-hook): второе сообщение о нем там не нужно. later: ты
+    только что отошел от Mac, и кнопки может прислать хук, который этого ждал."""
     import telegram_approve
     if payload.get("hook_event_name") == "PermissionRequest":
-        return codex_asked(payload, sid)
-    return payload.get("notification_type") == "permission_prompt" and telegram_approve.pending_for(sid)
+        # хук Codex не ждет, пока ты отойдешь: он уступил диалогу на Mac
+        return not later and codex_asked(payload, sid)
+    # хук мог ждать, пока ты отойдешь, а ты уже отошел: кнопки он пришлет сам, на несколько секунд позже
+    return (payload.get("notification_type") == "permission_prompt"
+            and (telegram_approve.pending_for(sid) or telegram_approve.pending_for(sid, later=True) and presence.away()))
 
 
 # сколько ждать сообщения с кнопками от approve-hook Codex
@@ -965,10 +981,18 @@ def hook(codex=False, agy=False, ori=False, payload=None):
             launch(["remove", "--id", sid])
         prune_states()
         return 0
-    if event == "Stop" and not codex and payload.get("last_assistant_message"):
-        st["last"] = payload["last_assistant_message"][:FULL_BYTES * 2]
-        save_state(sid, st)
-    what = message_for(payload, st, codex)
+    if event == "Stop":
+        # ход закончен: запрос, который ждал, пока ты отойдешь от Mac, на телефон уже не нужен
+        dropped = st.pop("phone", None)
+        if not codex and payload.get("last_assistant_message"):
+            st["last"] = payload["last_assistant_message"][:FULL_BYTES * 2]
+        if dropped or st.get("last"):
+            save_state(sid, st)
+    # "Ждет тебя" нужно только там, где об этом ходе еще не сказали. Mac и телефон отмечаются отдельно: баннер на Mac не
+    # значит, что сообщение дошло до телефона
+    idle = payload.get("notification_type") == "idle_prompt"
+    on_mac, on_phone = not (idle and st.get("notified")), not (idle and st.get("phone"))
+    what = message_for(payload, st, codex) if on_mac or on_phone and channels.any_on() else None
     if not what:
         return 0
     tab = app_tab()
@@ -1001,14 +1025,16 @@ def hook(codex=False, agy=False, ori=False, payload=None):
     project = "~" if cwd.rstrip("/") == HOME else os.path.basename(cwd.rstrip("/")) or agent
     title = None
     # каналы раньше баннера: их ведет отдельный процесс, и проверка вкладки или баннер его уже не задержат
-    if not native_push(payload) and channels.any_on():
+    if on_phone and not native_push(payload) and channels.any_on():
         title = notice_title(payload, codex or agy, ori)
         long = message_for(payload, st, codex, text=full_text)
         msg = channels.Message(agent, head, project if cwd else "", title, body, urgent=event != "Stop",
                                full=long[1] if long else "")
-        start_delivery({"payload": {k: payload.get(k) for k in DELIVERY_KEYS}, "prompt_at": st.get("prompt_at"),
-                        "msg": msg._asdict()})
-    if tty and watching(bundle, tty):
+        job = {"id": secrets.token_hex(8), "agent": "codex" if codex else "agy" if agy else "ori" if ori else "claude",
+               "payload": {k: payload.get(k) for k in DELIVERY_KEYS}, "prompt_at": st.get("prompt_at"), "msg": msg._asdict()}
+        if mark(sid, st.get("prompt_at"), phone=job["id"]):
+            start_delivery(job)
+    if not on_mac or tty and watching(bundle, tty):
         return 0
     if title is None:
         title = notice_title(payload, codex or agy, ori)
@@ -1035,10 +1061,13 @@ def notice_title(payload, untitled, ori):
 
 
 def mark(sid, prompt_at, **values):
-    """Отметить в состоянии сессии, если за это время не начался новый запрос: его состояние прежним не затираем."""
+    """Отметить в состоянии сессии: notified, если показан баннер на Mac, phone с номером сообщения для телефона. False,
+    если за это время начался новый запрос: его состояние прежним не затираем."""
     current = load_state(sid)
-    if current.get("prompt_at") == prompt_at:
-        save_state(sid, dict(current, **values))
+    if current.get("prompt_at") != prompt_at:
+        return False
+    save_state(sid, dict(current, **values))
+    return True
 
 
 # что из события нужно процессу отправки
@@ -1059,11 +1088,73 @@ def start_delivery(job):
 
 
 def deliver(job):
-    """Процесс отправки: разослать сообщение в каналы, которым оно нужно сейчас."""
-    payload = job["payload"]
+    """Процесс отправки: разослать сообщение в каналы, которым оно нужно сейчас. Каналы в режиме away, если ты за Mac,
+    ждут: человек мог уйти сразу после запроса, и второго уведомления о нем не будет."""
+    payload, msg = job["payload"], channels.Message(**job["msg"])
     sid = payload["session_id"]
-    if send_to(channels.targets(lambda: approval_pending(payload, sid)), channels.Message(**job["msg"])):
-        mark(sid, job.get("prompt_at"), notified=True)
+    later = []
+    sent = send_to(channels.targets(lambda: approval_pending(payload, sid), later), msg)
+    if later and left_mac(job):
+        waiting = {ch.name for ch in later}
+        now = channels.targets(lambda: approval_pending(payload, sid, later=True))
+        sent = send_to([ch for ch in now if ch.name in waiting], msg) or sent
+    if not sent and load_state(sid).get("phone") == job.get("id"):
+        # никуда не дошло: "Ждет тебя" через минуту попробует снова
+        mark(sid, job.get("prompt_at"), phone=None)
+
+
+# Сколько секунд ждать, пока ты отойдешь от Mac. Запрос держит агента, о нем надо узнать и через полчаса. О готовом ходе
+# пишем, только если ты ушел сразу: порог "не за Mac" и еще минута. Позже ты уже видел его на Mac.
+ASK_WAIT = 1800
+LEFT_SOON = 60
+AWAY_STEP = 10
+ASKS = {"permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"}
+
+
+def is_ask(payload):
+    """Агент ждет ответа на запрос или вопрос, а не просто закончил ход."""
+    return payload.get("hook_event_name") == "PermissionRequest" or payload.get("notification_type") in ASKS
+
+
+def left_mac(job):
+    """Дождаться, пока ты отойдешь от Mac. False, если за это время сообщение стало не нужно."""
+    soon = presence.away_after() + LEFT_SOON
+    deadline = time.time() + (max(ASK_WAIT, soon) if is_ask(job["payload"]) else soon)
+    size = None
+    while True:
+        time.sleep(AWAY_STEP)
+        if time.time() > deadline or not still_waiting(job):
+            return False
+        if job["agent"] == "codex" and is_ask(job["payload"]):
+            # статуса сессии у Codex нет, но пока он ждет разрешения, переписка не растет
+            grown = file_size(job["payload"].get("transcript_path"))
+            if size is not None and grown != size:
+                return False
+            size = grown
+        if presence.away():
+            return True
+
+
+def file_size(path):
+    try:
+        return os.path.getsize(path or "")
+    except OSError:
+        return 0
+
+
+def still_waiting(job):
+    """Сессия еще ждет тебя: не было нового запроса или другого сообщения, а на вопрос не ответили на Mac."""
+    payload = job["payload"]
+    if load_state(payload["session_id"]).get("phone") != job["id"]:
+        return False
+    if job["agent"] != "claude":
+        return True
+    import telegram_approve
+    status = telegram_approve.session_status(payload["session_id"])
+    if payload.get("notification_type") == "permission_prompt":
+        return status == "waiting"
+    # None: сессию закрыли
+    return status is not None and not (is_ask(payload) and status == "busy")
 
 
 def send_to(chans, msg):

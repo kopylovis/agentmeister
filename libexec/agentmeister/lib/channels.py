@@ -239,10 +239,11 @@ def any_on():
     return any(ch.on() for ch in ALL)
 
 
-def targets(approval_pending=lambda: False):
+def targets(approval_pending=lambda: False, later=None):
     """Каналы, в которые это сообщение надо отправить сейчас. Проверка "не за Mac" дергает ioreg, поэтому
     делается один раз и только если какому-то каналу она нужна. approval_pending зовется лишь для каналов,
-    которые сами отвечают на запросы разрешений."""
+    которые сами отвечают на запросы разрешений. В список later попадают каналы, которые молчат только потому, что ты
+    сейчас за Mac."""
     out, away, app = [], None, None
     for ch in ALL:
         mode = ch.mode()
@@ -258,6 +259,8 @@ def targets(approval_pending=lambda: False):
             if away is None:
                 away = presence.away()
             if not away:
+                if later is not None:
+                    later.append(ch)
                 continue
         if ch.handles_approvals and approval_pending():
             continue

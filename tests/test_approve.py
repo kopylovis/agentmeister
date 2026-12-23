@@ -629,6 +629,64 @@ class WatchTest(Base):
         self.assertEqual(got, ("gone", None))
 
 
+class LeavingTheMac(Base):
+    """Запрос пришел, пока ты за Mac: в Telegram он уходит, когда ты отошел, если на него так и не ответили."""
+
+    def leave(self, away, statuses, batches=(), p=None):
+        away, statuses = list(away), list(statuses)
+
+        def step(values):
+            return values.pop(0) if len(values) > 1 else values[0]
+
+        fake = FakeTelegram(batches)
+        with mock.patch.object(telegram, "away", lambda: step(away)), mock.patch.object(ta, "LOOK", 0), \
+                mock.patch.object(ta, "session_status", lambda sid: step(statuses)):
+            out = self.run_hook(p or payload(), fake)
+        return fake, json.loads(out)["hookSpecificOutput"]["decision"]["behavior"] if out else None
+
+    def test_the_request_goes_out_when_you_leave(self):
+        fake, answer = self.leave([False, False, False, True], ["busy", "waiting"], [lambda f: f.press()])
+        self.assertEqual(answer, "allow")
+        self.assertEqual(fake.methods().count("sendMessage"), 1)
+        self.assertEqual([n for n in os.listdir(self.dir) if n.endswith(".pending")], [])
+
+    def test_answered_or_closed_before_that(self):
+        for statuses in (["busy", "waiting", "waiting", "busy"], ["waiting", "waiting", None], [None]):
+            with self.subTest(statuses):
+                fake, answer = self.leave([False], statuses)
+                self.assertEqual((fake.calls, answer), ([], None))
+
+    def test_another_request_is_waiting_by_then(self):
+        path = os.path.join(self.root, "t.jsonl")
+        with open(path, "w") as f:
+            f.write(json.dumps({"type": "assistant", "message": {"id": "a", "content": [
+                {"type": "tool_use", "id": "t1", "name": "Edit", "input": {}}]}}) + "\n")
+        fake, answer = self.leave([False, False, True], ["busy", "busy", "waiting"], p=payload(transcript_path=path))
+        self.assertEqual((fake.calls, answer), ([], None))
+        fake, _ = self.leave([False, False, True, True, False], ["busy", "busy", "waiting"],
+                             p=payload(transcript_path=path, tool_name="Edit", tool_input={"file_path": "/x"}))
+        self.assertIn("sendMessage", fake.methods())
+
+    def test_no_prompt_on_the_mac_lets_claude_go_on(self):
+        """Запрос на Mac не появился: на него уже ответили, или Claude Code ждет сам хук (субагент в фоне)."""
+        def wait(**kw):
+            with mock.patch.object(ta, "session_status", lambda sid: "busy"), mock.patch.object(ta, "DIALOG_WAIT", 0), \
+                    mock.patch.object(telegram, "away", lambda: False):
+                return ta.wait_answer("r", "", ta.time.time() + 2, None, watch=ta.Watch(SID), ask=self.fail, **kw)[0]
+        self.assertEqual(wait(), "gone")
+        self.assertEqual(wait(phone="h"), "timeout")  # телефон ответить еще может
+
+    def test_the_waiting_request_is_marked_for_notify(self):
+        with open(os.path.join(self.dir, "a.pending"), "w") as f:
+            json.dump({"sid": SID, "message_id": None, "at": ta.time.time(), "later": True}, f)
+        self.assertFalse(ta.pending_for(SID))
+        self.assertTrue(ta.pending_for(SID, later=True))
+        # ты отошел раньше, чем пришло обычное уведомление: кнопки уже в пути, второе сообщение не нужно
+        for away in (True, False):
+            with mock.patch.object(notify.presence, "away", lambda: away):
+                self.assertEqual(notify.approval_pending({"notification_type": "permission_prompt"}, SID), away)
+
+
 class TraceTest(Base):
     """Журнал вызовов хука: видно, что Claude Code его звал и куда ушел запрос, без текста команды."""
 
