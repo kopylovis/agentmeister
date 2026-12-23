@@ -24,6 +24,8 @@ struct NewSessionSheet: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.dismiss) private var dismiss
     let initialProject: String?
+    @ObservedObject private var copies = WorkingCopies.shared
+    @ObservedObject private var live = LiveSessions.shared
 
     enum StartMode: Hashable { case new, resume, parallel }
 
@@ -71,6 +73,9 @@ struct NewSessionSheet: View {
         let exit = backend.state.proxy?.exit
         // продолжение открывается без запроса, а терминалу он не нужен: набранное при этом не теряется
         let asks = !terminal && mode != .resume
+        // своя ветка и терминал никому не мешают, а продолжаемая сессия сама себе не сосед
+        let mates = terminal || mode == .parallel ? [] : workspace.mates(at: projectPath, state: backend.state)
+            .filter { mode != .resume || $0.session != last?.id }
         VStack(alignment: .leading, spacing: 14) {
             Text(l.newSession).font(.system(size: 17, weight: .semibold))
             SessionPromptBox {
@@ -105,6 +110,9 @@ struct NewSessionSheet: View {
                 (.parallel, l.t("Параллельно", "In parallel"), nil),
             ], disabled: startsOff(last))
             .help(l.t("Параллельно: Claude Code в своей ветке и worktree", "In parallel: Claude Code in its own branch and worktree"))
+            if !mates.isEmpty {
+                FolderBusyNote(mates: mates, l: l, start: agent == .claude && mode == .new && project?.isHome == false ? { mode = .parallel } : nil)
+            }
             if !terminal && mode == .parallel {
                 Toggle(l.t("С копией открытого разговора: второй Claude знает все, что уже обсудили",
                            "With a copy of the open conversation, so the second Claude knows everything said so far"),

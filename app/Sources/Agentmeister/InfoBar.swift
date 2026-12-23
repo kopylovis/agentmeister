@@ -283,8 +283,9 @@ struct InfoBar: View {
                 }
                 .buttonStyle(.textLink(Ink.muted))
                 .help(l.t("Ветка \(branch). Клик копирует имя", "Branch \(branch). Click to copy the name"))
-                .frame(idealWidth: room == .short ? 60 : nil, maxWidth: room == .short ? .infinity : nil, alignment: .leading)
+                .frame(idealWidth: room == .short ? 52 : nil, maxWidth: room == .short ? .infinity : nil, alignment: .leading)
             }
+            FolderMatesLabel(tab: tab, short: room != .full, first: !named && !shown)
             if let pull {
                 if named || shown { Text("·").foregroundStyle(Ink.faint) }
                 PullRequestChip(pull: pull, tab: tab, l: l)

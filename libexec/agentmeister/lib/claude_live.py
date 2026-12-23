@@ -20,7 +20,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CACHE, CLAUDE_HOME, CM, OK, WARN, confirm, paint, run, tilde, tr, whole, write_json  # noqa: E402
+from mnrhlib import (CACHE, CLAUDE_HOME, CM, OK, WARN, confirm, paint, run, tilde, tr, whole, working_copy,  # noqa: E402
+                     write_json)
 import launch_policy  # noqa: E402
 import restart_job  # noqa: E402
 
@@ -183,6 +184,29 @@ def row(s):
             f"{paint(since, '2')}")
 
 
+def shared_copies(sessions):
+    """Рабочие копии, где открыто больше одной сессии: [(корень, сессии)]. Сравниваются корни, а не проекты: у worktree
+    и подмодуля файлы и ветка свои."""
+    found = {}
+    for s in sessions:
+        root = working_copy(s.get("cwd")) if s.get("cwd") else None
+        try:
+            st = os.stat(root) if root else None
+        except OSError:
+            st = None
+        if st:  # один и тот же путь бывает записан разными буквами
+            found.setdefault((st.st_dev, st.st_ino), (root, []))[1].append(s)
+    return [(root, group) for root, group in found.values() if len(group) > 1]
+
+
+def shared_line(root, group, limit=3):
+    names = ", ".join(tr(f"«{t}»", f'"{t}"') for t in (shown(title(s))[:40] for s in group[:limit]))
+    if len(group) > limit:
+        names += tr(f" и еще {len(group) - limit}", f" and {len(group) - limit} more")
+    return tr(f"В {shown(tilde(root))} открыто сразу {len(group)}: {names}. Файлы и ветка у них общие.",
+              f"{len(group)} sessions share {shown(tilde(root))}: {names}. They have the same files and branch.")
+
+
 def tty_of(pid):
     from claude_proc import ps
     tty = ps("tty", int(pid))
@@ -209,10 +233,15 @@ def ps_cmd(args):
     if "-l" in args or not (sys.stdin.isatty() and sys.stdout.isatty()):
         for s in sessions:
             print(row(s))
+        for root, group in shared_copies(sessions):
+            print(f"{WARN} {shared_line(root, group)}")
         return 0
     from menu import pick
-    at = pick([(str(i), row(s)) for i, s in enumerate(sessions)], title=tr(f"Открытые сессии ({len(sessions)}):", f"Open sessions ({len(sessions)}):"),
-              esc=tr("выход", "quit"))
+    heading = tr(f"Открытые сессии ({len(sessions)})", f"Open sessions ({len(sessions)})")
+    shared = ", ".join(f"{shown(os.path.basename(root))} ({len(group)})" for root, group in shared_copies(sessions))
+    if shared:
+        heading += tr(f", в одной папке: {shared}", f", in the same folder: {shared}")
+    at = pick([(str(i), row(s)) for i, s in enumerate(sessions)], title=heading + ":", esc=tr("выход", "quit"))
     if at is None:
         return 0
     if not jump(sessions[at]):

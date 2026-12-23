@@ -22,7 +22,7 @@ struct MainView: View {
                 window.title = "Agentmeister Demo"
                 // в сцене tabs-list окно узкое, чтобы вкладки не поместились в полосу, в bar-narrow чтобы панель
                 // сессии прокручивалась. В inspector-scroll окно низкое, чтобы прокручивалась правая панель
-                window.setFrame(NSRect(x: 40, y: 40, width: ["bar-narrow", "pr-checks-narrow"].contains(Demo.scene) ? 760 : ["remote-mac-narrow", "waiting-rule-narrow"].contains(Demo.scene) ? 900 : Demo.scene == "tabs-list" ? 1000 : 1440,
+                window.setFrame(NSRect(x: 40, y: 40, width: ["bar-narrow", "pr-checks-narrow", "busy-folder-narrow"].contains(Demo.scene) ? 760 : ["remote-mac-narrow", "waiting-rule-narrow"].contains(Demo.scene) ? 900 : Demo.scene == "tabs-list" ? 1000 : 1440,
                                        height: Demo.scene == "inspector-scroll" ? 560 : 880),
                                 display: true)
                 // снимок с активным окном: цветные кнопки, даже если фокус был у другого приложения
@@ -192,6 +192,7 @@ struct MainView: View {
         .ignoresSafeArea()
         .modifier(RemoteMacSheets())
         .background(TrafficLightsInset())
+        .background(WorkingCopiesReader())
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             // окно становится ключевым часто (поповеры, листы), а смена mainKey перестраивает меню
             let main = (note.object as? NSWindow)?.identifier?.rawValue.hasPrefix("main") == true

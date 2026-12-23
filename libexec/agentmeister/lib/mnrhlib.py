@@ -573,6 +573,26 @@ def project_root(cwd=None):
     return out or cwd
 
 
+def working_copy(path):
+    """Корень рабочей копии git, в которой лежит папка, или None. То же, что git rev-parse --show-toplevel, но по
+    файлам: путь бывает из записи чужой сессии, и git по нему не запускаем. У worktree и подмодуля .git это файл,
+    поэтому они считаются отдельными копиями."""
+    try:
+        folder = os.path.realpath(path)
+        if not os.path.isdir(folder):
+            return None
+    except (OSError, TypeError, ValueError):
+        return None
+    while True:
+        dot = os.path.join(folder, ".git")
+        if os.path.isfile(dot) or os.path.isfile(os.path.join(dot, "HEAD")):
+            return folder
+        up = os.path.dirname(folder)
+        if up == folder:
+            return None
+        folder = up
+
+
 def find_project(query=None, cwd=None):
     if not query:
         return project_root(cwd), None

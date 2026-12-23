@@ -192,6 +192,12 @@ def screens():
                             "  и следует теме системы. Фирменные цвета не тронуты.") + "\n\n"
             + box("")
             + sill("atlas-web", "billing-dark", "Opus 5.5", 12, 18, 42, "backup KZ", detail="hysteria2 198.51.100.7", ahead=1),
+        "claude3.txt":
+            title(t("Idempotency keys", "Ключи идемпотентности")) + f"{OR}✻{R} {B}Claude Code{R} {GY}v2.3.1 · Opus 5.5 · ~/Developer/ledger-api{R}\n\n"
+            + ask(t("Reject a repeated POST /transfers with the same key", "Отклоняй повторный POST /transfers с тем же ключом"))
+            + tool("Read", "src/transfers/create.ts", "Read 88 lines")
+            + box("")
+            + sill("ledger-api", "webhook-retries", "Opus 5.5", 8, 18, 42, "main KZ", changed=3),
         "codex.txt":
             title(t("Launch list snapshots", "Снимки запусков")) + f"{B}>_ OpenAI Codex{R} {GY}(v0.98.0) · gpt-5.5 · ~/Developer/orbit-ios{R}\n\n"
             f"{CY}›{R} " + t("Add snapshot tests for the launch list in light and dark mode",
@@ -313,6 +319,9 @@ def build(out):
         {"project": "orbit-ios", "path": D + "/orbit-ios", "agent": "codex", "subscription": "work", "screen": "codex.txt"},
         {"project": "atlas-web", "path": D + "/atlas-web", "agent": "claude", "subscription": "backup", "screen": "claude2.txt"},
         {"project": "infra", "path": D + "/infra", "terminal": True, "screen": "terminal.txt"}]
+    # сцены busy-folder: второй агент в папке ledger-api
+    busy = tabs + [{"project": "ledger-api", "path": D + "/ledger-api", "agent": "claude", "screen": "claude3.txt",
+                    "session": session(2, "", "", "", 0, 0)["id"]}]
     commits = [("b81d07e", 40 * 60, "webhooks: retry 5xx and timeouts with backoff"),
                ("4f1c2a9", 5 * 3600, "transfers: idempotency keys on POST /transfers"),
                ("9e03b1d", 26 * 3600, "ledger: double-entry check runs in one transaction"),
@@ -448,7 +457,7 @@ def build(out):
          "hits": [hit(4, "user", 5 * 86400, t("the timeline provider gets a 5 s timeout, keep the request short",
                                               "у timeline provider таймаут 5 с, запрос должен быть коротким"))]}]}
     usage, traffic, limits = usage_demo()
-    for name, data in (("app-state.json", state), ("app-state-settings.json", settings), ("tabs.json", tabs),
+    for name, data in (("app-state.json", state), ("app-state-settings.json", settings), ("tabs.json", tabs), ("tabs-busy.json", busy),
                        ("app-state-search.json", search), ("app-state-usage.json", usage),
                        ("app-state-traffic.json", traffic), ("app-state-claude-limits.json", limits),
                        ("app-state-project.json", project), ("pr.json", pulls), ("app-state-headsup.json", headsup),

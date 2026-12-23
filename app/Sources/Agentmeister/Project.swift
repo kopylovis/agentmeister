@@ -304,6 +304,8 @@ struct ProjectView: View {
     @EnvironmentObject var ui: UIState
     let path: String
     @ObservedObject private var info = ProjectInfo.shared
+    @ObservedObject private var copies = WorkingCopies.shared
+    @ObservedObject private var live = LiveSessions.shared
     /// Правая панель на экране: бэклог, параллельные задачи и коммиты показывает она, и здесь их нет.
     @Environment(\.inspectorShown) private var inspectorShown
     /// Ширина экрана: от нее зависит, две колонки или одна.
@@ -426,6 +428,8 @@ struct ProjectView: View {
     private var composer: some View {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let exit = backend.state.proxy?.exit
+        // своя ветка и терминал никому не мешают
+        let mates = terminal || asParallel ? [] : workspace.mates(at: path, state: backend.state)
         return VStack(alignment: .leading, spacing: 10) {
             // заголовок поля, справа кнопка перевода (у терминала ее нет)
             HStack(spacing: 8) {
@@ -482,6 +486,9 @@ struct ProjectView: View {
                     }
                     parallelToggle.fixedSize(horizontal: false, vertical: true)
                 }
+            }
+            if !mates.isEmpty {
+                FolderBusyNote(mates: mates, l: l, start: agent == .claude && project?.isHome == false ? { asParallel = true } : nil)
             }
             if let startError {
                 Text(startError).font(.system(size: 12)).foregroundStyle(Ink.red)
