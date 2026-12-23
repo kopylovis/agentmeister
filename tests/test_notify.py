@@ -198,6 +198,39 @@ class QuestionNotPermission(unittest.TestCase):
         agent("new", ("Bash", {"command": "git push"}), 1)
         self.assertEqual(self.bare(path), ("Permission needed", "Bash: git push"))
 
+    def batch(self, *calls, answered=()):
+        """Пачка вызовов одного сообщения, как ее пишет Claude Code: каждый вызов своей строкой с тем же id."""
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False)
+        self.addCleanup(os.remove, tmp.name)
+
+        def row(kind, message):
+            tmp.write(json.dumps({"type": kind, "message": dict(message, role=kind)}) + "\n")
+
+        # вызов из прошлого сообщения, оставшийся без ответа, к этому запросу не относится
+        row("assistant", {"id": "old", "content": [{"type": "tool_use", "id": "t-old", "name": "Bash", "input": {"command": "make old"}}]})
+        for i, (name, inp) in enumerate(calls):
+            row("assistant", {"id": "new", "content": [{"type": "tool_use", "id": f"t{i}", "name": name, "input": inp}]})
+        for i in answered:
+            row("user", {"content": [{"type": "tool_result", "tool_use_id": f"t{i}", "content": "ok"}]})
+        tmp.close()
+        return tmp.name
+
+    def test_batch_names_the_call_that_is_asked_about(self):
+        pin_lang(self, "en")
+        rm, status, read = ("Bash", {"command": "rm -rf ~/work"}), ("Bash", {"command": "git status"}), ("Read", {"file_path": "/x"})
+        path = self.batch(rm, status, read)
+        self.assertEqual(self.note("Bash", path)[1], "Bash: rm -rf ~/work (+1 more)")
+        self.assertEqual(self.bare(path)[1], "Bash: rm -rf ~/work (+2 more)")
+        self.assertEqual(self.bare(path, full=True)[1], "**Bash**\n```\nrm -rf ~/work\n```\n\n(+2 more)")
+        # на первый вызов уже ответили: очередь дошла до второго, а названный инструмент важнее порядка
+        self.assertEqual(self.bare(self.batch(rm, status, read, answered=(0,)))[1], "Bash: git status (+1 more)")
+        self.assertEqual(self.note("Read", path)[1], "Read: /x")
+        # ответили на все: старый вызов без ответа не показываем
+        self.assertEqual(self.bare(self.batch(rm, answered=(0,)))[1], "Claude needs your permission")
+        long = self.batch(("Bash", {"command": "echo " + "x" * 400}), status)
+        self.assertTrue(self.note("Bash", long)[1].endswith("… (+1 more)"))
+        self.assertEqual(len(self.note("Bash", long)[1]), 180)
+
     def test_question_without_transcript(self):
         pin_lang(self, "ru")
         self.assertEqual(self.note("AskUserQuestion"), ("Нужен ответ", "Claude задаёт вопрос"))
