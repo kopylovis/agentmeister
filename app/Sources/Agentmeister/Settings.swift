@@ -1426,8 +1426,8 @@ struct ProxyHostRunPane: View {
                 HostRunTable(commands: h.commands, l: l) { name in
                     Task { _ = await backend.perform(["host-run", "remove", name]); await reload() }
                 }
-                Note(text: l.t("Список меняешь только ты, из сессии агента он открыт на чтение. Сейчас его держит файл ~/.config/agentmeister/host-run/commands.json, приложение читает тот же файл. Добавление и удаление подтверждаются окном на Mac, кнопку нажимает только мышь.",
-                               "Only you can change this list. Agent sessions can read it but not write it. It lives in ~/.config/agentmeister/host-run/commands.json today, and the app reads the same file. Adding and removing are confirmed in a window on the Mac, and only a mouse click counts there."))
+                Note(text: l.t("Список меняешь только ты, из сессии агента он открыт на чтение. Сейчас его держит файл ~/.config/agentmeister/host-run/commands.json, приложение читает тот же файл. Добавление и удаление подтверждаешь ты, мышью в окне на Mac или с подключенного телефона.",
+                               "Only you can change this list. Agent sessions can read it but not write it. It lives in ~/.config/agentmeister/host-run/commands.json today, and the app reads the same file. You confirm adding and removing with a mouse click in a window on the Mac or from a connected phone."))
             }
             .sheet(isPresented: $adding) {
                 AddHostRunSheet(l: l) { Task { await reload() } }
@@ -1516,8 +1516,8 @@ struct AddHostRunSheet: View {
                     Toggle(l.t("Сессия может дописывать аргументы", "The session may append arguments"), isOn: $args)
                 }
             }
-            Note(text: l.t("После \"Добавить\" на Mac появится окно исполнителя. Запись появится, только если нажать в нем \"Разрешить\" мышью или трекпадом.",
-                           "After Add the runner shows a window on the Mac. The entry appears only if you click Allow there with a mouse or trackpad."))
+            Note(text: l.t("После \"Добавить\" на Mac появится окно исполнителя. Запись появится, только если нажать в нем \"Разрешить\" мышью или трекпадом либо разрешить с подключенного телефона.",
+                           "After Add the runner shows a window on the Mac. The entry appears only if you click Allow there with a mouse or trackpad, or allow it from a connected phone."))
             if failed {
                 Text(l.t("Команда не добавлена: отказ, нет ответа или ошибка в запросе.", "Not added: denied, no answer or a bad request."))
                     .font(.system(size: 12)).foregroundStyle(Ink.red)

@@ -333,6 +333,9 @@ class EditList(unittest.TestCase):
         self.assertEqual(shown["--expiry"], "No answer in {left} counts as deny")
         self.assertIn("{app}", shown["--covered"])
         self.assertIn("mouse or trackpad", shown["--note"])
+        for ready in (True, False):
+            with patch("remote_approve.phone_ready", return_value=ready):
+                self.assertEqual("с телефона" in host_run.dialog(add)["note"], ready)
         self.assertIn("allowlist", shown["--context"])
         self.assertEqual(gone["--title"], "agentmeister host-run: remove a command")
         self.assertIn("fire", gone["--heading"])

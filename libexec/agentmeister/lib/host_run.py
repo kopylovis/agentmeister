@@ -428,20 +428,32 @@ def dialog(change):
                    "и команду: " + "; ".join(foreign) + ".",
                    " Heads up, the entry has non-Latin characters, which can look like Latin ones. Check the path "
                    "and the command: " + "; ".join(foreign) + ".")
+    note = tr("Кнопка срабатывает только от клика мышью или трекпадом, агент ее не нажмет",
+              "Only a real mouse or trackpad click works here, the agent can't press it")
+    if phone_ready():
+        note += tr(". Ответить можно и с телефона", ". You can also answer on the phone")
     return {
         "title": f"agentmeister host-run: {title}",
         "heading": heading,
         "context": tr(f"host-run · белый список {tilde(COMMANDS)}", f"host-run · allowlist {tilde(COMMANDS)}"),
         "text": text,
         "code": code,
-        "note": tr("Кнопка срабатывает только от клика мышью или трекпадом, агент ее не нажмет",
-                   "Only a real mouse or trackpad click works here, the agent can't press it"),
+        "note": note,
         "deny": tr("Отказать", "Deny"),
         "allow": tr("Разрешить", "Allow"),
         "covered": tr("Поверх лежит окно программы {app}. Убери его, и кнопка заработает.",
                       "A window of {app} is on top. Move it away and the button will work."),
         "expiry": tr("Без ответа через {left} считается отказом", "No answer in {left} counts as deny"),
     }
+
+
+def phone_ready():
+    """Удаленный доступ включен и телефон сопряжен: запрос уйдет и на него."""
+    try:
+        import remote_approve
+        return remote_approve.phone_ready()
+    except (OSError, ValueError, ImportError):
+        return False
 
 
 def dialog_args(change):
@@ -567,9 +579,9 @@ def phone_request(change):
     """Положить запрос для телефона, если мост в приложении включен и телефон сопряжен: (rid, hash) или None.
     Хеш считается по тому же тексту, что увидит телефон; ответ без этого хеша не принимается."""
     try:
-        import remote_approve as ra
-        if not ra.phone_ready():
+        if not phone_ready():
             return None
+        import remote_approve as ra
         import secrets
         d = dialog(change)
         rid = secrets.token_hex(8)
@@ -1238,7 +1250,8 @@ agentmeister host-run stop                  остановить исполни�
 
 add и remove меняют список через исполнитель. Он показывает на маке окно с именем, папкой и командой,
 и запись меняется, только если нажать "Разрешить" мышью или трекпадом. Клавиатурой, из сессии или
-через Универсальный доступ кнопку не нажать. Отказ, закрытое окно и {CONFIRM_TIMEOUT // 60} минуты без ответа
+через Универсальный доступ кнопку не нажать. Если включен удаленный доступ и подключен телефон, тот же
+запрос приходит и на него, и решает первый ответ. Отказ, закрытое окно и {CONFIRM_TIMEOUT // 60} минуты без ответа
 дают код 1, ошибка в запросе или занятое имя код 2. --args разрешает сессии дописывать аргументы
 в конец команды, --replace заменяет команду с тем же именем, и тогда в окне видно старую и новую.
 Остальные записи файла сохраняются. Пример:
@@ -1271,8 +1284,9 @@ the command. The list is {tilde(COMMANDS)}, the sandbox can't write to it.
 
 add and remove change the list through the runner. It shows a window on the Mac with the name, folder and
 command, and the entry changes only if you click "Allow" with a mouse or trackpad. The keyboard, the session
-and Accessibility can't press the button. Deny, a closed window and {CONFIRM_TIMEOUT // 60} minutes without an answer
-give exit code 1, a bad request or a taken name exit code 2. --args lets sessions append arguments to the
+and Accessibility can't press the button. If remote access is on and a phone is connected, the same request
+goes to the phone too, and the first answer decides. Deny, a closed window and {CONFIRM_TIMEOUT // 60} minutes without an
+answer give exit code 1, a bad request or a taken name exit code 2. --args lets sessions append arguments to the
 command, --replace replaces the command with the same name, and the window then shows the old and new one.
 Other entries in the file are kept. Example:
   agentmeister host-run add myapp-beta --cwd ~/Developer/myapp --run bundle exec fastlane ios_beta
