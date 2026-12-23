@@ -26,13 +26,27 @@ description: Выпустить новую версию Agentmeister. Подъе
    `git push origin v<версия>`. Без `-m` git откажется (стоит `tag.forceSignAnnotated`). `gh release create --target`
    с коротким хешем не работает, поэтому тег ставится до релиза.
 6. Релиз. `gh release create v<версия> --verify-tag --title "Agentmeister <версия>" --notes-file <файл> <dmg> <appcast>`.
-   Оба файла обязательны, Sparkle читает `appcast.xml` из latest release. Текст на английском, как в прошлых
-   релизах (`gh release view v<прошлая>`): строка о главном, список изменений для пользователя, в конце ссылка
-   `[All changes since <прошлая>](https://github.com/kopylovis/agentmeister/compare/v<прошлая>...v<версия>)`.
+   Оба файла обязательны, Sparkle читает `appcast.xml` из latest release. Текст на английском, формат ниже.
 7. Homebrew. В `kopylovis/homebrew-tap` (клон в scratchpad) в `Formula/agentmeister.rb` заменить `tag` и
    `revision` (полный sha merge-коммита из шага 5). Ветка `agentmeister/<версия>`, коммит `agentmeister: <версия>`,
    PR и `gh pr merge --rebase --delete-branch` (в tap нет merge-коммитов, CI нет).
 8. Проверка. `gh release view --json tagName,assets` показывает новый тег с DMG и appcast, формула в tap
    смотрит на новый тег.
+
+## Список изменений
+
+Короткие строки по порядку, каждая начинается с "Now", в русском тексте с «Теперь»:
+
+- `Now guard asks before deleting a remote branch.` «Теперь guard спрашивает перед удалением ветки на GitHub.»
+
+Правила:
+
+1. Одна строка на одно изменение, одно предложение, глазами пользователя. Без имен файлов, номеров PR и внутренних слов.
+2. Строки собраны в группы с короткими заголовками (Window, Sessions, Protection, Phones). Самое заметное первым.
+3. Если что-то убрано или переехало, та же строка говорит, где это теперь. «Ряда чипов нет» читается как «чипы удалили».
+4. Мелкие исправления, которых пользователь не заметит, не перечислять.
+5. Язык по месту: GitHub, Firebase и TestFlight на английском, ответ пользователю в чате на русском, тем же списком.
+6. В релизе GitHub над списком одна строка о главном. После списка, что обновить вместе с этой версией, и ссылка
+   `[All changes since <прошлая>](https://github.com/kopylovis/agentmeister/compare/v<прошлая>...v<версия>)`.
 
 Установленное приложение подхватит версию через Sparkle в течение суток или сразу через пункт обновления в меню.
