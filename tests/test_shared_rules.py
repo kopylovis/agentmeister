@@ -15,6 +15,10 @@ import proxy  # noqa: E402
 import shared_rules as rules  # noqa: E402
 
 
+def inside_any(path, *folders):
+    return any(rules.inside(path, f) for f in folders)
+
+
 class Home(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -57,7 +61,8 @@ class Home(unittest.TestCase):
 
 class Places(Home):
     BASE = [".claude/CLAUDE.md", ".codex/AGENTS.md", ".codex/AGENTS.override.md", ".claude/skills", ".claude/agents",
-            ".claude/commands", ".claude/rules", ".claude/output-styles", ".agents/skills"]
+            ".claude/commands", ".claude/rules", ".claude/output-styles", ".agents/skills", ".codex/skills", ".codex/agents",
+            ".codex/prompts"]
 
     def test_plain_files(self):
         self.write(".claude/CLAUDE.md")
@@ -90,7 +95,24 @@ class Places(Home):
         self.link(".claude/skills/dead", "gone/skill")
         self.assertEqual(self.closed(), self.BASE + ["gone/skill", "elsewhere/SKILL.md", "dot/skills"])
         keep = [os.path.relpath(p, self.home) for p in rules.closed(self.path("work"))[1]]
-        self.assertEqual(keep, [".claude/skills/synced", ".claude/skills/.trash", "dot/skills/synced", "dot/skills/.trash"])
+        self.assertEqual(keep, [".claude/skills/synced", ".claude/skills/.trash", ".codex/skills/.system"])
+
+    def test_codex_keeps_only_its_own_system_skills(self):
+        self.write("lib/.git/config")
+        self.write("lib/skills/pet/SKILL.md")
+        os.makedirs(self.path(".codex/skills"))
+        self.link(".codex/skills/pet", "lib/skills/pet")
+        shut, keep = rules.closed(self.path("work"))
+        self.assertLessEqual({self.path(".codex/skills"), self.path(".codex/agents"), self.path("lib/skills/pet")}, set(shut))
+        self.assertEqual([p for p in keep if inside_any(p, self.path(".codex"), self.path(".agents"))], [self.path(".codex/skills/.system")])
+        self.assertNotIn(self.path(".claude/skills/.system"), keep)
+        with patch.dict(os.environ, CODEX_HOME=self.path("other")):
+            self.assertIn(self.path("other/skills"), rules.closed(self.path("work"))[0])
+
+    def test_codex_gets_its_skills_folder_before_the_sandbox(self):
+        for cmd, made in ((["claude"], False), (["caffeinate", "-is", "/opt/homebrew/bin/codex", "resume"], True)):
+            rules.before_codex(cmd)
+            self.assertEqual(os.path.isdir(self.path(".codex/skills")), made)
 
     def test_notice_only_inside_the_rules_repository(self):
         self.linked()
@@ -138,6 +160,9 @@ class Profile(Home):
         self.linked()
         self.write(".claude/settings.json", "{}")
         self.write("lib/skills/other/SKILL.md")
+        self.write(".codex/skills/pet/SKILL.md")
+        self.write(".codex/skills/.system/old/SKILL.md")
+        self.write(".codex/agents/scout.toml")
         script = """
 import os, sys
 home = sys.argv[1]
@@ -152,6 +177,10 @@ shut = {
     "a new command": lambda: os.mkdir(".claude/commands"), "the folder": lambda: os.rename(".claude/skills", "old"),
     "the parent": lambda: os.rename("rules", "rules2"), "a skill in a project": lambda: write("lib/skills/lib/SKILL.md"),
     "hard link": lambda: os.link("rules/RULES.md", "work/copy"),
+    "a Codex skill": lambda: write(".codex/skills/pet/SKILL.md"), "a new Codex skill": lambda: os.mkdir(".codex/skills/evil"),
+    "a Codex agent": lambda: write(".codex/agents/scout.toml"), "Codex prompts": lambda: os.mkdir(".codex/prompts"),
+    "a system skill of Claude Code": lambda: os.mkdir(".claude/skills/.system"),
+    "a synced skill of Codex": lambda: os.mkdir(".codex/skills/synced"),
 }
 for name, action in shut.items():
     try:
@@ -167,6 +196,12 @@ write(".claude/settings.json.tmp")
 os.replace(".claude/settings.json.tmp", ".claude/settings.json")
 os.makedirs(".claude/skills/.trash/1")
 os.rename(".claude/skills/synced/a", ".claude/skills/.trash/1/a")
+# Codex при запуске меняет свои скиллы целиком
+import shutil
+shutil.rmtree(".codex/skills/.system")
+os.makedirs(".codex/skills/.system/new")
+write(".codex/skills/.system/new/SKILL.md")
+write(".codex/config.toml")
 assert open(".claude/CLAUDE.md").read() == "x"
 """
         os.chdir(self.path("work"))

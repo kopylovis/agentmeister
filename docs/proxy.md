@@ -352,7 +352,8 @@ The sandbox is not a boundary for code. A proxied session can still write `~/.zs
 ### Shared rules and skills
 
 Every later session reads the shared rules, so a proxied session can't change them: `~/.claude/CLAUDE.md`, `skills`,
-`agents`, `commands`, `rules` and `output-styles` in `~/.claude`, `~/.codex/AGENTS.md` and `~/.agents/skills`.
+`agents`, `commands`, `rules` and `output-styles` in `~/.claude`, `~/.codex/AGENTS.md`, `skills`, `agents` and
+`prompts` in `~/.codex`, and `~/.agents/skills`.
 
 If these are links, the place they lead to is closed too. The git repository that `CLAUDE.md` or `AGENTS.md` links to
 is closed whole, together with `.git`, also for a session opened in it. Let the agent make the change in a separate
@@ -361,8 +362,9 @@ because it writes to the main folder's `.git`. A skill that links into another p
 sessions in that project can edit it.
 
 What Claude Code writes itself stays open: `settings.json` (`/config`, `/model`, theme, auto memory), plugins,
-workflows and the skills it syncs from claude.ai (`skills/synced`). `agentmeister setup` updates the commands only from
-a regular terminal. Links are read when the session starts.
+workflows and the skills it syncs from claude.ai (`skills/synced`). For Codex these are `config.toml`, `hooks.json` and
+its own skills in `skills/.system`, but `$skill-installer` can't add a new skill from a proxied session: do it in a
+regular terminal. `agentmeister setup` updates the commands only from there too. Links are read when the session starts.
 
 ### Ports
 
