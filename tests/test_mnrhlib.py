@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -124,6 +126,24 @@ class Backlog(unittest.TestCase):
             mnrh_todo.add("/x/app", text)
         self.assertFalse(mnrh_todo.done("/x/app", "тесты")[1])
         self.assertEqual([it["text"] for it in mnrh_todo.open_items("/x/app")], ["тесты для proxy"])
+
+    def test_done_and_rm_without_a_number_ask_for_it(self):
+        def cli(*args):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), patch.object(mnrh_todo, "root_for", return_value=("/x/app", None)):
+                return mnrh_todo.cli(list(args)), out.getvalue()
+
+        cli("первая")
+        for word in ("done", "rm"):
+            for args in ([word], [word, " "]):
+                code, text = cli(*args)
+                self.assertEqual(code, 1)
+                self.assertIn("1. первая", text)
+                self.assertIn(f"agentmeister todo {word} <N>", text)
+        self.assertEqual([it["text"] for it in mnrh_todo.open_items("/x/app")], ["первая"])
+        self.assertEqual(cli("add", "done")[0], 0)
+        self.assertEqual(cli("done", "2")[0], 0)
+        self.assertEqual([it["text"] for it in mnrh_todo.open_items("/x/app")], ["первая"])
 
     def test_same_folder_name_means_another_backlog(self):
         base = tempfile.mkdtemp(prefix="cm-todo-projects-")
