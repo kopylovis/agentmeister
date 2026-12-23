@@ -366,10 +366,11 @@ struct TabChip: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .layoutPriority(-1)
-                        // маршрут через proxy виден в заголовке окна и в подсказке, а прямой остается на глазах у всех вкладок
-                        if !tab.spec.proxied && (tab.spec.utility == nil || tab.spec.terminal) {
+                        // маршрут коротко, полный в подсказке и в заголовке окна
+                        if tab.spec.proxied || tab.spec.utility == nil || tab.spec.terminal {
                             Text("·").foregroundStyle(Ink.faint)
-                            Text(l.direct).foregroundStyle(Ink.direct).fixedSize()
+                            Text(tab.spec.routeCode(l, proxy: backend.state.proxy))
+                                .foregroundStyle(tab.spec.proxied ? Ink.teal : Ink.direct).fixedSize()
                         }
                     }
                     .font(.system(size: 10.5))
