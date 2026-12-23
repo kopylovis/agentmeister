@@ -39,6 +39,54 @@ final class TerminalThemesTests: XCTestCase {
         XCTAssertEqual(theme.id, "user-solarized-dark-iterm")
     }
 
+    /// Импорт в своей временной папке: ~/.config/agentmeister тест не трогает.
+    private func inTemporaryThemes(_ body: (URL) throws -> Void) throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("themes-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        TerminalThemes.testDir = dir.appendingPathComponent("user").path
+        _ = TerminalThemes.reloadUser()
+        defer {
+            TerminalThemes.testDir = nil
+            _ = TerminalThemes.reloadUser()
+            try? FileManager.default.removeItem(at: dir)
+        }
+        try body(dir)
+    }
+
+    private func ghostty(_ background: String) -> Data {
+        let palette = (0..<16).map { "palette = \($0)=#\(String(format: "%02x", $0))0000" }
+        return Data((["background = \(background)", "foreground = c5c8c6"] + palette).joined(separator: "\n").utf8)
+    }
+
+    /// Правленую тему повторный импорт не стирает, а новый импорт того же файла не плодит копии.
+    func testImportKeepsTheEditedTheme() throws {
+        try inTemporaryThemes { dir in
+            let file = dir.appendingPathComponent("My Theme.ghostty")
+            try ghostty("1d1f21").write(to: file)
+            var theme = try TerminalThemes.importFile(file)
+            XCTAssertEqual(theme.id, "user-my-theme")
+            XCTAssertEqual(try TerminalThemes.importFile(file).id, theme.id)
+            XCTAssertEqual(TerminalThemes.reloadUser().count, 1)
+
+            theme.background = "#123456"
+            try TerminalThemes.save(theme)
+            let again = try TerminalThemes.importFile(file)
+            XCTAssertEqual(again.id, "user-my-theme-2")
+            XCTAssertEqual(again.name, "My Theme 2")
+            XCTAssertEqual(again.background, "#1d1f21")
+            XCTAssertEqual(try TerminalThemes.importFile(file).id, again.id)
+
+            // другой файл с похожим именем: тот же slug, другие цвета
+            let other = dir.appendingPathComponent("my-theme.ghostty")
+            try ghostty("b38080").write(to: other)
+            XCTAssertEqual(try TerminalThemes.importFile(other).id, "user-my-theme-3")
+            let saved = TerminalThemes.reloadUser()
+            XCTAssertEqual(saved.count, 3)
+            XCTAssertEqual(saved.first { $0.id == "user-my-theme" }?.background, "#123456")
+            XCTAssertEqual(Set(saved.map(\.name)).count, 3)
+        }
+    }
+
     func testResolveFallsBackToWindowColors() {
         let unknown = TerminalThemes.resolve("no-such-theme", windowDark: false)
         XCTAssertEqual(unknown.key, "light")

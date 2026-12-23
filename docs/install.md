@@ -55,7 +55,8 @@ Catppuccin Mocha and Latte, Tokyo Night, Nord, One Dark, Rosé Pine and Rosé Pi
 GitHub Dark and Light, Gruvbox Dark and Light, Solarized Dark and Light, Tomorrow Night and Dracula.
 
 Import reads an iTerm2 `.itermcolors` file or a Ghostty theme (`background`, `foreground` and `palette = N=#rrggbb`
-lines), and a right-click on an imported theme deletes it. Imported themes are kept in
+lines), and a right-click on an imported theme deletes it. Importing never replaces a theme you already have: the same
+colors pick the existing one, and other colors under the same name get a number. Imported themes are kept in
 `~/.config/agentmeister/terminal-themes/`.
 
 ## Command line only
