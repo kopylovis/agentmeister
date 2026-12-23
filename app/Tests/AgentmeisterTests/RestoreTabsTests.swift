@@ -40,18 +40,19 @@ import Testing
     }
 
     /// Окно со своей папкой вкладок. saved и previous лежат в ней до запуска.
-    private func withWorkspace(saved: [Workspace.SavedTab] = [], previous: [Workspace.SavedTab] = [],
+    private func withWorkspace(saved: [Workspace.SavedTab] = [], previous: [Workspace.SavedTab] = [], old: URL? = nil,
+                               routes: SessionRoutes? = nil,
                                _ body: (Workspace, URL) async throws -> Void) async throws {
         _ = NSApplication.shared
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
-        Workspace.SavedTab.write(saved, to: folder.appendingPathComponent("tabs.json"))
+        if old == nil { Workspace.SavedTab.write(saved, to: folder.appendingPathComponent("tabs.json")) }
         if !previous.isEmpty { Workspace.SavedTab.write(previous, to: folder.appendingPathComponent("tabs-previous.json")) }
         // лист с вопросом после сбоя тесту не нужен, а ключ общий с приложением
         let clean = UserDefaults.standard.object(forKey: Workspace.cleanExitKey)
         UserDefaults.standard.set(true, forKey: Workspace.cleanExitKey)
         defer { UserDefaults.standard.set(clean, forKey: Workspace.cleanExitKey) }
-        let workspace = Workspace(tabsFolder: folder, routes: SessionRoutes(url: nil))
+        let workspace = Workspace(files: TabFiles(folder: folder, old: old), routes: routes ?? SessionRoutes(url: nil))
         defer { workspace.tabs.forEach { $0.terminate() } }
         try await body(workspace, folder)
     }
@@ -64,7 +65,7 @@ import Testing
     @Test func reopeningThePreviousSetKeepsTabsOfAnUnpluggedDisk() async throws {
         let away = tab("/Volumes/agentmeister-no-such-disk/app", selected: true), deleted = tab("/tmp/agentmeister-no-such-folder")
         try await withWorkspace(previous: [away, tab("/tmp"), deleted]) { workspace, folder in
-            workspace.restore(live: [], projects: [], sessions: [])
+            workspace.restore(live: [], state: AppState())
             #expect(workspace.previousTabs.count == 3 && workspace.tabs.isEmpty)
             workspace.reopenPrevious()
             #expect(workspace.tabs.map(\.spec.projectPath) == ["/tmp"] && workspace.previousTabs.isEmpty)
@@ -156,10 +157,75 @@ import Testing
     @Test func sessionSavedTwiceComesBackInOneTab() async throws {
         let sid = "33333333-0000-4000-8000-000000000001"
         try await withWorkspace(saved: [tab("/tmp", sid: sid), tab("/tmp"), tab("/tmp", sid: sid, selected: true)]) { workspace, folder in
-            workspace.restore(live: [], projects: [], sessions: [listed(sid)])
+            var state = AppState()
+            state.sessions = [listed(sid)]
+            workspace.restore(live: [], state: state)
             #expect(workspace.tabs.map(\.sessionId) == [sid, nil] && workspace.selected == workspace.tabs[0].id)
             #expect(Workspace.SavedTab.read(folder.appendingPathComponent("tabs.json")).count == 2)
         }
+    }
+
+    private func state(proxy: String) throws -> AppState {
+        var state = AppState()
+        state.proxy = try JSONDecoder().decode(AppState.Proxy.self, from: Data(proxy.utf8))
+        return state
+    }
+
+    /// Первый запуск после переезда: «напрямую» из старой открытой папки берется, только если его помнит закрытая запись.
+    @Test func directRouteIsNotTakenFromTheOldFolder() throws {
+        let routes = SessionRoutes(url: nil)
+        let known = "33333333-0000-4000-8000-000000000002"
+        routes.remember([(known, LaunchSpec(projectName: "p", projectPath: "/tmp", direct: true))])
+        let direct = LaunchSpec(projectName: "p", projectPath: "/tmp", direct: true)
+        func saved(_ spec: LaunchSpec, _ sid: String? = nil) -> Workspace.SavedTab { Workspace.SavedTab(spec, sessionId: sid, selected: false, id: nil) }
+        let proxied = try state(proxy: #"{"configured": true, "strict": true, "defaultRoute": "proxy", "routes": {"terminal": "vps:home"}, "subscriptions": [{"name": "main"}, {"name": "home"}]}"#)
+        let agent = saved(direct).moved(state: proxied, routes: routes)
+        #expect(!agent.direct && agent.subscription == nil && agent.strict == true)
+        let shell = saved(.terminal(name: "p", path: "/tmp", direct: true)).moved(state: proxied, routes: routes)
+        #expect(!shell.direct && shell.subscription == "home" && shell.terminal == true)
+        #expect(!saved(direct, "33333333-0000-4000-8000-000000000003").moved(state: proxied, routes: routes).direct)
+        // сессия, которую и правда вели напрямую, и настройка «напрямую» остаются
+        #expect(saved(direct, known).moved(state: proxied, routes: routes).direct)
+        #expect(try saved(direct).moved(state: state(proxy: #"{"configured": true, "defaultRoute": "direct"}"#), routes: routes).direct)
+        // proxy нет: напрямую идет все. Состояние не пришло: решает конфиг proxy на диске
+        #expect(try saved(direct).moved(state: state(proxy: #"{"configured": false}"#), routes: routes).direct)
+        let unknown = saved(direct).moved(state: AppState(), routes: routes, proxyOnDisk: true)
+        #expect(!unknown.direct && unknown.strict == true)
+        #expect(saved(direct).moved(state: AppState(), routes: routes, proxyOnDisk: false) == saved(direct))
+    }
+
+    @Test func tabsMoveToTheClosedFolderOnce() async throws {
+        let old = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: old) }
+        let oldTabs = old.appendingPathComponent("tabs.json"), mine = tab("/tmp", selected: true)
+        Workspace.SavedTab.write([mine], to: oldTabs)
+        Workspace.SavedTab.write([tab("/tmp"), tab("/tmp")], to: old.appendingPathComponent("tabs-previous.json"))
+        let before = try Data(contentsOf: oldTabs)
+        try await withWorkspace(old: old) { workspace, folder in
+            workspace.restore(live: [], state: AppState())
+            #expect(workspace.tabs.map { $0.id.uuidString.lowercased() } == [mine.id] && workspace.previousTabs.count == 2)
+            let file = folder.appendingPathComponent("tabs.json")
+            #expect(Workspace.SavedTab.read(file).count == 1)
+            let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+            #expect(mode == 0o600)
+            // прежней версии ее вкладки остаются
+            let after = try Data(contentsOf: oldTabs)
+            #expect(after == before)
+            // следующий запуск старую папку не читает, даже если вкладок не осталось
+            workspace.tabs.forEach { workspace.close($0.id) }
+            let next = TabFiles(folder: folder, old: old).load { $0 }
+            #expect(next.tabs.isEmpty && next.previous.count == 2)
+        }
+    }
+
+    /// Старого файла не было: появившийся позже никто не прочитает.
+    @Test func fileThatAppearsInTheOldFolderLaterIsIgnored() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let files = TabFiles(folder: base.appendingPathComponent("closed"), old: base.appendingPathComponent("old"))
+        #expect(files.load { $0 }.tabs.isEmpty)
+        Workspace.SavedTab.write([tab("/tmp")], to: base.appendingPathComponent("old/tabs.json"))
+        #expect(files.load { $0 }.tabs.isEmpty)
     }
 
     private func listed(_ sid: String) -> AppState.Session {

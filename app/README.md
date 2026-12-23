@@ -57,10 +57,14 @@ On older installs the `~/.cache/agentmeister` folder is called `~/.cache/mnrh` u
 
 ### Restoring tabs
 
-Tabs are saved to `~/Library/Application Support/Agentmeister/tabs.json` on every change and open again at the next
-launch. A Claude Code session continues from the same place. The app leaves alone a session that is open in another
-window, and starts an empty one, with no reply from Claude, from scratch. After an app crash or a Mac restart a sheet
-asks which sessions to reopen. After a normal quit the tabs open without asking.
+Tabs are saved to `~/.local/state/agentmeister/proxy/tabs.json` on every change and open again at the next launch.
+Sandboxed sessions can't write to that folder, so a session can't add itself a tab that goes directly. Before this the
+file was in `~/Library/Application Support/Agentmeister`. The app reads it there once, after the update, and takes the
+direct route from it only for sessions that did go directly.
+
+A Claude Code session continues from the same place. The app leaves alone a session that is open in another window, and
+starts an empty one, with no reply from Claude, from scratch. After an app crash or a Mac restart a sheet asks which
+sessions to reopen. After a normal quit the tabs open without asking.
 
 A session that is open in another window (iTerm2, Terminal, a second Agentmeister) is not resumed, and the app shows a
 warning. A second Claude on the same conversation would mix up the replies of both. If the agent in a tab has exited and

@@ -8,10 +8,10 @@ final class Workspace: ObservableObject {
     /// Единственное окно с вкладками: делегат приложения спрашивает у него, есть ли работающие агенты.
     static weak var main: Workspace?
 
-    /// tabsFolder и routes свои только у тестов: настоящие вкладки и маршруты этого Mac они не трогают.
-    init(tabsFolder: URL? = nil, routes: SessionRoutes? = nil) {
-        self.tabsFolder = tabsFolder ?? Self.savedTabsFolder
-        self.routes = routes ?? .shared
+    /// files и routes свои только у тестов: настоящие вкладки и маршруты этого Mac они не трогают.
+    init(files: TabFiles? = nil, routes: SessionRoutes? = nil) {
+        ownFiles = files
+        ownRoutes = routes
         Workspace.main = self
         startTrackingSubtasks()
     }
@@ -53,14 +53,10 @@ final class Workspace: ObservableObject {
         var terminal: Bool?
     }
 
-    static var savedTabsFolder: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Agentmeister")
-    }
-
-    private let tabsFolder: URL
-    private let routes: SessionRoutes
-    private var savedTabsURL: URL { tabsFolder.appendingPathComponent("tabs.json") }
-    private var previousURL: URL { tabsFolder.appendingPathComponent("tabs-previous.json") }
+    private let ownFiles: TabFiles?
+    private let ownRoutes: SessionRoutes?
+    private lazy var files = ownFiles ?? .standard
+    private var routes: SessionRoutes { ownRoutes ?? .shared }
 
     /// Записывается при каждом изменении вкладок, поэтому падение приложения тоже не теряет их.
     /// Вкладки прошлого запуска, чья папка на внешнем диске, который сейчас не подключен. Их не открываем, но и из
@@ -88,7 +84,7 @@ final class Workspace: ObservableObject {
         // зовут и тогда, когда ничего не сменилось: опрос Codex присваивает вкладкам те же значения раз в 5 секунд
         guard saved != lastSaved else { return }
         lastSaved = saved
-        SavedTab.write(saved, to: savedTabsURL)
+        SavedTab.write(saved, to: files.current)
     }
 
     /// Причина баннера прошла: если она вернется, баннер покажется снова, хотя прошлый закрыли.
@@ -111,7 +107,7 @@ final class Workspace: ObservableObject {
     private func keepPrevious(_ skipped: [TabToRestore]) {
         guard !skipped.isEmpty else { return }
         previousTabs = skipped.map { SavedTab($0.spec, sessionId: $0.spec.resumeId, selected: $0.selected, id: $0.id) }
-        SavedTab.write(previousTabs, to: previousURL)
+        SavedTab.write(previousTabs, to: files.previous)
     }
 
     /// Открыть прошлый набор рядом с тем, что уже открыто. Вкладки с неподключенного диска вернутся, как и при обычном
@@ -129,7 +125,7 @@ final class Workspace: ObservableObject {
             return (item.spec(resume: sid, routes: routes), item.selected, item.id.flatMap(UUID.init(uuidString:)))
         }
         previousTabs = []
-        try? FileManager.default.removeItem(at: previousURL)
+        try? FileManager.default.removeItem(at: files.previous)
         finishRestore(specs)
     }
 
@@ -168,7 +164,7 @@ final class Workspace: ObservableObject {
     /// Agentmeister), не трогаем: второй Claude на той же переписке испортил бы ее. Сессию, в которой Claude
     /// так и не ответил, Claude Code не сохраняет, и --resume ее не найдет, поэтому такая вкладка начнется заново.
     /// После обычного выхода вкладки открываются сразу, после сбоя или перезагрузки сначала лист с вопросом.
-    func restore(live: [AppState.Live], projects: [AppState.Project], sessions: [AppState.Session]) {
+    func restore(live: [AppState.Live], state: AppState) {
         guard !restored else { return }
         if Demo.active {
             guard tabs.isEmpty else { return }
@@ -195,17 +191,13 @@ final class Workspace: ObservableObject {
         let defaults = UserDefaults.standard
         let clean = defaults.object(forKey: Self.cleanExitKey) as? Bool ?? true
         defaults.set(false, forKey: Self.cleanExitKey)
-        previousTabs = SavedTab.read(previousURL)
-        guard let data = try? Data(contentsOf: savedTabsURL),
-              let saved = try? JSONDecoder().decode([SavedTab].self, from: data) else {
-            restored = true
-            return
-        }
+        let stored = files.load { $0.moved(state: state, routes: self.routes) }
+        previousTabs = stored.previous
         let busy = Set(live.compactMap(\.sessionId))
-        let known = Set(projects.map(\.path))
-        let listed = Set(sessions.map(\.id))
+        let known = Set(state.projects.map(\.path))
+        let listed = Set(state.sessions.map(\.id))
         var specs: [TabToRestore] = []
-        for item in saved {
+        for item in stored.tabs {
             guard known.contains(item.projectPath) || FileManager.default.fileExists(atPath: item.projectPath) else {
                 keepIfOffline(item)
                 continue
@@ -217,10 +209,9 @@ final class Workspace: ObservableObject {
             if let sid = item.sessionId, busy.contains(sid), resumeId == nil { continue }
             specs.append((item.spec(resume: resumeId, routes: routes), item.selected, item.id.flatMap(UUID.init(uuidString:))))
         }
-        let modified = (try? FileManager.default.attributesOfItem(atPath: savedTabsURL.path)[.modificationDate]) as? Date
         let reason: RestoreReason? = {
             if clean { return nil }
-            if let boot = Self.bootTime, let modified, modified < boot { return .reboot }
+            if let boot = Self.bootTime, let at = stored.at, at < boot { return .reboot }
             return .crash
         }()
         if let reason, !specs.isEmpty, !defaults.bool(forKey: Self.reopenSilentlyKey) {
