@@ -7,9 +7,9 @@ update and remove the install.
 
 ## Requirements
 
-macOS, bash and `/usr/bin/python3` from the Xcode Command Line Tools (`xcode-select --install`). Notifications need
-`swiftc` from the same tools, and `agentmeister -x` needs mihomo. The desktop app needs macOS 26 on Apple Silicon or
-Intel.
+macOS, bash and `/usr/bin/python3` from the Xcode Command Line Tools (`xcode-select --install`, and the first-run setup
+of the desktop app offers them when they are missing). Notifications need `swiftc` from the same tools, and
+`agentmeister -x` needs mihomo. The desktop app needs macOS 26 on Apple Silicon or Intel.
 
 ## Desktop app
 

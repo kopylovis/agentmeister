@@ -7,9 +7,9 @@
 
 ## Требования
 
-Нужны macOS, bash и `/usr/bin/python3` из Xcode Command Line Tools (`xcode-select --install`). Для уведомлений нужен
-`swiftc` оттуда же, для `agentmeister -x` нужен mihomo. Десктопному приложению нужна macOS 26 на Apple Silicon или
-Intel.
+Нужны macOS, bash и `/usr/bin/python3` из Xcode Command Line Tools (`xcode-select --install`, мастер первого запуска в
+десктопном приложении сам предложит их поставить). Для уведомлений нужен `swiftc` оттуда же, для `agentmeister -x` нужен
+mihomo. Десктопному приложению нужна macOS 26 на Apple Silicon или Intel.
 
 ## Десктопное приложение
 
