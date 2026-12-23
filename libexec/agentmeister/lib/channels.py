@@ -97,7 +97,9 @@ class Tossling(Channel):
         return ntfy_alert.configured()
 
     def mode(self):
-        return ntfy_alert.phone_mode() if self.configured() else "off"
+        # сначала config: configured() запускает программу tossling, а у выключенного канала незачем ее ждать
+        value = ntfy_alert.phone_mode()
+        return value if value != "off" and self.configured() else "off"
 
     def send(self, msg):
         mode = ntfy_alert.body_mode()

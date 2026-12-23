@@ -845,6 +845,20 @@ class TosslingPreset(unittest.TestCase):
             self.assertEqual(notify.ntfy_alert.endpoint(), ("https://other.example.com", "tk_pub"))
             self.assertEqual(notify.ntfy_alert.source(), "manual")
 
+    def test_tossling_is_not_started_while_the_channel_is_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            program, log = os.path.join(tmp, "tossling"), os.path.join(tmp, "log")
+            with open(program, "w") as f:
+                f.write(f"#!/bin/sh\necho \"$@\" >> {log}\necho '{{\"server\": \"https://t.example.com\", \"token\": \"tk\"}}'\n")
+            os.chmod(program, 0o755)
+            with mock.patch.object(notify.ntfy_alert, "tossling_path", return_value=program):
+                notify.ntfy_alert.set_mode("off")
+                self.assertEqual(notify.channels.Tossling().mode(), "off")
+                self.assertFalse(os.path.exists(log))
+                notify.ntfy_alert.set_mode("always")
+                self.assertEqual(notify.channels.Tossling().mode(), "always")
+                self.assertTrue(os.path.exists(log))
+
     def test_token_saved_before_129_is_still_read(self):
         self.keys[("agentmeister.tossling", "https://t.example.com")] = "tk_old"
         with mock.patch.object(notify.ntfy_alert, "tossling_config", return_value={}):
