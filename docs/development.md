@@ -19,15 +19,18 @@ It adds `am` next to it unless `~/.local/bin/am` already belongs to another prog
 
 ## Releasing
 
-1. Bump `VERSION` in a PR.
-2. Tag the commit in `main` with `git tag v$(cat VERSION) -m v$(cat VERSION)` and push the tag. With
-   `tag.gpgSign` on in git config the tag is signed without `-s`. Push it before you create the GitHub release,
-   otherwise `gh release create` makes an unsigned tag on GitHub by itself.
+The full steps with commands are in the [release skill](../.claude/skills/release/SKILL.md), in Russian. In short, in this
+order:
+
+1. In a PR, add the version as the first entry of `share/agentmeister/whats-new.json`, in both languages, and bump
+   `VERSION`. The What's new window after an update and the notes of the GitHub release come from that file, and
+   `release.sh` won't build a version without its entry.
+2. Put a signed tag `v<version>` on the merge commit of that PR and push it.
 3. Check the tag out (`git checkout --detach v<version>`) and run `make dmg` from a normal terminal, not from a proxied
    session. `app/release.sh` builds only the commit of the signed tag, so the app and the Homebrew command never differ
-   under one version. It builds the app for Apple Silicon and Intel, signs it with Developer ID, notarizes the app and
-   the DMG and writes `app/build/release/Agentmeister-<version>.dmg` with `appcast.xml` next to it.
-4. Attach both files to the GitHub release of the tag. Installed apps find the update through `appcast.xml` of the
+   under one version. It signs the app with Developer ID, notarizes it and the DMG and writes
+   `app/build/release/Agentmeister-<version>.dmg` with `appcast.xml` next to it.
+4. Create the GitHub release of the tag with both files. Installed apps find the update through `appcast.xml` of the
    latest release.
-5. In `kopylovis/homebrew-tap`, update `tag:` and `revision:` in `Formula/agentmeister.rb`. `release.sh` prints the
-   commit for `revision:` at the end.
+5. Update `tag:` and `revision:` in `Formula/agentmeister.rb` of `kopylovis/homebrew-tap`. It goes last: if notarization
+   fails, Homebrew doesn't get a version the app doesn't have. `release.sh` prints the commit for `revision:`.
