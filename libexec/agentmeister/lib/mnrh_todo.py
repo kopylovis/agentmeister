@@ -253,8 +253,13 @@ def cli(args):
         return 1
     if not args or args[:1] == ["list"]:
         text, bad = fmt(root), False
-    elif args[0] in ("done", "rm") and len(args) > 1:
-        text, bad = (done if args[0] == "done" else remove)(root, " ".join(args[1:]))
+    elif args[0] in ("done", "rm"):
+        ref = " ".join(args[1:]).strip()
+        if ref:
+            text, bad = (done if args[0] == "done" else remove)(root, ref)
+        else:
+            text, bad = fmt(root) + "\n" + tr(f"Укажи номер: agentmeister todo {args[0]} <N>",
+                                              f"Give a number: agentmeister todo {args[0]} <N>"), True
     else:
         text, bad = add(root, " ".join(args[1:] if args[0] == "add" else args))
     print(text)
