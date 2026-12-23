@@ -152,13 +152,13 @@ def user_secrets():
 
 
 def matches_user_secret(path, name):
-    full = os.path.abspath(os.path.expanduser(path))
+    full = os.path.abspath(os.path.expanduser(path)).lower()
     for pattern in user_secrets():
         if "/" not in pattern:
-            if fnmatch.fnmatch(name, pattern):
+            if fnmatch.fnmatch(name, pattern.lower()):
                 return True
             continue
-        want = os.path.abspath(os.path.expanduser(pattern))
+        want = os.path.abspath(os.path.expanduser(pattern)).lower()
         if pattern.endswith("/"):
             if full == want or full.startswith(want + "/"):
                 return True
@@ -168,18 +168,28 @@ def matches_user_secret(path, name):
 
 
 def is_secret(path):
-    name = os.path.basename(path.rstrip("/"))
+    """Регистр не важен: диск Mac его не различает, и .ENV открывает тот же .env."""
+    name = os.path.basename(path.rstrip("/")).lower()
     if not name or any(fnmatch.fnmatch(name, p) for p in NOT_SECRET):
         return False
     if any(fnmatch.fnmatch(name, p) for p in SECRET_NAMES):
         return True
     if matches_user_secret(path, name):
         return True
-    full = os.path.expanduser(path)
+    full = os.path.expanduser(path).lower()
     for d in ("~/.ssh/", "~/.aws/", "~/.gnupg/", "~/.config/gh/hosts", "~/.claude/.credentials"):
-        if full.startswith(os.path.expanduser(d)) and not name.endswith((".pub", "known_hosts", "config")):
+        if full.startswith(os.path.expanduser(d).lower()) and not name.endswith((".pub", "known_hosts", "config")):
             return True
     return False
+
+
+def secret_at(path, full):
+    """is_secret для пути, у которого известно полное имя full. Папка credentials бывает и просто кодом
+    (Sources/Credentials): держим ее, только если секрет в ней есть."""
+    if not is_secret(path):
+        return False
+    folder = os.path.basename(path.rstrip("/")).lower() == "credentials" and full and os.path.isdir(full)
+    return not folder or holds_secrets(full) is not None
 
 
 def subst_end(cmd, i):
@@ -453,12 +463,12 @@ def names_secret(word, cwd, env):
         return None
     full = resolve(path, cwd, env)
     if full and os.path.exists(full):
-        return path
-    name = os.path.basename(path)
+        return path if secret_at(path, full) else None
+    name = os.path.basename(path).lower()
     if re.search(r"[\s()|;{}\[\]$,\"'=<>]", path) or name.startswith(".") and name not in SECRET_NAMES and \
             not name.startswith(".env."):
         return None
-    return None if path == "credentials" else path  # без пути и без такого файла это слово: pytest -k credentials
+    return None if path.lower() == "credentials" else path  # без пути и без такого файла это слово: pytest -k credentials
 
 
 def searched_files(exe, args):
@@ -507,6 +517,8 @@ def file_words(ws):
         i += 1
         if w in ENV_FILE_KEYS:
             i += 1
+        elif exe == "dd":
+            out += [w[3:]] if w.startswith("if=") else []
         elif exe == "jq" and w in JQ_VALUES:
             filtered = filtered or w in ("-f", "--from-file")
             out += args[i:i + JQ_VALUES[w]]
@@ -606,7 +618,7 @@ def check_secrets_cmd(segment, cwd, env, wide=False):
         if lost:
             return "secrets-read", f"{exe} {tilde(os.path.expanduser(lost))}: " + tr(
                 "файл с секретами уже есть, его содержимое сотрется", "the secrets file already exists, its contents would be overwritten")
-        shown = next((w for w in files if is_secret(w) and w not in written), None)
+        shown = next((w for w in files if w not in written and secret_at(w, resolve(w, cwd, env))), None)
         if shown:
             return "secrets-read", f"{exe} {tilde(os.path.expanduser(shown))}: " + tr(
                 "содержимое секрета попадёт в переписку", "the secret's contents would end up in the conversation")
@@ -796,13 +808,37 @@ def whole_tree(spec, cwd, env):
 AGENTMEISTER = {"agentmeister", "claudemeister", "am", "cm", "cli.sh"}
 
 
+def same_path(a, b):
+    """Один ли это путь. Регистр не важен, как и на диске Mac."""
+    return os.path.realpath(a).lower() == os.path.realpath(b).lower()
+
+
 def switch_file(path):
     """Файл, где лежат выключатели защиты: свой или, пока его нет, общий config."""
-    if os.path.basename(path) not in ("switches", "config"):
+    if os.path.basename(path).lower() not in ("switches", "config"):
         return False
-    path = os.path.realpath(path)
     own = mnrhlib.switches_path()
-    return path == os.path.realpath(own) or not os.path.exists(own) and path == os.path.realpath(mnrhlib.CONFIG)
+    return same_path(path, own) or not os.path.exists(own) and same_path(path, mnrhlib.CONFIG)
+
+
+def switch_folder(path):
+    """Папка с выключателями или папка agentmeister над ней."""
+    own = os.path.dirname(mnrhlib.switches_path())
+    return same_path(path, own) or same_path(path, os.path.dirname(own))
+
+
+# Кладут файлы в папку, не называя их: cp switches ~/.config/agentmeister/proxy/, rsync -a new/ ~/.config/agentmeister/
+COPIERS = {"cp", "mv", "install", "rsync", "ditto", "ln"}
+
+
+def replaced_folder(ws, cwd, env):
+    """Папка с выключателями, в которую или вместо которой команда положит свои файлы, или None. mv ее еще и уносит."""
+    paths = [resolve(w, cwd, env) for w in positional(ws[1:])]
+    if not paths:
+        return None
+    into = paths[-1] and [os.path.join(paths[-1], os.path.basename(p)) for p in paths[:-1] if p]
+    touched = (paths if os.path.basename(ws[0]) == "mv" else paths[-1:]) + (into or [])
+    return next((p for p in touched if p and switch_folder(p)), None)
 
 
 def check_protection(ws, seg, cwd, env):
@@ -829,7 +865,11 @@ def check_protection(ws, seg, cwd, env):
             or names[0] == "sed" and not any(w.startswith(("-i", "--in-place")) for w in ws[1:]):
         targets = []
     else:
-        targets = ws[-1:] if names[0] == "cp" else ws[1:]
+        targets = ws[-1:] if names[0] == "cp" else [w[3:] for w in ws if w.startswith("of=")] if names[0] == "dd" else ws[1:]
+    folder = replaced_folder(ws, cwd, env) if names[0] in COPIERS else None
+    if folder:
+        return tr(f"{names[0]} {tilde(folder)}: тут лежат выключатели защиты",
+                  f"{names[0]} {tilde(folder)}: protection settings live here")
     for t in targets + re.findall(r">[>|]?\s*([^\s<>|;&]+)", seg):
         p = resolve(t.strip("'\""), cwd, env)
         if p and switch_file(p):
@@ -1005,7 +1045,7 @@ def scan_bash(cmd, cwd, env, root, depth=0, wide=False):
             for found in (check_secret_delete(ws, cwd, env), check_secrets_cmd(text, cwd, env, wide)):
                 if found:
                     yield found
-            weak = check_protection(ws, seg, cwd, env)
+            weak = check_protection(strip_env(words(cut_redirects(text)[0])) or ws, seg, cwd, env)
             if weak:
                 yield "protection", weak
             why = check_destructive(ws, seg, cwd, env, root)
@@ -1052,8 +1092,8 @@ def check(tool, inp, cwd, skip=()):
     if tool == "Grep":
         # Grep с output_mode content выводит строки файла в переписку так же, как Read
         path, mask = str(inp.get("path") or ""), str(inp.get("glob") or "")
-        name = mask[3:] if mask.startswith("**/") else mask
-        if (path and is_secret(path)) or (name and (is_secret(name) or name not in CATCH_ALL and any(
+        name = (mask[3:] if mask.startswith("**/") else mask).lower()
+        if (path and secret_at(path, os.path.join(cwd, os.path.expanduser(path)))) or (name and (is_secret(name) or name not in CATCH_ALL and any(
                 fnmatch.fnmatch(sample, name) for sample in SECRET_SAMPLES))):
             found = "secrets-read", tr(f"поиск в {tilde(path or mask)}: это секрет, найденные строки попадут в переписку",
                                        f"searching {tilde(path or mask)}: it's a secret, matching lines would end up in the conversation")
