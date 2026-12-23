@@ -1,3 +1,6 @@
+import contextlib
+import errno
+import io
 import json
 import os
 import shutil
@@ -9,7 +12,9 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                 "libexec", "agentmeister", "lib"))
+import claude_restart  # noqa: E402
 import claude_slim as slim  # noqa: E402
+import session_slim  # noqa: E402
 import session_store  # noqa: E402
 
 
@@ -202,6 +207,21 @@ class SideFolder(unittest.TestCase):
             with open(p) as f:
                 self.assertEqual(f.read(), self.agent_text)
 
+    def test_unfinished_folder_archive_does_not_break_undo(self):
+        with open(self.path) as f:
+            before = line({"type": "user", "uuid": "u0", "message": {"content": "z" * 30000}}) + f.read()
+        with open(self.path, "w") as f:
+            f.write(before)
+        full = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        with patch.object(slim.tarfile.TarFile, "add", side_effect=full):
+            self.assertFalse(slim.apply(self.path, self.sid)["side_backup"])
+        self.assertEqual(slim.side_backups_of(self.sid), [])
+        with open(self.old_agent) as f:
+            self.assertEqual(f.read(), self.agent_text)
+        slim.undo(self.path, self.sid)
+        with open(self.path) as f:
+            self.assertEqual(f.read(), before)
+
     def test_line_with_half_an_emoji_is_compacted(self):
         with open(self.path) as f:
             rows = [json.loads(raw) for raw in f]
@@ -218,6 +238,70 @@ class SideFolder(unittest.TestCase):
             f.write(line({"type": "system", "subtype": "compact_boundary", "uuid": "b3",
                           "compactMetadata": {"postTokens": 21000}}))
         self.assertEqual(slim.context_tokens(self.path), 21000)
+
+
+class FullDisk(unittest.TestCase):
+    """На диске нет места: причина словами, а не трассировка, и сессия открывается как была."""
+    SID = "11111111-2222-3333-4444-555555555555"
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.full = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        self.note = os.path.join(self.folder, self.SID + ".json")
+        with open(self.note, "w") as f:
+            json.dump({"kind": "slim", "status": "pending", "title": "t"}, f)
+        session = {"id": self.SID, "path": os.path.join(self.folder, "x.jsonl"), "title": "t", "running": None, "link": False}
+        for target, name, value in ((session_slim, "NOTICES", self.folder), (session_slim, "fast_session", lambda sid: session)):
+            stack = patch.object(target, name, value)
+            stack.start()
+            self.addCleanup(stack.stop)
+
+    def run_quiet(self, call, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = call(*args)
+        return code, out.getvalue() + err.getvalue()
+
+    def test_in_the_tab(self):
+        with patch.object(slim, "apply", side_effect=self.full):
+            code, text = self.run_quiet(session_slim.slim_cmd, [self.SID, "-y", "--notice"], True)
+        self.assertEqual(code, 1)
+        self.assertIn("на диске нет места", text)
+        with open(self.note) as f:
+            note = json.load(f)
+        self.assertEqual((note["status"], note["error"]), ("failed", "на диске нет места"))
+        self.assertIn("сжать не удалось (на диске нет места)", claude_restart.notice_text(note))
+
+    def test_in_the_tab_when_even_the_note_does_not_fit(self):
+        with patch.object(slim, "apply", side_effect=self.full), patch.object(session_slim, "write_json", side_effect=self.full):
+            code, text = self.run_quiet(session_slim.slim_cmd, [self.SID, "-y", "--notice"], True)
+        self.assertEqual(code, 1)
+        self.assertIn("Открываю как есть", text)
+
+    def test_sessions_slim(self):
+        for flags, name, untouched in (([], "plan", True), (["--copy"], "copy", True), (["--undo"], "undo", False)):
+            with patch.object(slim, name, side_effect=self.full), self.assertRaises(SystemExit) as caught:
+                session_slim.slim_cmd([self.SID, *flags], True)
+            self.assertIn("на диске нет места", str(caught.exception))
+            self.assertEqual("Ничего не изменено" in str(caught.exception), untouched)
+            self.assertEqual("--undo можно повторить" in str(caught.exception), not untouched)
+
+    def test_slash_slim_before_closing_claude(self):
+        with patch.object(claude_restart, "find_claude", return_value=1), \
+                patch.object(claude_restart, "session_file", return_value=self.note), \
+                patch.object(claude_restart, "session_path", return_value="x"), \
+                patch.object(slim, "plan", side_effect=self.full), patch.object(claude_restart, "restart") as restart:
+            with open(self.note, "w") as f:
+                json.dump({"sessionId": self.SID}, f)
+            code, text = self.run_quiet(claude_restart.cli_slim, [])
+        self.assertEqual(code, 1)
+        self.assertIn("agentmeister slim: на диске нет места, сессия не тронута", text)
+        restart.assert_not_called()
+
+    def test_other_disk_errors_keep_their_text(self):
+        self.assertEqual(slim.reason(PermissionError(errno.EACCES, "Permission denied")), "Permission denied")
+        self.assertEqual(slim.reason(slim.SlimError("why")), "why")
 
 
 if __name__ == "__main__":

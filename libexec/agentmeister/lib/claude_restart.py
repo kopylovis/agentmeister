@@ -589,6 +589,15 @@ def fmt_mb(n):
 
 def slim_current(dry=False, delay=1.5):
     import claude_slim
+    try:
+        return slim_this(dry, delay)
+    except OSError as e:  # подсчет пишет пробный файл рядом с перепиской, на полном диске он не поместится
+        raise RestartError(tr(f"{claude_slim.reason(e)}, сессия не тронута",
+                              f"{claude_slim.reason(e)}, the session wasn't touched"))
+
+
+def slim_this(dry, delay):
+    import claude_slim
     pid = find_claude()
     try:
         with open(session_file(pid)) as f:
