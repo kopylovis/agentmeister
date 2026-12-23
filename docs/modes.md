@@ -133,7 +133,7 @@ These settings and strict mode live in `~/.config/agentmeister/proxy/switches`, 
 proxied session can't write to that folder, so a session can't turn protection off for the next one. From such a
 session `guard off` and the like say so and change nothing. Use a regular terminal or Settings. Values from `config`
 move there by themselves with the first proxied session; the lines in `config` stay only for older agentmeister
-versions.
+versions. The [Telegram](notifications.md#telegram) chat and the switch for its buttons live in the same file.
 
 How guard works in Codex and Antigravity is in [codex.md](codex.md), and in Ori Code in
 [proxy.md](proxy.md#guard-in-ori-tabs).

@@ -13,7 +13,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from menu import secret
-from mnrhlib import HOME, read_config, tilde, tr, write_config
+from mnrhlib import HOME, SwitchesClosed, read_config, read_switches, tilde, tr, write_config, write_switches
 import keychain
 import presence
 from presence import away_after
@@ -136,7 +136,21 @@ def call(method, tok=None, wait=15, **params):
 
 
 def chat():
-    return read_config().get("telegram_chat", "")
+    return read_switches().get("telegram_chat", "")
+
+
+def closed():
+    """Сессия через proxy не меняет, кому уходят запросы разрешений (mnrhlib.TELEGRAM_KEYS): сказать об этом и вернуть
+    True. Проверять до того, как взять новый токен или стереть старый."""
+    try:
+        write_switches()
+        return False
+    except SwitchesClosed:
+        print(tr("✗ подключение Telegram из сессии через proxy не поменять. Выполни команду в обычном терминале или поменяй "
+                 "его в Настройках Agentmeister",
+                 "✗ a proxied session can't change the Telegram connection. Run the command in a regular terminal or change "
+                 "it in Agentmeister Settings"))
+        return True
 
 
 def configured():
@@ -227,6 +241,8 @@ SHARED_BOT = 3  # код выхода: бот занят плагином Telegr
 
 def setup(stdin=False, force=False):
     """stdin и force для приложения: токен из stdin; force подключает бота, которого уже взял плагин Telegram."""
+    if closed():
+        return 1
     print(tr("Подключаю уведомления в Telegram.", "Connecting Telegram notifications."))
     print(tr("  1. В Telegram открой @BotFather, отправь /newbot, придумай имя и адрес бота.",
              "  1. In Telegram open @BotFather, send /newbot, pick a name and a username for the bot."))
@@ -277,7 +293,9 @@ def setup(stdin=False, force=False):
         if ch:
             # только теперь: новый бот не может написать первым, и без Start прежний должен остаться рабочим
             save_token(tok)
-    except TelegramError as e:
+            write_switches(telegram_chat=str(ch["id"]))
+            write_config(telegram_bot=name)
+    except (TelegramError, SwitchesClosed) as e:
         print(f"✗ {e}")
         return 1
     if not ch:
@@ -285,7 +303,6 @@ def setup(stdin=False, force=False):
                  "No /start arrived. Run agentmeister notify telegram again.")
               + (tr(" Прежний бот остался подключен.", " The previous bot stays connected.") if had else ""))
         return 1
-    write_config(telegram_chat=str(ch["id"]), telegram_bot=name)
     try:
         call("sendMessage", tok, chat_id=ch["id"], text=tr("agentmeister подключен ✓ Сюда будут приходить уведомления "
                                                            "Claude, когда ты не за Mac.",
@@ -329,8 +346,11 @@ def main(args):
     if cmd == "setup":
         return setup(stdin="--stdin" in args[1:], force="--force" in args[1:])
     if cmd == "off":
+        if closed():
+            return 1
         forget_token()
-        write_config(telegram_chat="", telegram_bot="")
+        write_switches(telegram_chat="")
+        write_config(telegram_bot="")
         print(tr("Telegram отключён, токен удалён из Связки ключей",
                  "Telegram disconnected, the token is removed from the keychain"))
         return 0

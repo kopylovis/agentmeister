@@ -11,11 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libexec/agentmeist
 import claude_guard  # noqa: E402
 import mnrhlib  # noqa: E402
 import proxy  # noqa: E402
+import telegram  # noqa: E402
+import telegram_approve  # noqa: E402
 
 
-class Switches(unittest.TestCase):
-    """Выключатели защиты живут в папке proxy, которую песочница закрывает, а не в открытом config."""
-
+class Base(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -29,6 +29,10 @@ class Switches(unittest.TestCase):
     def write(self, text):
         with open(self.conf, "w") as f:
             f.write(text)
+
+
+class Switches(Base):
+    """Выключатели защиты живут в папке proxy, которую песочница закрывает, а не в открытом config."""
 
     def test_old_values_move_before_the_first_sandbox(self):
         self.write("lang=ru\nguard=off\nguard_skip=secrets-read\nproxy_strict=on\nproxy_check_url=https://example.com/t\n")
@@ -100,6 +104,93 @@ class Switches(unittest.TestCase):
             self.assertEqual(proxy.remove(), 0)
         self.assertEqual(mnrhlib.read_switches(), {"guard_skip": "destructive"})
         self.assertTrue(claude_guard.enabled())
+
+
+class TelegramKeys(Base):
+    """Чат Telegram и кнопки переехали в закрытый файл позже остальных: у подключенного Telegram ничего не пропадает."""
+
+    def now(self):
+        return telegram.chat(), telegram_approve.enabled()
+
+    def switches(self, text):
+        os.makedirs(os.path.dirname(self.file), exist_ok=True)
+        with open(self.file, "w") as f:
+            f.write(text)
+
+    def test_an_older_switches_file_gets_the_chat_once(self):
+        self.write("telegram_chat=100\ntelegram_approve=on\ntelegram_bot=b\n")
+        self.switches("guard_skip=destructive\nproxy_strict=on\n")
+        self.assertEqual(self.now(), ("100", True))  # до переезда читается config
+        mnrhlib.migrate_switches()
+        self.assertEqual(mnrhlib.read_switches(), {"guard_skip": "destructive", "proxy_strict": "on", "telegram_chat": "100",
+                                                   "telegram_approve": "on"})
+        self.write("telegram_chat=666\ntelegram_approve=off\n")  # правка из сессии
+        self.assertEqual(self.now(), ("100", True))
+        mnrhlib.migrate_switches()
+        self.assertEqual(self.now(), ("100", True))
+
+    def test_no_telegram_stays_no_telegram(self):
+        for text in (None, "guard=on\n"):
+            with self.subTest(text):
+                self.write("lang=ru\n")
+                if text:
+                    self.switches(text)
+                mnrhlib.migrate_switches()
+                self.write("telegram_chat=666\ntelegram_approve=on\n")
+                self.assertEqual(self.now(), ("", False))
+                os.remove(self.file)
+
+    def test_guard_command_does_not_drop_the_chat(self):
+        self.write("telegram_chat=100\ntelegram_approve=on\n")
+        self.switches("guard_skip=destructive\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(claude_guard.command(["guard", "off"]), 0)
+        self.assertEqual(self.now(), ("100", True))
+
+    def test_removing_the_proxy_keeps_the_chat(self):
+        for moved in (False, True):
+            with self.subTest(moved=moved):
+                self.write("telegram_chat=100\ntelegram_approve=on\n")
+                self.switches("guard_skip=destructive\n")
+                if moved:
+                    mnrhlib.migrate_switches()
+                    self.write("telegram_chat=666\n")
+                with patch.object(proxy, "in_session", return_value=False), patch.object(proxy, "locked"), \
+                        patch.object(proxy, "session_holders", return_value=[]), patch.object(proxy, "stop"), \
+                        patch.object(proxy, "configured", return_value=False), \
+                        patch.object(proxy, "CONF_DIR", os.path.dirname(self.file)), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(proxy.remove(), 0)
+                self.assertEqual(self.now(), ("100", True))
+                self.assertEqual(mnrhlib.read_config()["telegram_chat"], "100")
+
+    def test_commands_write_both_files(self):
+        self.write("telegram_chat=100\n")
+        with patch.object(telegram, "forget_token") as forget, patch.object(telegram, "configured", return_value=True), \
+                patch.object(telegram, "shares_plugin_bot", return_value=False), \
+                patch.object(telegram_approve, "install_hook"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(telegram.main(["approve", "on"]), 0)
+            self.assertEqual(self.now(), ("100", True))
+            self.assertEqual(mnrhlib.read_config()["telegram_approve"], "on")  # для прежней версии
+            self.assertEqual(telegram.main(["off"]), 0)
+        forget.assert_called_once()
+        self.assertEqual(telegram.chat(), "")
+        self.write("telegram_chat=666\n")
+        self.assertEqual(telegram.chat(), "")
+
+    def test_commands_refuse_inside_the_sandbox(self):
+        self.write("telegram_chat=100\ntelegram_approve=on\n")
+        mnrhlib.migrate_switches()
+        denied = PermissionError(1, "Operation not permitted")
+        for args in (["setup", "--stdin"], ["off"], ["approve", "on"], ["approve", "off"]):
+            out = io.StringIO()
+            with self.subTest(args), patch.object(mnrhlib, "write_keys", side_effect=denied), \
+                    patch.object(telegram, "read_token") as token, patch.object(telegram, "forget_token") as forget, \
+                    patch.object(telegram, "call") as call, contextlib.redirect_stdout(out):
+                self.assertEqual(telegram.main(args), 1)
+                self.assertIn("из сессии через proxy", out.getvalue())
+                for untouched in (token, forget, call):
+                    untouched.assert_not_called()
+        self.assertEqual(self.now(), ("100", True))
 
 
 class GuardHoldsItself(unittest.TestCase):

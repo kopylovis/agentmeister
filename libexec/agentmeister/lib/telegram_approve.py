@@ -28,7 +28,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CACHE, HOME, HOOK_TIMEOUTS, UUID_RE, read_config, tilde, tr, write_config, write_json  # noqa: E402
+from mnrhlib import CACHE, HOME, HOOK_TIMEOUTS, UUID_RE, read_switches, tilde, tr, write_json, write_switches  # noqa: E402
 import remote_approve  # noqa: E402
 import telegram  # noqa: E402
 
@@ -64,7 +64,7 @@ PATH_RE = re.compile(rf"(?:~|\.\.?)/|(?:/\.?{WORD}(?:[._@-]+{WORD})*){{2,}}/?$")
 
 
 def enabled():
-    return read_config().get("telegram_approve", "off") == "on"
+    return read_switches().get("telegram_approve", "off") == "on"
 
 
 def mask(text, depth=0):
@@ -644,6 +644,8 @@ def describe():
 
 def main(args):
     value = args[0] if args else ""
+    if value in ("on", "off") and telegram.closed():
+        return 1
     if value == "on":
         if not telegram.configured():
             print(tr("Сначала подключи бота: agentmeister notify telegram", "Connect a bot first: agentmeister notify telegram"))
@@ -654,7 +656,7 @@ def main(args):
                      "✗ The same bot is set up in the Telegram plugin for Claude Code: the buttons would read its updates "
                      "and get in the plugin's way. Create a separate bot for agentmeister: agentmeister notify telegram setup"))
             return 1
-        write_config(telegram_approve="on")
+        write_switches(telegram_approve="on")
         install_hook()
         print(tr("Когда ты не за Mac, запросы разрешения приходят в Telegram с кнопками «Разрешить» и «Отклонить».",
                  "When you're away from the Mac, permission requests come to Telegram with Allow and Deny buttons."))
@@ -664,7 +666,7 @@ def main(args):
                  "Anyone with your Telegram open can press the button. Turn off: agentmeister notify telegram approve off"))
         return 0
     if value == "off":
-        write_config(telegram_approve="off")
+        write_switches(telegram_approve="off")
         print(tr("Разрешения из Telegram выключены, Claude спрашивает только на Mac",
                  "Telegram approvals are off, Claude asks only on the Mac"))
         return 0

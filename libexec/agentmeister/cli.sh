@@ -263,6 +263,13 @@ hook_idle() {
       case "$HOOK_INPUT" in
         *gradle*|*xcodebuild*|*swift*|*npm*|*yarn*|*bun*|*pytest*|*py.test*|*make*) return 1 ;;
       esac ;;
+    approve-hook)
+      # кнопки в Telegram или мост к телефону (приложение пишет remote-answers/state.json, пока он включен). Кнопки
+      # записаны там же, где guard, а до переезда туда в config (mnrhlib.read_switches)
+      file="${CONF%/*}/proxy/switches"
+      grep -qs '^telegram_chat=' "$file" || file="$CONF"
+      conf_value "$file" telegram_approve
+      [ "$CONF_VALUE" != on ] && ! grep -qs '"on":true' "${CONF%/*}/remote-answers/state.json" ;;
   esac
 }
 run_hook() { # <файл в lib> <хук> [аргументы]
@@ -307,9 +314,7 @@ case "${1:-}" in
   humanize) exec /usr/bin/python3 "$(dirname "$MENU")/humanize.py" "$@" ;;
   buildlog) exec /usr/bin/python3 "$(dirname "$MENU")/claude_buildlog.py" "$@" ;;
   guard) exec /usr/bin/python3 "$(dirname "$MENU")/claude_guard.py" "$@" ;;
-  # кнопки в Telegram или мост к телефону (приложение пишет remote-answers/state.json, пока он включен)
-  approve-hook) grep -qsx "telegram_approve=on" "$CONF" || grep -qs '"on":true' "$(dirname "$CONF")/remote-answers/state.json" || exit 0
-    exec /usr/bin/python3 "$(dirname "$MENU")/telegram_approve.py" "$@" ;;
+  approve-hook) run_hook telegram_approve.py "$@" ;;
   notify|notify-hook|focus) exec /usr/bin/python3 "$(dirname "$MENU")/notify.py" "$@" ;;
   remote) shift; exec /usr/bin/python3 "$LIB/remote.py" "$@" ;;
   agy-hook) shift; exec /usr/bin/python3 "$LIB/agy_hook.py" "$@" ;;

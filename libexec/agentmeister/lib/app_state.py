@@ -869,6 +869,8 @@ def settings():
         import ntfy_channel
         import presence
         import pushover_channel
+        import telegram
+        import telegram_approve
         import webhook_channel
         try:
             after = int(cfg.get("notify_after", 20))
@@ -886,9 +888,9 @@ def settings():
         return {"on": cfg.get("notify", "on") != "off", "after": after, "sound": cfg.get("notify_sound", "on") != "off",
                 "soundName": notify_sound_name(), "soundChoices": notify_sound_choices(),
                 "away": away,
-                "telegram": {"connected": bool(cfg.get("telegram_chat")), "bot": cfg.get("telegram_bot") or None,
+                "telegram": {"connected": bool(telegram.chat()), "bot": cfg.get("telegram_bot") or None,
                              "when": "always" if cfg.get("telegram_when") == "always" else "away", "away": away,
-                             "approve": cfg.get("telegram_approve", "off") == "on", "error": error("telegram")},
+                             "approve": telegram_approve.enabled(), "error": error("telegram")},
                 "phone": {"mode": tossling_mode, "configured": bool(tossling)},
                 "tossling": {"mode": tossling_mode, "configured": bool(tossling), "server": tossling[0] if tossling else None,
                              "source": ("manual" if ntfy_alert.manual_server() else "cli") if tossling else None,

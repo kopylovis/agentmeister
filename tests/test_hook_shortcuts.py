@@ -19,7 +19,7 @@ class Shortcuts(unittest.TestCase):
         os.makedirs(os.path.join(self.lib, "lib"))
         shutil.copy(os.path.join(ROOT, "libexec", "agentmeister", "cli.sh"), self.lib)
         # вместо скриптов: записать свое имя, аргументы и ввод
-        for name in ("claude_guard.py", "humanize.py", "claude_buildlog.py"):
+        for name in ("claude_guard.py", "humanize.py", "claude_buildlog.py", "telegram_approve.py"):
             with open(os.path.join(self.lib, "lib", name), "w") as f:
                 f.write("import json, os, sys\n"
                         "json.dump([os.path.basename(sys.argv[0]), sys.argv[1:], sys.stdin.read()],"
@@ -48,6 +48,19 @@ class Shortcuts(unittest.TestCase):
         os.remove(mark)
         self.assertEqual((r.returncode, r.stdout, argv, got), (3, "ответ\n", list(args), text))
         return script
+
+    def test_approve(self):
+        conf, switches = ".config/agentmeister/config", ".config/agentmeister/proxy/switches"
+        self.assertIsNone(self.ran("approve-hook"))
+        self.put(conf, "telegram_chat=1\ntelegram_approve=on\n")
+        self.assertEqual(self.ran("approve-hook", "--codex"), "telegram_approve.py")
+        self.put(switches, "guard=on\n")  # файл прежней версии: Telegram туда еще не переехал
+        self.assertEqual(self.ran("approve-hook"), "telegram_approve.py")
+        self.put(switches, "guard=on\ntelegram_chat=\n")  # переехал: открытый config больше не важен
+        self.assertIsNone(self.ran("approve-hook"))
+        self.put(switches, "telegram_chat=1\ntelegram_approve=on\n")
+        self.put(conf, "telegram_approve=off\n")
+        self.assertEqual(self.ran("approve-hook"), "telegram_approve.py")
 
     def test_guard(self):
         conf, switches = ".config/agentmeister/config", ".config/agentmeister/proxy/switches"

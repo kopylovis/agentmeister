@@ -366,8 +366,11 @@ def read_config():
 
 # Выключатели защиты лежат не в config, а в папке proxy: config сессии из песочницы открыт на запись, и она выключила бы
 # guard или строгий режим всем следующим сессиям. Папка proxy закрыта (proxy.sandbox_profile_lines).
-SWITCH_KEYS = ("guard", "guard_skip", "guard_secrets", "proxy_strict", "proxy_check_url", "proxy_probe_url")
-SWITCH_HEAD = "# Защита agentmeister. Меняют ее agentmeister guard и agentmeister proxy, сессии через proxy файл закрыт.\n"
+# Чат Telegram и кнопки разрешений тоже: иначе сессия отправила бы запросы всех сессий в чужой чат.
+TELEGRAM_KEYS = ("telegram_chat", "telegram_approve")
+SWITCH_KEYS = ("guard", "guard_skip", "guard_secrets", "proxy_strict", "proxy_check_url", "proxy_probe_url", *TELEGRAM_KEYS)
+SWITCH_HEAD = "# Защита agentmeister и чат Telegram. Меняют их команды agentmeister guard, proxy и notify telegram.\n" \
+              "# Сессии через proxy файл закрыт.\n"
 
 
 class SwitchesClosed(OSError):
@@ -385,11 +388,21 @@ def switches_path():
 
 
 def read_switches():
-    """Выключатели защиты. Пока файла нет (прежняя версия, сессий через proxy не было), они в config."""
+    """Выключатели защиты. Пока файла нет (прежняя версия, сессий через proxy не было), они в config. Ключи Telegram
+    переехали позже остальных: в файле прежней версии их нет, и до переезда они тоже в config."""
     try:
-        return read_keys(switches_path())
+        found = read_keys(switches_path())
+        old = () if telegram_moved(found) else TELEGRAM_KEYS
     except OSError:
-        return {k: v for k, v in read_config().items() if k in SWITCH_KEYS}
+        found, old = {}, SWITCH_KEYS
+    if old:
+        found.update((k, v) for k, v in read_config().items() if k in old)
+    return {k: v for k, v in found.items() if v}
+
+
+def telegram_moved(switches):
+    """Чат записан в закрытый файл, пусть и пустой: config о Telegram больше не спрашиваем."""
+    return "telegram_chat" in switches
 
 
 def migrate_switches():
@@ -398,18 +411,23 @@ def migrate_switches():
     path = switches_path()
     if not os.path.exists(path):
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        old = read_switches()
+        old = {"telegram_chat": "", **read_switches()}
         write_text(path, SWITCH_HEAD + "".join(f"{k}={old[k]}\n" for k in SWITCH_KEYS if k in old))
+    elif not telegram_moved(read_keys(path)):
+        old = {"telegram_chat": "", **read_switches()}
+        write_keys(path, {k: old.get(k) for k in TELEGRAM_KEYS})
 
 
 def write_switches(**values):
-    """Поменять выключатели, None возвращает значение по умолчанию. SwitchesClosed, если файл закрыт."""
+    """Поменять выключатели, None возвращает значение по умолчанию. SwitchesClosed, если файл закрыт: без значений это
+    просто проверка."""
     try:
         migrate_switches()
         write_keys(switches_path(), values)
     except OSError as e:
         raise SwitchesClosed(e.errno, e.strerror, e.filename) from e
-    write_config(**values)
+    if values:
+        write_config(**values)
 
 
 def user_env(name):
