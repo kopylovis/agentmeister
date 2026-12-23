@@ -426,7 +426,8 @@ ask=()
 [ -n "$net" ] && ask+=(--net "$net")
 if [ -z "$dir" ] || [ "$new" -eq 0 ] || [ -z "$mode" ] || { [ -z "$net" ] && /usr/bin/python3 "$PROXY" configured; }; then
   out=$(/usr/bin/python3 "$LIB/open_flow.py" ${ask[@]+"${ask[@]}"}) || exit $?
-  { read -r dir; read -r sid; read -r mode; read -r net; } <<<"$out"
+  { read -r sid; read -r mode; read -r net; IFS= read -r -d '' dir; } <<<"$out"
+  dir="${dir%$'\n'}"
   [ -n "$sid" ] && [ "$sid" != new ] && passthrough=(--resume "$sid" ${passthrough[@]+"${passthrough[@]}"})
 fi
 [ -n "$mode" ] || mode=caffeinate

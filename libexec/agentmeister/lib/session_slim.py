@@ -123,8 +123,8 @@ def slim_cmd(args, yes):
             st = claude_slim.copy(s["path"], s["id"], s["title"] or s["id"][:8], keep)
             print(tr(f"Сжатая копия: {slim_report(st)}. Проверка: всё, что уходит модели, совпадает побайтно.",
                      f"Compacted copy: {slim_report(st)}. Check: everything sent to the model matches byte for byte."))
-            print(tr(f"Открой её и спроси про последнюю работу: cd {shlex_quote(s['cwd'])} && claude --resume {st['new_sid']}",
-                     f"Open it and ask about the latest work: cd {shlex_quote(s['cwd'])} && claude --resume {st['new_sid']}"))
+            print(tr(f"Открой её и спроси про последнюю работу: agentmeister sessions resume {st['new_sid']}",
+                     f"Open it and ask about the latest work: agentmeister sessions resume {st['new_sid']}"))
             print(paint(tr(f"Удалить копию потом: agentmeister sessions rm {st['new_sid'][:8]}",
                            f"Delete the copy later: agentmeister sessions rm {st['new_sid'][:8]}"), "2"))
             return 0
@@ -156,8 +156,3 @@ def slim_cmd(args, yes):
         sys.exit(tr(f"agentmeister sessions slim: {e}. Ничего не изменено.",
                     f"agentmeister sessions slim: {e}. Nothing was changed."))
     return 0
-
-
-def shlex_quote(s):
-    import shlex
-    return shlex.quote(s)
