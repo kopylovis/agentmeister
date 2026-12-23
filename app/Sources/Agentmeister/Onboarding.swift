@@ -189,7 +189,11 @@ struct OnboardingView: View {
         if !country.isEmpty { args += ["--country", country] }
         let secret = (ownProxy ? upstream : subscription).trimmingCharacters(in: .whitespacesAndNewlines)
         CommandRuns.shared.start(args, title: l.t("Настроить proxy", "Set up proxy"), icon: "arrow.triangle.2.circlepath",
-                                 host: .onboarding, sheet: true, input: secret) { await reload() }
+                                 host: .onboarding, sheet: true, input: secret) {
+            // установка агентов берет маршрут из общего состояния
+            backend.refresh()
+            await reload()
+        }
     }
 
     private func reload() async {
@@ -299,8 +303,11 @@ struct OnboardingView: View {
             agentCard(.ori, data?.ori)
             // в одну строку: ниже кнопка уходила бы под край листа
             HStack(spacing: 12) {
-                Note(text: l.t("Агенты ставятся в обычные места, как без Agentmeister. Их можно запускать и из терминала.",
-                               "Agents install to their usual places, as they would without Agentmeister. You can still run them from a terminal."))
+                Note(text: backend.state.proxy?.configured == true
+                     ? l.t("Агенты ставятся в обычные места, как без Agentmeister. Их можно запускать и из терминала.",
+                           "Agents install to their usual places, as they would without Agentmeister. You can still run them from a terminal.")
+                     : l.t("Proxy не настроен, агенты ставятся напрямую. Если не скачивается, сначала настрой его.",
+                           "The proxy isn't set up, so agents install directly. If a download fails, set it up first."))
                 Spacer(minLength: 0)
                 Button { Task { await reload() } } label: { Label(l.t("Проверить снова", "Check again"), systemImage: "arrow.clockwise") }
                     .buttonStyle(PillStyle(small: true)).fixedSize()
@@ -329,7 +336,8 @@ struct OnboardingView: View {
                 Spacer(minLength: 8)
                 if data != nil, info?.installed != true {
                     UtilityButton(title: agent == .claude || agent == .ori ? l.t("Установить", "Install") : l.t("Установить через Homebrew", "Install with Homebrew"),
-                                  args: ["--harness", agent.rawValue, "install"], prominent: true, small: true, symbol: "arrow.down.circle",
+                                  args: TerminalTab.installArguments(agent, route: BrowserRoute.updates(backend.state.proxy)),
+                                  prominent: true, small: true, symbol: "arrow.down.circle",
                                   sheetTitle: l.t("Установить ", "Install ") + agent.name,
                                   onFinish: { await reload() })
                         .fixedSize()

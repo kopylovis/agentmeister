@@ -42,3 +42,14 @@ private func proxy(_ updates: String?, configured: Bool = true) throws -> AppSta
     let old = try JSONDecoder().decode(SettingsData.Agent.self, from: Data(#"{"installed": true}"#.utf8))
     #expect(old.channel == nil)
 }
+
+/// Установка идет маршрутом обновлений. Напрямую она остается обычной командой без proxy run.
+@Test func installFollowsTheUpdateRoute() throws {
+    let am = LoginEnvironment.agentmeister, install = ["--harness", "claude", "install"]
+    #expect(TerminalTab.installArguments(.claude, route: BrowserRoute.updates(try proxy(nil)))
+            == ["proxy", "run", "--no-sandbox", "--", am] + install)
+    #expect(TerminalTab.installArguments(.claude, route: BrowserRoute.updates(try proxy("vps:kz")))
+            == ["proxy", "run", "--no-sandbox", "--via", "kz", "--", am] + install)
+    #expect(TerminalTab.installArguments(.claude, route: BrowserRoute.updates(try proxy("direct"))) == install)
+    #expect(TerminalTab.installArguments(.agy, route: BrowserRoute.updates(nil)) == ["--harness", "agy", "install"])
+}

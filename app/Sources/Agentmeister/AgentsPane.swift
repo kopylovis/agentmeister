@@ -290,11 +290,14 @@ struct AgentDetail: View {
                     if let d = settings.state.sessionDefaults { sessions(d) }
                 }
             } else {
-                Text(l.t("\(agent.name) не найден в PATH. Установка идет через proxy, если он настроен.",
-                         "\(agent.name) isn't in PATH. It installs through the proxy when one is set up."))
+                let route = BrowserRoute.updates(settings.state.proxy)
+                Text(l.t("\(agent.name) не найден в PATH. ", "\(agent.name) isn't in PATH. ") + (route != .direct
+                    ? l.t("Установка пойдет через proxy, маршрутом обновлений.", "It installs through the proxy, on the update route.")
+                    : proxied ? l.t("Установка пойдет напрямую, как и обновления.", "It installs directly, like updates.")
+                    : l.t("Proxy не настроен, установка пойдет напрямую.", "The proxy isn't set up, so it installs directly.")))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                UtilityButton(title: l.t("Установить", "Install"), args: ["--harness", agent.rawValue, "install"],
+                UtilityButton(title: l.t("Установить", "Install"), args: TerminalTab.installArguments(agent, route: route),
                               sheetTitle: l.t("Установить ", "Install ") + agent.name,
                               onFinish: { await reload() })
             }

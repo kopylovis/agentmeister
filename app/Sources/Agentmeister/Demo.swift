@@ -44,7 +44,18 @@ enum Demo {
         guard let path = file(name), let data = FileManager.default.contents(atPath: path) else {
             return .failure(CocoaError(.fileNoSuchFile))
         }
-        return .success(data)
+        return .success(scene.hasPrefix("onboarding") && scene.hasSuffix("-new") ? newMac(data) : data)
+    }
+
+    /// Сцены onboarding-…-new: Mac, на котором еще нет ни proxy, ни Codex с Antigravity.
+    private static func newMac(_ data: Data) -> Data {
+        guard var state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
+        if var proxy = state["proxy"] as? [String: Any] {
+            proxy["configured"] = false
+            state["proxy"] = proxy
+        }
+        for agent in ["codex", "agy"] where state[agent] is [String: Any] { state[agent] = ["installed": false] }
+        return (try? JSONSerialization.data(withJSONObject: state)) ?? data
     }
 
     /// Вывод команды для листа CommandSheet: сцены command-running, command-done (proxy test) и
