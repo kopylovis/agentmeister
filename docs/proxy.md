@@ -311,8 +311,9 @@ agentmeister host-run remove myapp-beta
 The runner shows a window on the Mac with the name, the folder and the full command. The entry is written only after
 you click "Allow" with a mouse or trackpad. The keyboard, a synthetic click from the session and Accessibility can't
 press that button, and the window is built from Swift in the runner's own folder, which the session can't write to
-(the first request needs `swiftc`). Deny, closing the window or two minutes without an answer end with exit code 1 and
-leave the file as it was.
+(the first request needs `swiftc`). While another program's window lies on top, the button is off and the window names
+the program, because such a window could show a different command. Programs that dim the screen do this too. Deny,
+closing the window or two minutes without an answer end with exit code 1 and leave the file as it was.
 
 An existing name is kept unless you pass `--replace`, and then the window shows the old and the new command. `--args`
 lets the session append arguments. The runner rewrites the whole file through a temporary file and keeps the other

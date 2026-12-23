@@ -2,6 +2,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -28,6 +29,10 @@ def setUpModule():
     log = patch.object(host_run, "LOG", os.path.join(logs.name, "host-run.log"))
     log.start()
     unittest.addModuleCleanup(log.stop)
+
+
+def tearDownModule():
+    pass  # без этой функции Python 3.9 не выполняет addModuleCleanup, и подмена языка достается следующим тестам
 
 
 def write_commands(path, commands):
@@ -326,6 +331,7 @@ class EditList(unittest.TestCase):
         self.assertIn('"args": true', shown["--code"])
         self.assertEqual((shown["--allow"], shown["--deny"]), ("Allow", "Deny"))
         self.assertEqual(shown["--expiry"], "No answer in {left} counts as deny")
+        self.assertIn("{app}", shown["--covered"])
         self.assertIn("mouse or trackpad", shown["--note"])
         self.assertIn("allowlist", shown["--context"])
         self.assertEqual(gone["--title"], "agentmeister host-run: remove a command")
@@ -537,6 +543,57 @@ class PinnedConfirm(unittest.TestCase):
                 first = host_run.code_hash()
                 src.write_bytes(b"b")
                 self.assertNotEqual(first, host_run.code_hash())
+
+
+class CoveredConfirm(unittest.TestCase):
+    """Окно другой программы поверх окна подтверждения: функции берутся из main.swift, само окно не показывается."""
+
+    HARNESS = """
+func window(_ pid: Int, _ name: String, alpha: Double = 1, x: Double = 0) -> [String: Any] {
+    [kCGWindowOwnerPID as String: NSNumber(value: pid), kCGWindowOwnerName as String: name,
+     kCGWindowAlpha as String: NSNumber(value: alpha), kCGWindowLayer as String: NSNumber(value: 2147483628),
+     kCGWindowBounds as String: CGRect(x: x, y: 0, width: 100, height: 100).dictionaryRepresentation]
+}
+let paths: [pid_t: String] = [
+    1: "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer",
+    2: "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock", 3: "/Users/me/WindowServer", 4: "/tmp/Dock"]
+let ours = CGRect(x: 50, y: 50, width: 100, height: 100)
+func check(_ windows: [[String: Any]]) { print(covering(windows, ours) { paths[$0] ?? "" } ?? "-") }
+check([])
+check([window(1, "Window Server"), window(2, "Dock"), window(Int(getpid()), "agentmeister")])
+check([window(5, "Clear", alpha: 0), window(5, "Beside", x: 500)])
+check([window(2, "Dock"), window(5, "Dimmer", alpha: 0.01)])
+check([window(3, "Window Server")])
+check([window(4, "Dock")])
+check([window(5, "a\\u{202E}b\\nc")])
+check([window(5, String(repeating: "x", count: 90))])
+check([window(5, "")])
+check([[kCGWindowOwnerPID as String: NSNumber(value: 5), kCGWindowOwnerName as String: "No frame"]])
+print(programPath(getpid()).hasSuffix("/covered"))
+"""
+
+    @unittest.skipUnless(shutil.which("swiftc"), "requires swiftc")
+    def test_a_window_on_top_is_found_by_its_program(self):
+        source = Path(host_run.CONFIRM_SRC).read_text(encoding="utf-8")
+        cut = ["import AppKit"]
+        for name in ("visible", "covering", "programPath"):
+            start = source.index(f"func {name}(")
+            cut.append(source[start:source.index("\n}\n", start) + 3])
+        with tempfile.TemporaryDirectory() as tmp:
+            main, binary = Path(tmp) / "main.swift", os.path.join(tmp, "covered")
+            main.write_text("\n".join(cut) + self.HARNESS, encoding="utf-8")
+            built = subprocess.run(["swiftc", "-swift-version", "5", "-o", binary, str(main)], capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            out = subprocess.run([binary], capture_output=True, text=True, timeout=30).stdout.splitlines()
+        self.assertEqual(out, ["-", "-", "-", "Dimmer", "Window Server", "Dock", "a\\u202Eb c", "x" * 40 + "…", "pid 5",
+                               "No frame", "true"])
+
+    def test_the_button_checks_before_and_after_the_press(self):
+        source = Path(host_run.CONFIRM_SRC).read_text(encoding="utf-8")
+        press = source[source.index("override func mouseDown"):source.index("final class Arming")]
+        self.assertEqual(press.count("!isCovered()"), 2)
+        self.assertIn("arming.checkCover()", source)
+        self.assertNotIn("window.level = .floating", source)
 
 
 class Profile(unittest.TestCase):
