@@ -46,7 +46,7 @@ ICONS = {
     "doctor": ("🔍", INSTALL, '<rect x="10" y="9" width="12" height="15" rx="2"/><path d="M13.5 9V7.5h5V9"/>'
                               '<path d="M13 17l2 2 4-4.2"/>'),
     "alias": ("🔤", INSTALL, '<text x="16" y="20.3" text-anchor="middle" font-family="Menlo, monospace" '
-                             'font-weight="bold" font-size="11.5" fill="#fff" stroke="none">cm</text>'),
+                             'font-weight="bold" font-size="11.5" fill="#fff" stroke="none">am</text>'),
     "help": ("❓", GRAY, '<path d="M12.8 13a3.3 3.3 0 1 1 4.8 2.9c-1 .6-1.6 1.2-1.6 2.5"/>'
                          '<circle cx="16" cy="22.3" r="1.3" fill="#fff" stroke="none"/>'),
     "quit": ("🚪", GRAY, '<path d="M15 9h-5v14h5M18 12l4 4-4 4M22 16h-9"/>'),
