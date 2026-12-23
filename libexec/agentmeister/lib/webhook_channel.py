@@ -45,7 +45,10 @@ def host():
 
 
 def valid(value):
-    parsed = urllib.parse.urlparse(value)
+    try:
+        parsed = urllib.parse.urlparse(value)
+    except ValueError:  # лишняя квадратная скобка
+        return False
     return parsed.scheme in ("http", "https") and bool(parsed.hostname)
 
 

@@ -18,6 +18,7 @@ import urllib.request
 import keychain
 import ntfy_alert
 from mnrhlib import read_config, tr, write_config
+from ntfy_channel import valid_server
 
 DEFAULT_SERVER = "https://api.day.app"
 PUBLIC_HOSTS = ("api.day.app",)
@@ -140,7 +141,10 @@ def parse_key(text):
     text = text.strip()
     if "://" not in text:
         return None, text.strip("/")
-    parsed = urllib.parse.urlparse(text)
+    try:
+        parsed = urllib.parse.urlparse(text)
+    except ValueError:  # лишняя квадратная скобка
+        return None, ""
     parts = [p for p in parsed.path.split("/") if p]
     if not parsed.hostname or not parts:
         return None, ""
@@ -249,7 +253,7 @@ def main(args):
         url = args[1].rstrip("/")
         if url == "auto":
             write_config(notify_bark_server=None)
-        elif urllib.parse.urlparse(url).scheme in ("http", "https") and urllib.parse.urlparse(url).hostname:
+        elif valid_server(url):
             write_config(notify_bark_server=url)
         else:
             print(tr(f"Не похоже на адрес сервера: {url}", f"Not a server address: {url}"))

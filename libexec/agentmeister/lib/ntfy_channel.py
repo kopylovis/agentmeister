@@ -72,7 +72,10 @@ def send(title, message, priority=3, markdown=False):
 
 
 def valid_server(url):
-    parsed = urllib.parse.urlparse(url)
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:  # лишняя квадратная скобка
+        return False
     return parsed.scheme in ("http", "https") and bool(parsed.hostname)
 
 

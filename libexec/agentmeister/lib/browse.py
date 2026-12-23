@@ -46,10 +46,10 @@ def address(text):
     if "://" not in text and re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:(?!\d)", text):
         raise bad
     url = text if "://" in text else "https://" + text
-    parts = urllib.parse.urlsplit(url)
     try:
+        parts = urllib.parse.urlsplit(url)
         parts.port
-    except ValueError:
+    except ValueError:  # не число в порту или лишняя квадратная скобка: example.com]
         raise bad
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname or re.search(r"\s", url):
         raise bad
