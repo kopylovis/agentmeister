@@ -540,6 +540,7 @@ mihomo sends private IPv4 addresses (10/8, 172.16/12, 192.168/16, 169.254/16) st
 which page asks for them, so the side with the browser guards them. Such an address opens only if the person typed it, or from a page that
 is on a private address itself. On a page from the internet, images, requests, frames and WebSocket to these addresses are blocked, and so
 are navigations and redirects there. Only addresses matter. A name goes to the proxy server, where it can't reach the home network.
+The Mac's window also has no shared or service workers, since they run apart from the page these rules are set on.
 
 - `web-open {via?, window?}`, answered with `web {sid, zone?, language?, exit?, window?}`, opens a new stream to the route's port. `via` is the subscription (of the tab
   it was opened from, or the choice in the "New" sheet), `""` or an unknown one is the cascade, and without it the browser's default route. `zone` and `language` are those of the exit country, and the phone

@@ -286,6 +286,9 @@ final class BrowserExit: ObservableObject {
         if proxied && config.preferences.responds(to: NSSelectorFromString("_setPeerConnectionEnabled:")) {
             config.preferences.setValue(false, forKey: "peerConnectionEnabled")
         }
+        // правила RemoteLan стоят на странице, а эти скрипты живут отдельно от нее. Действуют ли на них правила, не
+        // проверено, поэтому в окне другого Mac их просто нет
+        if remote != nil { config.preferences.turnOff(["SharedWorkerEnabled", "ServiceWorkersEnabled"]) }
         // новая вкладка только по клику в странице, как в Safari
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.applicationNameForUserAgent = BrowserModel.safariName
@@ -386,6 +389,30 @@ final class BrowserExit: ObservableObject {
         let up = !proxied || remote?.running ?? ProxyBrowser.listening(port)
         if proxyUp != up { proxyUp = up }
         return up
+    }
+}
+
+/// Настройки WebKit, у которых нет публичного имени: те же, что в меню разработчика Safari. WebKit их больше не отдает или
+/// переименовал: остается как было.
+extension WKPreferences {
+    private static let setter = NSSelectorFromString("_setEnabled:forFeature:"), getter = NSSelectorFromString("_isEnabledForFeature:")
+
+    private static func features(_ keys: Set<String>) -> [NSObject] {
+        let list = NSSelectorFromString("_features"), key = NSSelectorFromString("key")
+        guard responds(to: list), let all = perform(list)?.takeUnretainedValue() as? [NSObject] else { return [] }
+        return all.filter { $0.responds(to: key) && ($0.value(forKey: "key") as? String).map(keys.contains) == true }
+    }
+
+    func turnOff(_ keys: Set<String>) {
+        guard responds(to: Self.setter) else { return }
+        let set = unsafeBitCast(method(for: Self.setter), to: (@convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void).self)
+        for feature in Self.features(keys) { set(self, Self.setter, false, feature) }
+    }
+
+    /// nil: такой настройки у этого WebKit нет.
+    func isOn(_ key: String) -> Bool? {
+        guard responds(to: Self.getter), let feature = Self.features([key]).first else { return nil }
+        return unsafeBitCast(method(for: Self.getter), to: (@convention(c) (AnyObject, Selector, AnyObject) -> Bool).self)(self, Self.getter, feature)
     }
 }
 
