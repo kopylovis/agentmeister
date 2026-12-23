@@ -13,6 +13,10 @@ enum RestartChange: Equatable {
     case strict(Bool)
     /// Чтобы Remote Control включился или выключился сейчас: вписать команду в идущую сессию было нельзя.
     case remoteControl(Bool)
+    /// Убрать из переписки скриншоты и длинные выводы. compact: потом сразу пересказать разговор.
+    case slim(compact: Bool)
+    /// Новая сессия в той же вкладке.
+    case fresh
 }
 
 extension Question {
@@ -49,6 +53,15 @@ extension Question {
             cancel = l.t("Позже", "Later")
             lines.append(l.t("Claude Code занят вопросом или в строке ввода есть текст, поэтому сейчас поможет только перезапуск. Иначе это сработает при следующем запуске.",
                              "Claude Code is showing a question or the prompt has text, so only a restart applies it now. Otherwise it applies on the next start."))
+        case .slim(let compact):
+            title = l.t("Сжать переписку «\(tab.title)»?", "Slim the transcript of “\(tab.title)”?")
+            button = l.t("Сжать", "Slim")
+            lines.append(l.t("Старые скриншоты и длинные выводы уйдут из файла сессии, для этого она перезапустится.",
+                             "Old screenshots and long outputs are removed from the session file, and the session restarts for that."))
+            if compact { lines.append(l.t("Потом Claude сразу перескажет разговор (/compact).", "Then Claude summarizes the conversation right away (/compact).")) }
+        case .fresh:
+            title = l.t("Начать «\(tab.title)» с чистого листа?", "Start “\(tab.title)” fresh?")
+            button = l.t("Начать", "Start")
         }
         // с обновлением вкладка сама ждет, пока агент освободится (PendingRestart), без него он останавливается сразу
         if update {
@@ -59,6 +72,7 @@ extension Question {
         lines.append(spec.utility != nil ? l.t("Команда запустится заново.", "The command runs again.")
                      : spec.terminal ? l.t("Терминал откроется заново в той же папке.", "The terminal opens again in the same folder.")
                      : spec.agent == .agy && tab.sessionId == nil ? l.t("Откроется новая сессия Antigravity.", "A new Antigravity session opens.")
+                     : change == .fresh ? l.t("Контекст будет пустым, а эта сессия останется в списке.", "The context is empty, and this session stays in the list.")
                      : l.t("Сессия продолжится с того же места.", "The session picks up where it left off."))
         self.init(title: title, text: lines.joined(separator: " "), button: button, destructive: destructive, cancel: cancel)
     }
@@ -125,4 +139,12 @@ extension TerminalTab {
         let on = !spec.strict
         ask(.strict(on)) { self.switchStrict(to: on) }
     }
+
+    /// compact: после сжатия сразу пересказать разговор.
+    func askSlim(compact: Bool = false) {
+        let note = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en").slimming
+        ask(.slim(compact: compact)) { self.slim(note: note, then: compact ? "/compact" : "") }
+    }
+
+    func askFresh() { ask(.fresh) { self.fresh() } }
 }

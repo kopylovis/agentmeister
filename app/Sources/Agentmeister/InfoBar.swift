@@ -572,12 +572,12 @@ struct CompactPopover: View {
                 option(l.t("Сжать переписку", "Slim the transcript"), "/slim",
                        l.t("Убирает старые скриншоты и длинные выводы из файла сессии, разговор не меняется. Сессия перезапустится.",
                            "Removes old screenshots and long outputs from the session file, the conversation stays. The session restarts.")) {
-                    tab.slim(note: l.slimming)
+                    tab.askSlim()
                 }
                 option(l.t("Все вместе", "Both"), "/slim + /compact",
                        l.t("Сначала /slim, потом сессия откроется и сразу выполнит /compact.",
                            "First /slim, then the session reopens and runs /compact right away.")) {
-                    tab.slim(note: l.slimming, then: "/compact")
+                    tab.askSlim(compact: true)
                 }
             }
             if usage.percent != nil {

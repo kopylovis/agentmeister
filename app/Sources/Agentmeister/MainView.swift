@@ -228,7 +228,8 @@ struct MainView: View {
                 ui.forgetting = nil
             }
         } message: {
-            Text(l.t("Агент остановится, переписка, история правок и строки в history.jsonl удалятся. Вернуть нельзя. Во вкладке откроется чистая сессия.",
+            let work = ui.forgetting.map { RunningWork($0).text(l) } ?? ""
+            Text((work.isEmpty ? "" : work + " ") + l.t("Агент остановится, переписка, история правок и строки в history.jsonl удалятся. Вернуть нельзя. Во вкладке откроется чистая сессия.",
                      "The agent stops, and the transcript, its file history and its lines in history.jsonl are deleted. This can't be undone. A clean session opens in the tab."))
         }
         .sheet(isPresented: Binding(get: { workspace.pendingRestore != nil && ui.news.isEmpty },

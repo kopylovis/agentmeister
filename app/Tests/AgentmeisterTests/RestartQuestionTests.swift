@@ -31,8 +31,10 @@ private let ru = L("ru")
         tab.askStrict()
         tab.askDirect()
         tab.askRemoteControl()
-        try await wait { asked.count == 6 }
-        #expect(asked.count == 6 && tab.spec == before && tab.running == running && tab.pendingRestart == nil)
+        tab.askSlim()
+        tab.askFresh()
+        try await wait { asked.count == 8 }
+        #expect(asked.count == 8 && tab.spec == before && tab.running == running && tab.pendingRestart == nil)
     }
 
     @Test func aTabWaitingForTheUpdateIsNotAskedAgain() async throws {
@@ -140,6 +142,10 @@ private let ru = L("ru")
         #expect(restart.text.contains("npm run dev") && restart.text.contains("остановится"))
         let quiet = Question(.restart, tab: tab(), proxy: nil, work: RunningWork(), l: ru)
         #expect(!quiet.text.contains("остановится") && quiet.text.contains("с того же места"))
+        let slim = Question(.slim(compact: true), tab: tab(agent: .claude), proxy: nil, work: work, l: ru)
+        #expect(slim.text.contains("npm run dev") && slim.text.contains("/compact") && slim.text.contains("с того же места"))
+        let fresh = Question(.fresh, tab: tab(agent: .claude), proxy: nil, work: work, l: ru)
+        #expect(fresh.text.contains("посреди ответа") && fresh.text.contains("останется в списке") && !fresh.text.contains("с того же места"))
         let route = Question(.subscription("backup"), tab: tab(direct: true), proxy: nil, work: RunningWork(), l: ru)
         #expect(route.text.contains("Сейчас напрямую, станет proxy backup"))
     }

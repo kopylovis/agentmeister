@@ -45,7 +45,7 @@ struct TabAlert: View {
                 items.append(Item(id: id, tone: .amber, icon: "exclamationmark.triangle",
                                   title: l.t("Сессия не сжалась", "The session was not slimmed"),
                                   body: l.t("Она открыта как была. ", "It is open as it was. ") + why,
-                                  primary: (l.t("Сжать еще раз", "Slim again"), { tab.slim(note: l.slimming) }), secondary: nil))
+                                  primary: (l.t("Сжать еще раз", "Slim again"), { tab.askSlim() }), secondary: nil))
             }
         }
         if !tab.running, let code = tab.exitCode, code != 0, tab.spec.utility == nil {

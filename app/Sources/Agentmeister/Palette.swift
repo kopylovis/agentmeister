@@ -221,13 +221,13 @@ struct PaletteView: View {
             if claude && tab.sessionId != nil {
                 out.append(PaletteItem(id: "a-slim", group: .thisSession, title: l.slim,
                                        detail: l.t("убрать старые скриншоты и длинные выводы", "drop old screenshots and long outputs")) {
-                    tab.slim(note: l.slimming)
+                    tab.askSlim()
                 })
             }
             if tab.spec.utility == nil {
                 out.append(PaletteItem(id: "a-fresh", group: .thisSession, title: l.t("С чистого листа", "Fresh start"),
                                        detail: l.t("эта сессия останется в списке", "this one stays in the list")) {
-                    tab.fresh()
+                    tab.askFresh()
                 })
             }
             if claude {
