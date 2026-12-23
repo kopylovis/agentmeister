@@ -233,7 +233,15 @@ def restart(codex, argv):
     if options.update:
         update = [LOCAL_CLI, "agent-update", "codex"]  # brew upgrade или codex update, по способу установки
         import proxy as proxy_lib
-        subprocess.run(proxy_lib.update_prefix(bool(proxy), via) + update, check=True)
+        try:
+            updated = subprocess.run(proxy_lib.update_prefix(bool(proxy), via) + update).returncode == 0
+        except OSError as error:
+            print(str(error), file=sys.stderr)
+            updated = False
+        if not updated:
+            # из Codex уже вышли, и без сессии человек остался бы только с выводом brew
+            print(tr("Codex не обновился, открываю сессию на прежней версии.",
+                     "Codex didn't update, opening the session on the current version."), file=sys.stderr)
     flags = ([f"--via={via}"] if via else ["-x"] if proxy else []) + ["--"]
     resume = ["resume", "-C", cwd, session or "--last"]
     args, passthrough = launch_args(flags + resume)

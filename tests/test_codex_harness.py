@@ -162,6 +162,19 @@ class CodexHarness(unittest.TestCase):
             codex_harness.restart("codex", [sid])
         self.assertEqual(launch.call_args.args[2], ["resume", "-C", os.getcwd(), sid])
 
+    def test_restart_opens_the_session_when_the_update_fails(self):
+        sid = "11111111-2222-4333-8444-555555555555"
+        for result, warned in (({"return_value": subprocess.CompletedProcess([], 1)}, True),
+                               ({"side_effect": OSError("no agent-update")}, True),
+                               ({"return_value": subprocess.CompletedProcess([], 0)}, False)):
+            with self.subTest(result), patch.object(codex_harness, "executable", return_value="codex"), \
+                    patch("proxy.update_prefix", return_value=[]), patch.object(subprocess, "run", **result) as update, \
+                    patch.object(codex_harness, "launch", return_value=0) as launch, patch("sys.stderr") as err:
+                self.assertEqual(codex_harness.main(["restart", sid, "--update"]), 0)
+            self.assertEqual(update.call_args.args[0][-2:], ["agent-update", "codex"])
+            self.assertEqual(launch.call_args.args[2], ["resume", "-C", os.getcwd(), sid])
+            self.assertEqual(err.write.called, warned)
+
     def test_skill_setup_keeps_a_user_owned_skill(self):
         with tempfile.TemporaryDirectory() as home, patch.object(codex_harness, "HOME", home):
             path = Path(home) / ".agents" / "skills" / "agentmeister" / "SKILL.md"

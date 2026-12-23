@@ -64,7 +64,7 @@ $agentmeister release-notes since v1.13.0
 
 To reopen the same session in Codex CLI, choose "Restart Codex" in `/presets` or enter `$agentmeister restart`, then
 enter `/quit` when prompted. "Update and restart Codex" runs `agentmeister agent-update codex` after `/quit` and then
-reopens the session. You can also enter `$agentmeister restart --update`.
+reopens the session, on the current version if the update fails. You can also enter `$agentmeister restart --update`.
 
 `agent-update` updates an agent the way it was installed. For Homebrew that is `brew upgrade` (with `--cask` for a
 cask), and for the official installer, npm and the rest it is `claude update` or `codex update`.
