@@ -181,6 +181,27 @@ class SideFolder(unittest.TestCase):
             self.assertEqual(f.read(), self.agent_text)
         self.assertEqual(slim.side_backups_of(self.sid), [])
 
+    def test_workflow_agents_are_compacted_too(self):
+        # модель знает только папку запуска wf_*: у видимого ей запуска переписки не трогаем
+        with open(self.path, "a") as f:
+            f.write(line({"type": "user", "uuid": "u4", "parentUuid": "a3", "message": {"content": "see wf_new1"}}))
+        old, new = (os.path.join(self.path[:-6], "subagents", "workflows", wf, "agent-aold1.jsonl")
+                    for wf in ("wf_old1", "wf_new1"))
+        for p in (old, new):
+            os.makedirs(os.path.dirname(p))
+            with open(p, "w") as f:
+                f.write(self.agent_text)
+        self.assertEqual(slim.plan(self.path)[2]["side_agents"], 2)
+        self.assertEqual(slim.apply(self.path, self.sid)["side_agents"], 2)
+        with open(old) as f:
+            self.assertIn("mnrh slim", f.read())
+        with open(new) as f:
+            self.assertEqual(f.read(), self.agent_text)
+        slim.undo(self.path, self.sid)
+        for p in (old, self.old_agent):
+            with open(p) as f:
+                self.assertEqual(f.read(), self.agent_text)
+
     def test_context_tokens(self):
         self.assertEqual(slim.context_tokens(self.path), 250005)
         with open(self.path, "a") as f:

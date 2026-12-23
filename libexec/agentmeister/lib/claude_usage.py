@@ -82,11 +82,7 @@ def epoch(ts):
 
 def files_of(path):
     """Переписка сессии и переписки её субагентов: {ключ: путь}."""
-    sid = os.path.basename(path)[:-6]
-    out = {"main": path}
-    for p in glob.glob(os.path.join(glob.escape(os.path.join(os.path.dirname(path), sid)), "subagents", "*.jsonl")):
-        out["subagents/" + os.path.basename(p)] = p
-    return out
+    return {"main": path, **claude_search.agent_files(path)}
 
 
 def fresh(path):

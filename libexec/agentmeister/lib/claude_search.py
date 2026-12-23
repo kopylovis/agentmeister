@@ -57,6 +57,15 @@ def sessions():
     return out
 
 
+def agent_files(path):
+    """Переписки субагентов сессии: {путь от папки сессии: файл}. Агенты из workflow лежат глубже остальных,
+    в subagents/workflows/wf_*/. По ссылкам на папки не ходим."""
+    folder = path[:-6]
+    return {os.path.relpath(os.path.join(root, name), folder): os.path.join(root, name)
+            for root, _, names in os.walk(os.path.join(folder, "subagents"))
+            for name in names if name.startswith("agent-") and name.endswith(".jsonl")}
+
+
 def tool_line(block):
     name = block.get("name") or "?"
     inp = block.get("input") if isinstance(block.get("input"), dict) else {}

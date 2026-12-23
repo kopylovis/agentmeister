@@ -107,6 +107,22 @@ class Usage(unittest.TestCase):
         """).splitlines()
         self.assertEqual(out, ["[40, 301, 4000, 200, 4]", "[10, 2, 1000, 50, 1]", "True True"])
 
+    def test_workflow_agents_are_counted_and_old_totals_stay(self):
+        out = run("""
+            side = os.path.join(os.path.dirname(PA), A, "subagents")
+            before = {r["sid"]: r["total"] for r in cu.collect(days=0)}
+            os.remove(PB)  # Claude Code удалил старую переписку, ее итоги остались
+            wf = os.path.join(side, "workflows", "wf_1")
+            write(os.path.join(wf, "agent-1.jsonl"), [*reply(2500, "w1", model="claude-haiku-5-5", out=50000)])
+            write(os.path.join(wf, "journal.jsonl"), [*reply(2500, "j1", out=9)])
+            os.symlink("..", os.path.join(wf, "loop"))
+            after = {r["sid"]: r["total"] for r in cu.collect(days=0)}
+            print(after[A] - before[A], after[B] == before[B])
+            print(sorted(cu.load(A)["files"]))
+        """).splitlines()
+        self.assertEqual(out[0], f"{10 + 50000 + 1000 + 50} True")
+        self.assertEqual(out[1], "['main', 'subagents/agent-1.jsonl', 'subagents/workflows/wf_1/agent-1.jsonl']")
+
     def test_fork_counts_only_its_own_answers(self):
         out = run("""
             C = "cccccccc-0000-0000-0000-000000000000"
