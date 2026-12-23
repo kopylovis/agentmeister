@@ -183,11 +183,14 @@ struct OnboardingView: View {
         }
     }
 
+    /// Ссылка на подписку или адрес своего прокси, что выбрано в шаге proxy.
+    private var proxySecret: String { (ownProxy ? upstream : subscription).trimmingCharacters(in: .whitespacesAndNewlines) }
+
     /// Первая настройка proxy из шага мастера: ссылка или адрес уходят через stdin, вывод в листе команды.
     private func setUpProxy() {
         var args = ["proxy", "setup"] + (ownProxy ? ["--upstream", "-"] : ["-"])
         if !country.isEmpty { args += ["--country", country] }
-        let secret = (ownProxy ? upstream : subscription).trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = proxySecret
         CommandRuns.shared.start(args, title: l.t("Настроить proxy", "Set up proxy"), icon: "arrow.triangle.2.circlepath",
                                  host: .onboarding, sheet: true, input: secret) {
             // установка агентов берет маршрут из общего состояния
@@ -382,22 +385,28 @@ struct OnboardingView: View {
                                      compact: true)
                     card {
                         if ownProxy {
-                            Text(l.t("Корпоративный HTTP-прокси, клиент Clash на этом Mac или свой сервер по ssh. Адрес с портом: socks5://, http:// или https://, логин и пароль можно в адресе, или ssh://user@host.",
-                                     "A corporate HTTP proxy, a Clash client on this Mac or your own server over ssh. The address with its port: socks5://, http:// or https://, a login and password can go in it, or ssh://user@host."))
+                            Text(l.t("Корпоративный HTTP-прокси, клиент Clash на этом Mac или свой сервер по ssh",
+                                     "A corporate HTTP proxy, a Clash client on this Mac or your own server over ssh"))
                                 .font(.system(size: 12)).foregroundStyle(Ink.muted)
                                 .fixedSize(horizontal: false, vertical: true)
                             SecureField("socks5://127.0.0.1:1080", text: $upstream)
                                 .textFieldStyle(.roundedBorder)
                         } else {
-                            Text(l.t("Ссылка на подписку для Clash, mihomo или v2ray", "Clash, mihomo or v2ray subscription link")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                            // в одну строку: ниже кнопка выталкивала бы заметку под край листа
+                            HStack(spacing: 8) {
+                                Text(l.t("Ссылка на подписку", "Subscription link")).font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize()
+                                Spacer(minLength: 8)
+                                SubscriptionSourcePicker(secret: $subscription)
+                            }
                             SecureField("https://example.com/sub/…", text: $subscription)
                                 .textFieldStyle(.roundedBorder)
                         }
+                        ProxySourceNote(clean: proxySecret, own: ownProxy, l: l)
                         HStack(spacing: 10) {
                             Text(l.t("Страна выхода", "Exit country")).font(.system(size: 12)).foregroundStyle(Ink.muted)
                             Picker("", selection: $country) {
                                 Text(l.t("Любая рабочая", "Any working")).tag("")
-                                ForEach(["DE", "FI", "FR", "GB", "GE", "KZ", "NL", "PL", "SE", "TR", "US"], id: \.self) { Text($0).tag($0) }
+                                ForEach(ProxySourceSheet.countries, id: \.self) { Text($0).tag($0) }
                             }
                             .labelsHidden()
                             .frame(width: 150)
@@ -405,7 +414,7 @@ struct OnboardingView: View {
                     }
                     Button(l.t("Проверить", "Check"), action: setUpProxy)
                         .buttonStyle(PillStyle(prominent: true))
-                        .disabled(ownProxy ? !upstream.contains("://") : !subscription.trimmingCharacters(in: .whitespaces).hasPrefix("http"))
+                        .disabled(proxySecret.isEmpty || ProxySourceSheet.problem(proxySecret, own: ownProxy, l) != nil)
                 }
                 Toggle(l.t("Новые сессии по умолчанию через proxy", "New sessions use the proxy by default"), isOn: Binding(
                     get: { p.defaultRoute != "direct" },

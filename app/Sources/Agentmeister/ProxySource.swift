@@ -65,14 +65,7 @@ struct ProxySourceSheet: View {
                             .textFieldStyle(.roundedBorder)
                             .onSubmit(start)
                         if !ownProxy { SubscriptionSourcePicker(secret: $secret) }
-                        Text(problem ?? (ownProxy
-                            ? l.t("socks5://, http:// или https:// с портом, логин и пароль можно в адресе. Или свой сервер ssh://user@host: mihomo ходит через него с ключом ~/.ssh/id_* (другой ключ: ?key=~/.ssh/имя).",
-                                  "socks5://, http:// or https:// with a port, a login and password can go in the address. Or your own ssh://user@host server: mihomo goes through it with the ~/.ssh/id_* key (another key: ?key=~/.ssh/name).")
-                            : l.t("Для Clash, mihomo или v2ray, та же, что в Happ. Можно вставить ссылки vless://, hysteria2://… или выбрать файл.",
-                                  "For Clash, mihomo or v2ray, the same one as in Happ. You can paste vless://, hysteria2://… links or pick a file.")))
-                            .font(.system(size: 11))
-                            .foregroundStyle(problem == nil ? Ink.faint : Ink.red)
-                            .fixedSize(horizontal: false, vertical: true)
+                        ProxySourceNote(clean: clean, own: ownProxy, l: l)
                     }
                 }
                 GridRow {
@@ -148,6 +141,25 @@ struct ProxySourceSheet: View {
                 await after?()
             }
         }
+    }
+}
+
+/// Строка под полем ссылки или адреса: что туда можно вставить, а если вставлено не то, то что не так.
+struct ProxySourceNote: View {
+    let clean: String
+    let own: Bool
+    let l: L
+
+    var body: some View {
+        let problem = ProxySourceSheet.problem(clean, own: own, l)
+        Text(problem ?? (own
+            ? l.t("socks5://, http:// или https:// с портом, логин и пароль можно в адресе. Или свой сервер ssh://user@host: mihomo ходит через него с ключом ~/.ssh/id_* (другой ключ: ?key=~/.ssh/имя).",
+                  "socks5://, http:// or https:// with a port, a login and password can go in the address. Or your own ssh://user@host server: mihomo goes through it with the ~/.ssh/id_* key (another key: ?key=~/.ssh/name).")
+            : l.t("Для Clash, mihomo или v2ray, та же, что в Happ. Можно вставить ссылки vless://, hysteria2://… или выбрать файл.",
+                  "For Clash, mihomo or v2ray, the same one as in Happ. You can paste vless://, hysteria2://… links or pick a file.")))
+            .font(.system(size: 11))
+            .foregroundStyle(problem == nil ? Ink.faint : Ink.red)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
