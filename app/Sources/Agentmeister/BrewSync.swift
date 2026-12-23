@@ -6,8 +6,8 @@ import Foundation
 ///
 /// Работает только в релизной сборке. Когда версия приложения сменилась, в фоне выполняются brew update и
 /// brew upgrade для тех формул kopylovis/tap, что установлены. Формула в tap обновляется через несколько минут
-/// после релиза, поэтому, пока brew не отдал agentmeister той же версии, что у приложения, попытка повторяется
-/// раз в час, не больше 24 раз на версию. Вывод brew пишется в ~/Library/Logs/Agentmeister/brew-upgrade.log.
+/// после релиза, поэтому, пока brew не отдал agentmeister той же версии, что у приложения, или новее, попытка
+/// повторяется раз в час, не больше 24 раз на версию. Вывод brew пишется в ~/Library/Logs/Agentmeister/brew-upgrade.log.
 enum BrewSync {
     private static let formulas = ["kopylovis/tap/agentmeister", "kopylovis/tap/promptsill"]
     private static let syncedKey = "brewSyncedVersion"
@@ -42,7 +42,7 @@ enum BrewSync {
         }
     }
 
-    /// true, когда делать больше нечего: Homebrew нет, наших формул в нем нет или agentmeister уже нужной версии.
+    /// true, когда делать больше нечего: Homebrew нет, наших формул в нем нет или agentmeister там не старее приложения.
     private static func sync(_ version: String) -> Bool {
         guard let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
             .first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return true }
@@ -56,10 +56,15 @@ enum BrewSync {
 
         guard installed.contains(formulas[0]) else { return true }
         let versions = run(brew, ["list", "--versions", formulas[0]], log: false).text
-        let current = versions.split(separator: " ").dropFirst().map(String.init)
-        let done = current.contains(version)
-        log(done ? "agentmeister \(version) из Homebrew на месте" : "в Homebrew пока \(versions), повтор через час")
+        let done = caughtUp(versions, version)
+        log(done ? "из Homebrew стоит \(versions), приложению \(version) этого хватает" : "в Homebrew пока \(versions), повтор через час")
         return done
+    }
+
+    /// Стоит ли из Homebrew версия приложения или новее. listed: вывод brew list --versions, "agentmeister 1.86.0 1.86.1".
+    /// Точного совпадения ждать нельзя: если следом вышел еще один релиз, brew сразу ставит его.
+    static func caughtUp(_ listed: String, _ version: String) -> Bool {
+        listed.split(whereSeparator: \.isWhitespace).dropFirst().contains { version.compare($0, options: .numeric) != .orderedDescending }
     }
 
     private static func run(_ brew: String, _ args: [String], log logging: Bool = true) -> (ok: Bool, text: String) {
