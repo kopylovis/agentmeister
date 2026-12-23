@@ -9,6 +9,7 @@ import tarfile
 import time
 import uuid
 
+from claude_search import agent_files
 from mnrhlib import CACHE, tilde, tr
 
 BACKUPS = os.path.join(CACHE, "slim-backup")
@@ -288,17 +289,17 @@ def side_plan(path, prot, run=False, backup_to=None):
         return out
     results = os.path.join(folder, "tool-results")
     names = [n for n in (os.listdir(results) if os.path.isdir(results) else []) if os.path.isfile(os.path.join(results, n))]
-    agents_dir = os.path.join(folder, "subagents")
-    agents = {}
-    for n in (os.listdir(agents_dir) if os.path.isdir(agents_dir) else []):
-        m = AGENT_FILE.fullmatch(n)
+    agents = {}  # {переписка: слова, по которым модель может о ней знать}
+    for rel, p in agent_files(path).items():
+        m = AGENT_FILE.fullmatch(os.path.basename(rel))
         if m:
-            agents[m.group(1)] = os.path.join(agents_dir, n)
-    seen = mentioned(path, prot, set(names) | set(agents))
+            # про агентов из workflow модель знает только папку запуска wf_*
+            agents[p] = {m.group(1), *rel.split(os.sep)[2:-1]}
+    seen = mentioned(path, prot, set(names).union(*agents.values()))
     drop = [os.path.join(results, n) for n in names if n not in seen]
     rewrites = []
-    for agent_id, agent_path in sorted(agents.items()):
-        if agent_id in seen:
+    for agent_path, words in sorted(agents.items()):
+        if words & seen:
             continue
         tmp = agent_path + ".mnrh-slim"
         try:
