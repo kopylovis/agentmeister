@@ -39,7 +39,8 @@ proxy and launch flags, and a normal exit removes the record. Sessions started w
 
 `agentmeister ps` lists the open sessions with their state (waiting for you, working, idle) and jumps to the chosen
 one's tab in Terminal or iTerm2. After a reboot, a macOS update or a crash, `agentmeister restore` reopens the sessions
-whose records are left, each in its own window with `--resume`, the same mode, proxy and flags.
+whose records are left, each in its own window with `--resume`, the same mode, proxy and flags. The list shown before the
+question says which ones aren't strict and which flags loosen their protection.
 
 ## The app window
 

@@ -18,8 +18,10 @@ run строит argv сам и запускает. Модуль берет то
 видно, лаунчер на каждый запуск заводит в той же закрытой папке свою (LAUNCHES/<id>), и песочница пускает писать в нее
 только сессию этого запуска. Туда сессия кладет подпись под заданием (sign). Id сессии для этого не годится: он
 меняется после /clear, а реестр ~/.claude/sessions, где его можно узнать, открыт на запись всем сессиям. Задание без
-подписи считается чужим: строго и без своих флагов. Если сам хук идет в песочнице (вкладка терминала через proxy),
-строгость не поднимается: из песочницы сессия и так не выйдет, а включить строгий режим изнутри нельзя.
+подписи считается чужим: строго и без своих флагов. Так же подписаны записи для agentmeister restore (claude_live), а
+запись самого запуска лежит рядом с папкой, в LAUNCHES/<id>.json, и сессии закрыта. Если сам хук идет в песочнице
+(вкладка терминала через proxy), строгость не поднимается: из песочницы сессия и так не выйдет, а включить строгий
+режим изнутри нельзя.
 """
 import hashlib
 import json
@@ -235,27 +237,33 @@ def new_launch():
     except OSError:
         return None
     for name in names:
-        path, known = os.path.join(LAUNCHES, name), LAUNCH_ID.match(name)
+        known = LAUNCH_ID.fullmatch(name)  # запись <id>.json уходит вместе с папкой
+        path = os.path.join(LAUNCHES, name)
         try:
-            if time.time() - os.lstat(path).st_mtime < LAUNCH_DAYS * 86400 or \
-                    known and os.path.exists(os.path.join(PROXY_STATE, "holders", known.group(1))):
+            if not known or time.time() - os.lstat(path).st_mtime < LAUNCH_DAYS * 86400 or \
+                    os.path.exists(os.path.join(PROXY_STATE, "holders", known.group(1))):
                 continue
-            if os.path.isdir(path) and not os.path.islink(path):
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                os.unlink(path)
+            shutil.rmtree(path, ignore_errors=True)
+            os.unlink(path + ".json")
         except OSError:
             continue
     return launch
 
 
+def signature(launch, name):
+    """Где лежит подпись сессии запуска launch под просьбой name. None, если это не id запуска."""
+    if not isinstance(launch, str) or not LAUNCH_ID.fullmatch(launch):
+        return None
+    return os.path.join(LAUNCHES, launch, os.path.basename(name))
+
+
 def sign(name, data):
     """Подпись сессии под просьбой data в папке ее запуска: ее прочтет signed. False: папки нет или она не своя."""
-    launch = os.environ.get(LAUNCH_VAR, "")
-    if not LAUNCH_ID.fullmatch(launch):
+    path = signature(os.environ.get(LAUNCH_VAR), name)
+    if not path:
         return False
     try:
-        write_private(os.path.join(LAUNCHES, launch, name), {"sha": digest(data), "time": time.time()})
+        write_private(path, {"sha": digest(data), "time": time.time()})
         return True
     except OSError:
         return False
@@ -263,9 +271,8 @@ def sign(name, data):
 
 def signed(launch, name, data):
     """Просьбу data подписала сессия запуска launch."""
-    if not isinstance(launch, str) or not LAUNCH_ID.fullmatch(launch):
-        return False
-    note = read_private(os.path.join(LAUNCHES, launch, os.path.basename(name)))
+    path = signature(launch, name)
+    note = read_private(path) if path else None
     return bool(note) and note.get("sha") == digest(data)
 
 
@@ -286,16 +293,22 @@ def note_launch(tty, proxy, strict, argv, kind="claude", launch=None):
     if kind == "claude" and at is not None:
         flags = [a for g in flag_groups(argv[at + 1:]) for a in g]
     record = {"proxy": proxy or True, "strict": bool(strict), "kind": kind, "flags": flags, "time": time.time()}
+    paths = [os.path.join(TABS, os.path.basename(tty))]
     if launch:
         record["launch"] = launch
-    try:
-        write_private(os.path.join(TABS, os.path.basename(tty)), record)
-    except OSError:
-        pass
+        paths.append(os.path.join(LAUNCHES, launch + ".json"))
+    for path in paths:
+        try:
+            write_private(path, record)
+        except OSError:
+            pass
 
 
-def launch_record(tty):
-    data = read_private(os.path.join(TABS, os.path.basename(tty)))
+def launch_record(tty=None, launch=None):
+    """Запись лаунчера о последней proxy-сессии вкладки tty или о запуске launch, даже если вкладка уже другая."""
+    if launch is not None and not signature(launch, "x"):
+        return None
+    data = read_private(os.path.join(LAUNCHES, launch + ".json") if launch else os.path.join(TABS, os.path.basename(tty)))
     if not data:
         return None
     launch, when = data.get("launch"), data.get("time")

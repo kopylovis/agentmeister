@@ -16,6 +16,7 @@ def in_sandbox(code):
     env = dict(os.environ, HOME=home, XDG_CACHE_HOME=os.path.join(home, ".cache"), XDG_STATE_HOME=os.path.join(home, ".local", "state"),
                PYTHONDONTWRITEBYTECODE="1")
     env.pop("MNRH_CLAUDE_HOME", None)
+    env.pop("AGENTMEISTER_LAUNCH", None)
     r = subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {LIB!r})\n" + textwrap.dedent(code)],
                        env=env, capture_output=True, text=True)
     shutil.rmtree(home, True)
