@@ -112,10 +112,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Вопрос перед закрытием вкладки, в которой агент может быть посреди ответа: как confirmQuit при выходе.
     @MainActor static func confirmClose(_ tab: TerminalTab, _ work: RunningWork) -> Bool {
         let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
-        return Question(title: l.t("Закрыть вкладку «\(tab.title)»?", "Close the “\(tab.title)” tab?"),
-                        text: work.text(l) + " " + (tab.spec.terminal ? l.t("Все это остановится.", "All of it stops.")
-                                                    : l.t("Все это остановится, переписка сохранится.", "All of it stops, the transcript is kept.")),
-                        button: l.t("Закрыть", "Close"), destructive: true).ask()
+        return TerminalTab.confirm(Question(title: l.t("Закрыть вкладку «\(tab.title)»?", "Close the “\(tab.title)” tab?"),
+                                            text: work.text(l) + " " + (tab.spec.terminal ? l.t("Все это остановится.", "All of it stops.")
+                                                                        : l.t("Все это остановится, переписка сохранится.", "All of it stops, the transcript is kept.")),
+                                            button: l.t("Закрыть", "Close"), destructive: true))
     }
 
     /// Есть ли текст на живом экране терминала (нижние строки, даже если вывод прокручен вверх).

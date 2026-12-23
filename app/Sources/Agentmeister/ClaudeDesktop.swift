@@ -119,7 +119,7 @@ enum ClaudeDesktop {
             "Claude Desktop's updater ignores the proxy and connects to Claude directly. The \"Block Claude without a VPN or proxy\" switch closes that. It covers the whole Mac, so claude.ai in a regular browser and direct sessions stop connecting without a VPN too. Needs the administrator password.")
         question.addButton(withTitle: l.t("Включить и открыть", "Turn on and open"))
         question.addButton(withTitle: l.cancel)
-        guard question.runModal() == .alertFirstButtonReturn else { return false }
+        guard await Question.answer(question) == .alertFirstButtonReturn else { return false }
         let result = await Task.detached { Backend.runForText(["proxy", "shield", "on", "--gui"]) }.value
         if shielded(await shield()) { return true }
         alert(l.t("Блокировка не включилась, Claude Desktop не открыт", "The block didn't turn on, Claude Desktop wasn't opened"), result.text)
@@ -158,7 +158,7 @@ enum ClaudeDesktop {
                                            "It takes the proxy, time zone and language only when it starts. Tasks running in it now will stop.")
             question.addButton(withTitle: l.t("Перезапустить через proxy", "Restart through the proxy"))
             question.addButton(withTitle: l.cancel)
-            guard question.runModal() == .alertFirstButtonReturn else { return false }
+            guard await Question.answer(question) == .alertFirstButtonReturn else { return false }
             running.terminate()
             for _ in 0..<75 where !running.isTerminated { try? await Task.sleep(for: .milliseconds(200)) }
             guard running.isTerminated else {
@@ -200,6 +200,6 @@ enum ClaudeDesktop {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = text
-        alert.runModal()
+        Question.later { alert.runModal() }
     }
 }

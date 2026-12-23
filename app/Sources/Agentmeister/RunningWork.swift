@@ -38,6 +38,17 @@ struct RunningWork: Equatable {
         return out.joined(separator: " ")
     }
 
+    /// Спросить, называя, что остановится. Пока вопрос на экране, все идет дальше: агента могли попросить с телефона.
+    /// Согласились не на это, если к ответу появилось то, чего вопрос не называл, поэтому он задается еще раз. Только раз:
+    /// в терминале с циклом команда каждую секунду другая, и вкладку было бы не закрыть.
+    static func agreed(to work: RunningWork, now: () -> RunningWork, ask: (RunningWork) -> Bool) -> Bool {
+        guard ask(work) else { return false }
+        let next = now()
+        let named = (work.answering || !next.answering) && Set(next.agents).isSubset(of: work.agents)
+            && Set(next.commands).isSubset(of: work.commands)
+        return named || ask(next)
+    }
+
     static func list(_ names: [String], _ l: L, limit: Int = 3) -> String {
         let shown = names.prefix(limit).map(Self.short).joined(separator: ", ")
         let more = names.count - min(limit, names.count)

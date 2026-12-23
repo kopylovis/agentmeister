@@ -164,7 +164,7 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
         guard let updater, !updater.sessionInProgress else { return }
         if replaced {
             if last == .checking { last = .failed }
-            if manual { AppDelegate.askRestart(l: L(UserDefaults.standard.string(forKey: "lastLang") ?? "en"), replaced: true) }
+            if manual { Question.later { AppDelegate.askRestart(l: L(UserDefaults.standard.string(forKey: "lastLang") ?? "en"), replaced: true) } }
             return
         }
         if manual {

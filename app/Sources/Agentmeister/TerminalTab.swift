@@ -73,7 +73,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     private var caffeinate: Process?
     /// Вкладку закрыли. Отложенный перезапуск (после claude update, slim или выхода процесса) ее уже не поднимает:
     /// иначе агент пошел бы в терминале, которого нет ни в одном окне.
-    private var closed = false
+    private(set) var closed = false
     /// Перезапуск уже идет: ждем выхода агента, claude update или команду sessions. Повторный запрос до нового
     /// старта ничего не делает, иначе второй claude update убил бы сессию, которую открыл первый.
     private var restarting = false

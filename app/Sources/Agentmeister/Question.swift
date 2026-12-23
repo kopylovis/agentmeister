@@ -25,6 +25,36 @@ struct Question: Equatable {
         panel.orderOut(nil)
         return (panel.answer == true, panel.option)
     }
+
+    /// Открыть вопрос, когда закончится нынешнее событие: меню, палитра и всплывающее окно успевают закрыться. Через
+    /// цикл событий, а не DispatchQueue.main: вопрос ждет ответа внутри своего блока, и главная очередь стояла бы вместе
+    /// с ним. Терминалы тогда не рисуются, а телефон ждет, пока кто-нибудь подойдет к Mac.
+    /// Вопросы открываются по одному, следующий ждет ответа на прежний: агент может открыть несколько ссылок подряд, и
+    /// вопросы легли бы стопкой друг на друга.
+    @MainActor static func later(_ ask: @escaping @MainActor () -> Void) {
+        waiting.append(ask)
+        if !asking { next() }
+    }
+
+    @MainActor private static var waiting: [@MainActor () -> Void] = []
+    @MainActor private static var asking = false
+
+    @MainActor private static func next() {
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated {
+                guard !asking, !waiting.isEmpty else { return }
+                asking = true
+                waiting.removeFirst()()
+                asking = false
+                if !waiting.isEmpty { next() }
+            }
+        }
+    }
+
+    /// То же для системного диалога посреди async: его ответ.
+    @MainActor static func answer(_ alert: NSAlert) async -> NSApplication.ModalResponse {
+        await withCheckedContinuation { done in later { done.resume(returning: alert.runModal()) } }
+    }
 }
 
 /// Окно вопроса. Пока открыто, остальное приложение ждет, как с системным диалогом.

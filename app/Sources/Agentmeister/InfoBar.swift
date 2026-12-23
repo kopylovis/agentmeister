@@ -29,21 +29,16 @@ struct SubscriptionSwitchMenu: View {
         return []
     }
 
-    /// Вопрос задаем, когда меню уже закрылось.
-    private func ask(_ name: String?) {
-        DispatchQueue.main.async { tab.askSubscription(name) }
-    }
-
     @ViewBuilder private func items(_ l: L) -> some View {
         let subs = Self.options(tab: tab, proxy: backend.state.proxy)
         let cascade = subs.filter { $0.inCascade != false }.map(\.name)
         // напрямую не отмечен ни один пункт
         let current: String?? = tab.spec.proxied ? .some(tab.spec.subscription) : .none
         Toggle(l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", "), isOn: Binding(
-            get: { current == .some(nil) }, set: { if $0 && current != .some(nil) { ask(nil) } }))
+            get: { current == .some(nil) }, set: { if $0 && current != .some(nil) { tab.askSubscription(nil) } }))
         ForEach(subs, id: \.name) { s in
             Toggle(l.t("Только ", "Only ") + s.name + ((s.exit ?? s.country).map { " " + $0 } ?? ""), isOn: Binding(
-                get: { current == .some(s.name) }, set: { if $0 && current != .some(s.name) { ask(s.name) } }))
+                get: { current == .some(s.name) }, set: { if $0 && current != .some(s.name) { tab.askSubscription(s.name) } }))
         }
         Divider()
         Text(tab.spec.agent == .agy ? l.t("новая сессия Antigravity", "new Antigravity session")
@@ -67,10 +62,10 @@ struct TabRouteMenu: View {
         if !SubscriptionSwitchMenu.options(tab: tab, proxy: backend.state.proxy).isEmpty {
             SubscriptionSwitchMenu(tab: tab, inline: true)
         } else if !tab.spec.proxied {
-            Button(l.t("Через proxy…", "Through the proxy…")) { DispatchQueue.main.async { tab.askProxy() } }
+            Button(l.t("Через proxy…", "Through the proxy…")) { tab.askProxy() }
         }
         if tab.spec.proxied {
-            Button(l.t("Напрямую, без proxy…", "Direct, without the proxy…")) { DispatchQueue.main.async { tab.askDirect() } }
+            Button(l.t("Напрямую, без proxy…", "Direct, without the proxy…")) { tab.askDirect() }
         }
     }
 }
@@ -393,7 +388,7 @@ extension InfoBar {
                         UserDefaults.standard.set("remote", forKey: "settingsSection")
                         openSettings()
                         NSApp.activate()
-                    }, confirmRestart: { tab in DispatchQueue.main.async { tab.askRemoteControl() } })
+                    }, confirmRestart: { $0.askRemoteControl() })
                 }
             }
             if tab.spec.utility == nil && tab.spec.agent == .claude && !tab.spec.terminal {
@@ -459,8 +454,7 @@ extension InfoBar {
             if tab.spec.utility == nil {
                 Toggle(l.t("Не спать", "Stay awake"), isOn: Binding(get: { tab.spec.awake }, set: { tab.setAwake($0) }))
             }
-            // вопрос задаем, когда меню уже закрылось
-            Button(l.restart + "…") { DispatchQueue.main.async { tab.askRestart() } }
+            Button(l.restart + "…") { tab.askRestart() }
             if TabRouteMenu.available(tab, proxy: backend.state.proxy) {
                 Menu(l.t("Маршрут", "Route")) { TabRouteMenu(tab: tab) }
             }
