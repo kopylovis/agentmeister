@@ -168,7 +168,7 @@ struct InfoBar: View {
         if Demo.active, tab.spec.utility == nil, !tab.spec.terminal { return SessionContext.Usage(used: 62_000, size: 200_000) }
         return tab.header.usage(for: tab.sessionId)
     }
-    @State private var contextOpen = false
+    @State private var contextOpen = Demo.active && Demo.scene == "context-menu"
     @Environment(\.appearsActive) private var appearsActive
     @State private var qrOpen = Demo.active && Demo.scene == "remote-qr"
     @State private var phoneOpen = Demo.active && Demo.scene == "remote-choice"
@@ -535,6 +535,20 @@ struct CompactPopover: View {
     let usage: SessionContext.Usage
     let l: L
     let close: () -> Void
+    @AppStorage("contextPercent") private var showPercent = true
+    @State private var facts = ContextFacts()
+
+    /// "Autocompact около 367k · файл сессии 202 МБ"
+    private var details: String {
+        var parts: [String] = []
+        switch facts.compact {
+        case .at(let mark): parts.append(l.t("Autocompact около \(SessionContext.short(mark))", "Autocompact at about \(SessionContext.short(mark))"))
+        case .off: parts.append(l.t("Autocompact выключен", "Autocompact is off"))
+        case nil: break
+        }
+        if let file = facts.file { parts.append(l.t("файл сессии ", "session file ") + l.bytes(file)) }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         let used = SessionContext.short(usage.used)
@@ -544,6 +558,10 @@ struct CompactPopover: View {
                 Text(window.map { l.t("В контексте \(used) из \($0)", "\(used) of \($0) in context") }
                      ?? l.t("В контексте \(used) токенов", "\(used) tokens in context"))
                     .font(.system(size: 13, weight: .semibold))
+                if !details.isEmpty {
+                    Text(details).foregroundStyle(Ink.muted).monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if usage.over {
                     Text(l.t("Разговор пора сжать: длинный контекст дороже и хуже держит детали.",
                              "Time to condense: a long context costs more and keeps details worse."))
@@ -568,10 +586,27 @@ struct CompactPopover: View {
                     tab.slim(note: l.slimming, then: "/compact")
                 }
             }
+            if usage.percent != nil {
+                Divider()
+                Toggle(isOn: $showPercent) {
+                    Text(l.t("Отображать проценты", "Show percentage")).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+            }
         }
         .font(.system(size: 12))
         .padding(14)
         .frame(width: 340)
+        .task {
+            if Demo.active {
+                facts = ContextFacts(compact: .at(167_000), file: 5_100_000)
+                return
+            }
+            guard let session = tab.sessionId else { return }
+            let (spec, size) = (tab.spec, usage.size)
+            facts = await Task.detached(priority: .userInitiated) { ContextFacts.read(spec, session: session, size: size) }.value
+        }
     }
 
     private func option(_ title: String, _ command: String, _ detail: String, action: @escaping () -> Void) -> some View {

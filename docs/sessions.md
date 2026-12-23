@@ -44,7 +44,12 @@ whose records are left, each in its own window with `--resume`, the same mode, p
 - The window header shows the open tab: its title, then the folder, branch and route, Heads up notes and the tab's controls.
 - Every tab shows the country of its route next to the project, for example KZ, or direct. The tooltip has the full route.
 - A restart, another subscription, a switch to or from the proxy and strict mode ask first: what stops and which route comes
-  next. Enter cancels.
+  next. Esc cancels, Enter does nothing.
+- The tab's buttons in the header: phone, stay awake (a cup), context with its percentage, restart and route (two arrows). In
+  a narrow window the rarely used ones move to the "…" menu.
+- A click on the context opens the condense menu. It also shows the mark at which Claude Code condenses the conversation on
+  its own, the size of the session file and the "Show percentage" switch. The mark follows Claude Code's rules and your
+  `/autocompact` setting, so it is approximate.
 - When a session asks you something, an amber "2 waiting" button appears in the header. It lists who is waiting on this Mac,
   in other windows and on your other Macs, and which tabs have finished since you last looked. A permission request can be
   answered Yes or No right in the list. A long one opens in its tab first, so that you see all of it.
