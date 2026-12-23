@@ -401,10 +401,28 @@ def by_id(sid, meta=True):
     return out
 
 
+def without_copies(ss):
+    """Та же переписка бывает видна и по ссылке из папки другого проекта: остается сам файл. Ссылка без своего файла
+    в списке и два разных файла с одним id остаются как есть."""
+    def copy(s):
+        return s["link"] or os.path.islink(s["pdir"])
+
+    files = {os.path.realpath(s["path"]) for s in ss if not copy(s)}
+    return [s for s in ss if not copy(s) or os.path.realpath(s["path"]) not in files]
+
+
+def links_to(s):
+    """Ссылки на эту переписку из папок других проектов."""
+    if s["link"]:
+        return []
+    target = os.path.realpath(s["path"])
+    return [c for c in by_id(s["id"], meta=False) if c["link"] and c["target"] == target]
+
+
 def find(ss, prefix):
-    hits = [s for s in ss if s["id"].startswith(prefix.lower())]
+    hits = without_copies([s for s in ss if s["id"].startswith(prefix.lower())])
     if not hits:
-        hits = [s for s in ss if s["title"] == prefix]
+        hits = without_copies([s for s in ss if s["title"] == prefix])
     if len(hits) == 1:
         return hits[0]
     if hits:
@@ -414,7 +432,7 @@ def find(ss, prefix):
 
 
 def fast_session(sid):
-    for path in glob.glob(os.path.join(glob.escape(PROJECTS), "*", sid + ".jsonl")):
+    for path in sorted(glob.glob(os.path.join(glob.escape(PROJECTS), "*", sid + ".jsonl")), key=os.path.islink):
         pdir = os.path.dirname(path)
         data = claude_search.update(sid, path) if not os.path.islink(path) else None
         title = claude_search.title(sid, data) if data else ""
@@ -476,6 +494,7 @@ def delete(s, *, unanswered_only=False):
     if unanswered_only and (not same_transcript(s) or read_meta(s["path"])["answered"] is not False):
         return False
     require_idle(s)
+    links = links_to(s)
     paths = (s["path"], s["extra"])
     if unanswered_only:
         if not same_transcript(s):
@@ -485,12 +504,16 @@ def delete(s, *, unanswered_only=False):
         except FileNotFoundError:
             return False
         paths = (s["extra"],)
+    # ссылки на удаленную переписку никуда бы не вели
+    for link in links:
+        paths += (link["path"], link["extra"])
     for p in paths:
         if os.path.islink(p) or os.path.isfile(p):
             os.remove(p)
         elif os.path.isdir(p):
             shutil.rmtree(p)
-    remove_if_empty(s["pdir"])
+    for pdir in {s["pdir"], *(link["pdir"] for link in links)}:
+        remove_if_empty(pdir)
     forget_deleted_session(s)
     return True
 

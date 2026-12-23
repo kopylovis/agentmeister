@@ -423,6 +423,105 @@ class Misnamed(unittest.TestCase):
         self.assertEqual(r.stdout.split()[-1], "ok", r.stdout)
 
 
+class LinkCopies(unittest.TestCase):
+    """Ссылка на переписку в папке другого проекта: одна сессия, а не две с тем же id."""
+    LINKS = """
+        import shutil, session_store as s, claude_sessions as cs
+        sid, projects = ids["real"], os.path.dirname(pdir)
+        name = sid + ".jsonl"
+        path = os.path.join(pdir, name)
+        def link(folder):
+            os.makedirs(os.path.join(projects, folder))
+            for n in (name, sid):
+                os.symlink(os.path.join(pdir, n), os.path.join(projects, folder, n))
+            return os.path.join(projects, folder)
+        def run(*args):
+            sys.argv = ["sessions", *args]
+            try:
+                return cs.main()
+            except SystemExit as e:
+                return str(e)
+        linked = link("-linked")
+    """
+
+    def check(self, code):
+        r, _ = with_sessions(textwrap.dedent(self.LINKS) + textwrap.dedent(code))
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+    def test_id_and_title_find_the_file(self):
+        self.check("""
+            for arg in (sid, sid[:8], "Fixing"):
+                assert cs.lookup(arg)["path"] == path, arg
+            assert s.fast_session(sid)["path"] == path
+            import claude_proc
+            from unittest.mock import patch
+            both = [os.path.join(linked, name), path]
+            for found in (both, both[::-1]):  # порядок папок у glob любой
+                with patch.object(claude_proc.glob, "glob", return_value=found):
+                    assert claude_proc.session_path(sid) == path
+            os.symlink(pdir, os.path.join(projects, "-whole-folder"))
+            assert cs.lookup(sid)["path"] == path
+        """)
+
+    def test_link_without_its_file_and_two_files_stay_as_they_were(self):
+        self.check("""
+            other = os.path.join(projects, "-other")
+            os.makedirs(other)
+            shutil.copyfile(path, os.path.join(other, name))
+            assert sid in run("rm", sid, "-y"), "two different files must not be guessed"
+            assert os.path.isfile(path) and os.path.isfile(os.path.join(other, name))
+            os.remove(os.path.join(other, name))
+            outside = os.path.join(os.environ["HOME"], "kept.jsonl")
+            os.rename(path, outside)
+            os.remove(os.path.join(linked, name))
+            os.symlink(outside, os.path.join(linked, name))
+            assert cs.lookup(sid)["path"] == os.path.join(linked, name)
+            assert run("rm", sid, "-y") == 0 and os.path.isfile(outside)
+        """)
+
+    def test_rm_takes_only_its_own_links_along(self):
+        self.check("""
+            foreign = os.path.join(projects, "-foreign")
+            os.makedirs(foreign)
+            keep = os.path.join(os.environ["HOME"], "keep.jsonl")
+            shutil.copyfile(path, keep)
+            assert run("rm", sid, "-y") == 0
+            assert not os.path.lexists(path) and not os.path.exists(linked)
+            os.symlink(keep, os.path.join(foreign, name))
+            shutil.copyfile(keep, path)
+            s.delete(next(x for x in s.by_id(sid) if not x["link"]))
+            assert os.path.exists(os.path.join(foreign, name)), "a link to another file stays"
+        """)
+
+    def test_mv_redirects_the_links(self):
+        self.check("""
+            dest = os.path.join(os.path.dirname(proj), "moved")
+            os.makedirs(dest)
+            target = os.path.join(projects, s.encode(dest))
+            assert run("mv", sid, dest) == 0
+            assert os.path.isfile(os.path.join(target, name)) and not os.path.lexists(path)
+            assert os.readlink(os.path.join(linked, name)) == os.path.join(target, name)
+            assert os.path.isfile(os.path.join(linked, sid, "subagents", "a.jsonl"))
+        """)
+
+    def test_mv_into_the_folder_of_the_link(self):
+        self.check("""
+            dest = os.path.join(os.path.dirname(proj), "moved")
+            os.makedirs(dest)
+            target = link(s.encode(dest))
+            assert run("mv", sid, dest) == 0
+            for n in (name, sid):
+                assert os.path.exists(os.path.join(target, n)) and not os.path.islink(os.path.join(target, n)), n
+            assert not os.path.lexists(path)
+            assert os.path.isfile(os.path.join(linked, name))
+            # чужой файл с тем же id переносу мешает по-прежнему
+            os.makedirs(pdir, exist_ok=True)
+            with open(path, "w") as f:
+                f.write("{}")
+            assert "id" in str(run("mv", sid, proj)), "a real file in the way"
+        """)
+
+
 class Lookup(unittest.TestCase):
     def test_by_id_matches_load(self):
         r, _ = with_sessions("""

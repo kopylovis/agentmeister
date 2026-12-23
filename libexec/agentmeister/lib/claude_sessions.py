@@ -14,7 +14,7 @@ from mac_files import RENAME_EXCL, rename_with_flags
 from mnrhlib import HOME, LOCAL_CLI, confirm, has_flag, paint, projects, tilde, tr, write_json  # noqa: E402
 from menu import Quit, Screen, facts as fact_lines, pick  # noqa: E402
 from session_store import (PROJECTS, UUID, ago, by_id, clip, decode, delete, encode, find, forget_deleted_session, fmt_size, folder,  # noqa: E402
-                           is_junk, load, misnamed_home, offline, remove_if_empty, require_idle, rewrite, running_ids, SessionInUse, tree_size)
+                           is_junk, links_to, load, misnamed_home, offline, remove_if_empty, require_idle, rewrite, running_ids, SessionInUse, tree_size)
 import claude_search  # noqa: E402
 
 
@@ -139,7 +139,13 @@ def move(s, dest):
         return
     target = os.path.join(tdir, s["id"] + ".jsonl")
     extra = os.path.join(tdir, s["id"])
-    if any(os.path.lexists(path) for path in (target, extra)):
+    # {ссылка: новое место}: ссылки из папок других проектов ведут на файлы, которые сейчас уедут
+    links = {link: new for copy in links_to(s) for link, old, new in ((copy["path"], s["path"], target),
+                                                                       (copy["extra"], s["extra"], extra))
+             if os.path.islink(link) and os.path.realpath(link) == os.path.realpath(old)}
+    # ссылка в самой папке назначения уступает место файлу, на который ведет
+    replaced = [path for path in (target, extra) if links.pop(path, None)]
+    if any(os.path.lexists(path) and path not in replaced for path in (target, extra)):
         sys.exit(tr(f"agentmeister sessions: в {tilde(tdir)} уже есть файлы с таким id",
                     f"agentmeister sessions: {tilde(tdir)} already has files with this id"))
     os.makedirs(tdir, exist_ok=True)
@@ -167,6 +173,10 @@ def move(s, dest):
                         "agentmeister sessions: the session files changed during the move"))
 
         with ExitStack() as rollback:
+            for path in replaced:
+                saved = os.path.join(staging, "link-" + os.path.basename(path))
+                os.rename(path, saved)
+                rollback.callback(os.rename, saved, path)
             if sidecar_state:
                 rename_with_flags(staged_extra, extra, RENAME_EXCL)
                 rollback.callback(os.rename, extra, staged_extra)
@@ -179,6 +189,12 @@ def move(s, dest):
             os.unlink(source)
             rollback.pop_all()
     remove_if_empty(s["pdir"])
+    for link, new in links.items():
+        try:
+            os.unlink(link)
+            os.symlink(new, link)
+        except OSError:
+            pass  # битую ссылку уберет sessions clean
     print(tr(f"Перенесено: {tilde(s['cwd'])} → {tilde(dest)}", f"Moved: {tilde(s['cwd'])} → {tilde(dest)}")
           + (tr(f", cwd переписан в {changed} строках", f", cwd rewritten in {changed} lines") if changed else ""))
     print(paint(tr(f"Продолжить: agentmeister sessions resume {s['id']}",
