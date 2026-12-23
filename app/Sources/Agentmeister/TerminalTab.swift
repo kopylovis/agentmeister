@@ -209,6 +209,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
             edits = []
             Workspace.main?.save()
         }
+        // вкладка ждала свободного агента, а перезапустилась раньше (сменили маршрут, сжали): второй раз не нужно
+        if pendingRestart?.phase == .ready { pendingRestart = nil }
         exitCode = nil
         commandFailed = nil
         running = true

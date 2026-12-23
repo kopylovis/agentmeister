@@ -78,9 +78,13 @@ extension Question {
     }
 
     /// Перезапуск сразу нескольких свободных вкладок после обновления агента.
-    static func several(_ titles: [String], _ l: L) -> Question {
-        Question(title: l.t("Перезапустить вкладки: \(titles.count)?", "Restart \(titles.count) tab(s)?"),
-                        text: RunningWork.list(titles, l) + ". " + l.t("Сессии продолжатся с того же места.", "The sessions pick up where they left off."),
+    @MainActor static func several(_ tabs: [(title: String, work: RunningWork)], _ l: L) -> Question {
+        let work = tabs.filter { !$0.work.isEmpty }
+        return Question(title: l.t("Перезапустить вкладки: \(tabs.count)?", "Restart \(tabs.count) tab(s)?"),
+                        text: RunningWork.list(tabs.map(\.title), l) + ".\n\n"
+                            + (work.isEmpty ? "" : l.t("Остановится:", "This stops:") + "\n" + AppDelegate.describe(work, l) + "\n\n")
+                            + l.t("Сессии продолжатся с того же места. Если агент занят, вкладка перезапустится, когда он освободится.",
+                                  "The sessions pick up where they left off. If an agent is busy, its tab restarts once it is free."),
                         button: l.t("Перезапустить", "Restart"))
     }
 
@@ -124,6 +128,26 @@ extension TerminalTab {
 
     /// Перезапуск по кнопке, из меню, по ⌘R и из палитры: всегда после вопроса.
     func askRestart() { ask(.restart) { self.restartPreferred() } }
+
+    /// Перезапустить вкладки, где агент был свободен. Список собран, когда рисовался лист, и с тех пор кто-то из них мог
+    /// начать работать: такая вкладка ждет, пока агент освободится, поэтому об ответе вопрос не говорит.
+    static func askRestart(_ tabs: [TerminalTab]) {
+        Question.later {
+            let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
+            let stops: @MainActor () -> [(title: String, work: RunningWork)] = {
+                tabs.filter { !$0.closed }.map { tab in
+                    let work = RunningWork(tab)
+                    return (tab.title, RunningWork(agents: work.agents, commands: work.commands))
+                }
+            }
+            let total: @MainActor () -> RunningWork = {
+                let work = stops().map(\.work)
+                return RunningWork(agents: work.flatMap(\.agents), commands: work.flatMap(\.commands))
+            }
+            guard !stops().isEmpty, RunningWork.agreed(to: total(), now: { total() }, ask: { _ in confirm(.several(stops(), l)) }) else { return }
+            tabs.forEach { $0.restartOnceFree() }
+        }
+    }
 
     func askProxy() { ask(.proxy) { self.switchRoute(direct: false) } }
 

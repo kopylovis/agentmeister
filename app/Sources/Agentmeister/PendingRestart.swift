@@ -40,6 +40,13 @@ extension TerminalTab {
         runner.enqueue(.claude, route: BrowserRoute.updates(Backend.main?.state.proxy, tab: own))
     }
 
+    /// Перезапустить, как только агент свободен. Занятая вкладка ждет с тем же баннером, что после обновления.
+    func restartOnceFree() {
+        guard !closed, pendingRestart == nil else { return }
+        pendingRestart = PendingRestart(phase: .ready)
+        restartWhenFree()
+    }
+
     /// Передумали: сессия работает дальше на прежней версии. Скачивание, которого ждет еще кто-то, не трогаем.
     func cancelRestart(runner: AgentUpdateRunner = .shared) {
         guard let pending = pendingRestart else { return }
@@ -89,7 +96,8 @@ extension TerminalTab {
     }
 
     private var restartHold: PendingRestart.Hold? {
-        let empty = view.terminalContentSnapshot(region: .history(maximumScrollbackRows: -1)).map(Self.promptEmpty) ?? true
+        // черновик узнаем по строке ввода Claude Code, у других агентов она выглядит иначе
+        let empty = spec.agent != .claude || view.terminalContentSnapshot(region: .history(maximumScrollbackRows: -1)).map(Self.promptEmpty) ?? true
         return PendingRestart.hold(running: running, busy: AppDelegate.isBusy(self), status: status, promptEmpty: empty)
     }
 
