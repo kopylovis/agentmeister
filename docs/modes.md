@@ -70,7 +70,8 @@ and Delete clear a Claude Code input in one quick Ctrl+G round.
 
 ⌘E in a Claude Code or Codex tab (the key can be changed in Settings) opens the input line in a plain macOS text editor
 instead of vim, with the mouse, ⌘A, ⌘Z and ⌘F. Done (⌘↩) puts the text back into the input, unless the input changed
-meanwhile (then the window asks). Cancel (Esc) keeps it as it was. "Use Selection for Find" moved to ⌥⌘E.
+meanwhile (then the window asks). Cancel (Esc) keeps it as it was. If you edited the text, closing the window, quitting
+the app or restarting it from the menu asks before throwing the edit away. "Use Selection for Find" moved to ⌥⌘E.
 
 Claude Code waits for its editor doing nothing else, so the window does not hold it. The text is taken and given back
 in two quick Ctrl+G rounds, and the agent keeps working while the window is open. Claude Code expands

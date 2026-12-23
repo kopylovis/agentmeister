@@ -55,7 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Выход останавливает всех агентов. Если кто-то из них может сейчас работать, сначала спрашиваем.
     @MainActor
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if quitConfirmed || Self.restarting { return .terminateNow }
+        if Self.restarting { return .terminateNow }
+        guard InputEditorWindow.mayQuit() else {
+            quitConfirmed = false
+            return .terminateCancel
+        }
+        if quitConfirmed { return .terminateNow }
         let work = Self.runningWork()
         if work.isEmpty || Self.confirmQuit(work) { return .terminateNow }
         if !NSApp.windows.contains(where: Self.isMain) { stayWithoutWindows = true }

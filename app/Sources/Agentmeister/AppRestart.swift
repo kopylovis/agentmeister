@@ -50,7 +50,7 @@ extension AppDelegate {
                                 option: replaced ? nil : l.t("Очистить кэш (индекс поиска, список сессий, кэш приложения)",
                                                              "Clear the cache (search index, session list, app cache)"))
         let answer = question.askWithOption()
-        guard answer.agreed else { return }
+        guard answer.agreed, InputEditorWindow.mayQuit() else { return }
         if answer.option { AppCache.clear() }
         restarting = true
         relaunch()
