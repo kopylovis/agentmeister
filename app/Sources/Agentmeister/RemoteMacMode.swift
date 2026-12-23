@@ -64,6 +64,17 @@ final class RemoteMacMode: ObservableObject {
     /// То же для первого запроса в листе новой сессии.
     @Published private(set) var translateNewRequests = 0
     private var files: [String: RemoteAttachments] = [:]
+    /// Файлы вкладок, поле которых после возвращения к этому Mac еще не открывали.
+    private var heldFiles: [String: [RemoteAttachments.Item]] = [:]
+
+    /// Неотправленное на Mac, от которого ушли. Только в памяти и по phoneId: после нового сопряжения это уже другой Mac.
+    private struct Unsent {
+        var drafts: [String: String]
+        var inserted: [String: HeadsUpData.Entry]
+        var files: [String: [RemoteAttachments.Item]]
+        var unanswered: [String: (req: String, at: Date)]
+    }
+    private var unsent: [String: Unsent] = [:]
 
     private let store: RemoteMacStore
     private let dial: RelayDialer
@@ -135,6 +146,7 @@ final class RemoteMacMode: ObservableObject {
         do {
             macs = try store.load()
             listBroken = false
+            unsent = unsent.filter { left in macs.contains { $0.phoneId == left.key } }
         } catch {
             macs = []
             listBroken = true
@@ -183,6 +195,12 @@ final class RemoteMacMode: ObservableObject {
     private func attach(_ s: RemoteMacSession) {
         detach()
         session = s
+        if let left = unsent.removeValue(forKey: s.mac.phoneId) {
+            drafts = left.drafts
+            inserted = left.inserted
+            heldFiles = left.files
+            s.unanswered = left.unanswered
+        }
         s.onAlert = { [weak self, weak s] message in
             guard let self, let s else { return }
             let mac = self.fresh(s.mac)
@@ -290,6 +308,10 @@ final class RemoteMacMode: ObservableObject {
     private var sessionWatch: Set<AnyCancellable> = []
 
     private func detach() {
+        if let session {
+            let items = heldFiles.merging(files.mapValues { $0.take() }) { $1 }.filter { !$0.value.isEmpty }
+            unsent[session.mac.phoneId] = Unsent(drafts: drafts, inserted: inserted, files: items, unanswered: session.unanswered)
+        }
         sessionWatch = []
         session?.onAlert = { _ in }
         session?.onScreen = { _ in }
@@ -302,8 +324,8 @@ final class RemoteMacMode: ObservableObject {
         known = []
         drafts = [:]
         inserted = [:]
-        files.values.forEach { $0.stop() }
         files = [:]
+        heldFiles = [:]
         opening = nil
         closing = nil
         review = nil
@@ -471,9 +493,10 @@ final class RemoteMacMode: ObservableObject {
     /// Файлы к запросу этой вкладки.
     func attachments(_ tab: String, _ session: RemoteMacSession) -> RemoteAttachments {
         if let a = files[tab] { return a }
-        let a = RemoteAttachments(session: session, place: .tab(tab))
         // чужой сеанс: вид еще рисуется, а окно уже ушло от этого Mac
-        if session === self.session { files[tab] = a }
+        guard session === self.session else { return RemoteAttachments(session: session, place: .tab(tab)) }
+        let a = RemoteAttachments(session: session, place: .tab(tab), items: heldFiles.removeValue(forKey: tab) ?? [])
+        files[tab] = a
         return a
     }
 

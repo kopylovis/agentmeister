@@ -56,7 +56,8 @@ final class RemoteMacSession: ObservableObject {
     /// Отправленное в поток, которое тот Mac еще не подтвердил, и кто ждет места. Только у Mac, который подтверждает.
     private var webOut: [Int: (window: Int, unacked: Int, next: (() -> Void)?)] = [:]
     /// Просьбы без ответа: что просили -> номер и когда. Дольше десяти минут не помним: это уже новая просьба.
-    private var unanswered: [String: (req: String, at: Date)] = [:]
+    /// Окно ушло от этого Mac и вернулось: следующий сеанс получает их от прежнего.
+    var unanswered: [String: (req: String, at: Date)] = [:]
     static let unansweredFor: TimeInterval = 600
     /// Последний полученный экран и его метка.
     private var lastScreen: (tab: String, hash: String, screen: RemoteScreen)?

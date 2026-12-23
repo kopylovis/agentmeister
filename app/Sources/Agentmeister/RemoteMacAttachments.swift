@@ -35,9 +35,24 @@ final class RemoteAttachments: ObservableObject {
     private weak var session: RemoteMacSession?
     private var current: (id: UUID, job: Task<Void, Never>)?
 
-    init(session: RemoteMacSession, place: Place) {
+    /// items: файлы, с которыми от этого Mac ушли. Готовые уже лежат там, недошедшие уходят заново.
+    init(session: RemoteMacSession, place: Place, items: [Item] = []) {
         self.session = session
         self.place = place
+        self.items = items
+        pump()
+    }
+
+    /// Забрать файлы перед уходом от того Mac: сеанс кончается, и отправка вместе с ним.
+    func take() -> [Item] {
+        let left = items.map { item in
+            guard case .sending = item.state else { return item }
+            var item = item
+            item.state = .waiting
+            return item
+        }
+        stop()
+        return left
     }
 
     var allReady: Bool { paths.count == items.count }

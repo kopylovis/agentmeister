@@ -1628,6 +1628,55 @@ private func uploadsDir(_ net: Net) -> String {
     #expect(RemoteAttachments.compose("", paths: ["/a"]) == "/a" && RemoteAttachments.compose(" как есть ", paths: []) == " как есть ")
 }
 
+/// Ушли к себе и вернулись: недописанный запрос, файлы и номер просьбы без ответа на месте. Забыли Mac или сопрягли
+/// заново: ничего от него не осталось.
+@MainActor
+@Test func remoteMacKeepsUnsentPromptsWhenYouLeave() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys), dir = uploadsDir(net)
+    let here = URL(fileURLWithPath: NSTemporaryDirectory() + "remote-mac-files-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: here, withIntermediateDirectories: true)
+    defer { [dir, here.path].forEach { try? FileManager.default.removeItem(atPath: $0) } }
+    let mac = try await paired(net, keys)
+    try m.save(mac)
+    m.enter(mac)
+    defer { m.leave() }
+    try await until("вкладки") { m.connected && m.selected == "a" }
+    let ready = here.appendingPathComponent("a.log"), late = here.appendingPathComponent("b.log")
+    try Data("лог".utf8).write(to: ready)
+    try Data("второй".utf8).write(to: late)
+    let files = m.attachments("a", try #require(m.session))
+    files.add([ready])
+    try await until("файл") { files.allReady }
+    let path = files.paths[0]
+    m.drafts = ["a": "почини вебхуки"]
+    // второй файл в пути, а запрос другой вкладки остался без ответа
+    net.mute = true
+    files.add([late])
+    m.session?.unanswered["send x"] = ("r1", net.t)
+    m.leave()
+    #expect(m.drafts.isEmpty && files.items.isEmpty)
+    net.mute = false
+
+    m.enter(mac)
+    #expect(m.drafts == ["a": "почини вебхуки"] && m.session?.unanswered["send x"]?.req == "r1")
+    try await until("вкладки снова") { m.connected && m.selected == "a" }
+    let again = m.attachments("a", try #require(m.session))
+    #expect(again !== files && again.items.map(\.name) == ["a.log", "b.log"] && again.paths.first == path)
+    try await until("второй файл") { again.allReady }
+
+    // от другого Mac здесь ничего не видно
+    func nothing() throws -> Bool { try m.drafts.isEmpty && m.attachments("a", try #require(m.session)).items.isEmpty }
+    var other = mac
+    other.mailbox = "другой"
+    other.phoneId = "другой"
+    m.enter(other)
+    #expect(try nothing())
+    m.leave()
+    try m.forget(mac)
+    m.enter(mac)
+    #expect(try nothing())
+}
+
 @Test func remoteAttachmentsTakeFilesAndImagesButLeaveText() throws {
     let board = NSPasteboard(name: .init("agentmeister-test-" + UUID().uuidString))
     defer { board.releaseGlobally() }

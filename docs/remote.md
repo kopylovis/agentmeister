@@ -149,7 +149,8 @@ the break is on the part that didn't answer.
 
 You see the tabs and their screens, send prompts, answer questions, plans and permission requests, and open, resume
 and close sessions. New sessions go through that Mac's proxy or directly, files and translation work in the first prompt too. Terminal tabs are view-only. The screen refreshes as
-soon as the agent prints something.
+soon as the agent prints something. If you go back to this Mac, unsent prompts and their files wait for you to return,
+until you quit the app.
 
 Files up to 100 MB go with the prompt. Paste them with ⌘V, drop them on the tab or use the paperclip. The file is
 copied to the other Mac, and the agent gets its path there. ⌘⇧T translates the prompt with that Mac's key. "Edit"
