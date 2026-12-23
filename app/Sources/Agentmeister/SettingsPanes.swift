@@ -1483,23 +1483,35 @@ struct ShortcutsPane: View {
 
     var l: L { L(settings.state.lang) }
 
-    private enum Row {
+    enum Row {
         case action(ShortcutAction)
         case fixed(String, String)
+
+        var action: ShortcutAction? {
+            if case .action(let action) = self { return action }
+            return nil
+        }
+    }
+
+    /// Две группы строк. Каждое действие ShortcutAction должно быть в одной из них (ShortcutsPaneTests): сочетание
+    /// действия без строки нельзя ни поменять, ни отдать другому.
+    static func groups(_ l: L) -> [(title: String, rows: [Row])] {
+        [(l.t("Сессии и вкладки", "Sessions and tabs"), [
+            .action(.newSession), .action(.newTab), .action(.newTerminal), .action(.closeTab), .action(.nextTab),
+            .action(.previousTab), .fixed(l.t("Вкладка 1–9", "Tab 1–9"), "⌘1…9"), .action(.waitingTab),
+            .action(.previousPrompt), .action(.nextPrompt), .action(.restart), .action(.parallel),
+        ]),
+        (l.t("Окна и инструменты", "Windows and tools"), [
+            .action(.palette), .action(.library), .action(.usage), .action(.ask), .action(.shot), .action(.editInput),
+            .action(.translateInput), .action(.inspector), .action(.sidebar), .action(.browser), .action(.showApp),
+            .fixed(l.t("Настройки", "Settings"), "⌘,"), .fixed(l.t("Закрыть Agentmeister", "Quit Agentmeister"), "⌘Q"),
+        ])]
     }
 
     var body: some View {
         PaneTitle(l.t("Горячие клавиши", "Shortcuts"))
         HStack(alignment: .top, spacing: 16) {
-            group(l.t("Сессии и вкладки", "Sessions and tabs"), [
-                .action(.newSession), .action(.newTab), .action(.closeTab), .action(.nextTab), .action(.previousTab),
-                .fixed(l.t("Вкладка 1–9", "Tab 1–9"), "⌘1…9"), .action(.waitingTab), .action(.restart), .action(.parallel),
-            ])
-            group(l.t("Окна и инструменты", "Windows and tools"), [
-                .action(.palette), .action(.library), .action(.usage), .action(.ask), .action(.shot), .action(.inspector),
-                .action(.sidebar), .action(.browser), .action(.showApp),
-                .fixed(l.t("Настройки", "Settings"), "⌘,"), .fixed(l.t("Закрыть Agentmeister", "Quit Agentmeister"), "⌘Q"),
-            ])
+            ForEach(Self.groups(l), id: \.title) { group($0.title, $0.rows) }
         }
         Toggle(l.t("Показывать Agentmeister из любого приложения по ", "Show Agentmeister from any app with ") + showAppLabel, isOn: $showHotKey)
             .onChange(of: showHotKey) { HotKey.shared.apply() }
