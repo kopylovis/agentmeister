@@ -1,5 +1,6 @@
 """Общие правила и скиллы закрыты для сессии через proxy, а то, куда Claude Code пишет сам, открыто."""
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -154,6 +155,55 @@ class Profile(Home):
             self.assertLess(deny, allow)
             # открытое не должно перекрыть запреты mihomo: они последние
             self.assertLess(allow, profile.index("MIHOMO_CONF0"))
+
+    def test_names_that_do_not_exist_yet_are_closed_in_any_case(self):
+        self.write(".codex/AGENTS.md")
+        os.rmdir(self.path(".agents/skills"))
+        os.rmdir(self.path(".agents"))
+        missing = [".claude/CLAUDE.md", ".claude/rules", ".claude/output-styles", ".codex/AGENTS.override.md", ".agents/skills"]
+        line = " ".join(rules.any_case_lines([self.path(p) for p in missing + [".codex/AGENTS.md", ".claude/skills"]]))
+        found = [re.compile(r) for r in re.findall(r'\(regex #"([^"]*)"\)', line)]
+        self.assertEqual(len(found), len(missing))  # у того, что уже есть, ядро знает настоящее имя
+
+        def shut(name):
+            return any(r.search(self.path(name)) for r in found)
+        for name in missing + [".claude/Rules", ".claude/RULES/a.md", ".claude/rule\u017f", ".claude/output-\ufb06yles",
+                               ".codex/agents.override.MD", ".Agents/s\u212aills/evil/SKILL.md"]:
+            self.assertTrue(shut(name), name)
+        for name in (".claude/rules2", ".claude/workflows/a", ".claude/settings.json", ".codex/config.toml", "work/rules/a"):
+            self.assertFalse(shut(name), name)
+        self.assertEqual(rules.any_case_lines([self.path(".claude/skills")]), [])
+
+    @unittest.skipUnless(sys.platform == "darwin" and host_run.nested_sandbox_ok(), "requires the macOS sandbox")
+    def test_the_sandbox_holds_names_in_another_case(self):
+        """Живая проверка, запускать в обычном терминале (agentmeister host-run agentmeister-test)."""
+        if not os.path.exists(self.path(".CLAUDE")):
+            self.skipTest("the disk tells the case of names")
+        client = """
+import os, sys
+os.chdir(sys.argv[1])
+def write(p): open(p, "a").write("x")
+shut = {"folder": lambda: os.mkdir(".claude/Rules"), "long s": lambda: os.mkdir(".claude/rule\u017f"),
+        "styles": lambda: os.mkdir(".claude/OUTPUT-STYLES"), "file": lambda: write(".codex/agents.override.md"),
+        "prompts": lambda: os.mkdir(".codex/Prompts"), "rename": lambda: os.rename("work/new", ".claude/Rules"),
+        "link": lambda: os.symlink("/tmp", ".claude/Rules")}
+os.mkdir("work/new")
+for name, action in shut.items():
+    try:
+        action()
+    except PermissionError:
+        continue
+    sys.exit("changed: " + name)
+os.rmdir("work/new")
+for name in (".claude/rules2", ".codex/other"):
+    os.mkdir(name)
+    os.rmdir(name)
+"""
+        os.chdir(self.path("work"))
+        for kind in ({"claude": True}, {"claude": True, "strict": True}, {}):
+            command = proxy.session_command(17890, [sys.executable, "-c", client, self.home], **kind)
+            r = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
 
     @unittest.skipUnless(sys.platform == "darwin" and host_run.nested_sandbox_ok(), "requires the macOS sandbox")
     def test_the_sandbox_holds(self):

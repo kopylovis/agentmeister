@@ -129,6 +129,7 @@ class Migrate(unittest.TestCase):
             params = dict(a.split("=", 1) for a in command if a.startswith("MIHOMO_NEW"))
             self.assertEqual(list(params.values()), new)
             self.assertIn('(deny file-write* file-link (subpath (param "MIHOMO_NEW0"))', command[command.index("-p") + 1])
+            self.assertIn('(deny file-write* file-link (regex #"^', command[command.index("-p") + 1])
             # 65 дала бы ошибка в профиле, 71 дает вложенная песочница
             self.assertIn(subprocess.run(command, capture_output=True, timeout=10).returncode, (0, 71))
         os.makedirs(new[0])
@@ -142,7 +143,8 @@ class Migrate(unittest.TestCase):
 import os, sys
 os.chdir(sys.argv[1])
 attempts = {"config": lambda: os.makedirs(".config/agentmeister/proxy"), "link": lambda: os.symlink("/tmp", ".config/agentmeister"),
-            "state": lambda: open(".local/state/agentmeister/x", "w"), "rename": lambda: os.rename("other", ".config/agentmeister")}
+            "state": lambda: open(".local/state/agentmeister/x", "w"), "rename": lambda: os.rename("other", ".config/agentmeister"),
+            "another case": lambda: os.mkdir(".config/AgentMeister")}
 os.mkdir("other")
 for name, action in attempts.items():
     try:
