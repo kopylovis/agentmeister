@@ -44,12 +44,33 @@ final class AuthFlow: ObservableObject {
     @Published var busy = false
     /// Терминал входа виден, если агент не открыл страницу или вход не прошел.
     @Published var showOutput = false
-    /// Аккаунт до входа и после: "Сменить аккаунт" проходит, только когда вход сменился или команда вышла с 0.
+    /// Аккаунт сейчас, по последнему app-state settings.
     @Published var info: SettingsData.Agent?
-    private var before: SettingsData.Agent?
-    private var finished = false
+    private var attempt = Attempt()
     private var startedAt = Date()
     private var watchdog: Timer?
+
+    /// Одна попытка входа: какой аккаунт был перед ней и вышла ли команда входа с 0. По ним видно, прошел ли вход:
+    /// "Другой аккаунт" открывают, когда вход уже есть.
+    struct Attempt {
+        private(set) var before: SettingsData.Agent?
+        var finished = false
+
+        /// Новая попытка сравнивает с аккаунтом, который есть сейчас, а не с тем, что был до первого входа. now nil,
+        /// когда состояние не прочиталось: тогда остается прежний.
+        mutating func start(from now: SettingsData.Agent?) {
+            if let now { before = now }
+            finished = false
+        }
+
+        /// Прошел ли вход. Без аккаунта до попытки сравнивать не с чем: ждем, пока команда входа выйдет сама.
+        func passed(_ now: SettingsData.Agent?) -> Bool {
+            guard let now, now.signedIn == true else { return false }
+            if finished { return true }
+            guard let before else { return false }
+            return before.signedIn != true || now.email != before.email || now.plan != before.plan
+        }
+    }
 
     init(agent: LaunchSpec.Agent) {
         self.agent = agent
@@ -61,8 +82,8 @@ final class AuthFlow: ObservableObject {
         // маршрут новых сессий этого агента. "Напрямую" и "спрашивать" вход мимо proxy сам не выбирает
         route = BrowserRoute(via: backend?.state.defaultSubscription(agent == .claude ? .claude : .codex))
         let data = await backend?.settings()
-        before = agent == .claude ? data?.claude : data?.codex
-        info = before
+        info = agent == .claude ? data?.claude : data?.codex
+        attempt.start(from: info)
     }
 
     /// Команда входа. Ключ Anthropic Console Claude Code получает только своим входом в Console, вставленный
@@ -82,7 +103,7 @@ final class AuthFlow: ObservableObject {
         stop()
         problem = nil
         url = nil
-        finished = false
+        attempt.start(from: info)
         showOutput = false
         startedAt = Date()
         let proxy = ProxyBrowser.shared.proxy
@@ -115,7 +136,7 @@ final class AuthFlow: ObservableObject {
 
     private func exited(_ code: Int32?) {
         if code == 0 {
-            finished = true
+            attempt.finished = true
             Task { await check() }
         } else {
             problem = .exited(code ?? -1)
@@ -179,8 +200,7 @@ final class AuthFlow: ObservableObject {
         busy = false
         let now = agent == .claude ? data?.claude : data?.codex
         info = now
-        let changed = before?.signedIn != true || now?.email != before?.email || now?.plan != before?.plan
-        if now?.signedIn == true && (finished || changed) {
+        if attempt.passed(now) {
             problem = nil
             showOutput = false
             watchdog?.invalidate()
@@ -207,7 +227,7 @@ final class AuthFlow: ObservableObject {
             key = ""
             busy = false
             if code == 0 {
-                finished = true
+                attempt.finished = true
                 await check()
             } else {
                 problem = .key(code, tail)
