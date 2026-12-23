@@ -410,11 +410,23 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     }
 
     /// Через mihomo, но без песочницы: brew upgrade распаковывает в своей песочнице macOS, а вложенную macOS не дает.
-    /// Имя подписки проверено при выборе: строчные латинские буквы, цифры и дефис, кавычки не нужны.
+    /// Имя подписки проверено при выборе: строчные латинские буквы, цифры и дефис, кавычки не нужны. Пусто у прямого.
+    nonisolated private static func updateProxy(_ route: BrowserRoute) -> [String] {
+        if route == .direct { return [] }
+        let via = route.via.flatMap { $0.range(of: "^[a-z][a-z0-9-]{0,19}$", options: .regularExpression) != nil ? ["--via", $0] : nil } ?? []
+        return ["proxy", "run", "--no-sandbox"] + via + ["--"]
+    }
+
     nonisolated private static func updateProxy(_ route: BrowserRoute, _ am: String) -> String {
-        if route == .direct { return "" }
-        let via = route.via.flatMap { $0.range(of: "^[a-z][a-z0-9-]{0,19}$", options: .regularExpression) != nil ? "--via \($0) " : nil } ?? ""
-        return "\(am) proxy run --no-sandbox \(via)-- "
+        let run = updateProxy(route)
+        return run.isEmpty ? "" : am + " " + run.joined(separator: " ") + " "
+    }
+
+    /// Аргументы agentmeister для установки агента. Она качает с тех же адресов, что и обновление, поэтому идет тем же
+    /// маршрутом (BrowserRoute.updates): напрямую curl и brew там, где сайт агента закрыт, ничего не скачают.
+    nonisolated static func installArguments(_ agent: LaunchSpec.Agent, route: BrowserRoute) -> [String] {
+        let install = ["--harness", agent.rawValue, "install"]
+        return route == .direct ? install : updateProxy(route) + [LoginEnvironment.agentmeister] + install
     }
 
     /// Смена канала обновлений Claude Code (agentmeister agent-update --channel claude stable|latest). У Homebrew она
