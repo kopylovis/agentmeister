@@ -1561,8 +1561,8 @@ final class FakeApprovals: RemoteApprovalSource {
 @Test func remoteScreenDropsAClaudeComposerWithTheSessionNameInItsRule() {
     let rule = String(repeating: "─", count: 40)
     // как на телефоне: имя сессии в верхней черте, хвост черты перенесен отдельной строкой, выше старые черты
-    let lines = ["✳ Imagining… (1m 41s)", "  ⎿  Tip: Use /btw", "", rule, rule, rule + " monorax-fixes", "─", "❯ ", rule,
-                 "  Opus 5.5 high · monorax-fixes", "  ▶▶ auto mode on"]
+    let lines = ["✳ Imagining… (1m 41s)", "  ⎿  Tip: Use /btw", "", rule, rule, rule + " recipes-fixes", "─", "❯ ", rule,
+                 "  Opus 5.5 high · recipes-fixes", "  ▶▶ auto mode on"]
     #expect(RemoteInput.composerStart(lines, agent: "claude") == 3)
     var labeled = ["⏺ Готово", rule + " fixes ─", "❯ draft text", rule, "  Opus 5.5"]
     #expect(RemoteInput.composerStart(labeled, agent: "claude") == 1)
@@ -1575,7 +1575,7 @@ final class FakeApprovals: RemoteApprovalSource {
     // как на телефоне во время хода: подсказка в поле на две строки и строка состояния в три
     let ori = ["  └ ✓ shell find Assets -name \"*.prefab\"", "", ":. Working…", rule,
                "❯ Enter to steer · Tab to queue follow-up · Esc", "  to interrupt", rule,
-               " nemotron-3-ultra-550b-a55b:free · high · running", " │ monorax-fixes", " 62k/1M (6%) · $0.00 · online"]
+               " nemotron-3-ultra-550b-a55b:free · high · running", " │ recipes-fixes", " 62k/1M (6%) · $0.00 · online"]
     #expect(RemoteInput.composerStart(ori, agent: "ori") == 3)
 }
 

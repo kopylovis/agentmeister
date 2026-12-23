@@ -68,7 +68,7 @@ agentmeister
 ```
 
 Формула ставит заодно mihomo для `agentmeister -x` и `am`, короткое имя для `agentmeister`. `am` без аргументов
-открывает то же меню, `am kcalm`, `am ps`, `am proxy` работают так же. Если `am` нет, его ставит
+открывает то же меню, `am orbit`, `am ps`, `am proxy` работают так же. Если `am` нет, его ставит
 `agentmeister alias on` или пункт "Короткое имя am" в меню. Чужой `am` они не трогают, `agentmeister alias off`
 убирает только свой.
 

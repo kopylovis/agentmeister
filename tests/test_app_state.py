@@ -45,13 +45,13 @@ class AppState(unittest.TestCase):
         isolate_agents(self)
 
     def test_broken_part_keeps_the_rest(self):
-        with patch.object(app_state, "projects", return_value=[{"name": "kcalm", "path": "/w/kcalm"}]), \
+        with patch.object(app_state, "projects", return_value=[{"name": "orbit", "path": "/w/orbit"}]), \
              patch.object(app_state, "sessions", side_effect=RuntimeError("boom")), \
              patch.object(app_state, "live", return_value=[]), \
              patch.object(app_state, "proxy_state", return_value={"configured": False}), \
              patch.object(app_state, "modes", return_value={"humanize": True}):
             state = app_state.collect()
-        self.assertEqual(state["projects"], [{"name": "kcalm", "path": "/w/kcalm"}])
+        self.assertEqual(state["projects"], [{"name": "orbit", "path": "/w/orbit"}])
         self.assertEqual(state["sessions"], [])
         self.assertIn("boom", state["errors"]["sessions"])
         self.assertEqual(state["modes"], {"humanize": True})
@@ -169,12 +169,12 @@ class AppState(unittest.TestCase):
                        MNRH_PROJECTS=os.path.join(home, "Developer"))
             for name in ("CLAUDE_CONFIG_DIR", "MNRH_CLAUDE_HOME"):  # иначе прочтет настоящие файлы Claude Code
                 env.pop(name, None)
-            os.makedirs(os.path.join(home, "Developer", "kcalm"))
+            os.makedirs(os.path.join(home, "Developer", "orbit"))
             out = subprocess.run([os.path.join(ROOT, "bin", "agentmeister"), "app-state"], capture_output=True,
                                  text=True, env=env, timeout=60, stdin=subprocess.DEVNULL)
         self.assertEqual(out.returncode, 0, out.stderr)
         state = json.loads(out.stdout)
-        self.assertEqual([p["name"] for p in state["projects"]], ["kcalm"])
+        self.assertEqual([p["name"] for p in state["projects"]], ["orbit"])
         for key in ("version", "lang", "sessions", "live", "proxy", "modes", "errors"):
             self.assertIn(key, state)
 

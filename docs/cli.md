@@ -21,14 +21,14 @@ agentmeister --harness ori setup        add the agentmeister MCP to Ori Code
 agentmeister --harness ori logout       sign out of OpenRouter (ori logout outside the proxy sandbox)
 agentmeister --harness ori usage        OpenRouter spend of Ori's key today, this week and month (JSON)
 agentmeister --harness ori models       OpenRouter models that can run Ori Code, with prices (JSON, cached for a day)
-agentmeister --harness codex kcalm        choose a session in a project
+agentmeister --harness codex orbit        choose a session in a project
 agentmeister --harness codex install     install Codex CLI with Homebrew
 agentmeister --harness codex setup       install hooks, the skill and MCP
 agentmeister --harness codex statusline  print a promptsill snapshot
 
 # Claude Code from the shell
 agentmeister --harness claude install    install the Claude Code CLI from Anthropic
-agentmeister kcalm          straight into a project (a name prefix is enough)
+agentmeister orbit          straight into a project (a name prefix is enough)
 agentmeister root           in the home folder
 agentmeister ... -x         this session through the proxy
 agentmeister ... -x home    only through the home subscription (agentmeister proxy add)
@@ -137,7 +137,7 @@ Then you pick a mode the same way.
 - normal runs `claude` as is.
 
 `-k` and `-n` choose the mode without asking, and everything after `--` goes to claude, for example
-`agentmeister kcalm -k -- --continue`.
+`agentmeister orbit -k -- --continue`.
 
 Sessions that `open_claude`, `/parallel` and the menu open start without caffeinate and without Remote Control. To
 change that, use `agentmeister defaults mode caffeinate` and `agentmeister defaults remote-control on`.

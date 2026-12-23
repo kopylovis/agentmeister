@@ -88,7 +88,7 @@ class Lid(unittest.TestCase):
     def test_watcher_pid_trusts_only_our_watcher(self):
         path = self.pidfile(os.getpid())  # живой pid
         for cmd in ("/usr/bin/python3 /x/libexec/agentmeister/lib/claude_lid.py watch",
-                    "/usr/bin/python3 /Users/me/mnrh-utils/libexec/mnrh/lib/lid.py watch"):
+                    "/usr/bin/python3 /Users/me/tools/libexec/mnrh/lib/lid.py watch"):
             lid.run = lambda c, _cmd=cmd, **kw: _cmd + "\n"
             self.assertEqual(lid.watcher_pid(), os.getpid())
             self.assertTrue(os.path.exists(path))

@@ -418,7 +418,7 @@ def build(out):
                         {"path": "~/.claude/projects/-Users-me-tmp/77b2c4d0.jsonl", "target": "/tmp/77b2c4d0.jsonl"}],
              "orphans": [{"home": "~/Developer/prototype", "sessions": 9, "size": 31_000_000, "memory": True, "open": False},
                          {"home": "~/Developer/hackathon", "sessions": 4, "size": 17_000_000, "memory": False, "open": False}],
-             "misnamed": [{"home": "~/Developer/kcalm-ios", "sessions": 3, "size": 2_400_000, "memory": False, "open": False,
+             "misnamed": [{"home": "~/Developer/orbit-ios", "sessions": 3, "size": 2_400_000, "memory": False, "open": False,
                            "merge": True}],
              "away": ["/Volumes/Work/app"], "unknown": 2}
     # app-state search для палитры и библиотеки: один ответ на любой запрос, снимать с запросом timeout

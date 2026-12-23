@@ -98,8 +98,8 @@ proxy](docs/ru/proxy.md).
 `agentmeister` без аргументов открывает меню. Чаще всего нужны эти команды.
 
 ```
-agentmeister kcalm          открыть Claude Code в проекте, хватит начала имени
-agentmeister kcalm -x       то же через proxy
+agentmeister orbit          открыть Claude Code в проекте, хватит начала имени
+agentmeister orbit -x       то же через proxy
 agentmeister sessions       вернуться к сессии, найти, перенести или удалить ее
 agentmeister ps             открытые сессии и те, что ждут ответа
 agentmeister restore        открыть сессии заново после перезагрузки

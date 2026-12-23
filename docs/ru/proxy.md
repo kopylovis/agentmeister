@@ -74,8 +74,8 @@ mihomo берет ключ `~/.ssh/id_*`, другой через `?key=~/.ssh/�
 ```bash
 agentmeister proxy add home 'https://…/sub/…' --country KZ   # --country и --only как у setup
 agentmeister proxy list                                       # имена, порты и флаги -x
-agentmeister kcalm -x home                                    # только через home, без перехода на другие
-agentmeister kcalm -x                                         # через все по очереди
+agentmeister orbit -x home                                    # только через home, без перехода на другие
+agentmeister orbit -x                                         # через все по очереди
 ```
 
 Имя подписки состоит из строчных латинских букв, цифр и дефиса, до 20 знаков, и начинается с буквы. Имена `main`,

@@ -23,14 +23,14 @@ agentmeister --harness ori setup        добавить MCP agentmeister в Ori
 agentmeister --harness ori logout       выйти из OpenRouter (ori logout вне песочницы proxy)
 agentmeister --harness ori usage        расход ключа Ori в OpenRouter за день, неделю и месяц (JSON)
 agentmeister --harness ori models       модели OpenRouter, на которых работает Ori Code, с ценами (JSON, кеш на сутки)
-agentmeister --harness codex kcalm        выбрать сессию проекта
+agentmeister --harness codex orbit        выбрать сессию проекта
 agentmeister --harness codex install     установить Codex CLI через Homebrew
 agentmeister --harness codex setup       установить хуки, навык и MCP
 agentmeister --harness codex statusline  вывести снимок promptsill
 
 # Claude Code из терминала
 agentmeister --harness claude install    установить Claude Code с сайта Anthropic
-agentmeister kcalm          сразу в проекте (достаточно начала имени)
+agentmeister orbit          сразу в проекте (достаточно начала имени)
 agentmeister root           в домашней папке
 agentmeister ... -x         эта сессия через proxy
 agentmeister ... -x home    только через подписку home (agentmeister proxy add)
@@ -136,7 +136,7 @@ agentmeister alias          короткое имя am; on, off
 Remote Control с телефона, потому что уснувший Mac обрывает сессию. Обычный режим запускает просто `claude`.
 
 `-k` (caffeinate) и `-n` (обычный) выбирают режим без вопроса, а все после `--` передается claude, например
-`agentmeister kcalm -k -- --continue`.
+`agentmeister orbit -k -- --continue`.
 
 Сессии, которые открывают `open_claude`, `/parallel` и меню, стартуют без caffeinate и без Remote Control, пока это
 не поменять командами `agentmeister defaults mode caffeinate` и `agentmeister defaults remote-control on`.
