@@ -293,9 +293,9 @@ struct PaletteView: View {
             })
         }
         out.append(PaletteItem(id: "w-inspector", group: .app, title: l.inspector,
-                               detail: ui.showInspector ? l.t("скрыть", "hide") : l.t("показать", "show"),
+                               detail: ui.inspectorRoom.hint(l) ?? (ui.showInspector ? l.t("скрыть", "hide") : l.t("показать", "show")),
                                shortcut: keys.label(.inspector)) {
-            ui.showInspector.toggle()
+            if ui.inspectorRoom == .fits { ui.showInspector.toggle() }
         })
         out.append(PaletteItem(id: "w-sidebar", group: .app, title: l.t("Свернуть или развернуть проекты", "Collapse or expand projects"),
                                detail: "", shortcut: keys.label(.sidebar)) {

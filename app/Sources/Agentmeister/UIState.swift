@@ -29,6 +29,8 @@ final class UIState: ObservableObject {
     @Published var showInspector = UserDefaults.standard.object(forKey: "layout.showInspector") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showInspector, forKey: "layout.showInspector") }
     }
+    /// Помещается ли панель сессии в окно. Считает раскладка окна (CardsLayout).
+    @Published var inspectorRoom = CardsFit.Room.fits
     /// Проекты свернуты в рельсу.
     @Published var sidebarCollapsed = UserDefaults.standard.bool(forKey: "layout.sidebarCollapsed") {
         didSet { UserDefaults.standard.set(sidebarCollapsed, forKey: "layout.sidebarCollapsed") }
