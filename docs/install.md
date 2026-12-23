@@ -114,8 +114,29 @@ Update with `brew upgrade agentmeister`. Open sessions pick up the new version o
 MCP server checks whether its code changed (a `brew upgrade` or a `git pull` in a checkout) and, if so, replaces
 itself with the new one on the same connection, without losing the request.
 
-`agentmeister setup --remove` takes everything out of Claude Code, and `brew uninstall agentmeister` removes the
-program.
+### Removing
+
+First take agentmeister out of the agents, then delete the program. Their hooks call the `agentmeister` command, so
+without it every hook ends with an error.
+
+1. If the shield or the lid mode is on, turn them off with `agentmeister proxy shield off` and
+   `agentmeister lid remove`. Both ask for the administrator password.
+2. In Settings › Agents, press Remove in the "Hooks and MCP" row of each agent. In a terminal, Claude Code takes
+   `agentmeister setup --remove` and Codex takes `agentmeister --harness codex setup --remove` (`agy` and `ori` for the
+   others). Your settings, sign-ins and transcripts stay. So does `cleanupPeriodDays` in `~/.claude/settings.json`:
+   without it Claude Code would delete every transcript older than 30 days at its next start.
+3. If you turned on the short name `am`, run `agentmeister alias off`.
+4. Quit the app and move it to the Trash, then delete the links it made, `~/.local/bin/agentmeister` and
+   `~/.local/bin/promptsill`. An install from Homebrew goes with `brew uninstall agentmeister`, and promptsill from
+   there with `brew uninstall promptsill`.
+
+If the terminal can't find `agentmeister`, use the full path
+`/Applications/Agentmeister.app/Contents/Resources/agentmeister/bin/agentmeister`. If the app is already gone and the
+agents report hook errors, put it back in Applications, open it once and go through the steps.
+
+Settings, cache and the notification app stay in `~/.config/agentmeister`, `~/.cache/agentmeister`,
+`~/.local/state/agentmeister` and `~/Library/Application Support/agentmeister`. Delete them if you don't plan to come
+back. The proxy subscriptions are in the first one.
 
 ## Project folders
 

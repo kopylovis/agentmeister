@@ -2182,8 +2182,8 @@ struct SetupStepsSheet: View {
                     .toggleStyle(.checkbox)
                 }
             }
-            Note(text: l.t("Невыбранные шаги не трогаются, уже поставленное остается. Убрать все: agentmeister setup --remove.",
-                           "Unchecked steps are left as they are, anything already installed stays. To remove everything: agentmeister setup --remove."))
+            Note(text: l.t("Невыбранные шаги не трогаются, уже поставленное остается. Убрать все сразу можно кнопкой \"Убрать\" рядом с \"Настроить\".",
+                           "Unchecked steps are left as they are, anything already installed stays. \"Remove\" next to \"Set up\" takes everything out at once."))
             if settings.state.proxy?.configured != true {
                 HStack(spacing: 6) {
                     Note(text: l.t("Proxy для сессий настраивается отдельно.", "The session proxy is set up separately."))

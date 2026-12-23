@@ -209,12 +209,9 @@ def add_missing_hooks(settings, wanted):
 RETENTION_DAYS = 365
 
 
-def ensure_retention(settings, install=True):
-    """True, если записали cleanupPeriodDays (его не было). setup --remove убирает только наше значение."""
-    if not install:
-        if settings.get("cleanupPeriodDays") == RETENTION_DAYS:
-            settings.pop("cleanupPeriodDays")
-        return False
+def ensure_retention(settings):
+    """True, если записали cleanupPeriodDays (его не было). setup --remove значение оставляет: без него Claude Code при
+    следующем запуске удалил бы все переписки старше 30 дней."""
     if "cleanupPeriodDays" in settings:
         return False
     settings["cleanupPeriodDays"] = RETENTION_DAYS
