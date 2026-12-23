@@ -304,6 +304,10 @@ When you click a link in an ordinary proxied tab, the app by default offers to o
 separate Chrome profile through mihomo or in the system browser, and it can remember the choice (`LinkPlace.swift`). The
 setting is in Settings › Proxy and host-run.
 
+In a session preview, a subagent's report, a plan, a Heads up note and the ⌘E preview, a link to a page goes the same way.
+A link to a file shows the file in Finder instead of opening it, and before another app opens, the app asks and shows the
+full address (`TextLink.swift`).
+
 An agent's sign-in page opens in the sign-in window itself, unless a Chrome profile or the system browser is chosen
 there. Codex opens the sign-in page on its own, past `BROWSER`. For Codex you have to click the link in the sign-in
 terminal, and it opens in the same place. That terminal appears in the window if no page arrives within 8 seconds.

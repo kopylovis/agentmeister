@@ -35,6 +35,8 @@ struct MarkdownPreview: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .textSelection(.enabled)
+            // во вставке ссылка бывает из чужого текста
+            .environment(\.openURL, TextLink.action)
         }
         .background(Color(nsColor: .textBackgroundColor))
         .foregroundStyle(Ink.text)
