@@ -110,10 +110,12 @@ def good_proxy(value):
     return value is True or value is False or isinstance(value, str) and bool(SUB_NAME.fullmatch(value))
 
 
-def decide(request, record=None, vouched=False, *, opening=False, proxy_ready=True):
+def decide(request, record=None, vouched=False, *, opening=False, proxy_ready=True, inside=False):
     """request: {"proxy": True, False или подписка, "strict": bool, "flags": [...]}, что просят. У Codex (kind codex)
     строгости и флагов нет.
-    record: запись лаунчера {"proxy", "strict", "flags"} о сессии, которая просит, None если ее не нашли.
+    record: запись лаунчера {"proxy", "strict", "flags"} о сессии, которая просит, None если ее не нашли. С "foreign"
+    это только запись вкладки, а кто просит, неизвестно: из нее берется подписка, а строгость и флаги нет.
+    inside: выполнять просьбу будет сама песочница. Строгость там не поднять, она остается прежней.
     vouched: просьба точно не из песочницы. opening: просят новую сессию, а не ту же самую: лишний флаг тогда отказ, а
     не "не перенесен", и у прежней сессии его не взять. proxy_ready: настроен ли proxy. -> Launch или Refused."""
     proxy, strict = request.get("proxy", False), request.get("strict") is True
@@ -126,6 +128,9 @@ def decide(request, record=None, vouched=False, *, opening=False, proxy_ready=Tr
     if vouched:
         return Launch(proxy, strict, [a for g in groups for a in g])
     notes = []
+    foreign = bool(record and record.get("foreign"))
+    if foreign and proxy is not False:
+        proxy = record["proxy"]
     if proxy is False:
         if not proxy_ready:
             raise Refused(tr("просьба могла прийти из песочницы, а proxy не настроен: открой сессию сам",
@@ -137,11 +142,14 @@ def decide(request, record=None, vouched=False, *, opening=False, proxy_ready=Tr
                         "nothing shows the session went directly, so the restart goes through the proxy"))
     if request.get("kind", "claude") != "claude":
         return Launch(proxy, False, [], notes)
-    if not strict and (record is None or record["strict"]):
+    if not strict and not inside and (record is None or foreign or record["strict"]):
         strict = True
-        notes.append(tr("строгий режим сохранен", "strict mode is kept") if record else
-                     tr("строгий режим: записи о запуске этой вкладки нет", "strict mode: there's no launch record for this tab"))
-    own = set(split_flags(record["flags"])[0]) if record else set()
+        notes.append(tr("строгий режим: записи о запуске этой вкладки нет", "strict mode: there's no launch record for this tab")
+                     if record is None else
+                     tr("строгий режим: не видно, что перезапуск просила сессия этой вкладки",
+                        "strict mode: nothing shows that this tab's session asked for the restart") if foreign else
+                     tr("строгий режим сохранен", "strict mode is kept"))
+    own = set(split_flags(record["flags"])[0]) if record and not foreign else set()
     kept, dropped = [], []
     for g in groups:
         (kept if allowed(g) or g in own else dropped).extend(g)

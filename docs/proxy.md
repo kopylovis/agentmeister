@@ -17,7 +17,8 @@ their own network settings.
 
 A restart or a restore asked for from inside the sandbox can't loosen it. Without a receipt that only a session outside
 the sandbox can write, the session comes back through the proxy, at least as strict as its tab was launched, and flags
-like `--dangerously-skip-permissions` or `--settings` stay only if the tab was launched with them.
+like `--dangerously-skip-permissions` or `--settings` stay only if the tab was launched with them. A restart that the
+tab's own session didn't ask for is strict and drops such flags, and the tab says why.
 
 ### Claude Code
 
@@ -341,7 +342,9 @@ The sandbox limits the network and protects agentmeister's own control files. Th
 subscription in `~/.config/agentmeister/proxy/` and mihomo's control socket, because through the socket mihomo would
 load any config. The session also can't change anything in `~/.local/state/agentmeister/proxy/` (the records of
 running sessions, mihomo's pid, the watcher's log) or hard-link files out of these folders, and it can't even open the
-lock there. The session launcher records the session under its own pid before the sandbox starts.
+lock there. The session launcher records the session under its own pid before the sandbox starts. The one folder open to
+the session there is that of its own launch in `launches/`: it signs its restart requests and its record for
+`agentmeister restore` in it.
 
 Sessions can't read subscription links or the downloaded server lists, and agentmeister passes the link to curl on
 stdin, so it doesn't show up in `ps`.

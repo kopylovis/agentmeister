@@ -13,6 +13,13 @@ run строит argv сам и запускает. Модуль берет то
 (TABS, ее пишет proxy run до песочницы) по правилу launch_policy: proxy и строгость не снимаются, без записи
 перезапуск идет через proxy и строго, а флаги, ослабляющие защиту (--dangerously-skip-permissions, --settings,
 --mcp-config и другие), остаются, только если с ними и запускалась последняя proxy-сессия этой вкладки.
+
+Имя файла задания выбирает тот, кто пишет, поэтому сессия могла бы положить его и для чужой вкладки. Чтобы это было
+видно, лаунчер на каждый запуск заводит в той же закрытой папке свою (LAUNCHES/<id>), и песочница пускает писать в нее
+только сессию этого запуска. Туда сессия кладет подпись под заданием (sign). Id сессии для этого не годится: он
+меняется после /clear, а реестр ~/.claude/sessions, где его можно узнать, открыт на запись всем сессиям. Задание без
+подписи считается чужим: строго и без своих флагов. Если сам хук идет в песочнице (вкладка терминала через proxy),
+строгость не поднимается: из песочницы сессия и так не выйдет, а включить строгий режим изнутри нельзя.
 """
 import hashlib
 import json
@@ -40,6 +47,11 @@ PROXY_STATE = os.path.join(app_dir(STATE_HOME), "proxy")
 TABS = os.path.join(PROXY_STATE, "tabs")
 # расписки за задания, написанные не из песочницы: sha256 задания по имени tty
 VOUCHES = os.path.join(PROXY_STATE, "restart-ok")
+# папки запусков proxy run: в свою сессия пишет и из песочницы, в чужие нет. Какая своя, лаунчер говорит в переменной
+LAUNCHES = os.path.join(PROXY_STATE, "launches")
+LAUNCH_VAR = "AGENTMEISTER_LAUNCH"
+LAUNCH_ID = re.compile(r"(\d{1,7})-[0-9a-f]{16}")
+LAUNCH_DAYS = 31  # дольше, чем agentmeister restore помнит сессии (claude_live.KEEP_DAYS)
 
 FORMAT = 2
 # MNRH_RESTART_HOOK из restart.zsh: хук, который понимает эти задания. Хук версии 1 выполнял файл через eval.
@@ -202,25 +214,82 @@ def read_private(path):
 
 
 def vouch(tty, job):
-    """Расписка за задание вкладки tty. Из песочницы proxy папка закрыта, и тогда расписки нет: False."""
+    """Расписка за задание вкладки tty. Из песочницы proxy папка закрыта, и тогда расписки нет: False. Вместо нее
+    сессия подписывает задание в папке своего запуска."""
+    name = os.path.basename(tty)
     try:
-        write_private(os.path.join(VOUCHES, os.path.basename(tty)), {"sha": digest(job), "time": time.time()})
+        write_private(os.path.join(VOUCHES, name), {"sha": digest(job), "time": time.time()})
+        return True
+    except OSError:
+        sign(name, job)
+        return False
+
+
+def new_launch():
+    """Завести папку запуска, до песочницы. -> id или None: тогда запись вкладки останется без него, как у прежней
+    версии, и подписи по ней не спросят."""
+    launch = f"{os.getpid()}-{os.urandom(8).hex()}"
+    try:
+        os.makedirs(os.path.join(LAUNCHES, launch), mode=0o700)
+        names = os.listdir(LAUNCHES)
+    except OSError:
+        return None
+    for name in names:
+        path, known = os.path.join(LAUNCHES, name), LAUNCH_ID.match(name)
+        try:
+            if time.time() - os.lstat(path).st_mtime < LAUNCH_DAYS * 86400 or \
+                    known and os.path.exists(os.path.join(PROXY_STATE, "holders", known.group(1))):
+                continue
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.unlink(path)
+        except OSError:
+            continue
+    return launch
+
+
+def sign(name, data):
+    """Подпись сессии под просьбой data в папке ее запуска: ее прочтет signed. False: папки нет или она не своя."""
+    launch = os.environ.get(LAUNCH_VAR, "")
+    if not LAUNCH_ID.fullmatch(launch):
+        return False
+    try:
+        write_private(os.path.join(LAUNCHES, launch, name), {"sha": digest(data), "time": time.time()})
         return True
     except OSError:
         return False
 
 
-def note_launch(tty, proxy, strict, argv, kind="claude"):
-    """Запись лаунчера proxy run (до песочницы): с чем идет proxy-сессия во вкладке tty."""
+def signed(launch, name, data):
+    """Просьбу data подписала сессия запуска launch."""
+    if not isinstance(launch, str) or not LAUNCH_ID.fullmatch(launch):
+        return False
+    note = read_private(os.path.join(LAUNCHES, launch, os.path.basename(name)))
+    return bool(note) and note.get("sha") == digest(data)
+
+
+def inside():
+    """Идет ли сам этот процесс в песочнице proxy: у вкладки терминала через proxy в ней и zsh с хуком. Переменная
+    могла просочиться в обычный терминал, поэтому решает ядро."""
+    if not os.environ.get("MNRH_PROXY"):
+        return False
+    import host_run
+    return host_run.sandboxed(os.getpid())
+
+
+def note_launch(tty, proxy, strict, argv, kind="claude", launch=None):
+    """Запись лаунчера proxy run (до песочницы): с чем идет proxy-сессия во вкладке tty. launch: new_launch()."""
     flags = []
     bins = {"claude", os.path.basename(CLAUDE_BIN)}
     at = next((i for i, a in enumerate(argv) if os.path.basename(a) in bins), None)
     if kind == "claude" and at is not None:
         flags = [a for g in flag_groups(argv[at + 1:]) for a in g]
+    record = {"proxy": proxy or True, "strict": bool(strict), "kind": kind, "flags": flags, "time": time.time()}
+    if launch:
+        record["launch"] = launch
     try:
-        write_private(os.path.join(TABS, os.path.basename(tty)),
-                      {"proxy": proxy or True, "strict": bool(strict), "kind": kind, "flags": flags,
-                       "time": time.time()})
+        write_private(os.path.join(TABS, os.path.basename(tty)), record)
     except OSError:
         pass
 
@@ -229,16 +298,22 @@ def launch_record(tty):
     data = read_private(os.path.join(TABS, os.path.basename(tty)))
     if not data:
         return None
+    launch, when = data.get("launch"), data.get("time")
+    if launch is None and not (isinstance(when, (int, float)) and time.time() - when < LAUNCH_DAYS * 86400):
+        return None  # от прежней версии, без папки запуска: чужую просьбу по такой записи не отличить, и она не вечная
     proxy = data.get("proxy")
     if not (proxy is True or (isinstance(proxy, str) and SUB_NAME.fullmatch(proxy))):
         proxy = True
     flags = data.get("flags")
-    return {"proxy": proxy, "strict": data.get("strict") is True,
+    if launch is not None and not (isinstance(launch, str) and LAUNCH_ID.fullmatch(launch)):
+        return None
+    return {"proxy": proxy, "strict": data.get("strict") is True, "launch": launch,
             "flags": [a for a in flags if isinstance(a, str)] if isinstance(flags, list) else []}
 
 
-def vouched(tty, job):
-    path = os.path.join(VOUCHES, os.path.basename(tty))
+def vouched(tty, job, folder=None):
+    """Есть ли свежая расписка за задание в папке folder (по умолчанию VOUCHES). Она на один раз."""
+    path = os.path.join(folder or VOUCHES, os.path.basename(tty))
     data = read_private(path)
     if data is None:
         return False
@@ -256,8 +331,13 @@ def confine(tty, job):
     proxy-сессии вкладки и не добавлять флаги, которые ослабляют защиту. -> (задание, что поменяно)."""
     if vouched(tty, job):
         return job, []
+    tab, within = launch_record(tty), inside()
+    if tab and within and tab["launch"] != os.environ.get(LAUNCH_VAR):
+        tab = None  # терминал tmux или другой программы внутри вкладки: запись осталась от чужого запуска
+    if tab and tab["launch"] and not vouched(tty, job, os.path.join(LAUNCHES, tab["launch"])):
+        tab = dict(tab, foreign=True)
     try:
-        plan = decide(job, launch_record(tty), proxy_ready=os.path.isfile(PROXY_CONFIG))
+        plan = decide(job, tab, proxy_ready=os.path.isfile(PROXY_CONFIG), inside=within)
     except Refused as e:
         raise JobError(str(e))
     job = dict(job, proxy=plan.proxy)

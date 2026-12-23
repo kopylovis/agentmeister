@@ -1886,8 +1886,9 @@ def guarded_paths():
             "ANSWERS": both_forms(REMOTE_ANSWERS_DIR), "NEW": new}
 
 
-def session_command(p, cmd, *, claude=False, strict=False, unix_dirs=()):
-    return proxy_sandbox.session_command(p, cmd, guarded_paths(), guarded_ports, claude=claude, strict=strict, unix_dirs=unix_dirs)
+def session_command(p, cmd, *, claude=False, strict=False, unix_dirs=(), own=None):
+    return proxy_sandbox.session_command(p, cmd, guarded_paths(), guarded_ports, claude=claude, strict=strict, unix_dirs=unix_dirs,
+                                         own=own)
 
 
 STRICT_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "strict-bin")
@@ -2138,14 +2139,17 @@ def read_strict_check():
 
 def note_tab(cmd, *, claude, sub, strict):
     """Запись о proxy-сессии этой вкладки для хука перезапуска: задание, которое сессия пишет из песочницы,
-    не снимет с перезапуска proxy, строгость и не добавит флагов (restart_job.confine)."""
+    не снимет с перезапуска proxy, строгость и не добавит флагов (restart_job.confine). -> id запуска или None"""
     try:
         tty = os.ttyname(0) if sys.stdin.isatty() else None
     except OSError:
         tty = None
-    if tty:
-        import restart_job
-        restart_job.note_launch(tty, sub or True, strict, cmd, "claude" if claude else "other")
+    if not tty:
+        return None
+    import restart_job
+    launch = restart_job.new_launch()
+    restart_job.note_launch(tty, sub or True, strict, cmd, "claude" if claude else "other", launch)
+    return launch
 
 
 def session_strict(claude, sandbox, strict):
@@ -2186,6 +2190,7 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False, u
         pass
     # строгим бывает только Claude Code в песочнице: у Codex и proxy run свой строгий профиль и так
     strict = session_strict(claude, sandbox, strict)
+    launch = None
     with locked():
         try:
             start(sub=sub)
@@ -2200,7 +2205,7 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False, u
         with open(mark, "w") as f:
             f.write((sub or "") + ("\n" + BROWSER_MARK if hold else ""))
         if sandbox and not hold:
-            note_tab(cmd, claude=claude, sub=sub, strict=strict)
+            launch = note_tab(cmd, claude=claude, sub=sub, strict=strict)
     if sandbox:
         shared_rules.before_codex(cmd)
     readonly = shared_rules.notice() if sandbox and not hold else None
@@ -2218,6 +2223,12 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False, u
             from claude_proxy_restart import supervised_command
             cmd = supervised_command(cmd)
         env = proxy_env(p, claude=claude, sub=sub, strict=strict)
+        env.pop("AGENTMEISTER_LAUNCH", None)  # от сессии выше
+        own = None
+        if launch:
+            import restart_job
+            env[restart_job.LAUNCH_VAR] = launch
+            own = os.path.join(restart_job.LAUNCHES, launch)
         if strict:
             # строгая сессия без строгой песочницы хуже обычной: человек думает, что сеть закрыта
             problem = strict_preflight(p, env)
@@ -2227,7 +2238,7 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False, u
                                     f"the strict sandbox doesn't close the network ({problem}). Not starting the session, "
                                     "details: agentmeister proxy test --strict"))
         metered = env.pop("AGENTMEISTER_METER_AGENT", None) == "1"
-        child = subprocess.Popen(session_command(p, cmd, claude=claude, strict=strict, unix_dirs=unix_dirs)
+        child = subprocess.Popen(session_command(p, cmd, claude=claude, strict=strict, unix_dirs=unix_dirs, own=own)
                                  if sandbox else cmd, env=env)
         with open(mark, "w") as f:
             f.write(f"{sub or ''}\n{BROWSER_MARK if hold else ''}\n{child.pid}")

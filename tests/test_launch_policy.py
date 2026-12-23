@@ -19,7 +19,8 @@ class Policy(unittest.TestCase):
         for case in CASES["decide"]:
             with self.subTest(case["name"]):
                 args = (case["request"], case["record"], case.get("vouched", False))
-                options = {"opening": case.get("opening", False), "proxy_ready": case.get("proxyReady", True)}
+                options = {"opening": case.get("opening", False), "proxy_ready": case.get("proxyReady", True),
+                           "inside": case.get("inside", False)}
                 if case["expect"] == "refused":
                     with self.assertRaises(launch_policy.Refused):
                         launch_policy.decide(*args, **options)
