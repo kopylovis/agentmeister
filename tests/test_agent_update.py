@@ -183,7 +183,8 @@ class Channel(unittest.TestCase):
             self.assertEqual(agent_update.channel("claude", "/Users/x/.local/share/claude/versions/2.1.3/claude"), "stable")
         self.assertIsNone(agent_update.channel("codex", "/opt/homebrew/Caskroom/codex/0.1/codex"))
 
-    def run_switch(self, path, value, codes, nested=True):
+    def run_switch(self, path, value, codes, nested=True, after=None):
+        """after: что лежит в PATH, когда установки прошли, по умолчанию то же самое."""
         calls = []
 
         def fake_run(argv, **kw):
@@ -192,7 +193,7 @@ class Channel(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(agent_update, "STATUS_DIR", tmp), \
-                patch.object(agent_update, "binary_path", return_value=path), \
+                patch.object(agent_update, "binary_path", side_effect=[path] + [path if after is None else after or None] * 3), \
                 patch.object(agent_update, "remember_channel") as remember, \
                 patch.object(agent_update, "nested_sandbox_ok", return_value=nested), \
                 patch.object(agent_update, "brew", return_value="brew"), \
@@ -201,6 +202,11 @@ class Channel(unittest.TestCase):
                 patch.object(agent_update.subprocess, "run", side_effect=fake_run), \
                 patch("sys.stdout"), patch("sys.stderr"):
             code = agent_update.switch_channel("claude", value)
+            try:
+                with open(os.path.join(tmp, "claude.json")) as f:
+                    self.line = json.load(f).get("line")
+            except FileNotFoundError:
+                self.line = None
         remember.assert_called_once_with(value)
         return code, calls
 
@@ -215,6 +221,16 @@ class Channel(unittest.TestCase):
         code, calls = self.run_switch("/h/Caskroom/claude-code@latest/2.1.354/claude", "stable", [0, 0, 1, 0])
         self.assertEqual(code, 1)
         self.assertEqual(calls[-1], ["brew", "install", "--cask", "claude-code@latest"])
+        self.assertIn("claude-code@latest 2.1.352", self.line)
+        self.assertNotIn("brew install", self.line)
+
+    def test_both_installs_failed_says_claude_is_gone(self):
+        # в PATH либо ничего, либо другая установка, не из Homebrew
+        for after in ("", "/Users/x/.local/share/claude/versions/2.1.3/claude"):
+            code, _ = self.run_switch("/h/Caskroom/claude-code/2.1.352/claude", "latest", [0, 0, 1, 1], after=after)
+            self.assertEqual(code, 1)
+            self.assertIn("brew install --cask claude-code@latest", self.line)
+            self.assertNotIn("2.1.352", self.line)
 
     def test_failed_download_leaves_the_install_alone(self):
         code, calls = self.run_switch("/h/Caskroom/claude-code/2.1.352/claude", "latest", [1])
