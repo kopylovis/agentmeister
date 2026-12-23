@@ -9,6 +9,7 @@
 workflows и skills/synced со skills/.trash, куда он качает скиллы из claude.ai. У Codex открыта skills/.system: свои
 скиллы он обновляет там при запуске."""
 import os
+import re
 
 from mnrhlib import CACHE_HOME, CLAUDE_HOME, CONFIG_HOME, HOME, STATE_HOME, tilde, tr
 
@@ -119,6 +120,36 @@ def closed(cwd):
     return out, [p for p in dict.fromkeys(keep) if any(inside(p, c) for c in out)]
 
 
+def sbpl_regex(text):
+    """Строка как литерал регулярного выражения профиля песочницы."""
+    return "".join("\\" + c if c in ".^$*+?()[]{}|\\/\"" else c for c in text)
+
+
+# Не только большие буквы: диск Mac считает теми же s, k и st еще и эти символы (проверено на APFS)
+SAME_LETTERS = {"s": "(s|S|\u017f)", "k": "(k|K|\u212a)", "st": "((s|S|\u017f)(t|T)|\ufb05|\ufb06)"}
+
+
+def any_case(text):
+    """Регулярное выражение профиля для имени в любом регистре."""
+    return "".join(SAME_LETTERS.get(c) or (f"({c}|{c.upper()})" if c.isalpha() else sbpl_regex(c))
+                   for c in re.findall("st|.", text.lower()))
+
+
+def any_case_lines(paths):
+    """Запрет на закрытые пути, которых еще нет, в любом регистре. Имя существующего файла ядро берет с диска, а новому
+    верит как набрано: ~/.claude/Rules профиль с rules мог бы пропустить, а прочитали бы его потом как rules."""
+    rules = []
+    for path in paths:
+        if os.path.lexists(path):
+            continue
+        base = os.path.dirname(path)
+        while not os.path.isdir(base):
+            base = os.path.dirname(base)
+        rest = path[len(base.rstrip("/")):]
+        rules.append(f'(regex #"^{sbpl_regex(base.rstrip("/"))}{any_case(rest)}(/|$)")')
+    return [f"(deny file-write* file-link {' '.join(rules)})"] if rules else []
+
+
 def sandbox():
     """(строки профиля, параметры) для сессии в текущей папке. Папки над закрытым нельзя переименовать или подменить."""
     import host_run
@@ -128,7 +159,7 @@ def sandbox():
     def refs(kind, kind_filter):
         return " ".join(f'({kind_filter} (param "RULES_{kind}{i}"))' for i in range(len(found[kind])))
 
-    lines = [f"(deny file-write* file-link {refs('SHUT', 'subpath')})"]
+    lines = [f"(deny file-write* file-link {refs('SHUT', 'subpath')})", *any_case_lines(shut)]
     if keep:
         lines.append(f"(allow file-write* file-link {refs('OPEN', 'subpath')})")
     lines.append(f"(deny file-write* {refs('UP', 'literal')})")

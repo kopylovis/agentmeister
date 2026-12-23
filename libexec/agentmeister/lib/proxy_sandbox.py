@@ -15,6 +15,7 @@ import stat
 import host_run
 import shared_rules
 from mnrhlib import HOME, tr
+from shared_rules import sbpl_regex
 
 SESSION_PROFILE = """(version 1)
 (allow default)
@@ -119,7 +120,7 @@ def sandbox_profile_lines(paths):
     if paths["UP"]:
         lines.append(f"(deny file-write* {refs('UP', 'literal')})")
     if paths["NEW"]:
-        lines.append(f"(deny file-write* file-link {refs('NEW', 'subpath')})")
+        lines += [f"(deny file-write* file-link {refs('NEW', 'subpath')})", *shared_rules.any_case_lines(paths["NEW"])]
     return lines
 
 
@@ -152,11 +153,6 @@ def unix_socket_params(dirs):
 ORI_SECRET_FILES = (".claude/.credentials.json", ".codex/auth.json")
 ORI_SECRET_DIRS = (".aws", ".gnupg", ".config/gh")
 ORI_SECRET_SUFFIXES = ("p8", "p12", "pfx", "mobileprovision")
-
-
-def sbpl_regex(text):
-    """Строка как литерал регулярного выражения профиля песочницы."""
-    return "".join("\\" + c if c in ".^$*+?()[]{}|\\/\"" else c for c in text)
 
 
 def ori_secret_lines():
