@@ -60,6 +60,54 @@ class Variants(unittest.TestCase):
             "node -e 'console.log(x.key)'", "python3 -c 'print(process.env)'", "curl -O https://curl.se/ca/cacert.pem",
             "gh pr create --title 'env: read .env'"])
 
+    def touch(self, *names):
+        for name in names:
+            open(os.path.join(self.proj, name), "w").close()
+
+    def test_searching_for_a_word_is_not_reading_a_file(self):
+        self.touch(".env", ".env.example", "a.py")
+        self.expect(None, [
+            "rg credentials src", "grep -rn .env src", 'grep -rn "event.key" src', "rg -n -C 2 credentials src", "ls | grep .env",
+            "rg -g '*.py' credentials src", "grep --include '*.py' -rn .env src", "egrep -rn credentials src", "git grep -n .env",
+            'rg "<credentials>" src', "grep '<.env' a.py", "sed 's/.env//' a.py", "awk '/.env/' a.py", "rg -- .env src",
+            "grep -r --exclude .env KEY .", "rg -g '!.env' KEY", "bash -c 'grep credentials src'", "pytest -k credentials",
+            "rg --type py credentials src", "rg --type=py --type-not js .env src"])
+
+    def test_the_file_after_the_pattern_is_still_read(self):
+        self.touch(".env", "a.py")
+        self.expect("secrets-read", [
+            "grep KEY .env", "grep -e KEY .env", "grep .env -e KEY", "grep -rne KEY .env", "grep --regexp=KEY .env",
+            "grep --regex=KEY .env", "grep -f names .env", "grep -f .env a.py", "grep -A 3 KEY .env", "grep --context KEY .env",
+            "rg --regexp KEY .env", "rg KEY -- .env", "rg -g .env KEY", "grep -r --include=.env KEY .", "git grep KEY -- .env",
+            "awk -f p.awk .env", "awk -F = '{print $1}' .env", "sed -n 1,5p .env", "sed -ne 1p .env", "sed -i '' s/a/b/ .env",
+            # знак > в кавычках это образец, а не запись в файл
+            "grep '>' .env", "grep '>x' .env", "jq '>x' .env", "2>/dev/null cat .env", "echo $(< .env)"])
+
+    def test_creating_env_from_the_example(self):
+        self.touch(".env.example")
+        create = ["cp .env.example .env", "cp .env.example .env 2>/dev/null || true", "cat .env.example > .env",
+                  "cat < .env.example > .env", "sed s/a/b/ .env.example > .env", "cp -n .env.example .env", "cat .env.example >> .env"]
+        self.expect(None, create)
+        self.touch(".env")
+        # готовый файл с ключами команда стерла бы, -n и >> его не портят
+        self.expect("secrets-read", create[:5] + ["cp -nf .env.example .env", 'cp .env.example "$DIR/.env"', "cat .env.example >& .env"])
+        self.expect(None, create[5:])
+        self.expect("secrets-read", ["cp .env .env.local", "cp .env /tmp/x", "cat .env > /tmp/x", "cp -nt /tmp a .env"])
+        found = g.check("Bash", {"command": create[0]}, self.proj)
+        self.assertIn("сотрется", found[1])
+        # в папке build файла .env нет, но после cd в неизвестное место команда идет не в ней
+        self.expect(None, ["cd build && cp ../.env.example .env", "pushd build && cp ../.env.example .env"])
+        self.expect("secrets-read", [f"cd build && {go} && cp .env.example .env" for go in
+                                     ('cd "$(git rev-parse --show-toplevel)"', 'cd "$ROOT"', "cd -", "cd", "popd")])
+
+    def test_env_file_goes_to_the_program(self):
+        self.touch(".env")
+        self.expect(None, [
+            "node --env-file .env app.js", "node --env-file=.env app.js", "npm run dev -- --env-file .env",
+            "uv run --env-file .env app.py", "npx dotenv -e .env -- next dev", "npx dotenv -e"])
+        self.expect("secrets-read", ["npx dotenv -e .env -- cat .env", "npx dotenv -e .env -p KEY", "npx dotenv -f .env list",
+                                     "node --env-file .env dump.js .env"])
+
     def test_heredoc_text_is_not_a_command(self):
         self.expect(None, ["cat > README.md <<'EOF'\nPut AuthKey.p8 next to .env\nEOF\nls",
                            "python3 - <<EOF\nopen('x')  # положи .env рядом\nEOF"])
@@ -89,6 +137,12 @@ class Variants(unittest.TestCase):
         self.expect(None, ["find . -name '*.pyc' -delete", "find build -delete", "find build -type f -delete",
                            r"find . -name '*.o' -exec rm {} \;", "find . -empty -delete", "find /tmp/x -delete",
                            "find ~/Documents -name '*.tmp'"])
+        self.touch(".env")
+        self.expect(None, ["find . -type d -empty -delete", "find . -type d -empty -not -path './.git/*' -delete"])
+        self.expect("secrets-delete", ["find . ! -empty -delete", "find . -empty -o -type f -delete", "find . -type f -delete",
+                                       "find . -delete -empty"])
+        os.remove(os.path.join(self.proj, ".env"))
+        self.expect("destructive", ["find . ! -empty -delete", "find . -empty -o -type f -delete"])
 
     def test_broken_input_does_not_raise(self):
         for command in ("", "find", "find -exec", "git", "git -C", "jq", "yq e", "nl '", "xcrun", "bundle exec", "security",

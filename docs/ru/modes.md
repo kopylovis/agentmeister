@@ -113,9 +113,11 @@ Claude Code раскрывает вставки `[Pasted text #N]` в файле
 нет, и любой `rm -r` вне временных папок вызовет вопрос. Команды находятся и внутри `bash -c`, `sh -c`, `zsh -c` и
 `eval`, и после `sudo`, `env`, `xargs`, `nohup`, `time`.
 
-`git push origin main`, `rm -rf build` в проекте и `curl … | python3 -m json.tool` проходят. Остальное (`rm` обычных
-файлов в проекте, выкладка через fastlane, SQL, команды на сервере) guard не трогает, это на совести обычных
-разрешений Claude Code.
+`git push origin main`, `rm -rf build` в проекте и `curl … | python3 -m json.tool` проходят. Поиск слова
+(`rg credentials src`, `grep -rn .env src`) это не чтение файла, а `cp .env.example .env` не вызовет вопроса, пока
+`.env` еще нет: готовый файл с ключами такая команда стерла бы. Запуск с `--env-file .env` тоже проходит. Остальное
+(`rm` обычных файлов в проекте, выкладка через fastlane, SQL, команды на сервере) guard не трогает, это на совести
+обычных разрешений Claude Code.
 
 ### Вопрос перед командой
 
