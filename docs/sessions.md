@@ -42,6 +42,8 @@ whose records are left, each in its own window with `--resume`, the same mode, p
 ## The app window
 
 - The window header shows the open tab: its title, then the folder, branch and route, Heads up notes and the tab's controls.
+- A restart, another subscription, a switch to or from the proxy and strict mode ask first: what stops and which route comes
+  next. Enter cancels.
 - When a session asks you something, an amber "2 waiting" button appears in the header. It lists who is waiting on this Mac,
   in other windows and on your other Macs, and which tabs have finished since you last looked. A permission request can be
   answered Yes or No right in the list. A long one opens in its tab first, so that you see all of it.

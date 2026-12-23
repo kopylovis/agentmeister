@@ -291,6 +291,7 @@ struct AgentUpdatesSheet: View {
                 let idle = open.filter { $0.status == "idle" }
                 if !idle.isEmpty {
                     PillButton(title: l.t("Перезапустить \(idle.count)", "Restart \(idle.count)"), small: true) {
+                        guard TerminalTab.confirm(.several(idle.map(\.title), l)) else { return }
                         idle.forEach { $0.restart() }
                     }
                     .help(l.t("Перезапустить ту же сессию во вкладках, где агент сейчас свободен", "Restart the same session in tabs where the agent is idle"))

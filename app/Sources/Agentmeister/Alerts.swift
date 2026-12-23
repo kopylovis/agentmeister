@@ -88,7 +88,7 @@ struct TabAlert: View {
                                        "The new version didn't download. The session is open and usable."),
                               primary: (l.t("Повторить", "Retry"), {
                                   tab.updateFailed = nil
-                                  tab.restartPreferred()
+                                  tab.askRestart()
                               }),
                               secondary: (l.t("Журнал", "Log"), { showUpdateLog(failed) })))
         }

@@ -443,12 +443,11 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// ⌘R, палитры и панели сессии.
     static var restartUpdates: Bool { UserDefaults.standard.object(forKey: "restartWithUpdate") as? Bool ?? true }
 
-    /// Агент посреди ответа не останавливается молча: с обновлением вкладка ждет сама (restartWithUpdate), без него
-    /// сначала вопрос.
+    /// Человека спрашивает askRestart (RestartQuestion.swift).
     func restartPreferred() {
         if Self.restartUpdates && spec.agent == .claude && spec.utility == nil {
             restartWithUpdate()
-        } else if Demo.active || !AppDelegate.isBusy(self) || AppDelegate.confirmRestart(self) {
+        } else {
             restart()
         }
     }

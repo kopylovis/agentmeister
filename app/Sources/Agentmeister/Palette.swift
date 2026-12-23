@@ -216,7 +216,8 @@ struct PaletteView: View {
             out.append(PaletteItem(id: "a-restart", group: .thisSession,
                                    title: claude && TerminalTab.restartUpdates ? l.t("Перезапустить с обновлением", "Restart with update") : l.restart,
                                    detail: claude && TerminalTab.restartUpdates ? "agent-update" : "", shortcut: keys.label(.restart)) {
-                tab.restartPreferred()
+                // палитра сначала закрывается
+                DispatchQueue.main.async { tab.askRestart() }
             })
             if claude && tab.sessionId != nil {
                 out.append(PaletteItem(id: "a-slim", group: .thisSession, title: l.slim,

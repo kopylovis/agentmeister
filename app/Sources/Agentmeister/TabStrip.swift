@@ -547,7 +547,7 @@ struct TabMenu: View {
 
     var body: some View {
         let claude = tab.spec.utility == nil && tab.spec.agent == .claude
-        Button(l.restart) { tab.restartPreferred() }
+        Button(l.restart) { tab.askRestart() }
         if claude && tab.sessionId != nil {
             Button(l.slim) { tab.slim(note: l.slimming) }
             Button(l.rename + "…") { ui.renaming = tab }
@@ -555,7 +555,7 @@ struct TabMenu: View {
         if tab.spec.utility == nil {
             Button {
                 // напрямую только после вопроса: proxy снимается с той же сессии
-                if tab.spec.proxied { ui.confirmingDirect = tab } else { tab.switchRoute() }
+                if tab.spec.proxied { ui.confirmingDirect = tab } else { tab.askProxy() }
             } label: {
                 Text(tab.spec.proxied ? l.t("Перейти напрямую", "Switch to direct") : l.t("Перейти на proxy", "Switch to proxy"))
                 Text(tab.spec.agent == .agy ? l.t("новая сессия Antigravity", "new Antigravity session")
@@ -563,7 +563,7 @@ struct TabMenu: View {
             }
             SubscriptionSwitchMenu(tab: tab)
             if tab.spec.proxied && tab.spec.agent == .claude && !tab.spec.terminal {
-                Toggle(isOn: Binding(get: { tab.spec.strict }, set: { _ in tab.switchStrict() })) {
+                Toggle(isOn: Binding(get: { tab.spec.strict }, set: { _ in DispatchQueue.main.async { tab.askStrict() } })) {
                     Text(l.t("Строгий режим", "Strict mode"))
                     Text(l.t("перезапуск той же сессии", "restarts the same session"))
                 }
