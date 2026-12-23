@@ -354,7 +354,7 @@ extension InfoBar {
                         UserDefaults.standard.set("remote", forKey: "settingsSection")
                         openSettings()
                         NSApp.activate()
-                    }, confirmRestart: { ui.confirmingRemote = $0 })
+                    }, confirmRestart: { tab in DispatchQueue.main.async { tab.askRemoteControl() } })
                 }
             }
             if tab.spec.utility == nil && tab.spec.agent == .claude && !tab.spec.terminal {

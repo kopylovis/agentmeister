@@ -147,15 +147,10 @@ struct UsagePane: View {
 
     /// Итоги копятся, пока их не сбросят: они переживают удаление переписок и очистку кэша.
     private func askReset() {
-        let alert = NSAlert()
-        alert.messageText = l.t("Сбросить статистику?", "Reset usage?")
-        alert.informativeText = l.t("Итоги Claude Code и Codex за все время сотрутся. Переписки, которые Claude Code уже удалил, посчитать заново будет нельзя.",
-                                    "All-time Claude Code and Codex totals are erased. Sessions whose transcripts Claude Code has already deleted can't be counted again.")
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: l.t("Сбросить", "Reset"))
-        alert.addButton(withTitle: l.t("Отмена", "Cancel"))
-        alert.buttons.first?.hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard Question(title: l.t("Сбросить статистику?", "Reset usage?"),
+                       text: l.t("Итоги Claude Code и Codex за все время сотрутся. Переписки, которые Claude Code уже удалил, посчитать заново будет нельзя.",
+                                 "All-time Claude Code and Codex totals are erased. Sessions whose transcripts Claude Code has already deleted can't be counted again."),
+                       button: l.t("Сбросить", "Reset"), destructive: true).ask() else { return }
         Task.detached {
             _ = Backend.runForText(["usage", "reset", "-y"])
             await MainActor.run {

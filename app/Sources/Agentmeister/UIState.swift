@@ -72,11 +72,6 @@ final class UIState: ObservableObject {
     @Published var forgetting: TerminalTab?
     /// Вкладка, сессию которой переименовывают.
     @Published var renaming: TerminalTab?
-    /// Вкладка, которую просят перезапустить без proxy. Пока не nil, окно перечисляет риски и ждет подтверждения.
-    @Published var confirmingDirect: TerminalTab?
-    /// Вкладка, где Remote Control переключили, а вписать /remote-control в идущую сессию было нельзя. Пока не nil,
-    /// окно спрашивает, перезапустить ли сессию сейчас. Включить или выключить, видно по spec.remoteControl.
-    @Published var confirmingRemote: TerminalTab?
     /// Агент, в которого входят через диалог входа из баннера вкладки. Лист висит на окне, а не на баннере:
     /// баннер пропадает, как только вход прошел, а диалог должен показать "Вход выполнен".
     @Published var signingIn: LaunchSpec.Agent?

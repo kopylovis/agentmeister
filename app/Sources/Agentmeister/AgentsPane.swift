@@ -514,22 +514,20 @@ struct AgentDetail: View {
     private func switchChannel(to value: String, from current: String, info: SettingsData.Agent) {
         guard value != current, runner.state(.claude)?.active != true else { return }
         let name = value == "latest" ? "Latest" : "Stable"
-        let alert = NSAlert()
-        alert.messageText = l.t("Перевести Claude Code на канал \(name)?", "Switch Claude Code to the \(name) channel?")
+        let title = l.t("Перевести Claude Code на канал \(name)?", "Switch Claude Code to the \(name) channel?")
+        let text: String
         if info.installedVia == "homebrew" {
             let from = value == "latest" ? "claude-code" : "claude-code@latest"
             let to = value == "latest" ? "claude-code@latest" : "claude-code"
-            alert.informativeText = l.t(
+            text = l.t(
                 "Homebrew заменит пакет \(from) на \(to): сначала скачает новый, потом снимет старый и поставит новый. Настройки, вход, MCP и история останутся. Открытые вкладки работают на прежней версии до перезапуска (⌘R).",
                 "Homebrew replaces the \(from) package with \(to): it downloads the new one first, then removes the old one and installs the new one. Settings, sign-in, MCP servers and history stay. Open tabs keep the old version until they restart (⌘R).")
         } else {
-            alert.informativeText = l.t(
+            text = l.t(
                 "В ~/.claude/settings.json запишется autoUpdatesChannel: \(value), и Claude Code обновится по новому каналу. Если Stable старше установленной версии, она сменится со следующим выпуском Stable.",
                 "~/.claude/settings.json gets autoUpdatesChannel: \(value), and Claude Code updates on the new channel. If Stable is older than the installed version, it changes with the next Stable release.")
         }
-        alert.addButton(withTitle: l.t("Сменить", "Switch"))
-        alert.addButton(withTitle: l.t("Отмена", "Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard Question(title: title, text: text, button: l.t("Сменить", "Switch")).ask() else { return }
         runner.enqueue(.claude, route: BrowserRoute.updates(settings.state.proxy), channel: value)
     }
 
