@@ -438,12 +438,15 @@ def dialog(change):
                    "Only a real mouse or trackpad click works here, the agent can't press it"),
         "deny": tr("Отказать", "Deny"),
         "allow": tr("Разрешить", "Allow"),
+        "covered": tr("Поверх лежит окно программы {app}. Убери его, и кнопка заработает.",
+                      "A window of {app} is on top. Move it away and the button will work."),
         "expiry": tr("Без ответа через {left} считается отказом", "No answer in {left} counts as deny"),
     }
 
 
 def dialog_args(change):
-    """Аргументы окна подтверждения. {left} в --expiry окно меняет на обратный отсчет."""
+    """Аргументы окна подтверждения. {left} в --expiry окно меняет на обратный отсчет, {app} в --covered на имя
+    программы, чье окно лежит сверху."""
     args = []
     for key, value in dialog(change).items():
         args += [f"--{key}", value]

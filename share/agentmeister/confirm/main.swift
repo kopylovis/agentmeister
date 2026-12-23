@@ -12,12 +12,16 @@
 // с delta мыши копятся за секунду, так что перенос мелкими шажками тоже заметен. Пока кнопка зажата, курсор
 // обязан двигаться только от мыши, иначе нажатие отменяется.
 //
+// Настоящую мышь в настоящую кнопку можно привести и чужим окном поверх нашего: оно рисует другой текст, а клики
+// пропускает. Поэтому, пока сверху лежит окно другой программы, кнопка погашена, а рядом написано, чье оно.
+//
 // Невидимые символы и символы смены направления (Trojan Source) в тексте окна показываются как \uXXXX,
 // иначе команда выглядела бы не так, как запустится.
 //
 // Аргументы: --title (заголовок окна), --heading, --context, --text, --code, --note, --allow, --deny,
-// --expiry (строка про тайм-аут, {left} заменяется на оставшееся время) и --timeout в секундах. Без новых
-// аргументов окно работает как раньше: заголовок берется из --title, код из --detail.
+// --expiry (строка про тайм-аут, {left} заменяется на оставшееся время), --covered (строка про чужое окно
+// сверху, {app} заменяется на имя программы) и --timeout в секундах. Без новых аргументов окно работает как раньше:
+// заголовок берется из --title, код из --detail.
 // Аргументы идут строго парами "--ключ значение": значение, похожее на ключ (код с "--allow" внутри
 // строки или целиком), остается значением и не подменяет другой аргумент.
 import AppKit
@@ -66,11 +70,44 @@ func note(_ text: String) {
     FileHandle.standardError.write((text + "\n").data(using: .utf8)!)
 }
 
+/// Программа, чье окно лежит поверх нашего, или nil. above это окна выше нашего. Слою окна верить нельзя, его выбирает
+/// сама программа, поэтому системные окна узнаем по файлу процесса: курсор и строку меню рисует WindowServer, а
+/// прозрачное окно Dock занимает весь экран. Папку /System не поменять даже администратору.
+func covering(_ above: [[String: Any]], _ ours: CGRect, path: (pid_t) -> String) -> String? {
+    for info in above {
+        let pid = info[kCGWindowOwnerPID as String] as? pid_t ?? 0
+        if pid == getpid() || (info[kCGWindowAlpha as String] as? Double ?? 1) <= 0 { continue }
+        if let bounds = info[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds),
+           !frame.intersects(ours) { continue }
+        let file = path(pid)
+        if file == "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock" ||
+            file.hasPrefix("/System/Library/PrivateFrameworks/SkyLight.framework/") && file.hasSuffix("/WindowServer") { continue }
+        let name = visible(info[kCGWindowOwnerName as String] as? String ?? "")
+            .replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " ")
+        return name.isEmpty ? "pid \(pid)" : name.count > 40 ? name.prefix(40) + "…" : name
+    }
+    return nil
+}
+
+func programPath(_ pid: pid_t) -> String {
+    var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    return proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : ""
+}
+
+/// Рамка окна в координатах CGEvent и списка окон: начало в левом верхнем углу главного экрана, ось y вниз.
+func screenFrame(_ window: NSWindow) -> CGRect? {
+    guard let primary = NSScreen.screens.first else { return nil }
+    let frame = window.frame
+    return CGRect(x: frame.minX, y: primary.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
+}
+
 final class HumanButton: NSButton {
     var armed = false
     var onPress: () -> Void = {}
     var cameByMouse: (CGPoint) -> Bool = { _ in false }
     var onSuspicious: (String) -> Void = { _ in }
+    /// Лежит ли сейчас поверх окна чужое.
+    var isCovered: () -> Bool = { false }
     /// Проверка движения во время нажатия: false, если событие не от мыши или курсор ушел без нее.
     var verify: (NSEvent) -> Bool = { _ in false }
 
@@ -85,7 +122,7 @@ final class HumanButton: NSButton {
             note("ignored a click sent by process \(source)")
             return
         }
-        guard armed else { return }
+        guard armed, !isCovered() else { return }
         guard let at = event.cgEvent?.location, cameByMouse(at) else {
             note("ignored a click: the cursor got there without the mouse")
             onSuspicious("click without mouse movement")
@@ -109,7 +146,7 @@ final class HumanButton: NSButton {
             if next.type == .leftMouseUp { break }
         }
         highlight(false)
-        if inside && !cancelled && armed { onPress() }
+        if inside && !cancelled && armed && !isCovered() { onPress() }
     }
 }
 
@@ -118,6 +155,8 @@ final class HumanButton: NSButton {
 final class Arming {
     let button: HumanButton
     weak var window: NSWindow?
+    /// Имя программы, чье окно лежит сверху, или nil, когда его убрали.
+    var onCover: (String?) -> Void = { _ in }
     private var last: CGPoint?
     /// Время последнего учтенного события: монитор получает одно движение дважды, второй раз его не считаем.
     private var lastTime: TimeInterval = -1
@@ -134,6 +173,7 @@ final class Arming {
         }
         button.onSuspicious = { [unowned self] why in self.disarm(why) }
         button.verify = { [unowned self] event in self.track(event) }
+        button.isCovered = { [unowned self] in self.checkCover() }
         NSEvent.isMouseCoalescingEnabled = false
         let kinds: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: kinds, handler: { [unowned self] in self.moved($0) }) {
@@ -159,6 +199,18 @@ final class Arming {
             self.button.armed = true
             self.button.isEnabled = true
         }
+    }
+
+    /// Пока сверху чужое окно, кнопка гаснет при каждой проверке и оживает через секунду после того, как его убрали:
+    /// за нее человек успевает увидеть настоящий текст.
+    @discardableResult
+    func checkCover() -> Bool {
+        guard let window = window, let ours = screenFrame(window) else { return false }
+        let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(window.windowNumber))
+        let app = covering(above as? [[String: Any]] ?? [], ours, path: programPath)
+        if let app = app { disarm("covered by \(app)") }
+        onCover(app)
+        return app != nil
     }
 
     private func moved(_ event: NSEvent) {
@@ -201,9 +253,7 @@ final class Arming {
 
     // Прыжок курсора у края экрана (там delta есть, а курсор стоит) окну не опасен, его не считаем.
     private func nearWindow(_ point: CGPoint) -> Bool {
-        guard let window = window, let primary = NSScreen.screens.first else { return true }
-        let frame = window.frame
-        let rect = CGRect(x: frame.minX, y: primary.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
+        guard let window = window, let rect = screenFrame(window) else { return true }
         return rect.insetBy(dx: -24, dy: -24).contains(point)
     }
 }
@@ -331,6 +381,7 @@ func countdown(_ seconds: Int) -> String {
 final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
     var ticker: Timer?
+    var watch: Timer?
     var arming: Arming?
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -442,9 +493,20 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             for button in [allow, deny] { button.borderShape = .capsule }
         }
         #endif
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let buttons = NSStackView(views: [spacer, deny, allow])
+        // место слева от кнопок занято всегда: окно не прыгает, когда здесь появляется строка про чужое окно
+        let cover = label("", size: 11, color: Palette.iconFg, width: 240)
+        cover.maximumNumberOfLines = 2
+        cover.cell?.truncatesLastVisibleLine = true
+        cover.setContentHuggingPriority(.init(1), for: .horizontal)
+        cover.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let covered = option("--covered", "Поверх лежит окно программы {app}. Убери его, и кнопка заработает.")
+        arming.onCover = { app in
+            let text = app.map { covered.replacingOccurrences(of: "{app}", with: $0) } ?? ""
+            guard cover.stringValue != text else { return }
+            cover.preferredMaxLayoutWidth = cover.frame.width
+            cover.attributedStringValue = styled(text, size: 11, color: Palette.iconFg)
+        }
+        let buttons = NSStackView(views: [cover, deny, allow])
         buttons.orientation = .horizontal
         buttons.spacing = 8
         buttons.translatesAutoresizingMaskIntoConstraints = false
@@ -533,7 +595,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         pin(sheet, in: holder, inset: NSEdgeInsets())
         window.contentView = holder
         window.delegate = self
-        window.level = .floating
+        window.level = .screenSaver  // выше обычных панелей и рамок записи экрана: они кнопку не гасят
         window.isReleasedWhenClosed = false
         window.acceptsMouseMovedEvents = true
         arming.window = window
@@ -546,6 +608,9 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // Пауза, чтобы клик, начатый до появления окна, не попал в кнопку.
         arming.disarm("the window opened")
+        let watch = Timer(timeInterval: 0.25, repeats: true) { _ in arming.checkCover() }
+        RunLoop.main.add(watch, forMode: .common)
+        self.watch = watch
         DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { finish("timeout") }
 
         if let field = expiryField, expiry.contains("{left}") {
