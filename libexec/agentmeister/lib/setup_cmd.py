@@ -111,7 +111,7 @@ def notice_hook(install, rename_rules=()):
                         f"{tilde(SETTINGS)} isn't valid JSON ({e}), leaving the Claude Code hooks alone"))
         return False
     claude_settings.ensure_hooks(settings, install)
-    retention = claude_settings.ensure_retention(settings, install)
+    retention = install and claude_settings.ensure_retention(settings)
     line = settings.get("statusLine")
     command = claude_settings.statusline_command(settings)
     ours = is_hook(command, STATUS_CMD) or "promptsill" in command
@@ -176,6 +176,11 @@ def notice_hook(install, rename_rules=()):
                       if retention else
                       tr(f"переписки хранятся {days} дней (cleanupPeriodDays, твое значение)",
                          f"transcripts are kept {days} days (cleanupPeriodDays, your value)")))
+    elif settings.get("cleanupPeriodDays") == claude_settings.RETENTION_DAYS:
+        print(tr(f"Переписки и дальше хранятся {claude_settings.RETENTION_DAYS} дней: без cleanupPeriodDays в {tilde(SETTINGS)} "
+                 "Claude Code удалил бы все старше 30.",
+                 f"Transcripts are still kept {claude_settings.RETENTION_DAYS} days: without cleanupPeriodDays in {tilde(SETTINGS)} "
+                 "Claude Code would delete everything older than 30."))
     return True
 
 
@@ -338,19 +343,27 @@ def setup(args):
         import login_path
         return login_path.add(opts["yes"])
     want = opts["steps"] or set(setup_steps.IDS)
-    if not shutil.which(CLAUDE_BIN) and (opts["remove"] or want & NEED_CLAUDE):
+    if not opts["remove"] and want & NEED_CLAUDE and not shutil.which(CLAUDE_BIN):
         # без claude не зарегистрировать MCP-сервер, а setup бросил бы работу на полпути с traceback
         print(tr(f"Не нашел {CLAUDE_BIN} в PATH. Для установки Claude Code запусти agentmeister --harness claude install. "
                  f"Для Codex запусти {CODEX_SETUP}.",
                  f"{CLAUDE_BIN} isn't in PATH. To install Claude Code, run agentmeister --harness claude install. "
                  f"For Codex, run {CODEX_SETUP}."), file=sys.stderr)
         return 1
+    mcp_kept = False
     try:
         legacy_names = configure_mcp(opts["remove"]) if opts["remove"] or "mcp" in want else []
     except (OSError, ValueError, subprocess.CalledProcessError):
-        print(tr("Не удалось обновить регистрацию MCP agentmeister. Проверь настройки MCP пользователя.",
-                 "Couldn't update the agentmeister MCP registration. Check your user MCP settings."), file=sys.stderr)
-        return 1
+        if opts["remove"]:
+            # остальное все равно снимаем: без него хуки звали бы удаленную команду при каждом событии
+            mcp_kept, legacy_names = True, []
+            print(tr(f"✗ MCP-сервер {MCP_NAME} остался в Claude Code. Убери его: claude mcp remove --scope user {MCP_NAME}",
+                     f"✗ the {MCP_NAME} MCP server is still in Claude Code. Remove it: claude mcp remove --scope user {MCP_NAME}"),
+                  file=sys.stderr)
+        else:
+            print(tr("Не удалось обновить регистрацию MCP agentmeister. Проверь настройки MCP пользователя.",
+                     "Couldn't update the agentmeister MCP registration. Check your user MCP settings."), file=sys.stderr)
+            return 1
     if opts["remove"]:
         for f in [COMMAND_FILE, FORGET_FILE, FRESH_FILE, SLIM_FILE, OLD_FORGET_FILE] + \
                 [os.path.join(COMMANDS, f"{n}.md") for n in EXTRA_COMMANDS]:
@@ -362,12 +375,13 @@ def setup(args):
         if kept != lines:
             write_zshrc(kept)
         print(tr("Убрал /restart, /forget, /fresh, /slim, /todo, /where, /release-notes, /parallel, /shot, /ask, "
-                 f"/humanize, /import-codex, MCP-сервер {MCP_NAME} и хук из {tilde(ZSHRC)}.",
+                 "/humanize, /import-codex" + ("" if mcp_kept else f", MCP-сервер {MCP_NAME}") + f" и хук из {tilde(ZSHRC)}.",
                  "Removed /restart, /forget, /fresh, /slim, /todo, /where, /release-notes, /parallel, /shot, /ask, "
-                 f"/humanize, /import-codex, the {MCP_NAME} MCP server and the hook from {tilde(ZSHRC)}."))
+                 "/humanize, /import-codex" + ("" if mcp_kept else f", the {MCP_NAME} MCP server")
+                 + f" and the hook from {tilde(ZSHRC)}."))
         # agentmeister больше не предлагает setup при запуске; вернуть все: agentmeister setup
         setup_steps.write(set(), set(setup_steps.IDS))
-        return 0 if hooks else 1
+        return 0 if hooks and not mcp_kept else 1
     # что сделано, узнаем до записи: по /restart.md без файла состояния current() считает старые шаги сделанными
     done, skipped = setup_steps.current()
     if "commands" in want:

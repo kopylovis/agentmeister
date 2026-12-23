@@ -77,6 +77,7 @@ enum SettingsIndex {
         .init(section: .terminal, ru: "Codex в прокрутке", en: "Codex in the scrollback", words: "история history"),
 
         .init(section: .agents, ru: "Агент для новых сессий", en: "Agent for new sessions", words: "claude codex antigravity ori по умолчанию default"),
+        .init(section: .agents, ru: "Хуки и MCP", en: "Hooks and MCP", words: "setup настроить set up убрать удалить remove uninstall"),
         .init(section: .skills, ru: "Правила и скиллы", en: "Rules and skills", words: "skills claude.md agents.md копии разошлись свести ссылка merge link"),
         .init(section: .skills, ru: "Читается в каждой сессии", en: "Read in every session", words: "вес описания контекст weight context claude.md agents.md"),
         .init(section: .agents, ru: "Сессии, которые открывает agentmeister", en: "Sessions agentmeister opens", words: "модель model разрешения permissions канал channel"),

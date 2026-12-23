@@ -226,6 +226,29 @@ struct AgentsPane: View {
     }
 }
 
+/// "Убрать" у агента: agentmeister уходит из его настроек. Нужно до удаления приложения, иначе хуки агента при каждом
+/// событии зовут команду, которой уже нет, а снять их нечем.
+enum AgentRemoval {
+    static func args(_ agent: LaunchSpec.Agent) -> [String] {
+        agent == .claude ? ["setup", "--remove"] : ["--harness", agent.rawValue, "setup", "--remove"]
+    }
+
+    static func question(_ agent: LaunchSpec.Agent, _ l: L) -> Question {
+        let what: String
+        switch agent {
+        case .claude: what = l.t("Уйдут хуки, слэш-команды, MCP-сервер, строка состояния и строка в ~/.zshrc.",
+                                 "This removes the hooks, slash commands, MCP server, status line and the line in ~/.zshrc.")
+        case .codex: what = l.t("Уйдут хуки, навык и MCP-сервер.", "This removes the hooks, the skill and the MCP server.")
+        case .agy: what = l.t("Уйдут хуки, MCP-сервер и строка состояния.", "This removes the hooks, MCP server and status line.")
+        case .ori: what = l.t("Уйдет MCP-сервер.", "This removes the MCP server.")
+        }
+        return Question(title: l.t("Убрать agentmeister из \(agent.name)?", "Remove agentmeister from \(agent.name)?"),
+                        text: what + l.t(" Сам \(agent.name), вход, переписки и твои настройки останутся. Вернуть все можно кнопкой \"Настроить\".",
+                                         " \(agent.name) itself, its sign-in, transcripts and your own settings stay. \"Set up\" brings everything back."),
+                        button: l.t("Убрать", "Remove"), destructive: true)
+    }
+}
+
 /// Панель выбранного агента: шапка с версией и обновлением, строки аккаунта, установки, модели, флагов и хуков.
 /// У Claude Code еще заметки Heads up и настройки сессий, которые открывает agentmeister.
 struct AgentDetail: View {
@@ -242,6 +265,7 @@ struct AgentDetail: View {
     @State private var flags = ""
     @State private var signingIn: LaunchSpec.Agent?
     @State private var choosingSteps = false
+    @Environment(\.commandHost) private var host
     /// Модель Ori Code по умолчанию: ее берут новые вкладки Ori без своей, лист New session ставит ее первой.
     @AppStorage(OriModels.defaultKey) private var oriModel = ""
     /// Расход ключа OpenRouter с сервера Ori (agentmeister --harness ori usage). Nil, пока не загружен.
@@ -495,7 +519,7 @@ struct AgentDetail: View {
             }
             Divider()
             row(l.t("Хуки и MCP", "Hooks and MCP")) {
-                value(l.t("agentmeister setup для \(agent.name)", "agentmeister setup for \(agent.name)"), color: Ink.text2)
+                value("agentmeister setup", color: Ink.text2)
                 if agent == .claude {
                     PillButton(title: l.t("Настроить", "Set up"), small: true) { choosingSteps = true }
                         .help("agentmeister setup --steps …")
@@ -504,7 +528,14 @@ struct AgentDetail: View {
                                   small: true, mode: .inline, busyTitle: l.t("Ставлю хуки", "Installing hooks"),
                                   onFinish: { await reload() })
                 }
+                PillButton(title: l.t("Убрать", "Remove"), small: true) {
+                    guard AgentRemoval.question(agent, l).ask() else { return }
+                    CommandRuns.shared.start(AgentRemoval.args(agent), title: l.t("Убрать из \(agent.name)", "Remove from \(agent.name)"),
+                                             icon: "minus.circle", host: host, sheet: true) { await reload() }
+                }
+                .help("agentmeister " + AgentRemoval.args(agent).joined(separator: " "))
             }
+            .settingsAnchor(l.t("Хуки и MCP", "Hooks and MCP"))
         }
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.card))
     }

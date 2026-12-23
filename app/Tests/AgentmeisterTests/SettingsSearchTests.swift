@@ -27,5 +27,6 @@ import Testing
     #expect(SettingsIndex.find("telegram").first?.section == .notify)
     #expect(SettingsIndex.find("тема").contains { $0.en == "Appearance" })
     #expect(SettingsIndex.find("звук вопр").first?.en == "Question sound")
+    #expect(SettingsIndex.find("uninstall").first?.en == "Hooks and MCP" && SettingsIndex.find("удалить").first?.section == .agents)
     #expect(SettingsIndex.find("  ").isEmpty && SettingsIndex.find("йцукен").isEmpty)
 }

@@ -368,6 +368,27 @@ class Setup(unittest.TestCase):
         self.assertEqual(out.splitlines()[-1], "1")
         self.assertEqual(after[SETTINGS], "{oops")
 
+    def test_remove_works_after_claude_code_is_gone(self):
+        ours = json.dumps({"mcpServers": {"agentmeister": {"command": "/opt/gone/bin/agentmeister", "args": ["mcp"]}}})
+        for config, code, note in (({}, "0", False), ({".claude.json": ours}, "1", True)):
+            with self.subTest(code=code):
+                out, after = sandbox({SETTINGS: "{}", ".zshrc": "alias x=y\n", **config}, """
+                    import os, notify, setup_cmd as s
+                    notify.ensure_app = lambda: True
+                    s.CLAUDE_BIN = "sh"
+                    s.configure_mcp, real = lambda remove: [], s.configure_mcp
+                    assert s.setup(["--steps", "commands,hooks,zsh"]) == 0
+                    s.configure_mcp = real
+                    s.CLAUDE_BIN = "/nonexistent/claude"
+                    print(s.setup(["--remove"]))
+                """)
+                self.assertEqual(out.splitlines()[-1], code)
+                # без этого хуки звали бы пропавшую команду при каждом событии
+                self.assertNotIn("hook", after[SETTINGS])
+                self.assertEqual(after[".zshrc"], "alias x=y\n")
+                self.assertNotIn(".claude/commands/restart.md", after)
+                self.assertEqual("MCP-сервер" in out, not note)
+
     def test_yes_installs_promptsill_without_a_terminal(self):
         out, _ = sandbox({}, """
             import os, setup_steps
@@ -446,7 +467,16 @@ class NoticeHook(unittest.TestCase):
         self.assertIn("Bash(ls)", data["permissions"]["allow"])
         self.assertIn("mcp__agentmeister__session_read", data["permissions"]["allow"])
         _, back = self.run_hook(self.FOREIGN, "s.notice_hook(True); s.notice_hook(False)")
-        self.assertEqual(back, self.FOREIGN)
+        self.assertEqual(back, dict(self.FOREIGN, cleanupPeriodDays=365))
+
+    def test_remove_keeps_old_transcripts(self):
+        # без этой строки Claude Code при следующем запуске удалил бы переписки старше 30 дней
+        text, data = self.run_hook({}, "s.notice_hook(True); s.notice_hook(False)")
+        self.assertEqual(data, {"cleanupPeriodDays": 365})
+        self.assertIn("и дальше хранятся 365 дней", text)
+        text, data = self.run_hook({}, "s.notice_hook(False)")
+        self.assertEqual(data, {})
+        self.assertNotIn("365", text)
 
     def test_retention(self):
         text, data = self.run_hook({})
@@ -457,7 +487,7 @@ class NoticeHook(unittest.TestCase):
 
     def test_empty_settings_round_trip(self):
         _, back = self.run_hook(None, "s.notice_hook(True); s.notice_hook(False)")
-        self.assertEqual(back, {})
+        self.assertEqual(back, {"cleanupPeriodDays": 365})
 
     def test_statusline(self):
         text, data = self.run_hook({}, promptsill=True)

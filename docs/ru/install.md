@@ -116,7 +116,29 @@ iTerm2 3.7.7 ее стоит переустановить на `it2 handle-agent
 запросом MCP-сервер проверяет, не сменился ли его код (`brew upgrade` или `git pull` в папке проекта), и если
 сменился, заменяет себя новым на том же соединении, не теряя запрос.
 
-`agentmeister setup --remove` убирает agentmeister из Claude Code, `brew uninstall agentmeister` удаляет программу.
+### Удаление
+
+Сначала убери agentmeister из агентов, потом удаляй программу. Их хуки вызывают команду `agentmeister`, и без нее
+каждый хук заканчивается ошибкой.
+
+1. Если блокировка Claude или режим крышки включены, выключи их командами `agentmeister proxy shield off` и
+   `agentmeister lid remove`. Обе спросят пароль администратора.
+2. В Настройки › Агенты нажми "Убрать" в строке "Хуки и MCP" у каждого агента. В терминале для Claude Code это
+   `agentmeister setup --remove`, для Codex `agentmeister --harness codex setup --remove` (для остальных `agy` и
+   `ori`). Твои настройки, вход и переписки останутся. Останется и `cleanupPeriodDays` в `~/.claude/settings.json`:
+   без него Claude Code при следующем запуске удалил бы все переписки старше 30 дней.
+3. Если ставил короткое имя `am`, выполни `agentmeister alias off`.
+4. Закрой приложение и перенеси его в Корзину, потом удали ссылки, которые оно поставило: `~/.local/bin/agentmeister`
+   и `~/.local/bin/promptsill`. Установку из Homebrew удаляет `brew uninstall agentmeister`, а promptsill оттуда же
+   `brew uninstall promptsill`.
+
+Если терминал не находит `agentmeister`, вызывай его по полному пути
+`/Applications/Agentmeister.app/Contents/Resources/agentmeister/bin/agentmeister`. Если приложение уже удалено и
+агенты сообщают об ошибках хуков, верни его в "Программы", открой один раз и пройди эти шаги.
+
+Настройки, кеш и приложение уведомлений остаются в `~/.config/agentmeister`, `~/.cache/agentmeister`,
+`~/.local/state/agentmeister` и `~/Library/Application Support/agentmeister`. Удали их, если возвращаться не
+собираешься. Подписки proxy лежат в первой папке.
 
 ## Папки с проектами
 

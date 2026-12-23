@@ -540,6 +540,8 @@ def setup(codex, argv):
         print(tr("Хуки Agentmeister и MCP настроены. Подтверди новые хуки в Codex через /hooks.",
                  "Configured Agentmeister hooks and MCP. Trust the new hooks in Codex with /hooks."))
         configure_footer()
+    else:
+        print(tr("Хуки, навык и MCP agentmeister убраны из Codex.", "agentmeister hooks, the skill and the MCP are removed from Codex."))
     return 0
 
 

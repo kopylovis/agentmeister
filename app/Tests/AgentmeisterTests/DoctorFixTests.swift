@@ -31,6 +31,16 @@ private func row(_ check: String, _ text: String = "x", fix: [String]? = nil) ->
     #expect(DoctorFix.missingCommand([other]) == nil)
 }
 
+/// "Убрать" у каждого агента зовет его же setup --remove и сначала спрашивает.
+@MainActor @Test func removingFromAnAgentAsksFirst() {
+    #expect(AgentRemoval.args(.claude) == ["setup", "--remove"])
+    #expect(AgentRemoval.args(.codex) == ["--harness", "codex", "setup", "--remove"])
+    for agent in LaunchSpec.Agent.allCases {
+        let question = AgentRemoval.question(agent, L("en"))
+        #expect(question.destructive && question.title.contains(agent.name))
+    }
+}
+
 /// Приложение новее CLI: поля fix нет, команда берется из совета в тексте, как раньше.
 @Test func doctorFixForAnOlderCLI() throws {
     let old = try JSONDecoder().decode(DoctorData.Row.self, from: Data(#"{"check": "zsh", "level": "warn", "text": "нет хука. agentmeister setup добавит"}"#.utf8))
