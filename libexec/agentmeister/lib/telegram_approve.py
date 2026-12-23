@@ -2,8 +2,9 @@
 
 Хук PermissionRequest (agentmeister approve-hook) блокирующий. Если ответ из Telegram включен
 (telegram_approve=on), бот подключен и ты не за Mac, он присылает в Telegram запрос с кнопками
-«Разрешить» и «Отклонить» и ждет нажатия. Если ты вернулся к Mac, время вышло или что-то пошло
-не так, хук выходит без вывода, и Claude Code спрашивает как обычно.
+«Разрешить» и «Отклонить» и ждет нажатия. Если ты за Mac, хук Claude Code ждет: отойдешь, не ответив,
+и запрос уйдет в Telegram. Если ты вернулся к Mac, время вышло или что-то пошло не так, хук выходит
+без вывода, и Claude Code спрашивает как обычно.
 
 Кнопки читает getUpdates. Если запросов несколько (параллельные сессии или субагенты), опрашивает
 Telegram только тот хук, что держит блокировку, и раскладывает ответы по файлам <id>.answer,
@@ -222,8 +223,9 @@ def read_json(p):
         return {}
 
 
-def pending_for(sid):
-    """Ждет ли сейчас какой-нибудь запрос этой сессии ответа из Telegram (тогда notify-hook туда не шлет)."""
+def pending_for(sid, later=False):
+    """Ждет ли сейчас какой-нибудь запрос этой сессии ответа из Telegram (тогда notify-hook туда не шлет). later: считать и
+    запрос, который хук пришлет, когда ты отойдешь от Mac."""
     try:
         names = os.listdir(DIR)
     except OSError:
@@ -232,7 +234,7 @@ def pending_for(sid):
     for name in names:
         if name.endswith(".pending"):
             data = read_json(os.path.join(DIR, name))
-            if data.get("sid") == sid and data.get("at", 0) > cutoff:
+            if data.get("sid") == sid and data.get("at", 0) > cutoff and (later or not data.get("later")):
                 return True
     return False
 
@@ -340,15 +342,38 @@ class Watch:
         return self.seen and status is not None
 
 
-def wait_answer(rid, chat_id, deadline, tokens, phone=None, watch=None, blocking=False):
+# как часто смотреть, не отошел ли ты от Mac, пока запрос ждет этого
+LOOK = 5
+# сколько ждать, пока Claude Code покажет этот запрос на Mac
+DIALOG_WAIT = 10
+
+
+def wait_answer(rid, chat_id, deadline, tokens, phone=None, watch=None, blocking=False, ask=None,
+                waits=lambda: True):
     """('allow' | 'deny', откуда) или (исход, None): 'back' (ты вернулся к Mac), 'gone' (ответили в терминале),
     'timeout', 'conflict'. tokens None: Telegram не ждем. phone: хеш запроса, который ждет ответа с телефона
     (remote_approve). watch: Watch этой сессии. blocking: пока хук ждет, агент свой диалог не показывает (Codex),
-    поэтому, как только ты вернулся к Mac, хук уступает ему."""
+    поэтому, как только ты вернулся к Mac, хук уступает ему. ask: ты за Mac, Telegram пока молчит; когда отойдешь, а запрос
+    еще висит, ask() пришлет его туда и вернет жетоны. waits() говорит, висит ли именно этот запрос."""
     tg = tokens is not None
+    look, shown_by = 0, time.monotonic() + DIALOG_WAIT
     while True:
         if watch and watch.answered():
             return "gone", None
+        if ask and not phone and not watch.seen and time.monotonic() >= shown_by:
+            # запроса на Mac нет: на него уже ответили, или Claude Code покажет его только после этого хука (так бывает у
+            # субагента в фоне). Дальше ждать значит держать его
+            return "gone", None
+        if ask and time.monotonic() >= look:
+            look = time.monotonic() + LOOK
+            status = session_status(watch.sid)
+            if status is None and not phone:
+                return "gone", None  # сессию закрыли
+            if status == "waiting" and telegram.away():
+                if not waits():
+                    return "gone", None  # ответили раньше, чем мы заметили диалог, а ждет уже другой запрос
+                tokens, ask = ask(), None
+                tg = tokens is not None
         if blocking and not telegram.away():
             return "back", None
         if phone:
@@ -424,6 +449,14 @@ def session_title(payload):
         return ""
 
 
+def still_asked(payload):
+    try:
+        import notify
+        return notify.unanswered(payload.get("transcript_path"), str(payload.get("tool_name")))
+    except Exception:
+        return True
+
+
 def log_error(text):
     with contextlib.suppress(OSError):
         os.makedirs(os.path.dirname(DIR), exist_ok=True)
@@ -468,13 +501,13 @@ def answerable(payload, questions=False):
     return bool(UUID_RE.match(str(payload.get("session_id") or "")))
 
 
-def wanted(payload):
-    """Брать ли этот запрос в Telegram."""
+def wanted(payload, later=False):
+    """Брать ли этот запрос в Telegram сейчас. later: годится ли он туда, когда ты отойдешь от Mac."""
     if not answerable(payload):
         return False
     if not enabled() or not telegram.chat():
         return False
-    if not telegram.away():
+    if not later and not telegram.away():
         return False
     tok = telegram.token()
     if tok and telegram.shares_plugin_bot(tok):
@@ -494,7 +527,7 @@ def _gone(*_):
 def hook(stdin=sys.stdin, out=sys.stdout, codex=False):
     """codex: хук Codex. Codex зовет его до своего диалога и ждет, поэтому на телефон запрос уходит, только когда
     тебя нет за Mac, а когда вернулся, хук уходит без решения и Codex спрашивает как обычно. У Claude Code диалог
-    висит одновременно с хуком, и телефон может ответить всегда."""
+    висит одновременно с хуком, поэтому телефон может ответить всегда, а запрос в Telegram ждет, пока ты отойдешь."""
     try:
         payload = json.load(stdin)
     except ValueError:
@@ -502,18 +535,36 @@ def hook(stdin=sys.stdin, out=sys.stdout, codex=False):
     phone = answerable(payload, questions=True) and remote_approve.wanted(payload) and (not codex or telegram.away())
     tg = wanted(payload)
     trace(payload, phone, tg)
-    if not tg and not phone:
+    # без статуса сессии не узнать, ответили ли на Mac, и в Telegram ушел бы уже ненужный запрос
+    later = not tg and not codex and wanted(payload, later=True) and session_status(payload["session_id"]) is not None
+    if not tg and not phone and not later:
         return 0
     deadline = time.time() + WAIT
     os.makedirs(DIR, exist_ok=True)
     rid = secrets.token_hex(8)
-    tokens = new_tokens() if tg else None
-    chat_id = str(telegram.chat()) if tg else ""
+    chat_id = str(telegram.chat()) if tg or later else ""
     title = session_title(payload)
-    text = message(payload, title, codex) if tg else ""
-    msg_id = None
+    text = message(payload, title, codex) if tg or later else ""
+    tokens = msg_id = None
     outcome, where = "error", None
     want = got = None
+
+    def ask_telegram():
+        """Прислать запрос с кнопками и вернуть их жетоны. None, если Telegram недоступен, а телефон еще может ответить."""
+        nonlocal msg_id
+        made = new_tokens()
+        try:
+            sent = telegram.call("sendMessage", chat_id=chat_id, text=text, parse_mode="HTML",
+                                 disable_web_page_preview="true", reply_markup=keyboard(rid, made))
+        except telegram.TelegramError as e:
+            if not phone:
+                raise
+            log_error(str(e))
+            return None
+        msg_id = sent.get("message_id")
+        write_json(path(rid, "pending"), {"sid": payload["session_id"], "message_id": msg_id, "at": time.time()})
+        return made
+
     # Claude Code снимает хук, если ответ пришел другим путем (в терминале или из приложения Claude)
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, _gone)
@@ -525,18 +576,12 @@ def hook(stdin=sys.stdin, out=sys.stdout, codex=False):
                                           "\n".join(w for w in (guard_warning(*call), unsandboxed(*call)) if w),
                                           project_name(payload.get("cwd")))
         if tg:
-            try:
-                sent = telegram.call("sendMessage", chat_id=chat_id, text=text, parse_mode="HTML",
-                                     disable_web_page_preview="true", reply_markup=keyboard(rid, tokens))
-                msg_id = sent.get("message_id")
-                write_json(path(rid, "pending"), {"sid": payload["session_id"], "message_id": msg_id, "at": time.time()})
-            except telegram.TelegramError as e:
-                # Telegram недоступен, телефон все равно может ответить
-                log_error(str(e))
-                if not phone:
-                    raise
-                tokens = None
-        outcome, where = wait_answer(rid, chat_id, deadline, tokens, want, Watch(payload.get("session_id")), blocking=codex)
+            tokens = ask_telegram()
+        elif later:
+            # notify-hook тоже ждет, пока ты отойдешь: по этой записи он оставит Telegram нам
+            write_json(path(rid, "pending"), {"sid": payload["session_id"], "message_id": None, "at": time.time(), "later": True})
+        outcome, where = wait_answer(rid, chat_id, deadline, tokens, want, Watch(payload.get("session_id")), blocking=codex,
+                                     ask=ask_telegram if later else None, waits=lambda: still_asked(payload))
         if where == "phone":
             got, outcome = outcome, outcome["decision"]
     except Gone:

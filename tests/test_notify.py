@@ -476,6 +476,93 @@ channels.ALL = (Fake(),)
         with open(out) as f:
             self.assertEqual(f.read(), "Готово Текст")
 
+    SID = "c812d4fa-e535-463a-8369-f1433fa25652"
+
+    def leave(self, event, away, status="waiting", seconds=0, between=None, agent="claude", **state):
+        """Прогнать хук и процесс отправки: away это ответы проверки "не за Mac" по порядку, последний повторяется.
+        Возвращает, сколько сообщений ушло на телефон и сколько баннеров показано."""
+        import telegram_approve
+        pin_lang(self, "ru")
+        phone = PhoneTargets.Fake("tg", "away", approvals=True)
+        phone.send = mock.Mock()
+        answers, clock = list(away), [time.time()]
+
+        def nap(step):
+            clock[0] += step
+            if between:
+                between(notify)
+
+        payload = {"session_id": self.SID, "cwd": "/w/app", **event}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(notify, "STATE", tmp), \
+                mock.patch.object(notify, "enabled", return_value=True), \
+                mock.patch.object(notify, "app_tab", return_value=self.SID), \
+                mock.patch.object(notify, "signal_tab_done"), \
+                mock.patch.object(notify, "codex_terminal", return_value="/dev/ttys001"), \
+                mock.patch.object(notify, "watching", return_value=False), \
+                mock.patch.object(notify, "ensure_app", return_value=True), \
+                mock.patch.object(notify, "session_title", return_value=""), \
+                mock.patch.object(notify, "post", return_value="ok") as post, \
+                mock.patch.object(notify.channels, "ALL", (phone,)), \
+                mock.patch.object(notify.presence, "away", side_effect=lambda: answers.pop(0) if len(answers) > 1 else answers[0]), \
+                mock.patch.object(notify.presence, "away_after", return_value=120), \
+                mock.patch.object(telegram_approve, "session_status", lambda sid: status), \
+                mock.patch.object(telegram_approve, "DIR", tmp), \
+                mock.patch.object(notify.time, "sleep", nap), mock.patch.object(notify.time, "time", lambda: clock[0]), \
+                mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))):
+            notify.save_state(self.SID, {"prompt_at": clock[0] - 90, **state})
+            self.assertEqual(notify.hook(codex=agent == "codex"), 0)
+            self.state = notify.load_state(self.SID)
+        return phone.send.call_count, post.call_count
+
+    ASK = {"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission to use Bash"}
+    DONE = {"hook_event_name": "Stop", "last_assistant_message": "Готово"}
+    IDLE = {"hook_event_name": "Notification", "notification_type": "idle_prompt"}
+
+    def test_a_request_reaches_the_phone_once_you_leave(self):
+        self.assertEqual(self.leave(self.ASK, [False, False, False, True]), (1, 1))
+        # полчаса за Mac: сообщение так и не понадобилось, а процесс вышел
+        self.assertEqual(self.leave(self.ASK, [False]), (0, 1))
+        # на запрос ответили на Mac, сессию закрыли
+        for status in ("busy", "idle", None):
+            self.assertEqual(self.leave(self.ASK, [False, True], status=status), (0, 1))
+        # начался новый запрос или пришло другое уведомление
+        self.assertEqual(self.leave(self.ASK, [False, True], between=lambda n: n.save_state(self.SID, {"prompt_at": 1})), (0, 1))
+        self.assertEqual(self.leave(self.ASK, [False, True], between=lambda n: n.mark(self.SID, n.load_state(self.SID)["prompt_at"], phone="x")), (0, 1))
+
+    def test_a_finished_turn_only_if_you_left_right_away(self):
+        self.assertEqual(self.leave(self.DONE, [False] * 12 + [True], status="idle"), (1, 1))
+        # ушел через несколько минут: ответ уже видел на Mac
+        self.assertEqual(self.leave(self.DONE, [False] * 25 + [True], status="idle"), (0, 1))
+        self.assertEqual(self.leave(self.DONE, [False, True], status=None), (0, 1))
+
+    def test_the_buttons_hook_that_also_waits_keeps_telegram(self):
+        import telegram_approve
+
+        def pending(n):
+            with open(os.path.join(telegram_approve.DIR, "a.pending"), "w") as f:
+                json.dump({"sid": self.SID, "message_id": None, "at": time.time(), "later": True}, f)
+        self.assertEqual(self.leave(self.ASK, [False, True], between=pending), (0, 1))
+
+    def test_codex_request_waits_while_the_session_file_stands_still(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:
+            ask = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "transcript_path": f.name}
+            self.assertEqual(self.leave(ask, [False] * 4 + [True], agent="codex"), (1, 1))
+
+            def grow(n):
+                f.write("x")
+                f.flush()
+            self.assertEqual(self.leave(ask, [False] * 4 + [True], agent="codex", between=grow), (0, 1))
+
+    def test_waiting_for_you_goes_where_nothing_was_said(self):
+        self.assertEqual(self.leave(self.IDLE, [True], status="idle"), (1, 1))
+        self.assertEqual(self.leave(self.IDLE, [True], status="idle", notified=True), (1, 0))
+        self.assertEqual(self.leave(self.IDLE, [True], status="idle", phone="x"), (0, 1))
+        self.assertEqual(self.leave(self.IDLE, [True], status="idle", phone="x", notified=True), (0, 0))
+        # короткий ход: о нем не пишем, а запрос, который ждал отправки, снят
+        with mock.patch.object(notify, "after", return_value=600):
+            self.assertEqual(self.leave(self.DONE, [True], status="idle", phone="x"), (0, 0))
+        self.assertNotIn("phone", self.state)
+
     def test_a_process_that_does_not_start_sends_from_the_hook(self):
         with mock.patch.object(notify.subprocess, "Popen", side_effect=OSError("fork")), \
                 mock.patch.object(notify, "log_error"), mock.patch.object(notify, "deliver") as deliver:

@@ -50,6 +50,10 @@ You count as away when the screen is locked or the mouse and keyboard sat idle f
 (2 minutes by default). All channels share this setting. If you're looking at Claude's tab but have walked away, the
 notification only goes to the phone.
 
+If you leave right after the notification, it still reaches the phone once you count as away. A question or a
+permission request waits for that for up to 30 minutes, as long as Claude still needs the answer. A finished turn goes
+out only if you left within a minute of it, since later you have seen it on the Mac.
+
 | Channel | Phones | Server | Text by default | Source |
 | --- | --- | --- | --- | --- |
 | Telegram | any | Telegram's | full | [Bot API](https://core.telegram.org/bots/api) |
@@ -110,18 +114,19 @@ too, with a 600-second timeout). `agentmeister notify telegram approve off` turn
 
 When Claude asks for permission and you're away from the Mac, the bot sends the project, session title, tool and
 command or path with "Allow" and "Deny" buttons, and Claude gets your answer. The regular "permission needed" message
-isn't sent there a second time. While you're at the Mac, nothing goes to Telegram. If you come back to the Mac, nobody
-answers within 9.5 minutes, or Telegram can't be reached, the hook exits without a decision and Claude asks in the
-terminal as usual. The message then says so and loses its buttons.
+isn't sent there a second time. While you're at the Mac, nothing goes to Telegram. If you walk away and Claude is still
+asking, the request goes there then. If you come back to the Mac, nobody answers within 9.5 minutes, or Telegram can't
+be reached, the hook exits without a decision and Claude asks in the terminal as usual. The message then says so and
+loses its buttons.
 
 Questions (`AskUserQuestion`) and plan approval don't go to Telegram. Only presses from the chat that pressed Start
 during setup count, and each message's buttons carry a random id that is valid for that one request.
 
 ### With the Agentmeister phone app
 
-Without the phone app, the hook exits at once while you're at the Mac and changes nothing. With the [Agentmeister
-phone app](remote.md) paired, the hook also waits for an answer from the phone, whether you're at the Mac or not, and
-that includes questions and plans. Claude Code shows its own prompt in the terminal at the same time, and the first
+Without the phone app, the hook only waits for you to leave the Mac or to answer there. With the [Agentmeister phone
+app](remote.md) paired, the hook also waits for an answer from the phone, whether you're at the Mac or not, and that
+includes questions and plans. Claude Code shows its own prompt in the terminal at the same time, and the first
 answer counts. When you come back to the Mac, only Telegram drops out and the phone can still answer.
 
 ### Codex requests
