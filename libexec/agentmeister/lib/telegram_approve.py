@@ -110,7 +110,10 @@ def render(tool, inp, private=False):
     if tool == "Bash":
         body, cut = short(inp.get("command", ""))
         note = short(inp.get("description", ""), 200)[0]
-        return body, note, cut or "•••" in note
+        cut = cut or "•••" in note
+        if inp.get("run_in_background") is True:
+            note = f"{note} ({tr('в фоне', 'in the background')})" if note else tr("В фоне", "In the background")
+        return body, note, cut
     # правка файлов в Codex: сам патч
     if tool == "apply_patch" and isinstance(inp.get("command"), str):
         body, cut = short(inp["command"])
@@ -151,6 +154,19 @@ def guard_warning(tool, inp, cwd):
     return found[1] if found else ""
 
 
+def unsandboxed(tool, inp, cwd):
+    """Предупреждение, что команда пойдет мимо песочницы самого Claude Code. Поле dangerouslyDisableSandbox модель ставит
+    и там, где этой песочницы нет, тогда оно ничего не меняет и говорить не о чем."""
+    if tool != "Bash" or not isinstance(inp, dict) or inp.get("dangerouslyDisableSandbox") is not True:
+        return ""
+    import claude_settings
+    folder = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
+    if (claude_settings.sandbox_setting("enabled", folder) is not True
+            or claude_settings.sandbox_setting("allowUnsandboxedCommands", folder) is False):
+        return ""
+    return tr("Команда пойдет без песочницы Claude Code", "The command will run outside Claude Code's sandbox")
+
+
 def message(payload, title="", codex=False):
     tool = str(payload.get("tool_name") or "?")
     body, note, cut = render(tool, payload.get("tool_input"))
@@ -166,6 +182,9 @@ def message(payload, title="", codex=False):
     warn = guard_warning(tool, payload.get("tool_input"), payload.get("cwd"))
     if warn:
         parts.append(f"⚠️ agentmeister guard: {html.escape(warn)}")
+    loose = unsandboxed(tool, payload.get("tool_input"), payload.get("cwd"))
+    if loose:
+        parts.append("⚠️ " + html.escape(loose))
     if body:
         parts.append(f"<pre>{html.escape(body)}</pre>")
     if note:
@@ -501,8 +520,9 @@ def hook(stdin=sys.stdin, out=sys.stdout, codex=False):
     try:
         if phone:
             tool = str(payload.get("tool_name") or "?")
+            call = tool, payload.get("tool_input"), payload.get("cwd")
             want = remote_approve.request(rid, payload, title, render,
-                                          guard_warning(tool, payload.get("tool_input"), payload.get("cwd")),
+                                          "\n".join(w for w in (guard_warning(*call), unsandboxed(*call)) if w),
                                           project_name(payload.get("cwd")))
         if tg:
             try:

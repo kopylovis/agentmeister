@@ -621,7 +621,7 @@ those that still hold. A request must still be waiting for an answer, a tab must
 | `approval {rid, decision, answers?, message?}` | `ok` | `decision` is `allow` or `deny`; `gone` if the request is no longer waiting; `bad-request` |
 
 A request has `rid` (16 hex), `kind` (`permission`, `question`, `plan`), `tab` (if the session is open in a tab), `tool`, `text` (the command or the path, anything that looks like
-a secret is hidden as `•••`), `note`, `cut` (not shown in full: too long or something is hidden), `warning` (why guard held it), `project`,
+a secret is hidden as `•••`), `note`, `cut` (not shown in full: too long or something is hidden), `warning` (why guard held it, or that the command runs outside Claude Code's own sandbox), `project`,
 `title`, `agent` (the subagent), `at`.
 
 The path of a request on the Mac
