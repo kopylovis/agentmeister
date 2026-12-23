@@ -150,26 +150,37 @@ enum OriStatus {
         guard request.withUnsafeBytes({ write(fd, $0.baseAddress, request.count) }) == request.count else { return nil }
         var raw = Data()
         var buffer = [UInt8](repeating: 0, count: 65536)
-        while raw.count < 8_000_000 {
+        while raw.count < streamLimit {
             let n = read(fd, &buffer, buffer.count)
             if n <= 0 { break }
             raw.append(buffer, count: n)
-            if let event = firstEvent(fromRaw: raw) { return event }
+            switch stream(raw) {
+            case .event(let event): return event
+            case .broken: return nil
+            case .more: continue
+            }
         }
         return nil
     }
 
-    /// Первое событие из сырого ответа: статус 200, тело при chunked собирается из кусков. nil, пока его нет целиком.
-    static func firstEvent(fromRaw raw: Data) -> Data? {
-        guard let split = raw.range(of: Data("\r\n\r\n".utf8)),
-              let head = String(data: raw[..<split.lowerBound], encoding: .utf8),
-              head.hasPrefix("HTTP/1.1 200") || head.hasPrefix("HTTP/1.0 200") else { return nil }
+    /// Больше этого из потока событий не читаем.
+    static let streamLimit = 8_000_000
+
+    /// Что получилось из прочитанного: событие, его начало или ответ, в котором события уже не будет.
+    enum Stream: Equatable { case event(Data), more, broken }
+
+    /// Первое событие из сырого ответа: статус 200, тело при chunked собирается из кусков. Сокет могла подставить и
+    /// чужая сессия, поэтому размерам кусков веры нет: отрицательный или огромный уронил бы приложение.
+    static func stream(_ raw: Data) -> Stream {
+        guard let split = raw.range(of: Data("\r\n\r\n".utf8)) else { return .more }
+        guard let head = String(data: raw[..<split.lowerBound], encoding: .utf8),
+              head.hasPrefix("HTTP/1.1 200") || head.hasPrefix("HTTP/1.0 200") else { return .broken }
         var body = Data()
         if head.lowercased().contains("transfer-encoding: chunked") {
             var i = split.upperBound
             while let lineEnd = raw[i...].range(of: Data("\r\n".utf8)) {
                 guard let size = Int(String(decoding: raw[i..<lineEnd.lowerBound], as: UTF8.self)
-                    .split(separator: ";").first ?? "", radix: 16) else { return nil }
+                    .split(separator: ";").first ?? "", radix: 16), (0...streamLimit).contains(size) else { return .broken }
                 if size == 0 { break }
                 let start = lineEnd.upperBound
                 guard raw.count >= start + size + 2 else { break }  // кусок еще не дочитан
@@ -180,11 +191,11 @@ enum OriStatus {
             body = raw[split.upperBound...]
         }
         let text = String(decoding: body, as: UTF8.self)
-        guard let event = text.range(of: "\n\n") else { return nil }
+        guard let event = text.range(of: "\n\n") else { return .more }
         for line in text[..<event.lowerBound].split(separator: "\n") where line.hasPrefix("data:") {
-            return Data(line.dropFirst(5).drop(while: { $0 == " " }).utf8)
+            return .event(Data(line.dropFirst(5).drop(while: { $0 == " " }).utf8))
         }
-        return nil
+        return .broken
     }
 
     private static func connect(_ socketPath: String, timeout: Int) -> Int32? {
