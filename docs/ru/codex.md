@@ -63,7 +63,8 @@ $agentmeister release-notes с v1.13.0
 
 Чтобы переоткрыть ту же сессию, выбери "Restart Codex" в `/presets` или введи `$agentmeister restart`, а затем
 `/quit` по подсказке. Пункт "Update and restart Codex" после `/quit` запускает `agentmeister agent-update codex` и
-затем открывает ту же сессию. То же делает `$agentmeister restart --update`.
+затем открывает ту же сессию, а если обновиться не вышло, то на прежней версии. То же делает
+`$agentmeister restart --update`.
 
 `agent-update` обновляет агента тем способом, каким он установлен. Из Homebrew это `brew upgrade` (с `--cask` для
 cask), после официального установщика, npm и других способов `claude update` или `codex update`.
