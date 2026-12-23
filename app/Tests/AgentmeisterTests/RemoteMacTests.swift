@@ -2506,6 +2506,18 @@ private final class PageWeb: RemoteWebSource {
     model.close()
 }
 
+/// Скрипты, которые живут отдельно от страницы, в окне другого Mac выключены, а в своем браузере остались.
+@MainActor
+@Test func remoteBrowserHasNoSharedOrServiceWorkers() {
+    let there = BrowserExit(store: .nonPersistent(), port: 1, remote: RemoteMacTunnel(macName: "Mac mini", via: "") { nil }).configuration().preferences
+    let here = BrowserExit(store: .nonPersistent(), port: 1).configuration().preferences
+    for key in ["SharedWorkerEnabled", "ServiceWorkersEnabled"] {
+        // nil: WebKit переименовал настройку, и защита больше не работает
+        #expect(there.isOn(key) == false && here.isOn(key) == true, "\(key)")
+    }
+    #expect(there.isOn("НетТакой") == nil)
+}
+
 /// Настоящий WebKit и настоящие 302: сайт отвечает перенаправлением на адрес домашней сети. Как бы ни начался переход, ответ
 /// решает сайт, а не человек.
 @MainActor
