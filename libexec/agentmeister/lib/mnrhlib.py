@@ -80,15 +80,24 @@ def write_text(path, text):
         raise
 
 
-def write_json(path, data, mode=None, newline=False, **dump):
+def write_json(path, data, mode=None, newline=False, keep=False, **dump):
     """Записать JSON атомарно: во временный файл рядом и os.replace. mode: права нового файла (с учетом umask),
-    newline: перевод строки в конце; остальное уходит в json.dump."""
+    newline: перевод строки в конце; остальное уходит в json.dump. keep для чужих настроек, как в write_text: ссылка на
+    файл (например, в папку dotfiles) и его права остаются."""
+    rights = None
+    if keep:
+        path = os.path.realpath(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with contextlib.suppress(FileNotFoundError):
+            rights = stat.S_IMODE(os.stat(path).st_mode)
     tmp = f"{path}.{os.getpid()}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666 if mode is None else mode)
     try:
         # половина эмодзи (обрезанный где-то заголовок) в UTF-8 не пишется, и из-за одной такой сессии не сохранилось бы
         # ничего: она уходит знаком вопроса
         with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
+            if rights is not None:
+                os.fchmod(f.fileno(), rights)
             json.dump(data, f, **dump)
             if newline:
                 f.write("\n")

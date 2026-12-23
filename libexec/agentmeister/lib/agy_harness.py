@@ -52,8 +52,7 @@ def read_json(path):
 
 
 def save_json(path, data):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    write_json(path, data, mode=0o600, newline=True, indent=2, ensure_ascii=False)
+    write_json(path, data, mode=0o600, newline=True, keep=True, indent=2, ensure_ascii=False)
 
 
 def hook_spec(name):
