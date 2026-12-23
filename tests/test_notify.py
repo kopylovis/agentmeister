@@ -1,6 +1,7 @@
 import base64
 import contextlib
 import fcntl
+import http.server
 import io
 import json
 import os
@@ -8,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -291,7 +293,7 @@ class TosslingPush(unittest.TestCase):
                 mock.patch.object(notify.ntfy_alert, "phone_mode", return_value="always"), \
                 mock.patch.object(notify.ntfy_alert, "endpoint", return_value=("https://example.com", "test")), \
                 mock.patch.object(notify.ntfy_alert, "publisher_token", side_effect=["project-token", ""]), \
-                mock.patch("urllib.request.urlopen") as send:
+                mock.patch("ntfy_alert.open_post") as send:
             for codex, agent in ((False, "Claude Code"), (True, "Codex")):
                 with self.subTest(agent=agent), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))):
                     notify.save_state(sid, {"prompt_at": 1000})
@@ -451,7 +453,7 @@ class NtfyChannel(unittest.TestCase):
         return code, out.getvalue()
 
     def sent(self, title="t", text="m", priority=3):
-        with mock.patch("urllib.request.urlopen") as urlopen:
+        with mock.patch("ntfy_alert.open_post") as urlopen:
             notify.ntfy_channel.send(title, text, priority)
         req = urlopen.call_args.args[0]
         return req.full_url, req.get_header("Authorization"), json.loads(req.data)
@@ -507,7 +509,7 @@ class NtfyChannel(unittest.TestCase):
                 mock.patch.object(notify.telegram, "configured", return_value=False), \
                 mock.patch.object(notify.ntfy_alert, "endpoint", return_value=None), \
                 mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), \
-                mock.patch("urllib.request.urlopen") as urlopen:
+                mock.patch("ntfy_alert.open_post") as urlopen:
             notify.save_state(sid, {"prompt_at": 1000})
             self.assertEqual(notify.hook(), 0)
         data = json.loads(urlopen.call_args.args[0].data)
@@ -534,7 +536,7 @@ class NtfyChannel(unittest.TestCase):
                 mock.patch.object(notify.telegram, "configured", return_value=False), \
                 mock.patch.object(notify.ntfy_alert, "endpoint", return_value=None), \
                 mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), \
-                mock.patch("urllib.request.urlopen") as urlopen:
+                mock.patch("ntfy_alert.open_post") as urlopen:
             notify.save_state(sid, {"prompt_at": time.time() - 90})
             self.assertEqual(notify.hook(), 0)
         banner = post.call_args.args[2]
@@ -563,7 +565,7 @@ class BarkChannel(unittest.TestCase):
         return code, out.getvalue()
 
     def sent(self, urgent=False):
-        with mock.patch("urllib.request.urlopen") as urlopen:
+        with mock.patch("ntfy_alert.open_post") as urlopen:
             notify.bark_channel.send("Claude Code: Answer needed", "Which branch?", urgent)
         req = urlopen.call_args.args[0]
         return req.full_url, json.loads(req.data)
@@ -622,7 +624,7 @@ class BarkChannel(unittest.TestCase):
             "https://api.day.app/push", 400, "x", {},
             io.BytesIO(b'{"code":400,"message":"failed to get device token: failed to get [x] device token"}'))
         self.cli("setup", "AbC123xyz")
-        with mock.patch("urllib.request.urlopen", side_effect=err), \
+        with mock.patch("ntfy_alert.open_post", side_effect=err), \
                 self.assertRaisesRegex(notify.bark_channel.BarkError, "ключ устройства"):
             notify.bark_channel.send("t", "b")
 
@@ -656,7 +658,7 @@ class GotifyChannel(unittest.TestCase):
         return code, out.getvalue()
 
     def sent(self, urgent):
-        with mock.patch("urllib.request.urlopen") as urlopen:
+        with mock.patch("ntfy_alert.open_post") as urlopen:
             notify.gotify_channel.send("Codex: Done", "app", urgent)
         req = urlopen.call_args.args[0]
         return req.full_url, req.get_header("X-gotify-key"), json.loads(req.data)
@@ -681,7 +683,7 @@ class GotifyChannel(unittest.TestCase):
     def test_client_token_is_explained(self):
         self.cli("setup", "https://gotify.example.com", stdin="client-token")
         err = notify.gotify_channel.urllib.error.HTTPError("https://gotify.example.com/message", 401, "x", {}, io.BytesIO(b"{}"))
-        with mock.patch("urllib.request.urlopen", side_effect=err), \
+        with mock.patch("ntfy_alert.open_post", side_effect=err), \
                 self.assertRaisesRegex(notify.gotify_channel.GotifyError, "токен приложения"):
             notify.gotify_channel.send("t", "m")
 
@@ -720,7 +722,7 @@ class WebhookChannel(KeychainCase):
         self.assertNotIn("s3cret", w.describe())
         self.run_cli(w, "auth", stdin="Bearer abc")
         msg = notify.channels.Message("Codex", "Answer needed", "app", "Session", "Which branch?", True)
-        with mock.patch("urllib.request.urlopen") as urlopen:
+        with mock.patch("ntfy_alert.open_post") as urlopen:
             notify.channels.Webhook().send(msg)
         req = urlopen.call_args.args[0]
         self.assertEqual((req.full_url, req.get_header("Authorization")), ("https://hooks.example.com/x?token=s3cret", "Bearer abc"))
@@ -729,7 +731,7 @@ class WebhookChannel(KeychainCase):
                          ("Codex: Answer needed", "Session\n\nWhich branch?", "app", True))
         self.assertEqual(data["text"], "Codex: Answer needed\nSession\n\nWhich branch?")
         self.run_cli(w, "body", "title")
-        with mock.patch("urllib.request.urlopen") as urlopen:
+        with mock.patch("ntfy_alert.open_post") as urlopen:
             notify.channels.Webhook().send(msg)
         data = json.loads(urlopen.call_args.args[0].data)
         self.assertEqual((data["message"], data["session"]), ("app", ""))
@@ -739,6 +741,74 @@ class WebhookChannel(KeychainCase):
     def test_bad_url(self):
         self.assertEqual(self.run_cli(notify.webhook_channel, "setup", stdin="hooks.example.com")[0], 2)
         self.assertEqual(self.keys, {})
+
+
+class Redirects(KeychainCase):
+    """Сервер отвечает переадресацией: сообщение не дошло, и об этом надо сказать, а токен новому адресу не отдавать."""
+
+    def setUp(self):
+        super().setUp()
+        pin_lang(self, "ru")
+        self.seen, case = [], self
+
+        class Moves(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                case.seen.append("POST " + self.path)
+                self.send_response(case.code)
+                self.send_header("Location", case.location)
+                self.end_headers()
+
+            def do_GET(self):
+                case.seen.append("GET " + self.path)
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Moves)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.url = f"http://127.0.0.1:{server.server_port}"
+        self.code, self.location = 301, "/"
+        # запрос к локальному серверу не должен уйти через прокси из окружения
+        env = mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1", "NO_PROXY": "127.0.0.1"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_a_redirect_is_an_error_with_the_new_address(self):
+        a, g, b = notify.ntfy_alert, notify.gotify_channel, notify.bark_channel
+        notify.write_config(notify_gotify_server=self.url, notify_bark_server=self.url)
+        self.keys.update({("agentmeister.notify", "gotify"): "APP", ("agentmeister.notify", "bark"): "KEY"})
+        for send, error, path in ((lambda: a.post(self.url, "tk_x", {"topic": "t"}), a.AlertError, "/"),
+                                  (lambda: g.send("t", "m"), g.GotifyError, "/message"),
+                                  (lambda: b.send("t", "m"), b.BarkError, "/push")):
+            for code in (301, 302, 303, 307, 308):
+                with self.subTest(path=path, code=code):
+                    self.seen.clear()
+                    self.code, self.location = code, "https://me:pw@new.example.com" + path
+                    with self.assertRaisesRegex(error, f"HTTP {code}, сервер переадресует на https://new.example.com, "):
+                        send()
+                    self.assertEqual(self.seen, ["POST " + path])
+
+    def test_webhook_answers_with_a_result_page(self):
+        w = notify.webhook_channel
+        self.keys[("agentmeister.notify", "webhook")] = self.url + "/hook/s3cret"
+        # Google Apps Script принял запрос и показывает страницу с итогом
+        for self.code in (302, 303):
+            self.location = "https://result.example.com/echo?key=1"
+            self.assertEqual(w.send({}), self.code)
+        self.assertEqual(self.seen, ["POST /hook/s3cret"] * 2)
+        for self.code, self.location in ((301, "https://new.example.com/hook/s3cret"), (307, "https://new.example.com/x"),
+                                         (302, "https://127.0.0.1/hook/s3cret"), (302, "https://www.example.com/hook/s3cret/"),
+                                         (303, "https://127.0.0.1/")):
+            with self.subTest(self.code), self.assertRaises(w.WebhookError) as ctx:
+                w.send({})
+            self.assertIn("запрос не дошел", str(ctx.exception))
+            self.assertNotIn("s3cret", str(ctx.exception))
+        self.assertFalse([line for line in self.seen if line.startswith("GET")])
 
 
 class PushoverChannel(KeychainCase):

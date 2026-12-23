@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import keychain
@@ -38,6 +39,43 @@ def auth_header(token):
     return f"Bearer {token}"
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Переадресация это ошибка HTTP. Иначе urllib повторил бы POST как GET без текста, принял страницу за успех и отдал
+    новому адресу заголовок с токеном."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def open_post(req, timeout=15):
+    """Отправить запрос канала без перехода по переадресации."""
+    return urllib.request.build_opener(NoRedirect).open(req, timeout=timeout)
+
+
+def redirect_target(e, asked):
+    """Разобранный адрес, на который сервер переадресует вместо ответа, или None. e: HTTPError, asked: куда был запрос."""
+    location = e.headers.get("Location") if 300 <= e.code < 400 and e.headers else None
+    if not location:
+        return None
+    try:
+        to = urllib.parse.urlparse(urllib.parse.urljoin(asked, location))
+        return to if to.scheme in ("http", "https") and to.hostname else None
+    except ValueError:
+        return None
+
+
+def moved(e, asked, suffix=""):
+    """Текст ошибки, если сервер переадресует, иначе пусто. suffix: конец адреса запроса, которого нет в настройках."""
+    to = redirect_target(e, asked)
+    if not to:
+        return ""
+    path = to.path[:-len(suffix)] if suffix and to.path.endswith(suffix) else to.path
+    url = f"{to.scheme}://{to.netloc.rpartition('@')[2]}{path}".rstrip("/")
+    return tr(f"HTTP {e.code}, сервер переадресует на {url}, сообщение не дошло. Если это его новый адрес, укажи его в канале",
+              f"HTTP {e.code}, the server redirects to {url}, the message didn't arrive. If this is its new address, set it "
+              "in the channel")
+
+
 def post(server, token, payload):
     """JSON-публикация ntfy: POST на корень сервера, канал в поле topic."""
     headers = {"Content-Type": "application/json"}
@@ -46,9 +84,12 @@ def post(server, token, payload):
         headers["Authorization"] = auth
     req = urllib.request.Request(server, data=json.dumps(payload).encode(), method="POST", headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with open_post(req) as r:
             return r.status
     except urllib.error.HTTPError as e:
+        gone = moved(e, server)
+        if gone:
+            raise AlertError(gone) from None
         detail = e.read().decode(errors="replace").strip()
         if e.code in (401, 403):
             raise AlertError(tr(f"сервер не пускает в канал {payload.get('topic')}: нужен доступ на запись (HTTP {e.code})",
