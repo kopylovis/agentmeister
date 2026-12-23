@@ -69,7 +69,7 @@ extension Question {
                              "Claude Code updates first, and the tab restarts once the agent is free."))
         }
         if !work.isEmpty { lines.append(work.text(l) + " " + l.t("Все это остановится.", "All of it stops.")) }
-        lines.append(spec.utility != nil ? l.t("Команда запустится заново.", "The command runs again.")
+        lines.append(spec.runsCommand ? l.t("Команда запустится заново.", "The command runs again.")
                      : spec.terminal ? l.t("Терминал откроется заново в той же папке.", "The terminal opens again in the same folder.")
                      : spec.agent == .agy && tab.sessionId == nil ? l.t("Откроется новая сессия Antigravity.", "A new Antigravity session opens.")
                      : change == .fresh ? l.t("Контекст будет пустым, а эта сессия останется в списке.", "The context is empty, and this session stays in the list.")

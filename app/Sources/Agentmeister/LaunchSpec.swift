@@ -135,6 +135,10 @@ struct LaunchSpec: Hashable {
         return !direct
     }
 
+    /// Перезапуск вкладки выполнит команду еще раз: служебная вкладка или терминал, который открыли с командой. У пустого
+    /// терминала в utility только сама оболочка (LaunchSpec.terminal).
+    var runsCommand: Bool { utility.map { !terminal || $0.dropLast().last == "-c" } ?? false }
+
     /// Служебная вкладка входа в агента (claude auth login, codex login).
     var signIn: Bool { utility?.contains("login") ?? false }
 

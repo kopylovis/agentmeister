@@ -200,6 +200,22 @@ private let ru = L("ru")
         #expect(panel.answer == false)
     }
 
+    /// У терминала без команды вопрос обещал «Команда запустится заново».
+    @Test func terminalQuestionTellsACommandFromAShell() {
+        for direct in [true, false] {
+            let shell = LaunchSpec.terminal(name: "p", path: "/tmp", direct: direct, subscription: "main")
+            let command = LaunchSpec.terminal(name: "p", path: "/tmp", direct: direct, command: "npm run dev", subscription: "main")
+            #expect(!shell.runsCommand && command.runsCommand)
+        }
+        #expect(LaunchSpec(projectName: "p", projectPath: "/tmp", utility: ["proxy", "setup"]).runsCommand)
+        let tab = tab()
+        tab.spec = .terminal(name: "p", path: "/tmp", direct: true)
+        let text = Question(.restart, tab: tab, proxy: nil, work: RunningWork(), l: ru).text
+        #expect(text.contains("Терминал откроется заново") && !text.contains("Команда"))
+        tab.spec = .terminal(name: "p", path: "/tmp", direct: true, command: "npm run dev")
+        #expect(Question(.restart, tab: tab, proxy: nil, work: RunningWork(), l: ru).text.contains("Команда запустится заново"))
+    }
+
     @Test func leavingTheProxyIsRed() {
         let q = Question(.direct, tab: tab(), proxy: nil, work: RunningWork(), l: ru)
         #expect(q.destructive && q.text.contains("настоящий IP") && !q.text.contains("\n"))
