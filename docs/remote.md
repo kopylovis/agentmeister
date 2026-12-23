@@ -100,8 +100,8 @@ Agentmeister 1.71 or newer on the Mac, modes and updates need 1.75.
 ### Hiding a tab
 
 The phone button on each tab picks Agentmeister or Claude Remote Control and can hide the tab from the phone. A hidden
-conversation stays out of the session list, notes and search after the tab is closed. To show it again, resume it on
-the Mac and show the tab.
+conversation stays out of the session list, notes, search and past prompts after the tab is closed. To show it again,
+resume it on the Mac and show the tab.
 
 ### Browser on the phone
 
