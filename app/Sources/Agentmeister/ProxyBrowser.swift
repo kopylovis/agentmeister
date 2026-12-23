@@ -413,7 +413,11 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
     /// Окно с вкладками. nil у диалога входа: там новые окна страницы открываются на ее месте.
     weak var tabs: BrowserTabs?
     /// Вкладка, из которой открыли эту: закрытая возвращает к ней.
-    weak var opener: BrowserModel?
+    weak var opener: BrowserModel? {
+        didSet { lan = RemoteLanPage(opener: opener?.lan) }
+    }
+    /// Куда этой вкладке можно в домашней сети того Mac.
+    private var lan = RemoteLanPage()
 
     var port: Int { exit.port }
     var proxied: Bool { exit.proxied }
@@ -516,20 +520,45 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
         return true
     }
 
-    /// Адрес, который открывает человек или окно, а не страница.
-    private var asked: URL?
-
-    /// Страница из интернета зовет на адрес домашней сети того Mac.
+    /// Страница из интернета зовет на адрес домашней сети того Mac. Фрейму отказ молча, а о переходе вкладка говорит.
     private func refusesLan(_ url: URL, _ action: WKNavigationAction) -> Bool {
+        guard remote != nil else { return false }
         let main = action.targetFrame?.isMainFrame ?? true
-        defer { if main { asked = nil } }
-        guard let remote, RemoteLan.isPrivate(url), ![.reload, .backForward].contains(action.navigationType), asked?.host != url.host,
-              !RemoteLan.isPrivate(webView.url ?? opener?.webView.url) else { return false }
-        if main {
-            error = L(ProxyBrowser.shared.lang).t("Страница хотела открыть \(url.host ?? ""), это домашняя сеть \(remote.macName). Если он тебе нужен, набери адрес сам",
-                                                  "The page tried to open \(url.host ?? ""), which is \(remote.macName)'s home network. If you need it, type the address yourself")
+        // новое окно, ⌘-клик и скачивание: сама вкладка никуда не уходит
+        if action.targetFrame == nil || opensTab(action) || action.shouldPerformDownload {
+            guard lan.refuses(url) else { return false }
+        } else {
+            if main, returns(action) { lan.typed(url) }
+            // адрес вкладки WebKit меняет раньше, чем спрашивает о перенаправлении: по нему оно и узнается
+            guard !lan.allows(url, main: main, redirect: lan.underway && webView.url == url) else { return false }
         }
+        if main { refuse(url) }
         return true
+    }
+
+    private func refuse(_ url: URL) {
+        guard let remote else { return }
+        error = L(ProxyBrowser.shared.lang).t("Страница хотела открыть \(url.host ?? ""), это домашняя сеть \(remote.macName). Если он тебе нужен, набери адрес сам",
+                                              "The page tried to open \(url.host ?? ""), which is \(remote.macName)'s home network. If you need it, type the address yourself")
+    }
+
+    /// Назад и вперед, туда, где вкладка уже была. Посреди перехода так может назваться и перенаправление с сайта, поэтому
+    /// тогда не в счет.
+    private func returns(_ action: WKNavigationAction) -> Bool {
+        // нужную запись WebKit к этому вопросу уже считает текущей
+        let list = webView.backForwardList, been = list.backList + list.forwardList + [list.currentItem].compactMap { $0 }
+        return action.navigationType == .backForward && !lan.underway && been.contains { $0.url == action.request.url }
+    }
+
+    /// ⌘-клик по ссылке открывает ее в новой вкладке, эта остается на экране.
+    private func opensTab(_ action: WKNavigationAction) -> Bool {
+        tabs != nil && action.navigationType == .linkActivated && action.modifierFlags.contains(.command)
+            && ["http", "https"].contains(action.request.url?.scheme?.lowercased() ?? "")
+    }
+
+    func stop() {
+        webView.stopLoading()
+        lan.stayed()
     }
 
     /// restoring: вернуть странице место и историю из прошлого раза, если они есть.
@@ -550,7 +579,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
             pending = url
             return
         }
-        asked = url
+        lan.typed(url)
         if let restored {
             self.restored = nil
             webView.interactionState = restored
@@ -572,7 +601,9 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
         }
         guard exit.check() else { return }
         if let failed { return load(failed) }
-        if webView.url == nil, let url = URL(string: address) { load(url) } else { webView.reload() }
+        if webView.url == nil, let url = URL(string: address) { return load(url) }
+        lan.typed(committed)
+        webView.reload()
     }
 
     /// WebKit сообщает адрес, как только страница начала переход, а на экране еще прежняя. Переход на чужой сайт, который
@@ -595,15 +626,21 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         error = nil
         failed = nil
+        lan.started()
         sync()
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         committed = webView.url
+        lan.opened(webView.url)
         sync()
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { sync() }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fail(error) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { fail(error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // отмену шлет и прежний переход, когда новый уже разрешен: она о новом ничего не говорит
+        if (error as NSError).code != NSURLErrorCancelled { lan.stayed() }
+        fail(error)
+    }
 
     private func fail(_ err: Error) {
         sync()
@@ -649,6 +686,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
 
     private func take(_ download: WKDownload) {
         let saver = BrowserDownload(window: webView.window) { [weak self] saver in self?.saving.removeAll { $0 === saver } }
+        if remote != nil { saver.refuse = { [weak self] in self?.refuse($0) } }
         saving.append(saver)
         download.delegate = saver
     }
@@ -703,8 +741,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
             return .cancel
         }
         if refusesLan(url, action) { return .cancel }
-        // ⌘-клик по ссылке открывает ее в новой вкладке, эта остается на экране
-        if let tabs, action.navigationType == .linkActivated, action.modifierFlags.contains(.command), ["http", "https"].contains(scheme) {
+        if let tabs, opensTab(action) {
             tabs.add(from: self, select: false).load(url)
             return .cancel
         }
@@ -745,6 +782,8 @@ final class BrowserDownload: NSObject, WKDownloadDelegate {
     private var file: URL?
     /// Пока файл качается, он лежит рядом во временной папке: оборванное скачивание не тронет прежний файл.
     private var part: URL?
+    /// Окно другого Mac: файл с сайта перевели на адрес его домашней сети. nil, когда браузер выходит в сеть с этого Mac.
+    var refuse: ((URL) -> Void)?
 
     init(window: NSWindow?, done: @escaping @MainActor (BrowserDownload) -> Void) {
         self.window = window
@@ -762,6 +801,13 @@ final class BrowserDownload: NSObject, WKDownloadDelegate {
         file = url
         part = dir.appendingPathComponent(url.lastPathComponent)
         return part
+    }
+
+    /// О перенаправлении скачивания WebKit спрашивает здесь, а не как о переходе.
+    func download(_ download: WKDownload, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> WKDownload.RedirectPolicy {
+        guard let refuse, let url = request.url, RemoteLan.isPrivate(url), !RemoteLan.isPrivate(response.url) else { return .allow }
+        refuse(url)
+        return .cancel
     }
 
     func downloadDidFinish(_ download: WKDownload) {
@@ -920,7 +966,7 @@ struct BrowserView: View {
                         Button { model.webView.goForward() } label: { Image(systemName: "chevron.right").frame(width: 28, height: 24) }
                             .help(l.t("Вперед", "Forward")).accessibilityLabel(l.t("Вперед", "Forward"))
                             .disabled(!model.canForward)
-                        Button { model.loading ? model.webView.stopLoading() : model.reload() } label: {
+                        Button { model.loading ? model.stop() : model.reload() } label: {
                             Image(systemName: model.loading ? "xmark" : "arrow.clockwise").frame(width: 28, height: 24)
                         }
                         .help(model.loading ? l.t("Остановить", "Stop") : l.t("Обновить  ⌘R", "Reload  ⌘R"))

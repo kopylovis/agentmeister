@@ -2269,25 +2269,30 @@ private final class PageWeb: RemoteWebSource {
     final class Stream: RemoteWebStream {
         var onData: (Data) -> Void = { _ in }
         var got = ""
-        let page: String
-        init(_ page: String) { self.page = page }
+        let page: String, moves: [String: String]
+        init(_ page: String, _ moves: [String: String]) { (self.page, self.moves) = (page, moves) }
         func pause(_ on: Bool) {}
         func send(_ data: Data, sent: @escaping @MainActor () -> Void) {
             sent()
             got += String(decoding: data, as: UTF8.self)
             guard got.hasSuffix("\r\n\r\n") else { return }
             if got.hasPrefix("CONNECT"), !got.contains("GET ") { return onData(Data("HTTP/1.1 200 OK\r\n\r\n".utf8)) }
+            if let to = got.components(separatedBy: "GET ").last?.split(separator: " ").first.flatMap({ moves[String($0)] }) {
+                return onData(Data("HTTP/1.1 302 Found\r\nLocation: \(to)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
+            }
             let page = self.page
             onData(Data("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n\(page)".utf8))
         }
         func close() {}
     }
     var page = "<title>тот Mac</title>ok"
+    /// Какие пути отвечают перенаправлением и куда.
+    var moves: [String: String] = [:]
     var streams: [Stream] = []
     func asked(_ host: String) -> Bool { streams.contains { $0.got.hasPrefix("CONNECT \(host):") } }
     func webRoute(via: String?) -> Result<RemoteWebRoute, RemoteRefusal> { .success(RemoteWebRoute(port: 1, zone: "Asia/Almaty", language: nil, exit: "KZ")) }
     func connect(port: Int, onData: @escaping (Data) -> Void, onClose: @escaping () -> Void) -> RemoteWebStream {
-        let s = Stream(page)
+        let s = Stream(page, moves)
         s.onData = onData
         streams.append(s)
         return s
@@ -2384,6 +2389,103 @@ private final class PageWeb: RemoteWebSource {
     try await opened("192.168.1.1")
     #expect(model.error == nil && web.asked("192.168.1.1") && web.asked("10.0.0.7") && web.asked("172.20.1.1"))
     model.close()
+}
+
+/// Настоящий WebKit и настоящие 302: сайт отвечает перенаправлением на адрес домашней сети. Как бы ни начался переход, ответ
+/// решает сайт, а не человек.
+@MainActor
+@Test func redirectDoesNotReachTheHomeNetwork() async throws {
+    let net = Net(), keys = FakeKeys(), mac = try await paired(net, keys)
+    let web = PageWeb()
+    net.host.web = web
+    let s = session(net, mac, keys)
+    s.start()
+    defer { s.stop() }
+    try await until("связь") { s.connection == .online }
+    let exit = BrowserExit(store: .nonPersistent(), port: 1, remote: RemoteMacTunnel(macName: "Mac mini", via: "") { s })
+    exit.holdsProxy = true
+    let tabs = BrowserTabs(exit: exit)
+    defer { tabs.closeAll() }
+    let model = tabs.current
+    web.page = "<script>document.title = 'ready ' + location.host + location.pathname</script><a id=l href='/link'>x</a><a id=d download href='/file'>x</a>"
+    func opened(_ page: String) async throws {
+        for _ in 0..<500 where model.webView.title != "ready " + page || model.webView.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.webView.title == "ready " + page)
+    }
+    func refused(_ what: String, _ host: String, _ go: () -> Void) async throws {
+        go()
+        for _ in 0..<150 where !tabs.tabs.contains(where: { $0.error != nil }) && !web.asked(host) { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!web.asked(host), "\(what): запрос дошел")
+        #expect(tabs.tabs.contains { $0.error?.contains(host) == true }, "\(what): отказ не показан")
+        tabs.tabs.filter { $0 !== model }.forEach { tabs.close($0) }
+    }
+    func script(_ js: String) { model.webView.evaluateJavaScript(js, completionHandler: nil) }
+    // у каждого способа свой адрес: видно, какой из них дошел
+    web.moves = ["/script": "http://192.168.3.1/", "/link": "http://192.168.3.2/", "/file": "http://192.168.3.3/", "/window": "http://192.168.3.4/", "/typed": "http://192.168.3.5/",
+                 "/fetch": "http://192.168.3.6/"]
+    for (what, host, js) in [("переход", "192.168.3.1", "location.href = '/script'"), ("ссылка", "192.168.3.2", "document.getElementById('l').click()"),
+                             ("скачивание", "192.168.3.3", "document.getElementById('d').click()"), ("окно", "192.168.3.4", "window.open('/window')"),
+                             ("окно сразу туда", "192.168.4.1", "window.open('http://192.168.4.1/')"), ("пустое окно", "192.168.4.2", "window.open('about:blank').location = 'http://192.168.4.2/'")] {
+        model.go("http://example.com/")
+        try await opened("example.com/")
+        try await refused(what, host) { script(js) }
+    }
+    model.go("http://example.com/")
+    try await opened("example.com/")
+    try await refused("набранный адрес", "192.168.3.5") { model.go("http://example.com/typed") }
+    script("fetch('/fetch', {mode: 'no-cors'}).finally(() => document.title = 'fetched')")
+    for _ in 0..<200 where model.webView.title != "fetched" { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(model.webView.title == "fetched" && !web.asked("192.168.3.6"))
+    // страница открылась, а на обновлении отвечает иначе
+    model.go("http://example.com/again")
+    try await opened("example.com/again")
+    web.moves["/again"] = "http://192.168.3.7/"
+    try await refused("обновление", "192.168.3.7") { model.reload() }
+    // со страницы роутера на сайт, а тот обратно в домашнюю сеть
+    model.go("http://192.168.1.1/")
+    try await opened("192.168.1.1/")
+    web.moves["/back"] = "http://192.168.3.8/"
+    try await refused("сайт со страницы роутера", "192.168.3.8") { script("location.href = 'http://example.com/back'") }
+    // уход на сайт остановили: страница роутера на экране и работает как раньше
+    script("location.href = 'http://example.com/slow'")
+    try await until("переход начался") { model.webView.isLoading }
+    model.stop()
+    script("location.href = 'http://192.168.1.9/'")
+    try await opened("192.168.1.9/")
+    // роутер сам переводит к себе и к соседу, назад к нему тоже можно
+    web.moves["/login"] = "http://192.168.1.2/"
+    model.go("http://192.168.1.1/login")
+    try await opened("192.168.1.2/")
+    model.go("http://example.com/")
+    try await opened("example.com/")
+    model.webView.goBack()
+    try await opened("192.168.1.2/")
+    #expect(model.error == nil)
+}
+
+/// Внешний адрес внутри `::ffff:` не делает страницу своей в домашней сети.
+@MainActor
+@Test func publicAddressInIPv6IsNotTheHomeNetwork() async throws {
+    let net = Net(), keys = FakeKeys(), mac = try await paired(net, keys)
+    let web = PageWeb()
+    net.host.web = web
+    let s = session(net, mac, keys)
+    s.start()
+    defer { s.stop() }
+    try await until("связь") { s.connection == .online }
+    let model = BrowserModel(store: .nonPersistent(), port: 1, remote: RemoteMacTunnel(macName: "Mac mini", via: "") { s })
+    model.exit.holdsProxy = true
+    defer { model.close() }
+    web.page = """
+        <script>
+        const go = u => fetch(u, {mode: "no-cors"}).then(() => 0, () => 0)
+        Promise.all(["192.168.1.1", "10.0.0.7", "[::ffff:192.168.1.9]", "[fd00::1]", "[fe80::1]", "other.example.com"].map(h => go(`http://${h}/a`))).then(() => document.title = "ready")
+        </script>
+        """
+    model.load(URL(string: "http://[::ffff:203.0.113.5]/")!)
+    for _ in 0..<500 where model.webView.title != "ready" { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(model.webView.title == "ready" && web.asked("other.example.com"))
+    for host in ["192.168.1.1", "10.0.0.7", "[::ffff:c0a8:109]", "[fd00::1]", "[fe80::1]"] { #expect(!web.asked(host), "\(host)") }
 }
 
 @MainActor @Test func remoteNewSessionRouteFollowsThatMac() throws {
