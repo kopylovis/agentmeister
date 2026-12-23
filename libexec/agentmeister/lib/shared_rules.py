@@ -6,12 +6,14 @@
 хук или настройка git в нем выполнились бы у пользователя на git pull.
 
 Не закрыто то, куда Claude Code пишет сам: ~/.claude/settings.json (/config, /model, тема, авто-память), плагины,
-workflows и skills/synced со skills/.trash, куда он качает скиллы из claude.ai."""
+workflows и skills/synced со skills/.trash, куда он качает скиллы из claude.ai. У Codex открыта skills/.system: свои
+скиллы он обновляет там при запуске."""
 import os
 
 from mnrhlib import CACHE_HOME, CLAUDE_HOME, CONFIG_HOME, HOME, STATE_HOME, tilde, tr
 
 CLAUDE_DIRS = ("skills", "agents", "commands", "rules", "output-styles")
+CODEX_DIRS = ("skills", "agents", "prompts")
 SKILLS_OPEN = ("synced", ".trash")
 
 
@@ -19,12 +21,26 @@ def codex_home():
     return os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
 
 
+def claude_homes():
+    return list(dict.fromkeys([CLAUDE_HOME, os.environ.get("CLAUDE_CONFIG_DIR") or CLAUDE_HOME]))
+
+
 def places():
     """(файлы правил, папки скиллов и команд)"""
-    claude = dict.fromkeys([CLAUDE_HOME, os.environ.get("CLAUDE_CONFIG_DIR") or CLAUDE_HOME])
+    claude = claude_homes()
     files = [os.path.join(c, "CLAUDE.md") for c in claude] + \
         [os.path.join(codex_home(), name) for name in ("AGENTS.md", "AGENTS.override.md")]
-    return files, [os.path.join(c, name) for c in claude for name in CLAUDE_DIRS] + [os.path.join(HOME, ".agents", "skills")]
+    return files, [os.path.join(c, name) for c in claude for name in CLAUDE_DIRS] + [os.path.join(HOME, ".agents", "skills")] + \
+        [os.path.join(codex_home(), name) for name in CODEX_DIRS]
+
+
+def before_codex(cmd):
+    """Завести skills до песочницы Codex: изнутри он эту папку уже не создаст и остался бы без своих .system."""
+    if "codex" in [os.path.basename(a) for a in cmd[:3]]:  # третьим после caffeinate -is
+        try:
+            os.makedirs(os.path.join(codex_home(), "skills"), exist_ok=True)
+        except OSError:
+            pass
 
 
 def own_path(path):
@@ -97,7 +113,9 @@ def closed(cwd):
             # скилл из проекта самой сессии: над ним в ней и работают
             if fits(target) and not inside(cwd, repo or target):
                 add(target)
-    keep = [os.path.join(os.path.realpath(f), name) for f in folders if os.path.basename(f) == "skills" for name in SKILLS_OPEN]
+    # каждому только свое: synced в папке Codex или .system в папке Claude Code другой агент прочитал бы как скилл
+    own = [(os.path.join(c, "skills"), SKILLS_OPEN) for c in claude_homes()] + [(os.path.join(codex_home(), "skills"), (".system",))]
+    keep = [os.path.join(os.path.realpath(folder), name) for folder, names in own for name in names]
     return out, [p for p in dict.fromkeys(keep) if any(inside(p, c) for c in out)]
 
 

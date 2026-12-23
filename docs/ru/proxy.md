@@ -347,7 +347,8 @@ proxy недоступны. Слушать порты mihomo сессия Claude
 ### Общие правила и скиллы
 
 Общие правила читают все следующие сессии, поэтому сессия через proxy их не меняет: `~/.claude/CLAUDE.md`, папки
-`skills`, `agents`, `commands`, `rules` и `output-styles` в `~/.claude`, `~/.codex/AGENTS.md` и `~/.agents/skills`.
+`skills`, `agents`, `commands`, `rules` и `output-styles` в `~/.claude`, `~/.codex/AGENTS.md`, папки `skills`, `agents`
+и `prompts` в `~/.codex` и `~/.agents/skills`.
 
 Если это ссылки, закрыто и место, куда они ведут. Репозиторий git, на который ссылается `CLAUDE.md` или `AGENTS.md`,
 закрыт целиком, вместе с `.git`, в том числе для сессии, открытой в нем самом. Пусть агент готовит правку в отдельном
@@ -355,8 +356,9 @@ proxy недоступны. Слушать порты mihomo сессия Claude
 `.git` основной папки. Скилл, ссылка на который ведет в другой проект, закрыт один, и сессии этого проекта его правят.
 
 То, что Claude Code пишет сам, открыто: `settings.json` (`/config`, `/model`, тема, авто-память), плагины, workflows и
-скиллы, которые он качает из claude.ai (`skills/synced`). Команды `agentmeister setup` обновляет только из обычного
-терминала. Ссылки читаются при запуске сессии.
+скиллы, которые он качает из claude.ai (`skills/synced`). У Codex открыты `config.toml`, `hooks.json` и свои скиллы в
+`skills/.system`, а поставить новый скилл через `$skill-installer` из сессии через proxy не выйдет, сделай это в обычном
+терминале. Команды `agentmeister setup` тоже обновляет только оттуда. Ссылки читаются при запуске сессии.
 
 ## Браузер через proxy
 

@@ -2197,6 +2197,8 @@ def run(cmd, *, claude=False, sandbox=True, sub=None, strict=None, hold=False, u
             f.write((sub or "") + ("\n" + BROWSER_MARK if hold else ""))
         if sandbox and not hold:
             note_tab(cmd, claude=claude, sub=sub, strict=strict)
+    if sandbox:
+        shared_rules.before_codex(cmd)
     readonly = shared_rules.notice() if sandbox and not hold else None
     if readonly:
         print(f"agentmeister proxy: {readonly}", file=sys.stderr)
