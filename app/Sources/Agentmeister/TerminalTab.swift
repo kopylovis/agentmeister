@@ -11,6 +11,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// вкладку, и AGENTMEISTER_TAB у идущего агента остается верным.
     let id: UUID
     @Published var spec: LaunchSpec
+    /// Контекст сессии и ветка папки для заголовка окна (HeaderFacts.swift).
+    @Published var header = HeaderFacts()
     /// Фоновые агенты внутри сессии вкладки, идущие и недавно законченные. Обновляет ряд подзадач.
     @Published var agents: [SubAgent] = []
     /// Фоновые команды сессии (Bash в фоне), идущие и недавно законченные. Тоже в ряду подзадач.

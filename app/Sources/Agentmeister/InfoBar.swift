@@ -116,14 +116,15 @@ struct InfoBar: View {
     /// Ветку только что скопировали: чип полторы секунды показывает "Скопировано".
     @State private var copied = false
     /// Ветка папки сейчас, из .git/HEAD. Читается вне главного потока раз в 5 секунд, пока строка видна,
-    /// а не в body при каждой перерисовке.
-    @State private var head: String?
+    /// а не в body при каждой перерисовке. Хранится во вкладке (HeaderFacts): при смене вкладки кнопки не прыгают.
+    private var head: String? { tab.header.branch(for: tab.spec.projectPath) }
     /// Токены в контексте сессии Claude Code, из ее переписки. Читается раз в 10 секунд, как и ветка.
-    @State private var context: SessionContext.Usage?
+    var context: SessionContext.Usage? {
+        // демо без файлов сессии: контекст как в его строке состояния (62k из 200k)
+        if Demo.active, tab.spec.utility == nil, !tab.spec.terminal { return SessionContext.Usage(used: 62_000, size: 200_000) }
+        return tab.header.usage(for: tab.sessionId)
+    }
     @State private var contextOpen = false
-    /// Для какой папки снят head и для какой сессии context.
-    @State private var headPath = ""
-    @State private var contextSession: String?
     @Environment(\.appearsActive) private var appearsActive
     @State private var qrOpen = Demo.active && Demo.scene == "remote-qr"
     @State private var phoneOpen = Demo.active && Demo.scene == "remote-choice"
@@ -293,37 +294,27 @@ struct InfoBar: View {
             controls
                 .fixedSize()
         }
-        .task(id: "\(tab.sessionId ?? "")|\(appearsActive)") {
-            if contextSession != tab.sessionId {
-                context = nil
-                contextSession = tab.sessionId
-            }
-            // демо без файлов сессии: контекст как в его строке состояния (62k из 200k)
-            if Demo.active, tab.spec.utility == nil, !tab.spec.terminal {
-                context = SessionContext.Usage(used: 62_000, size: 200_000)
-                return
-            }
-            // у Ori контекста в файлах нет: модель и стоимость приходят с его сервера (Workspace.trackOri)
-            guard let sid = tab.sessionId, tab.spec.utility == nil, tab.spec.agent != .ori else { return }
-            let codex = tab.spec.agent == .codex
+        .task(id: "\(tab.id)|\(tab.sessionId ?? "")|\(appearsActive)") {
             while !Task.isCancelled {
-                let now = await Task.detached(priority: .utility) { codex ? SessionContext.codex(sid) : SessionContext.claude(sid) }.value
-                if context != now { context = now }
+                await tab.readContext()
                 if !appearsActive { return }
                 try? await Task.sleep(for: .seconds(10))
             }
         }
-        .task(id: "\(tab.spec.projectPath)|\(appearsActive)") {
-            let path = tab.spec.projectPath
-            if headPath != path {
-                head = nil
-                headPath = path
-            }
+        .task(id: "\(tab.id)|\(tab.spec.projectPath)|\(appearsActive)") {
             while !Task.isCancelled {
-                let now = await Task.detached(priority: .utility) { GitHead.branch(at: path) }.value
-                if head != now { head = now }
+                await tab.readBranch()
                 if !appearsActive { return }
                 try? await Task.sleep(for: .seconds(5))
+            }
+        }
+        // остальные вкладки читаем заранее, по одной: иначе при первом переходе полоска контекста появлялась бы
+        // чуть позже и сдвигала кнопки
+        .task(id: workspace.tabs.map { "\($0.id)\($0.sessionId ?? "")" }) {
+            for other in workspace.tabs where other !== tab {
+                if Task.isCancelled { return }
+                if other.header.session != other.sessionId { await other.readContext() }
+                if other.header.path != other.spec.projectPath { await other.readBranch() }
             }
         }
     }
