@@ -18,3 +18,16 @@ import Testing
     #expect(code("shut", proxy) == "GE закрыто")
     #expect(code(nil, direct: true, proxy) == "direct" && code(nil, nil) == "proxy")
 }
+
+/// ⌘T из вкладки «по очереди»: терминал шел через подписку по умолчанию, а не по очереди.
+@MainActor
+@Test func newTabRepeatsTheRouteInOrderToo() {
+    func base(_ subscription: String?, direct: Bool = false) -> LaunchSpec {
+        LaunchSpec(projectName: "p", projectPath: "/p", direct: direct, subscription: subscription)
+    }
+    #expect(NewTabSheet.subscription(repeating: base(nil), otherwise: "main") == nil)
+    #expect(NewTabSheet.subscription(repeating: base("work"), otherwise: "main") == "work")
+    // повторять нечего: текущая вкладка идет напрямую или в ней другой агент
+    #expect(NewTabSheet.subscription(repeating: base(nil, direct: true), otherwise: "main") == "main")
+    #expect(NewTabSheet.subscription(repeating: nil, otherwise: "main") == "main")
+}
