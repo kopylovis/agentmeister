@@ -262,7 +262,6 @@ def setup(stdin=False, force=False):
                       "Connect this bot anyway? [y/N] ")).strip().lower() not in ("y", "yes", "д", "да"):
             print(tr("Не подключил.", "Not connected."))
             return 1
-    save_token(tok)
     name = bot.get("username", "")
     print(tr(f"✓ бот @{name}", f"✓ bot @{name}"))
     code = secrets.token_hex(4)
@@ -272,21 +271,26 @@ def setup(stdin=False, force=False):
     print(tr(f"     Если ссылка не открылась, отправь боту: /start {code}",
              f"     If the link didn't open, send the bot: /start {code}"))
     subprocess.run(["open", link], capture_output=True)
+    had = configured()
     try:
         ch = wait_for_start(tok, code)
+        if ch:
+            # только теперь: новый бот не может написать первым, и без Start прежний должен остаться рабочим
+            save_token(tok)
     except TelegramError as e:
         print(f"✗ {e}")
         return 1
     if not ch:
         print(tr("Не дождался /start. Запусти agentmeister notify telegram ещё раз.",
-                 "No /start arrived. Run agentmeister notify telegram again."))
+                 "No /start arrived. Run agentmeister notify telegram again.")
+              + (tr(" Прежний бот остался подключен.", " The previous bot stays connected.") if had else ""))
         return 1
     write_config(telegram_chat=str(ch["id"]), telegram_bot=name)
     try:
-        call("sendMessage", chat_id=ch["id"], text=tr("agentmeister подключен ✓ Сюда будут приходить уведомления Claude, "
-                                                      "когда ты не за Mac.",
-                                                      "agentmeister is connected ✓ Claude notifications will arrive here "
-                                                      "when you are away from the Mac."))
+        call("sendMessage", tok, chat_id=ch["id"], text=tr("agentmeister подключен ✓ Сюда будут приходить уведомления "
+                                                           "Claude, когда ты не за Mac.",
+                                                           "agentmeister is connected ✓ Claude notifications will arrive "
+                                                           "here when you are away from the Mac."))
     except TelegramError:
         pass
     print(tr(f"✓ подключено к чату с {who(ch)}. Если это не ты — agentmeister notify telegram off",

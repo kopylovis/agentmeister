@@ -1729,16 +1729,25 @@ class TelegramSetupFromTheApp(unittest.TestCase):
                 mock.patch.object(t, "shares_plugin_bot", return_value=True), \
                 mock.patch.object(t, "plugin_env", return_value="/x/.env"), \
                 mock.patch.object(t, "save_token") as save, \
-                mock.patch.object(t, "write_config"), \
+                mock.patch.object(t, "write_config") as config, \
+                mock.patch.object(t, "configured", return_value=True), \
                 mock.patch.object(t, "wait_for_start", return_value=chat), \
                 mock.patch.object(t, "subprocess"):  # open ссылки, а tr() пусть читает язык как обычно
             code = t.main(["setup", "--stdin"] + (["--force"] if force else []))
+        self.config = config
         return code, save, out.getvalue()
 
     def test_shared_bot_needs_force(self):
         code, save, _ = self.run_setup(False, None)
         self.assertEqual(code, notify.telegram.SHARED_BOT)
         save.assert_not_called()
+
+    def test_without_start_the_previous_bot_stays(self):
+        code, save, out = self.run_setup(True, None)
+        self.assertEqual(code, 1)
+        save.assert_not_called()
+        self.config.assert_not_called()
+        self.assertIn("https://t.me/demo_bot?start=", out)
 
     def test_force_connects_with_the_stdin_token(self):
         code, save, out = self.run_setup(True, {"id": 42, "type": "private", "first_name": "Me"})
