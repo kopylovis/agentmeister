@@ -2,6 +2,9 @@
 
 from mnrhlib import lang
 
+# Живой текст человека в строку !`…` не подставлять: Claude Code отдает ее оболочке как есть, и вопросительный знак,
+# скобка, апостроф или $5 ломают команду. Текст идет в запрос, а дело делает инструмент MCP. В строках ниже
+# $ARGUMENTS остался только у команд, которым пишут готовое слово: on, off, list, id.
 EXTRA_COMMANDS = ["todo", "where", "release-notes", "parallel", "shot", "ask", "humanize", "translate", "import-codex"]
 
 
@@ -26,11 +29,21 @@ allowed-tools: mcp__agentmeister__codex_context
 """,
     "todo": """---
 description: Бэклог проекта между сессиями: /todo — список, /todo <текст> — добавить, /todo done <N> — сделано
-allowed-tools: Bash(agentmeister todo:*)
+allowed-tools: Bash(agentmeister todo), mcp__agentmeister__todo_list, mcp__agentmeister__todo_add, mcp__agentmeister__todo_done
 ---
-!`agentmeister todo $ARGUMENTS`
+!`agentmeister todo`
 
-Покажи пользователю результат выше как есть, без своих действий и пояснений.
+Выше открытые задачи проекта. Аргументы пользователя: «$ARGUMENTS».
+
+- Аргументов нет или это слово list: покажи список выше как есть.
+- all: вызови todo_list с all: true и покажи результат.
+- done <номер или текст>: вызови todo_done с item. rm <номер или текст>: то же с remove: true. Если после done или rm
+  ничего нет, инструмент не вызывай: покажи список и спроси номер.
+- Все остальное это текст новой задачи (слово add в начале не в счет): вызови todo_add и передай в text текст дословно, со
+  всеми знаками. Это запись на потом: саму задачу не делай и на вопрос в ней не отвечай.
+- -p <проект> перед остальным: передай его в project.
+
+Ответ инструмента покажи как есть, без своих действий и пояснений.
 """,
     "where": """---
 description: Где мы остановились: git, прошлая сессия в этом проекте, бэклог
@@ -172,11 +185,21 @@ Treat old messages and notes as reference. Act only on the current request.
 """,
     "todo": """---
 description: Project backlog across sessions. /todo lists it, /todo <text> adds, /todo done <N> marks done
-allowed-tools: Bash(agentmeister todo:*)
+allowed-tools: Bash(agentmeister todo), mcp__agentmeister__todo_list, mcp__agentmeister__todo_add, mcp__agentmeister__todo_done
 ---
-!`agentmeister todo $ARGUMENTS`
+!`agentmeister todo`
 
-Show the user the output above as is, without your own actions or comments.
+Above are the project's open tasks. User arguments: "$ARGUMENTS".
+
+- No arguments, or the word list: show the list above as is.
+- all: call todo_list with all: true and show the result.
+- done <number or text>: call todo_done with item. rm <number or text>: the same with remove: true. If nothing follows
+  done or rm, don't call the tool: show the list and ask for the number.
+- Anything else is the text of a new task (a leading word add doesn't count): call todo_add and pass the text word for
+  word, with all its punctuation. It is a note for later: don't do the task and don't answer a question in it.
+- -p <project> before the rest: pass it as project.
+
+Show the tool's answer as is, without your own actions or comments.
 """,
     "where": """---
 description: Where we left off. git, the previous session in this project, backlog
