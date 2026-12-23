@@ -307,7 +307,7 @@ def launch_record(tty):
     flags = data.get("flags")
     if launch is not None and not (isinstance(launch, str) and LAUNCH_ID.fullmatch(launch)):
         return None
-    return {"proxy": proxy, "strict": data.get("strict") is True, "launch": launch,
+    return {"proxy": proxy, "strict": data.get("strict") is True, "launch": launch, "kind": data.get("kind", "claude"),
             "flags": [a for a in flags if isinstance(a, str)] if isinstance(flags, list) else []}
 
 

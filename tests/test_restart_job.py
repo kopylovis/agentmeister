@@ -285,6 +285,12 @@ class Confine(Read):
         fresh = rj.new_launch()
         self.assertEqual(sorted(os.listdir(rj.LAUNCHES)), sorted([renamed, fresh]))
 
+    def test_claude_after_codex_is_strict(self):
+        launch = self.launched("kz", False, kind="other")
+        job, err = self.asked(launch, rj.claude_job(self.dir, "slim", SID, proxy="kz"))
+        self.assertEqual((job["proxy"], job["strict"]), ("kz", True))
+        self.assertIn("запускали не Claude Code", err)
+
     def test_codex_job_keeps_proxy(self):
         rj.note_launch("/dev/ttys001", "kz", False, ["codex"], "other")
         with patch.object(rj, "vouch", return_value=False):

@@ -114,7 +114,8 @@ def decide(request, record=None, vouched=False, *, opening=False, proxy_ready=Tr
     """request: {"proxy": True, False или подписка, "strict": bool, "flags": [...]}, что просят. У Codex (kind codex)
     строгости и флагов нет.
     record: запись лаунчера {"proxy", "strict", "flags"} о сессии, которая просит, None если ее не нашли. С "foreign"
-    это только запись вкладки, а кто просит, неизвестно: из нее берется подписка, а строгость и флаги нет.
+    это только запись вкладки, а кто просит, неизвестно: из нее берется подписка, а строгость и флаги нет. С "kind"
+    не claude это Codex, терминал или proxy run: "не строгая" про них не значит, что нестрогим был Claude.
     inside: выполнять просьбу будет сама песочница. Строгость там не поднять, она остается прежней.
     vouched: просьба точно не из песочницы. opening: просят новую сессию, а не ту же самую: лишний флаг тогда отказ, а
     не "не перенесен", и у прежней сессии его не взять. proxy_ready: настроен ли proxy. -> Launch или Refused."""
@@ -142,12 +143,15 @@ def decide(request, record=None, vouched=False, *, opening=False, proxy_ready=Tr
                         "nothing shows the session went directly, so the restart goes through the proxy"))
     if request.get("kind", "claude") != "claude":
         return Launch(proxy, False, [], notes)
-    if not strict and not inside and (record is None or foreign or record["strict"]):
+    other = bool(record) and record.get("kind", "claude") != "claude"
+    if not strict and not inside and (record is None or foreign or other or record["strict"]):
         strict = True
         notes.append(tr("строгий режим: записи о запуске этой вкладки нет", "strict mode: there's no launch record for this tab")
                      if record is None else
                      tr("строгий режим: не видно, что перезапуск просила сессия этой вкладки",
                         "strict mode: nothing shows that this tab's session asked for the restart") if foreign else
+                     tr("строгий режим: в этой вкладке запускали не Claude Code",
+                        "strict mode: this tab wasn't running Claude Code") if other else
                      tr("строгий режим сохранен", "strict mode is kept"))
     own = set(split_flags(record["flags"])[0]) if record and not foreign else set()
     kept, dropped = [], []
