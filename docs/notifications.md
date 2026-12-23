@@ -83,6 +83,9 @@ and the CLI pass them through stdin, and they reach `security` through stdin too
 failed send is logged to `~/.cache/agentmeister/notify/errors.log` and shown on the channel's card until the next
 successful send or `<channel> test`.
 
+A message goes to all channels at the same time, from a separate process. A channel that doesn't answer holds up neither
+the others nor the notification on the Mac.
+
 agentmeister doesn't follow redirects. If a server at `http://` sends you to `https://`, the message doesn't arrive and
 the error names the new address, so set that one. A webhook may answer 302 or 303 after it took the request, as Google
 Apps Script does, and that counts as sent.
