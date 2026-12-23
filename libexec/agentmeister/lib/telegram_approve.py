@@ -41,27 +41,60 @@ SKIP_TOOLS = {"AskUserQuestion", "ExitPlanMode", "EnterPlanMode"}
 SHOW = 600
 DATA_RE = re.compile(r"^cm2:([0-9a-f]{16}):([0-9a-f]{32})$")
 ANSWERS = ("allow", "deny")
+VALUE = r"([^\s\"'&;|<>]{4,})"
 SECRET_RE = re.compile(r"(?i)((?:token|secret|password|passwd|api[_-]?key|authorization|credentials?)"
-                       r"[\w-]*[\"']?\s*[:=]\s*[\"']?)([^\s\"'&;|]{4,})")
-URL_CRED_RE = re.compile(r"(://[^/\s:@]+:)[^@\s/]+@")
-SCHEME_RE = re.compile(r"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{4,}")
+                       r"[\w-]{0,40}\\?[\"']?\s*[:=]\s*\\?[\"']?)([^\s\"'&;|]{4,})")
+URL_CRED_RE = re.compile(r"(://[^/\s:@]+:)([^@\s/]+)(?=@)")
+SCHEMES = ("bearer", "basic", "token", "bot", "apikey", "api-key")
+# слова bearer, basic и token бывают и в обычной команде, поэтому после них скрываем только в заголовке
+SCHEME_RE = re.compile(rf"(?i)((?:authorization\\?[\"']?\s*[:=]\s*\\?[\"']?(?:{'|'.join(SCHEMES)})|[:=\"']\s*bearer)\s+[\"']?)"
+                       r"([A-Za-z0-9._~+/=-]{4,})")
+# значение флага через пробел: --token abc, -password abc, --db-password abc, --oauth2-bearer abc. С дефиса начинается
+# следующий флаг, а ключ только если это длинная строка с цифрами. Значение в кавычках скрываем целиком, с пробелами, но
+# без ; | &: за ними уже другая команда
+FLAG_RE = re.compile(r"(?i)((?<![\w-])--?(?!-|no-)(?:[\w-]*[-_])?(?:token|secret|password|passwd|api[_-]?key|bearer)\s+"
+                     r"\\?[\"']?(?!-(?![a-z0-9_](?=\S*\d)[\w-]{11})))"
+                     r"((?<=\")[^\s\"\\&;|<>][^\"\\\n&;|<>]{3,}(?=\\?\")|(?<=')[^\s'&;|<>][^'\n&;|<>]{3,}(?=')|" + VALUE[1:-1] + ")")
+# подстановка это код, который выполнится: прятать его нельзя
+SUBSTITUTION = ("$(", "`", "<(", ">(")
+# путь: ~/, ./, ../ или /несколько/частей из обычных слов. Один / в начале ничего не значит, с него начинается и ключ base64
+WORD = r"(?:[A-Z]?[a-z]+(?:[A-Z][a-z]+)*\d{0,4}|[A-Z]+|\d{1,4})"
+PATH_RE = re.compile(rf"(?:~|\.\.?)/|(?:/\.?{WORD}(?:[._@-]+{WORD})*){{2,}}/?$")
 
 
 def enabled():
     return read_config().get("telegram_approve", "off") == "on"
 
 
-def clean(text):
-    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(text))
-    text = URL_CRED_RE.sub(r"\1•••@", text)
-    text = SCHEME_RE.sub(r"\1 •••", text)
-    return SECRET_RE.sub(r"\1•••", text)
+def mask(text, depth=0):
+    """(текст без ключей и паролей, скрыто ли что-то). Пути и подстановки остаются: по ним видно, что сделает команда."""
+    hidden = False
+
+    def hide(m):
+        nonlocal hidden
+        before, value = m[1], m[2]
+        if depth < 5 and any(s in value for s in SUBSTITUTION):
+            value, deep = mask(value, depth + 1)
+            hidden = hidden or deep
+            return before + value
+        if PATH_RE.match(value) or value.lower() in SCHEMES and "authorization" in before.lower():
+            return m[0]
+        hidden = True
+        return before + "•••"
+
+    for pattern in (URL_CRED_RE, SCHEME_RE, FLAG_RE, SECRET_RE):
+        text = pattern.sub(hide, text)
+    return text, hidden
 
 
 def short(text, n=SHOW):
-    text = clean(text).strip()
-    if len(text) <= n:
-        return text, False
+    """(текст, показан ли он не целиком): длинный обрезан, ключи и пароли скрыты."""
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(text)).strip()
+    # огромный текст все равно не показать, а искать ключи в нем целиком долго
+    whole = len(text) <= n * 30
+    text, hidden = mask(text[: n * 30])
+    if whole and len(text) <= n:
+        return text, hidden
     return text[:n] + "…", True
 
 
@@ -70,13 +103,14 @@ CONTENT_KEYS = ("content", "old_string", "new_string", "edits", "new_source")
 
 
 def render(tool, inp, private=False):
-    """(что показать моноширинно, пояснение, обрезано ли). private: ответ идет только на телефон по шифрованному
-    каналу. Текст файлов в Telegram не отправляем, там вместо него пометка, что показано не целиком."""
+    """(что показать моноширинно, пояснение, показано ли не целиком: обрезано или что-то скрыто). private: ответ идет
+    только на телефон по шифрованному каналу. Текст файлов в Telegram не отправляем, там вместо него пометка, что
+    показано не целиком."""
     inp = inp if isinstance(inp, dict) else {}
     if tool == "Bash":
         body, cut = short(inp.get("command", ""))
         note = short(inp.get("description", ""), 200)[0]
-        return body, note, cut
+        return body, note, cut or "•••" in note
     # правка файлов в Codex: сам патч
     if tool == "apply_patch" and isinstance(inp.get("command"), str):
         body, cut = short(inp["command"])
@@ -136,7 +170,7 @@ def message(payload, title="", codex=False):
         parts.append(f"<pre>{html.escape(body)}</pre>")
     if note:
         parts.append(html.escape(note))
-    if "•••" in body:
+    if "•••" in body or "•••" in note:
         parts.append(tr("Похожее на пароли и токены скрыто (•••).", "Things that look like passwords and tokens are hidden (•••)."))
     if cut:
         parts.append(tr("⚠️ Показано не целиком. Если не уверен, отклони или ответь на Mac.",

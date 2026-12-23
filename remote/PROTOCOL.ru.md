@@ -615,7 +615,7 @@ Google и ретранслятор видят время, вид события 
 | `approval {rid, decision, answers?, message?}` | `ok` | `decision`: `allow` или `deny`; `gone`, если запрос уже не ждет; `bad-request` |
 
 Запрос: `rid` (16 hex), `kind` (`permission`, `question`, `plan`), `tab` (если сессия открыта во вкладке), `tool`, `text` (команда или путь, похожее на
-секреты скрыто как `•••`), `note`, `cut` (показано не целиком), `warning` (почему придержал guard), `project`,
+секреты скрыто как `•••`), `note`, `cut` (показано не целиком: слишком длинно или что-то скрыто), `warning` (почему придержал guard), `project`,
 `title`, `agent` (субагент), `at`.
 
 Путь запроса на Mac:

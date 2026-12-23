@@ -130,9 +130,11 @@ Anyone who can open your Telegram (an unlocked phone, a logged-in Telegram Deskt
 on your Mac, and so can anyone holding the bot token, which sits in the Keychain. Turn it on only if your Telegram
 account has a password and two-step verification.
 
-The message shows at most 600 characters of the command and hides values that look like passwords and tokens, so a
-long or masked command can't be fully read from the phone. For a file edit it shows the path without the text, which
-only the [Agentmeister phone app](remote.md) gets. The message says so, and then it's safer to deny or wait.
+The message shows at most 600 characters of the command and hides values that look like passwords and tokens (`•••`),
+so a long or masked command can't be fully read from the phone. Paths like `~/...` and `$(...)` stay visible. For a file edit it
+shows the path without the text, which only the [Agentmeister phone app](remote.md) gets. Whenever something is hidden
+or cut, the request in Telegram and in the phone app says that it isn't shown in full, and then it's safer to deny or
+wait.
 An "allow" from Telegram doesn't bypass your `deny` rules in Claude Code settings. A request that
 [guard](modes.md#guarding-secrets-and-destructive-commands) held because it touches keys comes with guard's warning,
 but the button allows it just like the terminal prompt would.

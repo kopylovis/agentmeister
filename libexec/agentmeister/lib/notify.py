@@ -855,7 +855,8 @@ def message_for(payload, st, codex=False, text=plain):
         if calls:
             # в баннере команду не чистим от Markdown, как остальной текст: _ и | в ней значимы
             said = describe_call(*calls[0], full=full)
-            more = tr(f" (и еще {len(calls) - 1})", f" (+{len(calls) - 1} more)") if len(calls) > 1 else ""
+            more = tr(" (показано не целиком)", " (shown in part)") if "•••" in said else ""
+            more += tr(f" (и еще {len(calls) - 1})", f" (+{len(calls) - 1} more)") if len(calls) > 1 else ""
             if full:
                 return tr("Нужно разрешение", "Permission needed"), text(said + ("\n\n" + more.strip() if more else ""))
             return tr("Нужно разрешение", "Permission needed"), oneline(said, 180 - len(more)) + more

@@ -193,6 +193,8 @@ class QuestionNotPermission(unittest.TestCase):
         pin_lang(self, "en")
         path = self.rich_transcript("Bash", {"command": "curl -H 'Authorization: Bearer abcdef123456' x"})
         self.assertNotIn("abcdef123456", self.bare(path)[1])
+        self.assertTrue(self.bare(path)[1].endswith(" (shown in part)"))
+        self.assertTrue(self.bare(path, full=True)[1].endswith("\n(shown in part)"))
 
     def test_bare_question_is_a_question(self):
         pin_lang(self, "en")
