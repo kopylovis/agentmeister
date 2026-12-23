@@ -218,6 +218,53 @@ private func wait(_ done: () -> Bool) async throws {
     #expect(tab.running && tab.commandFailed?.kind == .slim && tab.spec.resumeId == "sid" && tab.spec.firstPrompt.isEmpty)
 }
 
+/// Согласие на смену маршрута в первые секунды после ⌘R пропадало: вкладка поднималась с прежним.
+@MainActor
+@Test func routeAgreedDuringARestartIsTaken() async throws {
+    _ = NSApplication.shared
+    let tab = TerminalTab(spec: spec())
+    defer { tab.terminate() }
+    let first = tab.startedAt
+    tab.restart()
+    tab.switchRoute(direct: true)
+    tab.switchStrict(to: true)
+    tab.switchStrict(to: false)
+    tab.switchSubscription("backup")
+    // до нового запуска вкладка показывает маршрут, с которым агент еще идет
+    #expect(tab.spec.subscription == nil && !tab.spec.direct)
+    try await wait { tab.startedAt != first }
+    #expect(tab.running && !tab.spec.direct && tab.spec.subscription == "backup" && !tab.spec.strict)
+}
+
+/// Маршрут сменили, пока сессию забывали, а забыть ее не вышло: вкладка осталась стоять. Тот же выбор еще раз ее поднимает.
+@MainActor
+@Test func routeAgreedDuringAFailedForgetIsNotLost() async throws {
+    let probe = SessionProbe(busyFor: 0), tab = stoppedTab(probe, ok: false)
+    defer { tab.terminate() }
+    tab.forget(note: "")
+    tab.switchRoute(direct: true)
+    try await wait { tab.commandFailed != nil }
+    #expect(!tab.running && !tab.spec.direct)
+    tab.switchRoute(direct: true)
+    try await wait { tab.running }
+    #expect(tab.running && tab.spec.direct && tab.spec.resumeId == "sid")
+}
+
+/// Пока вопрос был на экране, строгий режим уже включили с телефона: согласие его не снимает и не перезапускает вкладку.
+@MainActor
+@Test func agreedModeIsSetNotFlipped() async throws {
+    _ = NSApplication.shared
+    let tab = TerminalTab(spec: spec())
+    defer { tab.terminate() }
+    let first = tab.startedAt
+    tab.switchStrict(to: true)
+    try await wait { tab.startedAt != first }
+    let second = tab.startedAt
+    tab.switchStrict(to: true)
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(tab.spec.strict && tab.running && tab.startedAt == second)
+}
+
 @Test func sheetDraftDropsImagesThatAreGone() {
     let draft = SheetDraft(text: "сделай", images: [URL(fileURLWithPath: "/tmp/a.png"), URL(fileURLWithPath: "/tmp/b.png")])
     #expect(draft.existing { $0 == "/tmp/b.png" } == SheetDraft(text: "сделай", images: [URL(fileURLWithPath: "/tmp/b.png")]))

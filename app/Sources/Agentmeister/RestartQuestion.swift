@@ -98,12 +98,12 @@ extension TerminalTab {
     }
 
     func askProxy() {
-        if confirmed(.proxy) { switchRoute() }
+        if confirmed(.proxy) { switchRoute(direct: false) }
     }
 
     /// Мимо proxy.
     func askDirect() {
-        if confirmed(.direct) { switchRoute() }
+        if confirmed(.direct) { switchRoute(direct: true) }
     }
 
     /// Перезапустить, чтобы Remote Control переключился сейчас. Отказ: переключится при следующем запуске.
@@ -116,6 +116,7 @@ extension TerminalTab {
     }
 
     func askStrict() {
-        if confirmed(.strict(!spec.strict)) { switchStrict() }
+        let on = !spec.strict
+        if confirmed(.strict(on)) { switchStrict(to: on) }
     }
 }
