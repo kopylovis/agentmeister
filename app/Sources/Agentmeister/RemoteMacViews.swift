@@ -55,6 +55,7 @@ enum RemoteMacText {
         case .offline: l.t("нет связи", "offline")
         case .locked: l.t("заперто", "locked")
         case .keyLost: l.t("нужно сопрячь заново", "needs pairing again")
+        case .alertsOnly: l.t("только уведомления", "notifications only")
         }
     }
 
@@ -166,7 +167,8 @@ extension RemoteMacSession {
     var shownTabs: [RemoteTab] { hidden ? [] : RemoteMacMode.ordered(tabs) }
     var shownNotes: [RemoteNote] { hidden ? [] : notes }
     var shownStatus: RemoteStatus? { hidden ? nil : status }
-    private var hidden: Bool { connection == .locked || connection == .keyLost }
+    /// Того, что было на том Mac, здесь сейчас видеть нельзя.
+    fileprivate var hidden: Bool { [.locked, .keyLost, .alertsOnly].contains(connection) }
 }
 
 /// Раскладка окна, которое управляет другим Mac: те же карточки, что у CardsLayout, без панели сессии.
@@ -292,7 +294,7 @@ struct RemoteMacSidebar: View {
 
     var body: some View {
         let groups = self.groups
-        let idle = session.connection == .locked ? [] : projects.filter { p in !groups.contains { $0.name == p.name } }
+        let idle = session.hidden ? [] : projects.filter { p in !groups.contains { $0.name == p.name } }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 ForEach(groups, id: \.name) { group in
@@ -578,6 +580,7 @@ struct RemoteMacDetail: View {
         // после блокировки переписка с экрана уходит: ее видно только после проверки
         case .locked: locked
         case .keyLost: keyLost
+        case .alertsOnly: alertsOnly
         default:
             if let review = mode.review {
                 RemoteReviewView(session: session, place: review, l: l).id("\(review)")
@@ -612,6 +615,20 @@ struct RemoteMacDetail: View {
             HStack {
                 Button(l.t("Вернуться на этот Mac", "Back to this Mac")) { mode.leave() }.buttonStyle(PillStyle())
                 Button(l.t("Открыть", "Unlock")) { session.start() }.buttonStyle(PillStyle(prominent: true)).keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private var alertsOnly: some View {
+        ContentUnavailableView {
+            Label(l.t("Только уведомления", "Notifications only"), systemImage: "bell")
+        } description: {
+            Text(l.t("\(session.mac.name) разрешил этому Mac только уведомления, они приходят как обычно. Чтобы открыть вкладки, поменяй права на том Mac: Настройки → Удаленный доступ.",
+                     "\(session.mac.name) allows this Mac notifications only, and they arrive as usual. To open the tabs, change the access on that Mac: Settings → Remote access."))
+        } actions: {
+            HStack {
+                Button(l.t("Вернуться на этот Mac", "Back to this Mac")) { mode.leave() }.buttonStyle(PillStyle())
+                Button(l.t("Повторить", "Retry")) { session.start() }.buttonStyle(PillStyle(prominent: true)).keyboardShortcut(.defaultAction)
             }
         }
     }

@@ -15,6 +15,8 @@ final class RemoteMacSession: ObservableObject {
         case locked
         /// Ключ не открывается на этом компьютере: сопрячь заново.
         case keyLost
+        /// Тот Mac оставил этому только уведомления. Сам права не вернет, поэтому дальше только start().
+        case alertsOnly
     }
 
     /// Что идет сейчас, пока связь connecting: ключ, ретранслятор, ответ того Mac, его вкладки.
@@ -50,6 +52,8 @@ final class RemoteMacSession: ObservableObject {
     var onAlert: ([String: Any]) -> Void = { _ in }
     /// Экран этой вкладки на том Mac изменился.
     var onScreen: (String) -> Void = { _ in }
+    /// Тот Mac оставил этому только уведомления: пока канал открыт, отдать ему их ключ.
+    var onAlertsOnly: () async -> Void = {}
     /// Потоки браузера: кто слушает, и что пришло до того, как начали слушать.
     private var web: [Int: (RemoteWebEvent) -> Void] = [:]
     private var webEarly: [Int: [RemoteWebEvent]] = [:]
@@ -183,6 +187,9 @@ final class RemoteMacSession: ObservableObject {
                 do { try await l.request(type, timeout: timing.request) } catch RemoteMacError.refused {}
             }
             if gen == generation { connection = .online }
+        } catch RemoteMacError.refused("not-allowed") where gen == generation {
+            await onAlertsOnly()
+            if gen == generation { halt(.alertsOnly) }
         } catch {
             l.silent()
         }

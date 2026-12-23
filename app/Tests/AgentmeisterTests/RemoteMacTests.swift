@@ -1072,6 +1072,37 @@ private final class AlertRig {
     func end() { try? mode.forget(mac) }
 }
 
+/// Тот Mac оставил этому только уведомления: окно говорит об этом и не долбится, а уведомления приходят.
+@MainActor
+@Test func remoteMacThatAllowsOnlyAlertsSaysSo() async throws {
+    let rig = try await AlertRig(), net = rig.net, m = rig.mode
+    defer { rig.end() }
+    var limited = net.phones
+    limited[0].access = "alerts"
+    net.host.update(phones: limited)
+    m.enter(rig.mac)
+    try await until("только уведомления") { m.session?.connection == .alertsOnly }
+    // ключ уведомлений ушел до того, как канал закрыли, и свой канал для них открылся
+    #expect(m.macs.first?.alertKey != nil && net.phones.first?.alertPub != nil)
+    try await rig.listening()
+    let dials = net.dials
+    net.host.alert(rig.event("done", tabA, after: 1))
+    try await until("баннер") { rig.shown.count == 1 }
+    #expect(m.active && m.session?.shownTabs.isEmpty == true && net.dials == dials && net.host.liveCount == 0)
+
+    // права вернули: «Повторить» открывает вкладки
+    limited = net.phones
+    limited[0].access = nil
+    net.host.update(phones: limited)
+    m.session?.start()
+    try await until("вкладки") { m.connected && m.selected != nil }
+    #expect(m.alerts.states.isEmpty && m.alerts.unseen.isEmpty)
+    // и забрали посреди сеанса: старый список вкладок уходит с экрана
+    net.host.update(phones: net.phones.map { var p = $0; p.access = "alerts"; return p })
+    try await until("снова только уведомления") { m.session?.connection == .alertsOnly }
+    #expect(m.session?.shownTabs.isEmpty == true && !m.connected)
+}
+
 @MainActor
 @Test func remoteAlertsComeWhileTheWindowShowsThisMac() async throws {
     let rig = try await AlertRig(), net = rig.net, m = rig.mode
