@@ -312,12 +312,15 @@ enum TerminalThemes {
     }
 
     static func fromITerm(_ plist: [String: Any], name: String) throws -> TerminalTheme {
+        // чуть больше 1 или меньше 0 бывает у цветов вне sRGB, такие прижимаем к краю. nan и inf не цвет
+        func byte(_ c: [String: Any], _ key: String) -> Int? {
+            guard let v = (c[key] as? NSNumber)?.doubleValue, v.isFinite else { return nil }
+            return Int((min(max(v, 0), 1) * 255).rounded())
+        }
         func hex(_ key: String) -> String? {
-            guard let c = plist[key] as? [String: Any],
-                  let r = (c["Red Component"] as? NSNumber)?.doubleValue,
-                  let g = (c["Green Component"] as? NSNumber)?.doubleValue,
-                  let b = (c["Blue Component"] as? NSNumber)?.doubleValue else { return nil }
-            return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
+            guard let c = plist[key] as? [String: Any], let r = byte(c, "Red Component"),
+                  let g = byte(c, "Green Component"), let b = byte(c, "Blue Component") else { return nil }
+            return String(format: "#%02x%02x%02x", r, g, b)
         }
         let ansi = (0..<16).compactMap { hex("Ansi \($0) Color") }
         guard let bg = hex("Background Color"), let fg = hex("Foreground Color"), ansi.count == 16 else { throw ImportError.noColors }
