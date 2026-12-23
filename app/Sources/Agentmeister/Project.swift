@@ -92,6 +92,13 @@ final class ProjectInfo: ObservableObject {
         guard !Task.isCancelled else { return }
         loaded = (path, fresh)
     }
+
+    /// После команды. Пока она шла, могли открыть другой проект: его экран остался бы без данных до следующего открытия.
+    func refresh(_ path: String) async {
+        guard loaded?.path == path else { return }
+        let fresh: ProjectData? = await Backend.json(["app-state", "project", path])
+        if let fresh, loaded?.path == path { loaded = (path, fresh) }
+    }
 }
 
 extension EnvironmentValues {
@@ -111,10 +118,11 @@ struct ProjectPanel: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .scrollIndicators(.never)
+        .defaultScrollAnchor(Demo.active && Demo.scene == "worktrees" ? .bottom : .top)
     }
 }
 
-/// Бэклог, открытые PR, параллельные задачи и коммиты проекта.
+/// Бэклог, открытые PR, параллельные задачи, рабочие копии и коммиты проекта.
 struct ProjectDetails: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
@@ -138,6 +146,9 @@ struct ProjectDetails: View {
             backlog(data)
             ProjectPulls(path: path, l: l)
             parallel(data)
+                // список копий меняется вместе с задачами: начали новую, влили или выбросили
+                .task(id: data.parallel) { await WorktreeStore.shared.reload(path, opening: true) }
+            WorktreesSection(path: path, name: name)
             commits(data)
         } else {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity)
@@ -277,7 +288,7 @@ struct ProjectDetails: View {
     /// слияние и выброс короткие и показывают себя прямо в строке задачи.
     private func finish(_ action: String, _ branch: String) {
         CommandRuns.shared.start(ParallelFinish.args(action, branch: branch, path: path), title: ParallelFinish.title(action, l), icon: "arrow.triangle.merge",
-                                 host: .main, sheet: action == "pr") { await info.reload(path) }
+                                 host: .main, sheet: action == "pr") { await info.refresh(path) }
     }
 
     private func addTask() {
@@ -290,7 +301,7 @@ struct ProjectDetails: View {
     private func run(_ args: [String]) {
         Task {
             _ = await backend.perform(args)
-            await info.reload(path)
+            await info.refresh(path)
         }
     }
 }
@@ -359,6 +370,7 @@ struct ProjectView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
+        .defaultScrollAnchor(Demo.active && Demo.scene == "worktrees-narrow" ? .bottom : .top)
         .task(id: path) {
             (prompt, images) = ProjectDrafts.get(path)
             startError = nil

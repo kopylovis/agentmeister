@@ -3217,9 +3217,16 @@ def remove():
         # (ее могла поменять сессия), и файл создается заново из нее
         switches = mnrhlib.read_switches()
         mnrhlib.write_switches(**{k: switches.get(k) for k in mnrhlib.SWITCH_KEYS})
+        # и отметки "не трогать" у рабочих копий: без них копию можно было бы удалить
+        import restart_job
+        import worktrees
+        marks = os.path.join(CONF_DIR, os.path.basename(worktrees.KEEP))
+        kept = restart_job.read_private(marks)
         shutil.rmtree(CONF_DIR)
         if switches:
             mnrhlib.migrate_switches()
+        if kept:
+            restart_job.write_private(marks, kept)
     print(f"{OK} " + tr(f"прокси удалён: {tilde(CONF_DIR)}", f"proxy removed: {tilde(CONF_DIR)}"))
     return 0
 
