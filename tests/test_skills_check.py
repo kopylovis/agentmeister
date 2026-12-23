@@ -60,19 +60,45 @@ class Skills(unittest.TestCase):
         self.assertEqual((got["drifted"]["differs"], got["drifted"]["newer"]), (["SKILL.md", "run.sh"], "claude"))
         self.assertEqual([s["name"] for s in sc.attention(list(got.values()))], ["drifted", "gone"])
 
+    def codex_installed(self, yes=True):
+        """Codex в PATH: заглушка, настоящий Codex этого Mac в тест не попадает."""
+        programs = os.path.join(self.home, "programs")
+        os.makedirs(programs, exist_ok=True)
+        if yes:
+            with open(os.path.join(programs, "codex"), "w") as f:
+                f.write("#!/bin/sh\n")
+            os.chmod(f.name, 0o755)
+        return patch.dict(os.environ, {"PATH": programs + ":/usr/bin:/bin"})
+
     def test_header_codex_cannot_read(self):
-        self.skill(self.claude, "bad", description="правило: так и так")
-        self.skill(self.claude, "quoted", description="'правило: так и так'")
-        self.skill(self.claude, "link", description="см. https://example.com")
-        folded = self.skill(self.claude, "folded")
+        self.skill(self.codex, "bad", description="правило: так и так")
+        self.skill(self.codex, "quoted", description="'правило: так и так'")
+        self.skill(self.codex, "link", description="см. https://example.com")
+        folded = self.skill(self.codex, "folded")
         with open(os.path.join(folded, "SKILL.md"), "w") as f:
             f.write("---\nname: folded\ndescription: >\n  first line: with a colon\n  second\n---\n")
-        plain = self.skill(self.claude, "plain")
+        plain = self.skill(self.codex, "plain")
         with open(os.path.join(plain, "SKILL.md"), "w") as f:
             f.write("# no header\n")
-        got = self.by_name()
+        with self.codex_installed(False):
+            self.assertEqual([s["name"] for s in self.by_name().values() if s["problems"]], [])
+        with self.codex_installed():
+            got = self.by_name()
         self.assertEqual({n for n, s in got.items() if s["problems"]}, {"bad", "plain"})
         self.assertEqual(got["folded"]["description"], "first line: with a colon second")
+
+    def test_codex_rules_do_not_apply_to_a_skill_only_claude_code_reads(self):
+        self.skill(self.claude, "mine", description="правило: так и так")
+        # у Codex своя, исправная копия: заголовок версии Claude Code ему не мешает
+        self.skill(self.claude, "both", description="правило: так и так")
+        self.skill(self.codex, "both", description="правило")
+        with self.codex_installed():
+            self.assertEqual([s["name"] for s in self.by_name().values() if s["problems"]], [])
+            with patch("builtins.print") as out:
+                self.assertEqual(sc.main(["link", "mine", "--from", "claude"]), 0)
+            # отдали Codex: теперь это ошибка, и команда говорит о ней сразу
+            self.assertIn("description", out.call_args.args[0])
+            self.assertTrue(self.by_name()["mine"]["problems"])
 
     def test_named_scripts_and_commands_must_exist(self):
         root = os.path.join(self.home, "tool")
