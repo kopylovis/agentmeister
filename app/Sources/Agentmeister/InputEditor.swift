@@ -26,8 +26,9 @@ enum InputEditorWindow {
         return true
     }
 
-    static func open(_ tab: TerminalTab, text: String) {
-        if raise(tab) { return }
+    @discardableResult
+    static func open(_ tab: TerminalTab, text: String) -> InputEditorModel? {
+        if raise(tab) { return models[tab.id] }
         let l = L(ProxyBrowser.shared.lang)  // язык интерфейса, его держит и ProxyBrowser (Backend)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 540),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
@@ -49,6 +50,7 @@ enum InputEditorWindow {
         windows[id] = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        return model
     }
 
     static func close(_ id: UUID) {
@@ -57,6 +59,19 @@ enum InputEditorWindow {
         guard let window = windows.removeValue(forKey: id) else { return }
         window.delegate = nil
         window.close()
+    }
+
+    /// Можно ли выйти из приложения. Выход закрывает окна, не спрашивая их, поэтому о каждой правке вопрос здесь: окно
+    /// с ней выходит вперед, и отказ оставляет приложение открытым.
+    static func mayQuit() -> Bool {
+        for (id, model) in models where model.edited {
+            if let window = windows[id] {
+                if window.isMiniaturized { window.deminiaturize(nil) }
+                window.makeKeyAndOrderFront(nil)
+            }
+            if !model.mayDiscard(quitting: true) { return false }
+        }
+        return true
     }
 
     private static var delegates: [UUID: Delegate] = [:]
@@ -275,16 +290,22 @@ final class InputEditorModel: ObservableObject {
     /// Текст в окне поправили: Отмена и крестик выбросили бы правку.
     var edited: Bool { text != original }
 
-    /// Можно ли закрыть окно без Готово: правки нет или ее согласились выбросить.
-    func mayDiscard() -> Bool {
+    /// Показать вопрос о правке. Тесты подставляют свой ответ.
+    static var present: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
+
+    /// Можно ли закрыть окно без Готово: правки нет или ее согласились выбросить. quitting: закрывается все приложение.
+    func mayDiscard(quitting: Bool = false) -> Bool {
         guard edited else { return true }
         let alert = NSAlert()
         alert.messageText = l.t("Выбросить правку?", "Discard your edits?")
-        alert.informativeText = l.t("Текст в окне поправлен. Ввод в агенте останется прежним.",
-                                    "The text here was edited. The agent's input stays as it was.")
+        alert.informativeText = quitting
+            ? l.t("Agentmeister закрывается, а поправленный текст из окна ввода агенту еще не отдан. Вернуть его будет нельзя.",
+                  "Agentmeister is about to quit, and the text you edited in the input window hasn't gone to the agent yet. It can't be brought back.")
+            : l.t("Текст в окне поправлен. Ввод в агенте останется прежним.",
+                  "The text here was edited. The agent's input stays as it was.")
         alert.addButton(withTitle: l.t("Править дальше", "Keep editing"))
         alert.addButton(withTitle: l.t("Выбросить", "Discard"))
-        return alert.runModal() == .alertSecondButtonReturn
+        return Self.present(alert) == .alertSecondButtonReturn
     }
 
     func cancel() { if mayDiscard() { close() } }
