@@ -566,7 +566,13 @@ final class RemoteHost {
         let openReq = (msg["req"] as? String).flatMap { $0.isEmpty || $0.count > 64 ? nil : (ch.phoneId ?? "") + " " + $0 }
         /// Повтор просьбы, на которую вкладка уже открылась: прежний ответ.
         func repeated() -> Bool {
-            guard let openReq, let old = opened.first(where: { $0.req == openReq })?.reply else { return false }
+            guard let openReq, let i = opened.firstIndex(where: { $0.req == openReq }) else { return false }
+            let old = opened[i].reply
+            // ту вкладку уже закрыли: прежний ответ увел бы в никуда, открываем заново
+            guard let tab = old["tab"] as? String, source?.remoteTabs().contains(where: { $0.id == tab }) == true else {
+                opened.remove(at: i)
+                return false
+            }
             answer(old.merging(["repeat": true]) { a, _ in a })
             return true
         }

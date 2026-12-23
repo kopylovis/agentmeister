@@ -191,6 +191,7 @@ struct RemoteComposer: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Ink.modeOnBorder))
         .onChange(of: text) {
             mode.drafts[tab.id] = text.isEmpty ? nil : text
+            session.draftEdited(tab.id)
             translateError = nil
             slash.typed(text)
         }

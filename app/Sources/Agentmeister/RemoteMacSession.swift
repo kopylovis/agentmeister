@@ -61,7 +61,13 @@ final class RemoteMacSession: ObservableObject {
     private var webOut: [Int: (window: Int, unacked: Int, next: (() -> Void)?)] = [:]
     /// Просьбы без ответа: что просили -> номер и когда. Дольше десяти минут не помним: это уже новая просьба.
     /// Окно ушло от этого Mac и вернулось: следующий сеанс получает их от прежнего.
-    var unanswered: [String: (req: String, at: Date)] = [:]
+    var unanswered: [String: Unanswered] = [:]
+    struct Unanswered {
+        var req: String
+        var at: Date
+        /// Вкладка, запрос которой ушел из ее черновика.
+        var draft: String?
+    }
     static let unansweredFor: TimeInterval = 600
     /// Последний полученный экран и его метка.
     private var lastScreen: (tab: String, hash: String, screen: RemoteScreen)?
@@ -306,11 +312,11 @@ final class RemoteMacSession: ObservableObject {
 
     /// То, что второй раз делать нельзя: запрос агенту, новая вкладка. Ответа не было, и человек нажимает еще раз:
     /// просьба уходит с прежним req, и тот Mac узнает повтор, даже если связь за это время пересоздали.
-    private func once(_ type: String, _ fields: [String: Any], tries: Int = 1, extra: TimeInterval = 0) async throws -> [String: Any] {
+    private func once(_ type: String, _ fields: [String: Any], tries: Int = 1, extra: TimeInterval = 0, draft: String? = nil) async throws -> [String: Any] {
         let same = Self.requestKey(type, fields)
         unanswered = unanswered.filter { now().timeIntervalSince($0.value.at) < Self.unansweredFor }
         let req = unanswered[same]?.req ?? UUID().uuidString
-        unanswered[same] = (req, now())
+        unanswered[same] = .init(req: req, at: now(), draft: draft)
         do {
             let reply = try await repeating(type, fields.merging(["req": req]) { a, _ in a }, tries: tries, extra: extra)
             unanswered[same] = nil
@@ -320,6 +326,12 @@ final class RemoteMacSession: ObservableObject {
             if case .refused = error as? RemoteMacError { unanswered[same] = nil }
             throw error
         }
+    }
+
+    /// Черновик вкладки изменили или стерли: набранное дальше это новый запрос, даже слово в слово прежний. С прежним
+    /// номером тот Mac счел бы его повтором и агенту не отдал.
+    func draftEdited(_ tab: String) {
+        if !unanswered.isEmpty { unanswered = unanswered.filter { $0.value.draft != tab } }
     }
 
     private static func requestKey(_ type: String, _ fields: [String: Any]) -> String {
@@ -365,7 +377,7 @@ final class RemoteMacSession: ObservableObject {
         var fields: [String: Any] = ["tab": tab, "text": text]
         if now { fields["now"] = true }
         if let answerMark { fields["answerMark"] = answerMark }
-        _ = try await once("send", fields, tries: 2)
+        _ = try await once("send", fields, tries: 2, draft: tab)
     }
 
     /// Столько частей файла уходит, не дожидаясь подтверждения. По одной 100 МБ это 3200 ожиданий: больше пяти минут

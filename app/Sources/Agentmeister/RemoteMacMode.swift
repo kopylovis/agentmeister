@@ -72,7 +72,7 @@ final class RemoteMacMode: ObservableObject {
         var drafts: [String: String]
         var inserted: [String: HeadsUpData.Entry]
         var files: [String: [RemoteAttachments.Item]]
-        var unanswered: [String: (req: String, at: Date)]
+        var unanswered: [String: RemoteMacSession.Unanswered]
     }
     private var unsent: [String: Unsent] = [:]
 

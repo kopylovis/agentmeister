@@ -474,9 +474,11 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
 - `req` in `new`, `parallel-new`, `parallel-open` and `move-to-claude` is the phone's own number for the action, up to 64
   characters, as in `send`. A repeat with the same `req` gets the earlier answer with `repeat: true` and doesn't open a
   second tab; while a parallel task is still being created, the repeat waits for the same one. A refusal and `opened {reason}`
-  aren't remembered, so the action can be tried again. The Mac keeps the last 64 answers until it quits. The
+  aren't remembered, so the action can be tried again. The Mac keeps the last 64 answers until it quits, and if the tab
+  from the answer is already closed, a repeat opens a new one. The
   phone keeps `req` together with the draft until an answer arrives, for `send` too, so pressing the button again after a
-  lost connection repeats the same action. It repeats on its own only if the Mac has `openReq: true`. An older one ignores
+  lost connection repeats the same action. Once the draft is edited or cleared, what is typed next gets a new `req`, even
+  with the same words. The phone repeats on its own only if the Mac has `openReq: true`. An older one ignores
   the field and would open a second tab.
 - `new` never weakens the route on its own. A direct session opens only with `direct: true`, which the client sends after the person picked
   it; `direct` with `via`, or any value but `true`, gives `bad-request`. Without `via` the session takes the agent's

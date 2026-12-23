@@ -2111,6 +2111,12 @@ private final class SlowPhone {
     source.directDefault = false
     #expect(try ask(2, new.merging(["req": "n3"]) { $1 })["tab"] as? String == "new")
 
+    // открывшуюся вкладку уже закрыли: повтор открывает новую, а не ведет в никуда
+    let count = source.tabs.count
+    source.tabs.removeAll { $0.id == "new" }
+    let reopened = try ask(2, new.merging(["req": "n3"]) { $1 })
+    #expect(reopened["tab"] as? String == "new" && reopened["repeat"] == nil && source.tabs.count { $0.id == "new" } == 1 && count > 1)
+
     // параллельная задача создается не сразу: связь оборвалась раньше, повтор ждет ту же
     source.slowParallel = true
     let task: [String: Any] = ["t": "parallel-new", "id": 5, "project": RemoteProject.id("/Users/x/ledger"), "text": "почини", "req": "p1"]
