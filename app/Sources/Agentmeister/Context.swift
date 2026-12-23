@@ -183,11 +183,17 @@ enum SessionContext {
     /// его знает только строка состояния, и promptsill пишет его в ~/.cache/promptsill/context/<сессия>.json.
     static func claude(_ sessionId: String) -> Usage? {
         guard let used = tokens(sessionId) else { return nil }
+        let size = statusLine(sessionId)?["size"] as? Int
+        return Usage(used: used, size: size.flatMap { $0 > 0 ? $0 : nil })
+    }
+
+    /// Модель сессии из того же файла promptsill.
+    static func model(_ sessionId: String) -> String? { statusLine(sessionId)?["model"] as? String }
+
+    private static func statusLine(_ sessionId: String) -> [String: Any]? {
         let cache = ProcessInfo.processInfo.environment["XDG_CACHE_HOME"] ?? (NSHomeDirectory() as NSString).appendingPathComponent(".cache")
         let file = (cache as NSString).appendingPathComponent("promptsill/context/\(sessionId).json")
-        let size = FileManager.default.contents(atPath: file)
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["size"] as? Int
-        return Usage(used: used, size: size.flatMap { $0 > 0 ? $0 : nil })
+        return FileManager.default.contents(atPath: file).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
 
     /// Контекст треда Codex из его rollout: последнее событие token_count, в нем и токены, и окно модели.
