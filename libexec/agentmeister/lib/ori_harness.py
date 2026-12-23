@@ -626,7 +626,7 @@ def configure_mcp(remove):
             return False
         servers[MCP] = entry
     os.makedirs(AGENT_DIR, mode=0o700, exist_ok=True)
-    write_json(MCP_FILE, data, mode=0o600, newline=True, indent=2, ensure_ascii=False)
+    write_json(MCP_FILE, data, mode=0o600, newline=True, keep=True, indent=2, ensure_ascii=False)
     return True
 
 

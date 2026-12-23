@@ -373,8 +373,7 @@ def configure_hooks(remove):
     if not remove:
         changed = label_hooks(hooks) or changed
     if changed:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_json(str(path), data, mode=0o600, newline=True, indent=2, ensure_ascii=False)
+        write_json(str(path), data, mode=0o600, newline=True, keep=True, indent=2, ensure_ascii=False)
 
 
 def configure_footer():
