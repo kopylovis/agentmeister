@@ -193,7 +193,8 @@ class Status(unittest.TestCase):
         with open(shield.SCRIPT, "a") as f:
             f.write("# old\n")
         self.assertEqual(shield.status(now=1030)["problem"], "outdated")
-        self.assertEqual(doctor.check_shield()[0][0], "warn")
+        level, _, fix = doctor.check_shield()[0]
+        self.assertEqual((level, fix), ("warn", ["proxy", "shield", "on", "--gui"]))
 
 
 if __name__ == "__main__":

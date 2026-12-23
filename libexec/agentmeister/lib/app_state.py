@@ -998,7 +998,8 @@ def settings():
 
 
 def doctor():
-    """Проверки agentmeister doctor данными: группа, уровень ok, warn или bad, текст."""
+    """Проверки agentmeister doctor данными: группа, уровень ok, off, warn или bad, текст и fix, аргументы agentmeister,
+    которые чинят строку ([], если такой команды нет)."""
     import doctor
     rows = []
     for check in doctor.CHECKS:
@@ -1007,7 +1008,7 @@ def doctor():
             found = check()
         except Exception as e:
             found = [("bad", mnrhlib.tr(f"{name}: проверка упала ({e!r})", f"{name}: the check crashed ({e!r})"))]
-        rows += [{"check": name, "level": level, "text": text} for level, text in found]
+        rows += [{"check": name, "level": level, "text": text, "fix": fix} for level, text, fix in map(doctor.fields, found)]
     return {"rows": rows}
 
 

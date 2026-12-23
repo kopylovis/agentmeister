@@ -1624,16 +1624,6 @@ struct DoctorPane: View {
 
     fileprivate enum CheckGroup: Int, CaseIterable { case claude, codex, agy, ori, network, mac }
 
-    /// Что делает "Исправить". Команды без вопросов идут в фоне прямо в строке. Крышке пароль нужен от
-    /// системного окна macOS (lid setup --gui), proxy настраивается в своем разделе, исполнитель host-run
-    /// запускается в фоне, как в разделе Proxy.
-    fileprivate enum FixAction {
-        case run([String])
-        case proxy
-        case runner
-        case skills
-    }
-
     fileprivate struct FixRun {
         enum Phase { case running, done, failed }
         var phase: Phase
@@ -1652,7 +1642,7 @@ struct DoctorPane: View {
         case "codex": return .codex
         case "agy": return .agy
         case "ori": return .ori
-        case "proxy", "hostrun": return .network
+        case "proxy", "shield", "hostrun": return .network
         case "notify", "lid", "modes", "skills": return .mac
         default: return .claude
         }
@@ -1669,26 +1659,7 @@ struct DoctorPane: View {
         }
     }
 
-    /// Чем исправить проверку: та же команда, что советует agentmeister doctor.
-    private func fix(_ row: DoctorData.Row) -> FixAction? {
-        switch row.check {
-        case "codex":
-            if row.text.contains("/hooks") && !row.text.contains("--harness codex setup") { return nil }
-            return .run(["--harness", "codex", "setup"])
-        case "agy":
-            return row.text.contains("--harness agy setup") ? .run(["--harness", "agy", "setup"]) : nil
-        case "ori":
-            return row.text.contains("--harness ori setup") ? .run(["--harness", "ori", "setup"]) : nil
-        case "proxy": return .proxy
-        case "lid": return .run(["lid", "setup", "--gui"])
-        case "hostrun": return .runner
-        case "skills": return .skills
-        case "modes", "install": return nil
-        default: return .run(["setup"])
-        }
-    }
-
-    private func perform(_ action: FixAction, _ row: DoctorData.Row) {
+    private func perform(_ action: DoctorFix, _ row: DoctorData.Row) {
         switch action {
         case .proxy:
             section = SettingsSection.proxy.rawValue
@@ -2004,7 +1975,7 @@ struct DoctorPane: View {
                     output(run.output.isEmpty ? l.t("Команда ничего не вывела.", "The command printed nothing.")
                                               : Self.tail(run.output))
                     HStack(spacing: 12) {
-                        if let action = fix(row) {
+                        if let action = DoctorFix(row) {
                             Button(l.t("Повторить", "Try again")) { perform(action, row) }
                                 .buttonStyle(.link).font(.system(size: 12))
                         }
@@ -2024,10 +1995,10 @@ struct DoctorPane: View {
                     Text(l.t("Исправляю", "Fixing")).font(.system(size: 12)).foregroundStyle(Ink.text2)
                 }
                 .padding(.top, 2)
-            } else if !failed, let action = fix(row) {
+            } else if !failed, let action = DoctorFix(row) {
                 Button(l.t("Исправить", "Fix")) { perform(action, row) }
                     .buttonStyle(PillStyle(prominent: true, small: true))
-                    .help(Self.helpText(action))
+                    .help(action.help)
             }
         }
         .padding(.horizontal, 12)
@@ -2078,15 +2049,6 @@ struct DoctorPane: View {
     /// Последние строки вывода: в ошибке важен конец.
     static func tail(_ text: String, lines: Int = 8) -> String {
         text.split(separator: "\n", omittingEmptySubsequences: false).suffix(lines).joined(separator: "\n")
-    }
-
-    private static func helpText(_ action: FixAction) -> String {
-        switch action {
-        case .run(let args): return "agentmeister " + args.joined(separator: " ")
-        case .proxy: return "Proxy"
-        case .skills: return "agentmeister skills"
-        case .runner: return "agentmeister host-run serve"
-        }
     }
 
     private func chip(_ text: String, _ fg: Color, _ bg: Color, _ icon: String) -> some View {

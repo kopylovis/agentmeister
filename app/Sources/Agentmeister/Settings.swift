@@ -274,6 +274,8 @@ struct DoctorData: Decodable {
         let check: String
         let level: String
         let text: String
+        /// Аргументы agentmeister, которые чинят строку. Пусто: такой команды нет. Nil: CLI старше и поля не знает.
+        var fix: [String]? = nil
     }
 
     var rows: [Row]
