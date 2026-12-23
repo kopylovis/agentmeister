@@ -226,8 +226,8 @@ the first launch of a new version runs `brew update` and `brew upgrade` for them
 Otherwise the terminal and the status line would stay on the old version, because promptsill from Homebrew comes before
 the built-in one in PATH.
 
-The formula in the tap is updated a few minutes after a release. So until brew has the same agentmeister version as the
-app, the attempt repeats once an hour, at most 24 times per version. The brew output goes to
+The formula in the tap is updated a few minutes after a release. So until brew has the agentmeister version of the app
+or a newer one, the attempt repeats once an hour, at most 24 times per version. The brew output goes to
 `~/Library/Logs/Agentmeister/brew-upgrade.log`.
 
 ### Sparkle signing key
