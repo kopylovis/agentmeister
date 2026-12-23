@@ -47,6 +47,24 @@ struct GitSafetyTests {
         #expect(ran.isEmpty, "\(ran)")
     }
 
+    /// "[id].ts" для git еще и маска: в дифф такого файла попал бы и "i.ts".
+    @Test func nameWithAMaskShowsOnlyItsOwnFile() throws {
+        let dir = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString).path
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try sh("""
+        git init -q
+        git config user.email a@b.c; git config user.name a
+        printf 'one\\n' > '[id].ts'; printf 'one\\n' > i.ts
+        git add -A; git commit -qm one
+        printf 'mine\\n' > '[id].ts'; printf 'other\\n' > i.ts
+        """, in: dir)
+        let shot = try #require(GitChanges.snapshot(at: dir))
+        let file = try #require(shot.files.first { $0.path == "[id].ts" })
+        let diff = GitChanges.diff(file, root: shot.root)
+        #expect(diff.contains("+mine") && !diff.contains("+other"))
+    }
+
     @Test func onlyFiltersOfTheRepositoryAreTurnedOff() {
         #expect(GitChanges.filterNames("global\0filter.lfs.clean\ngit-lfs clean -- %f\0local\0filter.bad.clean\nx\0local\0filter.bad.smudge\ny\0worktree\0filter.a.b=c.process\nz\0")
             == ["bad", "a.b=c"])

@@ -84,6 +84,20 @@ resume a session in a tab, rename, move, slim or delete it. Codex threads can on
 Code. The data comes from `agentmeister app-state search` and `app-state read`. The window, the query and the selected
 session come back after a restart.
 
+### Changes window
+
+A click on a file in the Changes section of the session panel, or Git changes in the ⌘K palette, opens a window with
+every diff of the repository. It refreshes every 5 seconds while it is in front.
+
+Click a line number, or drag over several, to leave a note. Notes stay in the diff under their lines and move with the
+code while the agent edits the file. If the lines are gone, the note moves above the diff with the code it was about.
+"Send to the agent" puts every unsent note into the input of the tab that works in this folder, with the file, the lines
+and the code. It doesn't send the prompt, so you can add to it first. With several tabs in the folder you pick one, and
+with none the button copies the notes.
+
+Notes and unfinished text are kept in `~/.local/state/agentmeister/proxy/diff-notes.json`, which proxied sessions can't
+write to. A sent note disappears once its lines change, an unsent one stays until you send or remove it, or for 90 days.
+
 ## Settings
 
 Settings (⌘,) have these sections.

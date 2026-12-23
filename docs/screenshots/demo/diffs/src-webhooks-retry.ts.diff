@@ -1,0 +1,52 @@
+@@ -1,37 +1,14 @@
+ import { deliver } from "./deliver";
+ import { log } from "../log";
++import { backoff } from "../lib/backoff";
+ import type { Webhook } from "./types";
+ 
+-const DELAYS = [1000, 5000, 30000];
+-
+-function sleep(ms: number) {
+-  return new Promise((resolve) => setTimeout(resolve, ms));
+-}
++const POLICY = { attempts: 5, base: 500, max: 60_000 };
+ 
+ /** Sends a webhook until the partner answers 2xx. */
+ export async function retry(hook: Webhook) {
+-  let attempt = 0;
+-  while (true) {
+-    try {
+-      const res = await deliver(hook);
+-      if (res.status < 300) {
+-        return res;
+-      }
+-      if (res.status === 429) {
+-        await sleep(60_000);
+-        continue;
+-      }
+-      if (res.status < 500) {
+-        throw new Error(`rejected: ${res.status}`);
+-      }
+-    } catch (e) {
+-      log.warn("webhook failed", e);
+-    }
+-    if (attempt >= DELAYS.length) {
+-      log.error("webhook dropped", hook.id);
+-      return null;
+-    }
+-    await sleep(DELAYS[attempt]);
+-    attempt += 1;
+-  }
++  return backoff(() => deliver(hook), {
++    ...POLICY,
++    retryable: (e) => e.status >= 500 || e.timeout,
++  });
+ }
+@@ -58,6 +34,5 @@ export async function drain(queue: Queue)
+   for (const hook of queue.pending()) {
+-    const res = await retry(hook);
+-    if (res === null) {
++    if (!(await retry(hook))) {
+       queue.park(hook);
+     }
+   }
