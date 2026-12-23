@@ -91,10 +91,19 @@ private let oriSnapshot = #"{"stream_id":"s","seq":0,"session":{"id":"ses_am1","
         raw.append(Data((String(part.count, radix: 16) + "\r\n").utf8))
         raw.append(Data(part))
         raw.append(Data("\r\n".utf8))
-        if i == 1 { #expect(OriStatus.firstEvent(fromRaw: raw) == nil) }  // событие еще не целиком
+        if i == 1 { #expect(OriStatus.stream(raw) == .more) }  // событие еще не целиком
     }
-    #expect(OriStatus.firstEvent(fromRaw: raw) == Data(oriSnapshot.utf8))
-    #expect(OriStatus.firstEvent(fromRaw: Data("HTTP/1.1 404 Not Found\r\n\r\n".utf8)) == nil)
+    #expect(OriStatus.stream(raw) == .event(Data(oriSnapshot.utf8)))
+    #expect(OriStatus.stream(Data("HTTP/1.1 200 OK\r\ntransfer-enc".utf8)) == .more)
+    #expect(OriStatus.stream(Data("HTTP/1.1 404 Not Found\r\n\r\n".utf8)) == .broken)
+}
+
+/// Размер куска из чужого ответа: отрицательный, огромный или не число закрывает поток, а не роняет приложение.
+@Test func brokenChunkSizesCloseTheStream() {
+    for size in ["-5", "7fffffffffffffff", "ffffffffffffffffffff", "7a1201", "zz", ""] {
+        let raw = Data("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n\(size)\r\ndata: {}\n\n\r\n".utf8)
+        #expect(OriStatus.stream(raw) == .broken, "\(size)")
+    }
 }
 
 /// Настоящий обмен по unix-сокету: поток событий кусками и ответ на вопрос, сервер на Python пишет тело ответа в файл.
