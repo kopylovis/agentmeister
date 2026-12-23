@@ -73,8 +73,69 @@ enum ClaudeDesktop {
         return shield.ok || shield.problem == "outdated"
     }
 
+    /// Маршрут mihomo, который держит Claude Desktop, пока открыт. Новый берется до того, как отпущен прежний: без
+    /// держателей mihomo останавливается, и соединения приложения рвутся.
+    @MainActor
+    final class Hold {
+        typealias Ticket = ProxyHold.Ticket
+
+        private let acquire: (String?, @escaping (String?) -> Void, @escaping (String) -> Void) -> Ticket?
+        private let release: (Ticket) -> Void
+        private let alive: (Ticket, String?) -> Bool
+        /// Билет открытого приложения и билет открытия, которое сейчас идет. У одного маршрута это один билет.
+        private(set) var held: Ticket?
+        private(set) var next: Ticket?
+
+        /// Чем брать и отпускать маршрут: в приложении это ProxyHold, в тестах журнал.
+        init(acquire: @escaping (String?, @escaping (String?) -> Void, @escaping (String) -> Void) -> Ticket?,
+             release: @escaping (Ticket) -> Void, alive: @escaping (Ticket, String?) -> Bool) {
+            self.acquire = acquire
+            self.release = release
+            self.alive = alive
+        }
+
+        /// Взять маршрут для открытия. Возвращает текст ошибки. Тот же живой маршрут остается как есть.
+        func take(_ via: String?) async -> String? {
+            if let held, alive(held, via) {
+                next = held
+                return nil
+            }
+            var mine: Ticket?
+            return await withCheckedContinuation { done in
+                // держатель умер: запросы приложения получают отказ, следующее нажатие возьмет маршрут снова
+                mine = acquire(via, { done.resume(returning: $0) }, { [weak self] _ in
+                    guard let self, let mine else { return }
+                    if self.held == mine { self.held = nil }
+                    if self.next == mine { self.next = nil }
+                })
+                next = mine
+            }
+        }
+
+        /// Приложение открыто на взятом маршруте: прежний больше не нужен.
+        func keep() {
+            if let held, held != next { release(held) }
+            held = next
+            next = nil
+        }
+
+        /// Открыть не вышло или передумали: у открытого приложения остается его маршрут.
+        func cancel() {
+            if let next, next != held { release(next) }
+            next = nil
+        }
+
+        /// Приложение закрыли. Маршрут, который уже взяли для нового открытия, остается.
+        func closed() {
+            if let held, held != next { release(held) }
+            held = nil
+        }
+    }
+
     private static var busy = false
-    private static var ticket: ProxyHold.Ticket?
+    private static let hold = Hold(acquire: { ProxyHold.shared.acquire(via: $0, done: $1, lost: $2) },
+                                   release: { ProxyHold.shared.release($0) },
+                                   alive: { ProxyHold.shared.holds($0, via: $1) })
     private static var watcher: NSObjectProtocol?
     private static var l: L { L(ProxyBrowser.shared.lang) }
 
@@ -86,21 +147,19 @@ enum ClaudeDesktop {
         Task {
             defer { busy = false }
             guard await ensureShield() else { return }
-            if let problem = await hold(via) {
+            if let problem = await hold.take(via) {
+                hold.cancel()
                 alert(l.t("Proxy не поднялся", "The proxy didn't start"), problem)
                 return
             }
             // страна выхода могла стать известна только сейчас, когда mihomo поднялся
             let proxy = ProxyBrowser.shared.proxy ?? state.proxy, route = BrowserRoute(via: via)
             guard let port = route.port(proxy) else {
-                drop()
+                hold.cancel()
                 return
             }
             let want = Launch(port: port, identity: BrowserIdentity.of(route, proxy), exit: route.exit(proxy))
-            guard await start(app, want) else {
-                drop()
-                return
-            }
+            if await !start(app, want) { hold.cancel() }
         }
     }
 
@@ -124,22 +183,6 @@ enum ClaudeDesktop {
         if shielded(await shield()) { return true }
         alert(l.t("Блокировка не включилась, Claude Desktop не открыт", "The block didn't turn on, Claude Desktop wasn't opened"), result.text)
         return false
-    }
-
-    // MARK: mihomo
-
-    /// Держать mihomo, пока Claude Desktop открыт. Возвращает текст ошибки.
-    private static func hold(_ via: String?) async -> String? {
-        drop()
-        return await withCheckedContinuation { done in
-            // держатель умер: запросы приложения получают отказ, следующее нажатие возьмет маршрут снова
-            ticket = ProxyHold.shared.acquire(via: via, done: { done.resume(returning: $0) }, lost: { _ in ticket = nil })
-        }
-    }
-
-    private static func drop() {
-        ProxyHold.shared.release(ticket)
-        ticket = nil
     }
 
     // MARK: процесс
@@ -181,8 +224,9 @@ enum ClaudeDesktop {
         }
     }
 
-    /// Отпустить mihomo, когда Claude Desktop закрыли.
+    /// Claude Desktop открыт: держать mihomo, пока его не закроют.
     private static func watch(_ running: NSRunningApplication) {
+        hold.keep()
         let center = NSWorkspace.shared.notificationCenter, pid = running.processIdentifier
         if let watcher { center.removeObserver(watcher) }
         watcher = center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { note in
@@ -191,7 +235,7 @@ enum ClaudeDesktop {
             MainActor.assumeIsolated {
                 if let watcher { NSWorkspace.shared.notificationCenter.removeObserver(watcher) }
                 watcher = nil
-                drop()
+                hold.closed()
             }
         }
     }
