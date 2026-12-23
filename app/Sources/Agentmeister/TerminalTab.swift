@@ -201,6 +201,10 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     exit $r
     """
 
+    #if DEBUG
+    static let underTests = NSClassFromString("XCTestCase") != nil
+    #endif
+
     func start() {
         restarting = false
         guard !closed else { return }
@@ -223,6 +227,14 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
                               currentDirectory: NSHomeDirectory())
             return
         }
+        #if DEBUG
+        // тест, который забыл про demoScreen, не должен открыть настоящую сессию агента на этом Mac
+        if Self.underTests, !spec.bare {
+            view.startProcess(executable: "/bin/sh", args: ["-c", "exec sleep 86400"], environment: ["TERM=xterm-256color"], execName: "sh",
+                              currentDirectory: NSHomeDirectory())
+            return
+        }
+        #endif
         // "$0" в shellScript: agentmeister или, у вкладки bare, сама команда
         let program = spec.bare ? spec.arguments.first ?? "true" : LoginEnvironment.agentmeister
         let script = spec.agent == .agy && spec.utility == nil ? Self.closeInherited + #"exec "$0" "$@""# : Self.shellScript
