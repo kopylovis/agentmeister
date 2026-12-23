@@ -26,7 +26,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CONFIG, HOME, badge, lang, read_config, tilde, tr, write_config  # noqa: E402
+from mnrhlib import CONFIG, HOME, LOCAL_CLI, badge, lang, read_config, tilde, tr, write_config  # noqa: E402
 import claude_settings  # noqa: E402
 from claude_open import app_tab  # noqa: E402
 
@@ -672,9 +672,29 @@ def cmd_check(args):
     return 0
 
 
-def cmd_text():
-    """Перевести stdin для поля первого запроса в приложении: перевод в stdout, иначе причина и код 1."""
+def text_through_proxy(text, sub):
+    """cmd_text в отдельном процессе через proxy, как команда вкладки. Напрямую текст не уходит и тогда, когда proxy не
+    поднялся. Предупреждения proxy к переводу не примешиваются: их видно, только если перевода нет."""
+    import subprocess
+    cmd = [LOCAL_CLI, "proxy", "run", "--no-sandbox", *(["--via", sub] if sub else []), "--", LOCAL_CLI, "translate", "text"]
+    r = subprocess.run(cmd, input=text, capture_output=True, text=True)
+    out = r.stdout.strip("\n")
+    print(out or r.stderr.strip() or tr("Перевод не удался", "Translation failed"))
+    return r.returncode or (0 if out else 1)
+
+
+def cmd_text(args=()):
+    """Перевести stdin для полей запроса в приложении: перевод в stdout, иначе причина и код 1.
+    --route direct | vps | vps:<подписка>: маршрут сессии, для которой пишут запрос. Без него запрос уходит из этого
+    процесса: в сессии через proxy тоже через proxy."""
+    route = args[1] if len(args) == 2 and args[0] == "--route" else "direct" if not args else ""
+    if route not in ("direct", "vps") and not route.startswith("vps:"):
+        print(tr("Маршрут --route: direct, vps или vps:<подписка>.", "--route is direct, vps or vps:<subscription>."), file=sys.stderr)
+        return 2
     text = sys.stdin.read().rstrip("\n")
+    # непереводимое отказываем сразу, proxy ради него не поднимаем
+    if route != "direct" and not skip_reason(text):
+        return text_through_proxy(text, route[4:])
     start = time.monotonic()
     try:
         english, reason = translate_input(text)
@@ -700,7 +720,8 @@ agentmeister translate key             сохранить ключ OpenRouter и
 agentmeister translate provider [имя]  openrouter (по умолчанию) или google
 agentmeister translate model [<id>]    модель у текущего провайдера, default вернет обычную
 agentmeister translate check [текст]   перевести пример и показать задержку
-agentmeister translate text            перевести stdin так же, как ⌘⇧T (для поля запроса в приложении)
+agentmeister translate text            перевести stdin так же, как ⌘⇧T (для поля запроса в приложении);
+                                       --route vps | vps:<подписка> через proxy
 agentmeister translate log             последние записи журнала (без текста промптов)
 
 Хук UserPromptSubmit отправляет провайдеру только сообщения с нелатинскими буквами, короче """ + str(MAX_CHARS) + """ знаков,
@@ -713,7 +734,8 @@ agentmeister translate key             save an OpenRouter or Google AI Studio ke
 agentmeister translate provider [name] openrouter (default) or google
 agentmeister translate model [<id>]    model for the current provider, default restores the usual one
 agentmeister translate check [text]    translate a sample and show the latency
-agentmeister translate text            translate stdin the way ⌘⇧T does (for the app's prompt field)
+agentmeister translate text            translate stdin the way ⌘⇧T does (for the app's prompt field);
+                                       --route vps | vps:<subscription> through the proxy
 agentmeister translate log             recent log lines (no prompt text)
 
 The UserPromptSubmit hook sends to the provider only messages with non-Latin letters, shorter than """ + str(MAX_CHARS) + """
@@ -775,7 +797,7 @@ def main():
     if cmd == "check":
         return cmd_check(rest[1:])
     if cmd == "text":
-        return cmd_text()
+        return cmd_text(rest[1:])
     if cmd == "log":
         lines = recent(30)
         print("\n".join(lines) if lines else tr("Журнал пуст.", "The log is empty."))

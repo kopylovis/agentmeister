@@ -278,6 +278,36 @@ class Text(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("без нелатинских букв", out)
 
+    def route(self, route, text="Исправь баг\n", cli='cat; echo "-- $*"'):
+        """cmd_text с маршрутом. Вместо agentmeister скрипт: печатает то, что пришло на stdin, и свои аргументы."""
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "agentmeister")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + cli + "\n")
+        os.chmod(path, 0o755)
+        out, err, sent = io.StringIO(), io.StringIO(), []
+        with mock.patch.object(t, "LOCAL_CLI", path), mock.patch.object(t, "translate_any", lambda *a: sent.append(a) or ("x", "m")), \
+                mock.patch.object(t, "LOG", os.path.join(tmp, "log")), \
+                mock.patch("sys.stdin", io.StringIO(text)), mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            code = t.cmd_text(["--route", route])
+        return code, out.getvalue().replace(path, "agentmeister"), sent
+
+    def test_goes_through_the_proxy_of_the_session(self):
+        self.assertEqual(self.route("vps"), (0, "Исправь баг-- proxy run --no-sandbox -- agentmeister translate text\n", []))
+        self.assertEqual(self.route("vps:home"), (0, "Исправь баг-- proxy run --no-sandbox --via home -- agentmeister translate text\n", []))
+        self.assertEqual(len(self.route("direct")[2]), 1)
+
+    def test_never_goes_direct_when_the_proxy_fails(self):
+        self.assertEqual(self.route("vps", cli="cat >/dev/null; echo 'proxy: не поднялся' >&2; exit 1"), (1, "proxy: не поднялся\n", []))
+        # предупреждение при удаче к переводу не примешивается
+        self.assertEqual(self.route("vps", cli="cat >/dev/null; echo warning >&2; echo Fix"), (0, "Fix\n", []))
+        self.assertEqual(self.route("vpn"), (2, "", []))
+
+    def test_nothing_starts_for_a_text_that_is_not_sent(self):
+        code, out, _ = self.route("vps", text="fix the bug\n", cli="echo started")
+        self.assertEqual(code, 1)
+        self.assertIn("без нелатинских букв", out)
+
 
 class Key(unittest.TestCase):
     def test_saved_with_600(self):

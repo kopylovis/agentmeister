@@ -435,7 +435,7 @@ struct ProjectView: View {
                 Spacer(minLength: 8)
                 if !terminal {
                     PromptAttachButton(images: $images, l: l)
-                    TranslateFieldButton(text: $prompt)
+                    TranslateFieldButton(text: $prompt, route: AskRoute.key(direct: direct, subscription: subscription))
                 }
             }
             TextEditor(text: $prompt)
