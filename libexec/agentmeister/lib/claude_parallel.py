@@ -24,13 +24,14 @@ def git(root, *args, check=False):
     return r.stdout.strip()
 
 
-def uncommitted(path, *args):
+def uncommitted(path, untracked="normal"):
     """Сколько незакоммиченных файлов. None, если git не ответил: это не ноль, там может лежать чужая работа.
-    Папки уже нет: терять в ней нечего."""
+    Папки уже нет: терять в ней нечего. Новые файлы просим явно: status.showUntrackedFiles=no их прячет, а
+    папку потом удаляют вместе с ними."""
     if not os.path.isdir(path):
         return 0
     try:
-        return len(git(path, "status", "--porcelain", *args, check=True).splitlines())
+        return len(git(path, "status", "--porcelain", f"--untracked-files={untracked}", check=True).splitlines())
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         return None
 
@@ -290,7 +291,7 @@ def finish(branch, action, project=None, cwd=None, force=False):
         if e["dirty"] != 0:
             return tr(f"В worktree незакоммичено файлов: {counted(e['dirty'])}. Сначала закоммить их там.",
                       f"Uncommitted files in the worktree: {counted(e['dirty'])}. Commit them there first."), True
-        if uncommitted(root, "--untracked-files=no") != 0:
+        if uncommitted(root, untracked="no") != 0:
             return tr("В основной папке есть незакоммиченные изменения — сначала закоммить или отложи их.",
                       "The main folder has uncommitted changes. Commit or stash them first."), True
         current = git(root, "branch", "--show-current")
@@ -498,7 +499,7 @@ def pr(branch, project=None, cwd=None, merge=True, log=None):
     subprocess.run(["git", "-C", root, "fetch", "--no-tags", "-q", remote, base], capture_output=True, timeout=300)
     if git(root, "branch", "--show-current") != base:
         lines.append(tr(f"Основная папка не на {base}, её не трогал.", f"The main folder is not on {base}, left it alone."))
-    elif uncommitted(root, "--untracked-files=no") != 0:
+    elif uncommitted(root, untracked="no") != 0:
         lines.append(tr(f"В основной папке есть незакоммиченные изменения, {base} не подтягивал: git pull --ff-only сам.",
                         f"The main folder has uncommitted changes, didn't update {base}: run git pull --ff-only yourself."))
     else:
