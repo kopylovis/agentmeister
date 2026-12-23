@@ -10,7 +10,7 @@ import time
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import HOME, NOTICES, RESTART_QUEUE, UUID_RE, add_log, settings_path, tilde, tr, write_json  # noqa: E402
+from mnrhlib import HOME, NOTICES, RESTART_QUEUE, UUID_RE, add_log, settings_path, tilde, tr, whole, write_json  # noqa: E402
 from claude_proc import (SHELLS, RestartError, argv_of, caffeinate_args, claude_version,  # noqa: E402
                          drop_name, find_claude, launcher, ps, resume_flags, session_file, session_path)
 import claude_search  # noqa: E402
@@ -120,7 +120,7 @@ def plan(update=True, forget=False, slim=False, fresh=False):
             raise RestartError(tr("не удалось подтвердить номер этой прокси-сессии",
                                   "couldn't confirm the id of this proxy session"))
         return {"pid": pid, "sid": sid, "cwd": cwd, "via": "proxy", "channel": channel,
-                "title": info.get("name") or sid}
+                "title": whole(info.get("name")) or sid}
     tty = ps("tty", pid)
     if not tty or tty in ("??", "-"):
         # в песочнице proxy-сессии ps запрещен: терминал передает вкладка (Agentmeister и хук zsh) в MNRH_TTY
@@ -176,7 +176,7 @@ def plan(update=True, forget=False, slim=False, fresh=False):
     return {"pid": pid, "sid": sid, "cwd": cwd, "tty": tty, "term": term, "via": via, "line": line, "job": job,
             "forget": forget,
             "slim": slim, "fresh": fresh,
-            "title": session_title(sid) or info.get("name") or sid, "new_sid": new_sid,
+            "title": session_title(sid) or whole(info.get("name")) or sid, "new_sid": new_sid,
             "version": claude_version()}
 
 

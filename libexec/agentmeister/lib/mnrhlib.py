@@ -101,6 +101,25 @@ def write_json(path, data, mode=None, newline=False, **dump):
         raise
 
 
+def whole(text):
+    """Текст из чужого JSON без половин эмодзи: символ, обрезанный где-то посередине, в UTF-8 не пишется и роняет
+    вывод. Как и в write_json, на его месте знак вопроса. Не строка возвращается как есть."""
+    try:
+        if isinstance(text, str):
+            text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def soft_stdout():
+    """Страховка к whole(): символ, который не записать, выводится знаком вопроса, а не обрывает вывод посередине."""
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, ValueError):  # вывод подменили или закрыли
+        pass
+
+
 LOG_LIMIT = 1 << 20  # журнал длиннее обрезается до последней половины
 
 

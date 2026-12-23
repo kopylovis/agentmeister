@@ -13,7 +13,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CACHE, CLAUDE_HOME, HOME, UUID_RE, tilde, tr  # noqa: E402
+from mnrhlib import CACHE, CLAUDE_HOME, HOME, UUID_RE, tilde, tr, whole  # noqa: E402
 import claude_search  # noqa: E402
 
 CLAUDE = CLAUDE_HOME
@@ -240,12 +240,12 @@ def add_meta(meta, line):
     if kind == "assistant":
         meta["answered"] = True
     if meta["cwd"] is None and record.get("cwd"):
-        meta["cwd"] = record["cwd"]
-        meta["branch"] = record.get("gitBranch")
+        meta["cwd"] = whole(record["cwd"])
+        meta["branch"] = whole(record.get("gitBranch"))
     if isinstance(kind, str) and kind in META_TITLES:
         key, field = META_TITLES[kind]
         if record.get(field):
-            meta[key] = record[field]
+            meta[key] = whole(record[field])
 
 
 def read_meta(path):
@@ -347,7 +347,7 @@ def entry(path, running=None, home=_DECODE, meta=True):
     if meta:
         try:
             with open(os.path.join(extra, "custom-title.json")) as fh:
-                custom = json.load(fh).get("customTitle") or custom
+                custom = whole(json.load(fh).get("customTitle")) or custom
         except (OSError, ValueError, AttributeError):
             pass
     return {

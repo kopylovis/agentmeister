@@ -17,7 +17,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mnrhlib import CACHE, CLAUDE_HOME, CM, OK, WARN, confirm, paint, run, tilde, tr, write_json  # noqa: E402
+from mnrhlib import CACHE, CLAUDE_HOME, CM, OK, WARN, confirm, paint, run, tilde, tr, whole, write_json  # noqa: E402
 import launch_policy  # noqa: E402
 import restart_job  # noqa: E402
 
@@ -151,7 +151,7 @@ def ago(ms):
 
 def title(s):
     name = s.get("name") if isinstance(s.get("name"), str) else ""
-    return name or tr("без названия", "untitled")
+    return whole(name) or tr("без названия", "untitled")
 
 
 def row(s):

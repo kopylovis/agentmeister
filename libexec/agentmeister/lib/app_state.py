@@ -56,7 +56,7 @@ def session_meta(s, cache, fresh):
     custom = m["custom"]
     try:
         with open(os.path.join(s["extra"], "custom-title.json")) as fh:
-            custom = json.load(fh).get("customTitle") or custom
+            custom = mnrhlib.whole(json.load(fh).get("customTitle")) or custom
     except (OSError, ValueError, AttributeError):
         pass
     item = {"v": version, "cwd": m["cwd"], "branch": m["branch"] or "", "answered": bool(m["answered"]),
@@ -1243,6 +1243,7 @@ def set_projects_dir(args):
 
 
 def main(argv):
+    mnrhlib.soft_stdout()  # одна такая строка оборвала бы JSON, и приложение осталось бы без состояния
     if argv and argv[0] in ("-h", "--help", "help"):
         print(mnrhlib.tr("agentmeister app-state                состояние для десктопного Agentmeister в JSON\n"
                          "agentmeister app-state search <слова>  поиск по всем сессиям\n"

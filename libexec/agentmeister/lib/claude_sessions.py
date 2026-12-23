@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mac_files import RENAME_EXCL, rename_with_flags
-from mnrhlib import HOME, LOCAL_CLI, confirm, has_flag, paint, projects, tilde, tr, write_json  # noqa: E402
+from mnrhlib import HOME, LOCAL_CLI, confirm, has_flag, paint, projects, soft_stdout, tilde, tr, write_json  # noqa: E402
 from menu import Quit, Screen, facts as fact_lines, pick  # noqa: E402
 from session_store import (PROJECTS, UUID, ago, by_id, clip, decode, delete, encode, find, forget_deleted_session, fmt_size, folder,  # noqa: E402
                            is_junk, links_to, load, misnamed_home, offline, remove_if_empty, require_idle, rewrite, running_ids, SessionInUse, tree_size)
@@ -797,6 +797,7 @@ def choose_session(cwd):
 
 
 def main():
+    soft_stdout()
     args = sys.argv[1:]
     if has_flag(args, "-h", "--help"):
         usage()
