@@ -74,7 +74,7 @@ agentmeister shot [прил.]   снимок окна приложения
 agentmeister codex-context  читать сессии, инструкции и память Codex (codex-context -h)
 
 # Установка
-agentmeister setup          команды, хуки, MCP-сервер, хук zsh, promptsill
+agentmeister setup          команды, хуки, MCP-сервер, хук zsh, promptsill; --path проверит новый терминал
 agentmeister doctor         проверить установку
 agentmeister skills         скиллы Claude Code и Codex: что разошлось, сломанные ссылки; link, unlink
 agentmeister projects-dir   папки с проектами; add, remove

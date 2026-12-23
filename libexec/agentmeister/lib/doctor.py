@@ -76,6 +76,11 @@ def check_install():
     if not shutil.which("agentmeister"):
         rows.append(("bad", tr("agentmeister нет в PATH, а команды и хуки вызывают его по имени",
                                "agentmeister isn't in PATH, but commands and hooks call it by name")))
+    else:
+        import login_path
+        lost = login_path.problem()
+        if lost:
+            rows.append(("warn", lost[0], ["setup", "--path", "--yes"] if lost[1] else []))
     import mnrhlib
     if mnrhlib.LEGACY_DIRS:
         rows.append(("warn", tr("настройки лежат в ~/.config/mnrh, старой папке: agentmeister migrate в обычном терминале перенесет их",

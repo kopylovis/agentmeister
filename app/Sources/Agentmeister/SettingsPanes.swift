@@ -1660,6 +1660,7 @@ struct DoctorPane: View {
     }
 
     private func perform(_ action: DoctorFix, _ row: DoctorData.Row) {
+        if let question = action.question(row, l), !question.ask() { return }
         switch action {
         case .proxy:
             section = SettingsSection.proxy.rawValue

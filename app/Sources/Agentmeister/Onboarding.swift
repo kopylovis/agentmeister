@@ -99,7 +99,10 @@ struct OnboardingView: View {
                         case .agents: agentsStep
                         case .proxy: proxyStep
                         case .signIn: signInStep
-                        case .modes: modesStep
+                        case .modes:
+                            // первой: под карточками режимов ее не видно без прокрутки
+                            if let missing = DoctorFix.missingCommand(doctor?.rows ?? []) { pathCard(missing.row, missing.args) }
+                            modesStep
                         case .permissions: permissionsStep
                         }
                     }
@@ -515,6 +518,26 @@ struct OnboardingView: View {
             setupCard(l.t("Строка promptsill", "promptsill status line"), l.t("Контекст, лимиты и proxy под полем ввода", "Context, limits and proxy under the prompt"), ok: promptsill)
             setupCard(l.t("MCP и слэш-команды", "MCP and slash commands"), l.t("/restart, /slim, /todo, /parallel и инструменты agentmeister", "/restart, /slim, /todo, /parallel and agentmeister tools"), ok: commands)
         }
+    }
+
+    /// Приложение находит agentmeister само, а новое окно терминала нет: строку для .zshrc дописываем только после вопроса.
+    private func pathCard(_ row: DoctorData.Row, _ args: [String]) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(l.t("Команда agentmeister", "The agentmeister command")).fontWeight(.semibold)
+                Text(l.t("Терминал ее пока не находит, нужна строка в его настройках", "Your terminal can't find it yet, its settings need one line"))
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            PillButton(title: l.t("Дописать", "Add"), small: true) {
+                guard DoctorFix.run(args).question(row, l)?.ask() == true else { return }
+                CommandRuns.shared.start(args, title: l.t("Команда agentmeister", "The agentmeister command"), icon: "terminal",
+                                         host: .onboarding, sheet: true) { await reload() }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Ink.card))
     }
 
     private func modeCard(_ key: String, _ text: String) -> some View {

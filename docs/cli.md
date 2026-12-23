@@ -72,7 +72,7 @@ agentmeister shot [app]     screenshot of an app window
 agentmeister codex-context  read Codex sessions, instructions and memory (codex-context -h)
 
 # Install
-agentmeister setup          commands, hooks, MCP server, zsh hook, promptsill
+agentmeister setup          commands, hooks, MCP server, zsh hook, promptsill; --path checks a new terminal
 agentmeister doctor         check the install
 agentmeister skills         skills of Claude Code and Codex: copies that differ, broken links; link, unlink
 agentmeister projects-dir   folders of projects; add, remove

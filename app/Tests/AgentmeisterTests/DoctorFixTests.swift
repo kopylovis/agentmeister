@@ -19,6 +19,18 @@ private func row(_ check: String, _ text: String = "x", fix: [String]? = nil) ->
     #expect(rows.map(DoctorFix.init) == [.run(["lid", "release"]), nil, nil, .skills])
 }
 
+/// Файл настроек терминала меняет только команда с вопросом, и в вопросе видна сама строка.
+@MainActor @Test func doctorFixAsksBeforeEditingTheShellFile() {
+    let line = #"export PATH="$HOME/.local/bin:$PATH""#
+    let path = row("install", "agentmeister не найдется в новом окне терминала. Добавь в ~/.zshrc строку \(line)", fix: ["setup", "--path", "--yes"])
+    #expect(DoctorFix(path)?.question(path, L("ru"))?.text.contains(line) == true)
+    #expect(DoctorFix.missingCommand([row("zsh", fix: ["setup", "--yes", "--steps", "zsh"]), path])?.args == ["setup", "--path", "--yes"])
+
+    let other = row("zsh", fix: ["setup", "--yes", "--steps", "zsh"])
+    #expect(DoctorFix(other)?.question(other, L("ru")) == nil)
+    #expect(DoctorFix.missingCommand([other]) == nil)
+}
+
 /// Приложение новее CLI: поля fix нет, команда берется из совета в тексте, как раньше.
 @Test func doctorFixForAnOlderCLI() throws {
     let old = try JSONDecoder().decode(DoctorData.Row.self, from: Data(#"{"check": "zsh", "level": "warn", "text": "нет хука. agentmeister setup добавит"}"#.utf8))

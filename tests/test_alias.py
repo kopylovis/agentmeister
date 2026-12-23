@@ -1,8 +1,11 @@
+import contextlib
+import io
 import os
 import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -19,6 +22,10 @@ class Alias(unittest.TestCase):
         os.environ["PATH"] = self.bin + os.pathsep + "/usr/bin:/bin"
         a.HOME = self.tmp
         os.symlink(a.TARGET, os.path.join(self.bin, "agentmeister"))
+        # настоящую оболочку этого Mac тест не запускает
+        patcher = mock.patch.object(a.login_path, "read", return_value="/usr/bin:/bin")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         os.environ["PATH"], a.HOME = self.saved
@@ -32,6 +39,14 @@ class Alias(unittest.TestCase):
         self.assertEqual(a.main(["on"]), 0)
         self.assertEqual(a.main(["off"]), 0)
         self.assertFalse(os.path.lexists(os.path.join(self.bin, "am")))
+
+    def test_path_hint_can_be_pasted_into_zshrc(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(a.login_path, "HOME", self.tmp), \
+                mock.patch.object(a.login_path, "shell", return_value="/bin/zsh"):
+            self.assertEqual(a.main(["on"]), 0)
+        # ~ в кавычках zsh не раскрывает
+        self.assertIn('export PATH="$HOME/bin:$PATH"', out.getvalue())
 
     def test_foreign_am_is_left_alone(self):
         other = os.path.join(self.bin, "am")
