@@ -1726,7 +1726,7 @@ extension Workspace: RemoteTabSource {
             switch t.spec.agent {
             case .claude:
                 let path = (LoginEnvironment.claudeHome as NSString).appendingPathComponent("history.jsonl")
-                return .success(RemoteHistory.claude(RemoteHistory.lines(path), project: t.spec.projectPath))
+                return .success(RemoteHistory.claude(RemoteHistory.lines(path), project: t.spec.projectPath, hidden: RemoteBridge.shared.hiddenSessions))
             case .codex:
                 guard let sid = t.sessionId else { return .success([]) }
                 let path = (LoginEnvironment.codexHome as NSString).appendingPathComponent("history.jsonl")

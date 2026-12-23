@@ -312,7 +312,7 @@ the new one from the next `hello`. A level the Mac doesn't know counts as `alert
 | `model-set {tab, model}` | `ok` | switch the tab to the model with this `id` (below) |
 | `close {tab}` | `ok` | close an agent's tab, the process ends |
 | `tab-set {tab, awake?, strict?}` | `ok` | "Stay awake" and the tab's strict mode, as in its menu on the Mac. Strict mode exists only for Claude Code through proxy (`canStrict` in the list of tabs), otherwise `route`; changing it restarts the same session. Right after the answer the Mac sends `tabs` if the list changed |
-| `history {tab}` | `history {tab, items}` | past prompts for ↑ and ↓ in the phone's input line, newest first; for Claude Code the project's prompts, for Codex those of this session, up to 50 of 2000 characters each |
+| `history {tab}` | `history {tab, items}` | past prompts for ↑ and ↓ in the phone's input line, newest first; for Claude Code the project's prompts without those from hidden tabs, for Codex those of this session, up to 50 of 2000 characters each |
 | `commands {tab}` | `commands {tab, items}` | `/` commands for the phone's input line as `{name, description, source}`, where `source` is `builtin`, `user` or `project`. Claude Code has the built-in commands, including those that open a menu (arrow keys go to it through `key`), commands and skills from `~/.claude`, the claude.ai account, enabled plugins (`plugin:name`) and the project's `.claude` (the project's ones hide others with the same name), Codex has the built-in ones and `prompts:<name>` from `~/.codex/prompts`, Ori Code has the built-in ones and skills from the `skills` folders in `.ori`, `.agents` and `.claude` of the project and the home folder. Up to 300 |
 | `notes` | `notes {items}` | Heads up and You should know notes from Claude Code, newest first; after it the Mac sends `notes` without `id` on its own when they change |
 | `notes-read {ids}` | `ok` | these notes were read here, so on the Mac and on the other devices they are no longer new (up to 200 ids; unknown ones are skipped) |
@@ -461,7 +461,9 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
 - `search` takes up to 200 characters without line breaks. A session is `{id, title, agent, folder, project?, at, count, hits, tab?,
   elsewhere?}`, where `hits` has up to three places `{role, text}`. With `project` it can be resumed through `new` with `resume`, `tab` and
   `elsewhere` are as in `sessions`. `exact: false` if only something similar was found. A new `search` cancels the previous one, which
-  answers `failed`. Sessions of hidden tabs, closed ones included, appear neither in `search` nor in `read`. Both answers are up to 48,000 bytes.
+  answers `failed`. Sessions of hidden tabs, closed ones included, appear neither in `search` nor in `read`, and their prompts aren't in `history`. Both answers are up to 48,000 bytes.
+  One way stays open: with full access the phone can press `up` in a visible Claude Code tab, and Claude Code itself
+  shows the project's past prompts on the screen, those of a hidden tab too.
 - The answers to `project`, `changes`, `diff`, `parallel-new`, `parallel-open`, `search`, `read` and `subtask-stop` are prepared in the background and may arrive out of order. The Mac doesn't take more than 32 such requests at once from
   one channel and answers `busy`.
 - Terminal and utility tabs are read-only, so `send`, `key`, `file` and `close` get `read-only`.

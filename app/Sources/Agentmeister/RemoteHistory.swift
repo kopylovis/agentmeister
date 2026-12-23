@@ -10,12 +10,13 @@ enum RemoteHistory {
     /// Сколько байт истории читать с конца файла.
     static let tail = 4 * 1024 * 1024
 
-    /// Новые первыми, без повторов подряд.
-    static func claude(_ lines: [Substring], project: String) -> [String] {
+    /// Новые первыми, без повторов подряд. hidden: переписки скрытых вкладок. История у проекта общая, и без этого запрос
+    /// из скрытой вкладки пришел бы через соседнюю.
+    static func claude(_ lines: [Substring], project: String, hidden: Set<String>) -> [String] {
         var out: [String] = []
         for line in lines.reversed() {
             guard out.count < limit, let o = object(line), o["project"] as? String == project,
-                  var text = o["display"] as? String else { continue }
+                  (o["sessionId"] as? String).map(hidden.contains) != true, var text = o["display"] as? String else { continue }
             text = expandPastes(text, o["pastedContents"] as? [String: Any] ?? [:])
             add(text, to: &out)
         }

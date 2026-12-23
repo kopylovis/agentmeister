@@ -1095,11 +1095,20 @@ final class FakeApprovals: RemoteApprovalSource {
         line(["display": "новый", "project": "/p", "pastedContents": [:]]),
         "не json",
     ]
-    #expect(RemoteHistory.claude(lines, project: "/p") == ["новый", "смотри a\nb\nc тут", "старый"])
+    #expect(RemoteHistory.claude(lines, project: "/p", hidden: []) == ["новый", "смотри a\nb\nc тут", "старый"])
     let codex = [line(["session_id": "S1", "text": "раз", "ts": 1]), line(["session_id": "s2", "text": "чужой", "ts": 2]),
                  line(["session_id": "s1", "text": "два", "ts": 3])]
     #expect(RemoteHistory.codex(codex, session: "s1") == ["два", "раз"])
     #expect(RemoteHistory.fit(Array(repeating: String(repeating: "x", count: 2000), count: 50)).count == 23)
+}
+
+/// История у проекта общая, а вкладку скрыли: ее запросы не приходят и через соседнюю.
+@Test func remoteHistoryLeavesOutHiddenConversations() {
+    let lines = [("открытый", "s1"), ("из скрытой", "s2"), ("из закрытой скрытой", "s3"), ("еще открытый", "s1")].map { text, session in
+        Substring(#"{"display":"\#(text)","project":"/p","sessionId":"\#(session)"}"#)
+    } + [#"{"display":"без номера","project":"/p"}"#]
+    #expect(RemoteHistory.claude(lines, project: "/p", hidden: ["s2", "s3"]) == ["без номера", "еще открытый", "открытый"])
+    #expect(RemoteHistory.claude(lines, project: "/p", hidden: []).count == 5)
 }
 
 @MainActor
