@@ -1226,6 +1226,10 @@ class Mail:
     "relay": адрес ретранслятора, "shared": true у общего}. Порт 465 сразу с TLS, остальные через STARTTLS: без
     шифрования ключ не уходит."""
 
+    # те же ссылки стоят в README.md и на страницах remote/page
+    IPHONE = "https://testflight.apple.com/join/vsGDyrRV"
+    ANDROID = "https://github.com/kopylovis/agentmeister-mobile-releases/releases/latest/download/agentmeister.apk"
+
     def __init__(self, path, page, tally):
         self.tally = tally
         if os.stat(path).st_mode & 0o077:
@@ -1256,7 +1260,7 @@ class Mail:
                      'Раскрой "Ретранслятор" и в строке с адресом нажми "Общий", если такая кнопка есть.' if shared
                      else f'Раскрой "Ретранслятор" и укажи адрес {c["relay"]}',
                      'В строке "Ключ ретранслятора" вставь ключ.', "Включи доступ и подключи телефон по QR."]
-            phone = "Приложение для iPhone ставится через TestFlight. На Android приглашение придет отдельным письмом." if shared else ""
+            apps = (("Приложение для iPhone", self.IPHONE, "TestFlight"), ("Приложение для Android", self.ANDROID, "скачать APK")) if shared else ()
             button = "Приложение для телефона"
             note = "Ключ только для тебя, никому его не передавай. Если ты не просил ключ, просто удали это письмо."
         else:
@@ -1267,7 +1271,7 @@ class Mail:
                      "Open Relay and press Shared in the address row if the button is there." if shared
                      else f"Open Relay and enter the address {c['relay']}",
                      "Paste the key in the Relay key row.", "Turn access on and connect your phone with the QR code."]
-            phone = "The iPhone app installs through TestFlight. For Android, the invite comes in a separate email." if shared else ""
+            apps = (("iPhone app", self.IPHONE, "TestFlight"), ("Android app", self.ANDROID, "download the APK")) if shared else ()
             button = "Get the phone app"
             note = "The key is only for you, so please don't pass it on. If you didn't ask for a key, just delete this email."
         m = EmailMessage()
@@ -1278,15 +1282,16 @@ class Mail:
         if c.get("reply_to"):
             m["Reply-To"] = c["reply_to"]
         listed = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+        phone = "\n".join(f"{name}: {url}" for name, url, _ in apps)
         m.set_content("\n\n".join(p for p in (hello, key, listed, phone, f"{button}: {page}", note) if p) + "\n")
         cid = make_msgid(domain=domain) if self.icon else None
-        m.add_alternative(self.html(lang, title, key, steps, phone, button, page, note, cid), subtype="html")
+        m.add_alternative(self.html(lang, title, key, steps, apps, button, page, note, cid), subtype="html")
         if cid:
             m.get_payload()[1].add_related(self.icon, "image", "png", cid=cid, filename="agentmeister.png", disposition="inline")
         return m
 
     @staticmethod
-    def html(lang, title, key, steps, phone, button, page, note, cid):
+    def html(lang, title, key, steps, apps, button, page, note, cid):
         """Таблицы и стили в самих тегах: почта понимает только их. Темные цвета в <style>, где почта его читает.
         Снаружи ничего не грузится."""
         from html import escape as e
@@ -1294,7 +1299,8 @@ class Mail:
         icon = f'<td width="60"><img src="cid:{e(cid[1:-1])}" width="48" height="48" alt="" style="display:block;border:0"></td>' if cid else ""
         rows = "".join(f'<tr><td class="n" width="30" valign="top" style="padding:0 0 10px;color:#1B57C2;font-weight:600">{i}.</td>'
                        f'<td valign="top" style="padding:0 0 10px">{e(s)}</td></tr>' for i, s in enumerate(steps, 1))
-        extra = f'<p style="margin:14px 0 0">{e(phone)}</p>' if phone else ""
+        links = "<br>".join(f'{e(name)}: <a class="n" href="{e(url)}" style="color:#1B57C2">{e(label)}</a>' for name, url, label in apps)
+        extra = f'<p style="margin:14px 0 0">{links}</p>' if apps else ""
         return f"""<!DOCTYPE html>
 <html lang="{e(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>{e(title)}</title>
