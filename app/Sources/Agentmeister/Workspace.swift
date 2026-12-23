@@ -110,7 +110,7 @@ final class Workspace: ObservableObject {
         let specs: [TabToRestore] = previousTabs.compactMap { item in
             guard FileManager.default.fileExists(atPath: item.projectPath) else { return nil }
             let agent = LaunchSpec.Agent(rawValue: item.agent) ?? .claude
-            let sid = item.sessionId.flatMap { Self.resumable($0, agent, listed: [], unlisted: Set(LaunchSpec.Agent.allCases)) ? $0 : nil }
+            let sid = item.sessionId.flatMap { Self.resumable($0, agent, listed: []) ? $0 : nil }
             // сессию уже открыли сами
             if let sid, tabs.contains(where: { $0.sessionId == sid && $0.running }) { return nil }
             return (item.spec(resume: sid), item.selected, item.id.flatMap(UUID.init(uuidString:)))
@@ -147,10 +147,7 @@ final class Workspace: ObservableObject {
     /// Agentmeister), не трогаем: второй Claude на той же переписке испортил бы ее. Сессию, в которой Claude
     /// так и не ответил, Claude Code не сохраняет, и --resume ее не найдет, поэтому такая вкладка начнется заново.
     /// После обычного выхода вкладки открываются сразу, после сбоя или перезагрузки сначала лист с вопросом.
-    /// unlisted: агенты, чей список сессий не пришел. Их сессию ищем на диске сами, иначе вкладка открылась бы пустой,
-    /// а save() стер бы id сессии из tabs.json.
-    func restore(live: [AppState.Live], projects: [AppState.Project], sessions: [AppState.Session],
-                 unlisted: Set<LaunchSpec.Agent> = []) {
+    func restore(live: [AppState.Live], projects: [AppState.Project], sessions: [AppState.Session]) {
         guard !restored else { return }
         if Demo.active {
             guard tabs.isEmpty else { return }
@@ -199,7 +196,7 @@ final class Workspace: ObservableObject {
             // живую сессию, которую можно продолжить, finishRestore подождет: это может быть Claude прошлого
             // запуска, который еще завершается после выхода или обновления приложения
             let agent = LaunchSpec.Agent(rawValue: item.agent) ?? .claude
-            let resumeId = item.sessionId.flatMap { Self.resumable($0, agent, listed: listed, unlisted: unlisted) ? $0 : nil }
+            let resumeId = item.sessionId.flatMap { Self.resumable($0, agent, listed: listed) ? $0 : nil }
             if let sid = item.sessionId, busy.contains(sid), resumeId == nil { continue }
             specs.append((item.spec(resume: resumeId), item.selected, item.id.flatMap(UUID.init(uuidString:))))
         }
@@ -217,13 +214,13 @@ final class Workspace: ObservableObject {
         finishRestore(specs)
     }
 
-    /// Можно ли продолжить сессию вкладки прошлого запуска. Сессию Ori Code ori code --session продолжит сам, если она
-    /// есть, и создаст, если ее нет.
-    static func resumable(_ sid: String, _ agent: LaunchSpec.Agent, listed: Set<String>, unlisted: Set<LaunchSpec.Agent>,
-                          onDisk: (LaunchSpec.Agent, String) -> Bool = { agent, sid in
-                              (agent == .codex ? SessionContext.codexFile(sid) : SessionContext.file(sid)) != nil
-                          }) -> Bool {
-        listed.contains(sid) || agent == .ori || (unlisted.contains(agent) && onDisk(agent, sid))
+    /// Можно ли продолжить сессию вкладки прошлого запуска. В списке app-state только 300 свежих сессий, а если он
+    /// сломался, то ни одной: сессию, которой в нем нет, ищем на диске сами. Иначе вкладка открылась бы пустой, а save()
+    /// стер бы id сессии из tabs.json. Сессию Ori Code ori code --session продолжит сам, если она есть, и создаст, если
+    /// ее нет.
+    static func resumable(_ sid: String, _ agent: LaunchSpec.Agent, listed: Set<String>,
+                          answered: (LaunchSpec.Agent, String) -> Bool = { SessionContext.answered($1, codex: $0 == .codex) }) -> Bool {
+        listed.contains(sid) || agent == .ori || answered(agent, sid)
     }
 
     /// Открыть выбранные вкладки после листа восстановления или сразу.
