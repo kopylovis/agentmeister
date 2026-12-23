@@ -80,7 +80,8 @@ def tossling_config():
     path = tossling_path()
     if path:
         try:
-            r = subprocess.run([path, "config", "--json"], capture_output=True, text=True, timeout=15)
+            # хук уведомлений живет 10 секунд, и зависшая программа не должна съесть их все
+            r = subprocess.run([path, "config", "--json"], capture_output=True, text=True, timeout=5)
             return json.loads(r.stdout or "{}")
         except (OSError, ValueError, subprocess.TimeoutExpired):
             return {}
