@@ -24,7 +24,8 @@ Agentmeister запускает на Mac ИИ-агентов, которые п�
 работает на macOS 26 с Apple Silicon или Intel и обновляется само. Еще нужны Xcode Command Line Tools
 (`xcode-select --install`).
 
-Команда `agentmeister` ставится вместе с приложением. Отдельно ее можно поставить через Homebrew.
+Команда `agentmeister` ставится вместе с приложением. Если терминал ее не находит, приложение предложит строку для
+`~/.zshrc`. Отдельно ее можно поставить через Homebrew.
 
 ```bash
 brew install kopylovis/tap/agentmeister

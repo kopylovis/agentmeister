@@ -23,7 +23,8 @@ Download the DMG from the [latest release](https://github.com/kopylovis/agentmei
 runs on macOS 26 with Apple Silicon or Intel and updates itself. You also need the Xcode Command Line Tools
 (`xcode-select --install`).
 
-The `agentmeister` command comes with the app. To get only the command, use Homebrew.
+The `agentmeister` command comes with the app. If your terminal can't find it, the app offers the line for `~/.zshrc`.
+To get only the command, use Homebrew.
 
 ```bash
 brew install kopylovis/tap/agentmeister

@@ -38,6 +38,28 @@ enum DoctorFix: Equatable {
         }
     }
 
+    /// Правит ли команда файл самого человека (.zshrc). Без вопроса, где видна вся строка, ее не запускаем.
+    private var editsShellFile: Bool {
+        if case .run(let args) = self { return args.starts(with: ["setup", "--path"]) }
+        return false
+    }
+
+    /// Вопрос перед командой или nil, если спрашивать не о чем. Строка, которая попадет в файл, есть в тексте проверки.
+    func question(_ row: DoctorData.Row, _ l: L) -> Question? {
+        guard editsShellFile else { return nil }
+        return Question(title: l.t("Дописать строку в настройки терминала?", "Add a line to your terminal settings?"),
+                        text: row.text.prefix(1).uppercased() + row.text.dropFirst(),
+                        button: l.t("Дописать", "Add"))
+    }
+
+    /// Проверка, которая предлагает дописать PATH: новое окно терминала не находит agentmeister.
+    static func missingCommand(_ rows: [DoctorData.Row]) -> (row: DoctorData.Row, args: [String])? {
+        for row in rows {
+            if let fix = DoctorFix(row), fix.editsShellFile, case .run(let args) = fix { return (row, args) }
+        }
+        return nil
+    }
+
     /// Подсказка кнопки: что запустится.
     var help: String {
         switch self {

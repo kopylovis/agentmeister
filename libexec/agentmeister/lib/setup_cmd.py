@@ -185,6 +185,8 @@ SETUP_USAGE = f"""agentmeister setup [--country DE] [--only <имя>]
 agentmeister setup --steps hooks,commands    только эти шаги: commands, hooks, zsh, mcp, notify-app,
     proxy, promptsill. Остальные не трогаются
 agentmeister setup --yes    не спрашивать: promptsill ставится и без терминала (так ставит приложение)
+agentmeister setup --path    найдет ли agentmeister новое окно терминала; если нет, показать строку для ~/.zshrc
+    и дописать ее после вопроса (--yes: без вопроса). Остальное не трогается
 agentmeister setup --remove    убрать настройку Claude Code
 {CODEX_SETUP}    настроить хуки и MCP для Codex"""
 SETUP_USAGE_EN = f"""agentmeister setup [--country DE] [--only <name>]
@@ -193,6 +195,8 @@ SETUP_USAGE_EN = f"""agentmeister setup [--country DE] [--only <name>]
 agentmeister setup --steps hooks,commands    only these steps: commands, hooks, zsh, mcp, notify-app,
     proxy, promptsill. The others stay as they are
 agentmeister setup --yes    don't ask: promptsill is installed without a terminal too (the app installs this way)
+agentmeister setup --path    whether a new terminal window finds agentmeister; if not, show the line for ~/.zshrc
+    and add it after a question (--yes: without one). Nothing else changes
 agentmeister setup --remove    remove the Claude Code setup
 {CODEX_SETUP}    set up hooks and MCP for Codex"""
 
@@ -202,13 +206,13 @@ def setup_usage():
 
 
 def setup_args(args):
-    """{'remove': bool, 'yes': bool, 'country': str, 'only': str, 'steps': set или None} или None с ошибкой
-    в stderr."""
+    """{'remove': bool, 'yes': bool, 'path': bool, 'country': str, 'only': str, 'steps': set или None} или None
+    с ошибкой в stderr."""
     import setup_steps
-    opts, it = {"remove": False, "yes": False, "country": "", "only": "", "steps": None}, iter(args)
+    opts, it = {"remove": False, "yes": False, "path": False, "country": "", "only": "", "steps": None}, iter(args)
     for a in it:
-        if a == "--remove":
-            opts["remove"] = True
+        if a in ("--remove", "--path"):
+            opts[a[2:]] = True
         elif a in ("--yes", "-y"):
             opts["yes"] = True
         elif a == "--steps":
@@ -330,6 +334,9 @@ def setup(args):
     opts = setup_args(args)
     if opts is None:
         return 2
+    if opts["path"]:
+        import login_path
+        return login_path.add(opts["yes"])
     want = opts["steps"] or set(setup_steps.IDS)
     if not shutil.which(CLAUDE_BIN) and (opts["remove"] or want & NEED_CLAUDE):
         # без claude не зарегистрировать MCP-сервер, а setup бросил бы работу на полпути с traceback
@@ -416,6 +423,11 @@ def setup(args):
                         f"Поставь его: brew install kopylovis/tap/agentmeister или make install в {tilde(ROOT)}",
                         f"agentmeister isn't in PATH, and /restart, /todo and other commands call it by name. "
                         f"Install it: brew install kopylovis/tap/agentmeister or make install in {tilde(ROOT)}"))
+    elif "commands" in want:
+        import login_path
+        lost = login_path.problem()
+        if lost:
+            print(f"! {lost[0]}")
     if want & NEED_CLAUDE:
         print(tr("Настройки Claude Code подхватятся при запуске новой сессии или перезапуске открытой.",
                  "Claude Code picks up the settings in a new session or after restarting an open one."))

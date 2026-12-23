@@ -9,6 +9,7 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import login_path  # noqa: E402
 from mnrhlib import BAD, HOME, OK, ROOT, WARN, tilde, tr  # noqa: E402
 
 NAME = "am"
@@ -39,10 +40,6 @@ def folder():
     if main and ours(main) and os.access(os.path.dirname(main), os.W_OK):
         return os.path.dirname(main)
     return os.path.join(HOME, ".local", "bin")
-
-
-def on_path(path):
-    return os.path.realpath(path) in {os.path.realpath(p) for p in os.environ.get("PATH", "").split(os.pathsep) if p}
 
 
 def status():
@@ -84,9 +81,9 @@ def turn_on():
               file=sys.stderr)
         return 1
     print(f"{OK} am -> agentmeister: {tilde(link)}")
-    if not on_path(where):
-        print(tr(f"{WARN} {tilde(where)} нет в PATH, добавьте в ~/.zshrc: export PATH=\"{tilde(where)}:$PATH\"",
-                 f"{WARN} {tilde(where)} is not in PATH, add to ~/.zshrc: export PATH=\"{tilde(where)}:$PATH\""))
+    if login_path.lacks(where):
+        print(tr(f"{WARN} {tilde(where)} нет в PATH, добавь в {tilde(login_path.rc_file())}: {login_path.line(where)}",
+                 f"{WARN} {tilde(where)} is not in PATH, add to {tilde(login_path.rc_file())}: {login_path.line(where)}"))
     return 0
 
 

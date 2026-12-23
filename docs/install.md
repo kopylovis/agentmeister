@@ -22,6 +22,16 @@ The `agentmeister` CLI and promptsill ship inside the app. When the app runs fro
 `~/.local/bin/agentmeister` and `~/.local/bin/promptsill` to them if the commands aren't installed yet, so Homebrew is
 optional. A newer CLI from your PATH, or a git checkout of this repository with the same version, takes precedence.
 
+A clean Mac has no `~/.local/bin` in PATH, so Terminal or iTerm2 answers `command not found: agentmeister` while the
+app works. The modes step of the first run and Settings › Diagnostics notice this, show the line and add it once you
+agree. You can also add it to `~/.zshrc` yourself and open a new terminal window:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+`agentmeister setup --path` runs the same check from a tab in the app and asks before it changes the file.
+
 ### App updates
 
 The app updates itself through Sparkle. At launch and then once a day it reads `appcast.xml` from the latest GitHub

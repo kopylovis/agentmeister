@@ -27,6 +27,7 @@ install:
 		ln -sfn "$(CURDIR)/bin/agentmeister" "$(BIN)/am" && \
 		if [ "$$(readlink "$(BIN)/cm")" = "$(CURDIR)/bin/claudemeister" ]; then rm -f "$(BIN)/cm"; fi; \
 	else echo "$(BIN)/am уже занят другой программой, короткое имя не поставлено"; fi
+	@PATH="$(BIN):$$PATH" "$(BIN)/agentmeister" setup --path </dev/null || true
 
 # обновить свой ретранслятор: remote/relay/README.md, "Обновление"
 relay-deploy: export RELAY := $(RELAY)
