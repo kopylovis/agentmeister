@@ -5,7 +5,7 @@ description: Выпустить новую версию Agentmeister. Подъе
 
 # Релиз Agentmeister
 
-Релиз собирается в отдельном ворктри `~/Developer/agentmeister-release`, отсоединенном на `origin/main`. Основную
+Релиз собирается в отдельном ворктри `~/Developer/agentmeister-release`, отсоединенном на теге версии. Основную
 папку `~/Developer/agentmeister` не трогать, в ней параллельно работают другие сессии и меняют ветку.
 
 ## Порядок
@@ -19,21 +19,27 @@ description: Выпустить новую версию Agentmeister. Подъе
    Затем подъем версии отдельным PR. В ворктри `git checkout -b version/<версия> origin/main`, в `VERSION` только номер,
    коммит `version: <версия>`, push, `gh pr create`, `gh pr merge --merge` (в main есть merge-коммиты). CI в
    репозитории нет. Потом `git checkout --detach origin/main` после `git fetch`, ветку удалить локально и на origin.
-4. DMG. `agentmeister host-run agentmeister-release-wt` запускает `app/release.sh` в ворктри вне песочницы (нужны
+4. Тег подписанный, с сообщением, на merge-коммите PR версии, до сборки: из этого же тега потом берут код и DMG, и
+   Homebrew. Коммит дает `gh pr view <номер> --json mergeCommit --jq .mergeCommit.oid`, а не верх `origin/main`: туда
+   уже могли влить другой PR. `git tag -m v<версия> v<версия> <sha>`, `git push origin v<версия>`, затем в ворктри
+   `git checkout --detach v<версия>`. Без `-m` git откажется (стоит `tag.forceSignAnnotated`). `gh release create --target`
+   с коротким хешем не работает, поэтому тег ставится до релиза. Запушенный тег не двигать: если сборку не пускает
+   ошибка в коде, исправление выходит следующей патч-версией.
+5. DMG. `agentmeister host-run agentmeister-release-wt` запускает `app/release.sh` в ворктри вне песочницы (нужны
    связка ключей и прямая сеть). Запускать в фоне, нотаризация приложения и DMG идет минут 5–10. Если команды
    в `agentmeister host-run list` нет, добавить ее, предупредив пользователя:
    `agentmeister host-run add agentmeister-release-wt --cwd ~/Developer/agentmeister-release/app --run ./release.sh`.
-   Скрипт откажется при незакоммиченных изменениях и при заблокированном маке (профиль notarytool не читается).
-   Результат в `app/build/release/Agentmeister-<версия>.dmg` и `app/build/release/appcast.xml`.
-5. Тег подписанный, с сообщением, на merge-коммите PR версии: `git tag -m v<версия> v<версия> <sha>`, затем
-   `git push origin v<версия>`. Без `-m` git откажется (стоит `tag.forceSignAnnotated`). `gh release create --target`
-   с коротким хешем не работает, поэтому тег ставится до релиза.
+   Скрипт откажется, если ворктри не на теге v<версия>, есть незакоммиченные изменения, первая запись
+   `whats-new.json` про другую версию или мак заблокирован (профиль notarytool не читается).
+   Результат в `app/build/release/Agentmeister-<версия>.dmg` и `app/build/release/appcast.xml`, последней строкой
+   скрипт пишет коммит, из которого собрал.
 6. Релиз. `gh release create v<версия> --verify-tag --title "Agentmeister <версия>" --notes-file <файл> <dmg> <appcast>`.
    Оба файла обязательны, Sparkle читает `appcast.xml` из latest release. Текст на английском:
    `python3 .claude/skills/release/notes.py <версия>` дает разделы и строки, строку о главном и ссылку дописать.
 7. Homebrew. В `kopylovis/homebrew-tap` (клон в scratchpad) в `Formula/agentmeister.rb` заменить `tag` и
-   `revision` (полный sha merge-коммита из шага 5). Ветка `agentmeister/<версия>`, коммит `agentmeister: <версия>`,
-   PR и `gh pr merge --rebase --delete-branch` (в tap нет merge-коммитов, CI нет).
+   `revision` (коммит из последней строки `release.sh`, он же `git rev-parse v<версия>^{commit}`). Ветка
+   `agentmeister/<версия>`, коммит `agentmeister: <версия>`, PR и `gh pr merge --rebase --delete-branch` (в tap нет
+   merge-коммитов, CI нет).
 8. Проверка. `gh release view --json tagName,assets` показывает новый тег с DMG и appcast, формула в tap
    смотрит на новый тег.
 

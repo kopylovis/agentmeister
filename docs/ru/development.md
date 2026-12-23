@@ -24,9 +24,12 @@ agentmeister setup
 2. Поставить тег на коммит в `main` командой `git tag v$(cat VERSION) -m v$(cat VERSION)` и запушить его. Если в
    настройках git включен `tag.gpgSign`, тег подписывается и без `-s`. Пушить его нужно до создания релиза на
    GitHub, иначе `gh release create` сам поставит там тег без подписи.
-3. В `kopylovis/homebrew-tap` в `Formula/agentmeister.rb` обновить `tag:` и `revision:`
-   (`git rev-parse v$(cat VERSION)^{commit}`).
-4. Запустить `make dmg` из обычного терминала, не из сессии через proxy. `app/release.sh` собирает приложение для
-   Apple Silicon и Intel, подписывает его Developer ID, нотаризует приложение и DMG и кладет
-   `app/build/release/Agentmeister-<версия>.dmg`, а рядом `appcast.xml`. Оба файла нужно приложить к релизу этого
-   тега на GitHub. Установленные приложения находят обновление по `appcast.xml` последнего релиза.
+3. Перейти на тег (`git checkout --detach v<версия>`) и запустить `make dmg` из обычного терминала, не из сессии через
+   proxy. `app/release.sh` собирает только тот коммит, на котором стоит подписанный тег, поэтому код приложения и
+   команды из Homebrew под одним номером не расходится. Скрипт собирает приложение для Apple Silicon и Intel,
+   подписывает его Developer ID, нотаризует приложение и DMG и кладет
+   `app/build/release/Agentmeister-<версия>.dmg`, а рядом `appcast.xml`.
+4. Приложить оба файла к релизу этого тега на GitHub. Установленные приложения находят обновление по `appcast.xml`
+   последнего релиза.
+5. В `kopylovis/homebrew-tap` в `Formula/agentmeister.rb` обновить `tag:` и `revision:`. Коммит для `revision:`
+   `release.sh` пишет последней строкой.
