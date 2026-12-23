@@ -6,7 +6,20 @@ struct RunningWorkTests {
     /// Дерево процессов: pid, родитель, путь программы, argv.
     private func jobs(_ tree: [(pid_t, pid_t, [String])]) -> [String] {
         RunningWork.jobs(under: 1, shell: "zsh", children: { pid in tree.filter { $0.1 == pid }.map(\.0) },
-                         arguments: { pid in tree.first { $0.0 == pid }?.2 })
+                         arguments: { pid in tree.first { $0.0 == pid }.flatMap { $0.2.count > 1 ? $0.2 : nil } },
+                         path: { pid in tree.first { $0.0 == pid }?.2.first })
+    }
+
+    /// Программе от root macOS аргументы не отдает, и вкладка с идущим sudo закрывалась без вопроса.
+    @Test func programsOfRootAreNamedByTheirPath() {
+        #expect(jobs([(2, 1, ["/bin/zsh", "zsh", "-l"]), (3, 2, ["/usr/bin/sudo"]), (4, 3, ["/usr/bin/tail"]), (5, 2, ["/bin/sh"])]) == ["sudo"])
+        #expect(ProcessTree.arguments(of: 1) == nil && ProcessTree.path(of: 1) == "/sbin/launchd")
+        // завершившийся процесс, который еще не убрали, работой не считается
+        let ended = Process()
+        ended.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        #expect((try? ended.run()) != nil)
+        ended.waitUntilExit()
+        #expect(ProcessTree.path(of: ended.processIdentifier) == nil)
     }
 
     @Test func idleTerminalHasNothingToLose() {

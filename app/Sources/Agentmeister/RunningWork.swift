@@ -67,7 +67,8 @@ struct RunningWork: Equatable {
     /// Из дерева берутся верхние процессы, не считая самих оболочек: npm, а не его node.
     static func jobs(under root: pid_t, shell: String,
                      children: (pid_t) -> [pid_t] = ProcessTree.children(of:),
-                     arguments: (pid_t) -> [String]? = ProcessTree.arguments(of:)) -> [String] {
+                     arguments: (pid_t) -> [String]? = ProcessTree.arguments(of:),
+                     path: (pid_t) -> String? = ProcessTree.path(of:)) -> [String] {
         func name(_ args: [String]) -> String { ((args.first ?? "") as NSString).lastPathComponent }
         var queue = children(root), seen: Set<pid_t> = [root], found: pid_t?
         while !queue.isEmpty, seen.count < 1024 {
@@ -81,7 +82,8 @@ struct RunningWork: Equatable {
         queue = children(found)
         while !queue.isEmpty, seen.count < 1024 {
             let pid = queue.removeFirst()
-            guard seen.insert(pid).inserted, let args = arguments(pid) else { continue }
+            // аргументов программы, запущенной от root (sudo, su, top), macOS не отдает: остается ее имя
+            guard seen.insert(pid).inserted, let args = arguments(pid) ?? path(pid).map({ [$0] }) else { continue }
             let program = name(args)
             if helpers.contains(program) {
                 queue += children(pid)
