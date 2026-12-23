@@ -57,3 +57,63 @@ import Testing
     let r = TextFormat.fenceTarget(text, selection: NSRange(location: ns.range(of: "npm test").location, length: 0))
     #expect(r.map { ns.substring(with: $0) } == "npm run build\nnpm test")
 }
+
+/// Страница, где <meta>, <link>, <p> и <br> не закрыты: целым XML она не станет, и раньше это проверяли на каждой строке.
+private func page(_ rows: Int) -> String {
+    let head = "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<link rel=\"stylesheet\" href=\"a.css\">\n</head>\n<body>\n"
+    let body = (0..<rows).map { $0 % 2 == 0 ? "<p>Row \($0)<br>\n" : "<div>cell \($0)</div>\n" }.joined()
+    return head + body + "</body>\n</html>\n"
+}
+
+/// Окно ⌘E замирало: 58 строк HTML разбирались 23 секунды, 1000 строк лога 2,6 секунды. Сейчас это миллисекунды, запас
+/// большой ради отладочной сборки и занятой машины.
+@Test func aPastedPageOrLogDoesNotFreezeTheEditor() {
+    let log = (0..<1000).map { "[2026-01-01 10:00:00] INFO worker \($0) done" }.joined(separator: "\n")
+    let clock = ContinuousClock()
+    // <div>…</div> целый сам по себе и становится блоком кода, остальная страница остается текстом
+    for (text, blocks) in [(page(50), 25), (page(240), 120), (log, 0)] {
+        let took = clock.measure {
+            #expect(MarkdownPreview.fencingData(text).components(separatedBy: "```xml\n").count - 1 == blocks)
+            let end = NSRange(location: (text as NSString).length, length: 0)
+            #expect(TextFormat.target(text, selection: end, kind: .json) == nil)
+            #expect(TextFormat.target(text, selection: end, kind: .xml) == nil)
+        }
+        #expect(took < .seconds(3))
+    }
+}
+
+/// На строке «[1] смотри доку» превью ходило по кругу без конца: [1] это целый JSON, а строка потом бралась заново.
+@Test func textAfterAJsonBlockStaysText() {
+    for text in ["[1] see the docs\n[2] and this", "{\"a\": 1} text", "<b>word</b> text", "[1] [2]"] {
+        #expect(MarkdownPreview.fencingData(text) == text)
+    }
+    #expect(MarkdownPreview.fencingData("[1]  \r\ntext") == "```json\n[1]\n```\ntext")
+    #expect(MarkdownPreview.fencingData("<a/> \ntext") == "```xml\n<a/>\n```\ntext")
+}
+
+@Test func theXmlBlockEndsWhereItsTagsClose() {
+    func end(_ text: String) -> String? {
+        var finder = BlockFinder(text)
+        return finder.end(from: 0, kind: .xml).map { (text as NSString).substring(to: $0) }
+    }
+    #expect(end("<?xml version=\"1.0\"?>\n<a>\n  <b x='>'/>\n  <!-- </a> -->\n</a>\nдальше") == "<?xml version=\"1.0\"?>\n<a>\n  <b x='>'/>\n  <!-- </a> -->\n</a>")
+    #expect(end("<a><![CDATA[</a>]]></a>") == "<a><![CDATA[</a>]]></a>")
+    #expect(end("<a>\n<br>\n</a>") == nil)
+    #expect(end("<a x=1></a>") == nil)
+    #expect(end("<a>") == nil)
+}
+
+/// Запас работы один на текст: кончился, и поиск останавливается, а не идет дальше.
+@Test func theBlockSearchStopsWhenItsBudgetIsSpent() {
+    let text = String(repeating: "[1, 2\n", count: 200)
+    var finder = BlockFinder(text, steps: 1000)
+    #expect(finder.block(around: (text as NSString).length, kind: .json) == nil)
+    #expect(finder.steps <= 0)
+    // у <!-- и кавычки конца нет: просмотр до низа тоже в счет
+    for open in ["<!-- \n", "<a b=\"\n", "<![CDATA[\n"] {
+        let text = String(repeating: open, count: 200)
+        var finder = BlockFinder(text, steps: 1000)
+        #expect(finder.block(around: (text as NSString).length, kind: .xml) == nil)
+        #expect(finder.steps <= 0)
+    }
+}
