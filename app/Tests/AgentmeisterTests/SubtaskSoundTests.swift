@@ -48,14 +48,23 @@ private func shell(_ id: String, _ status: String?) -> BackgroundShell {
     func state() -> [String] { workspace.remoteTabs().first?.ring.map(\.state) ?? [] }
     let running = BackgroundShell(id: "s", description: "Build", command: "make", output: nil, started: Date(), status: nil, exitCode: nil, finishedAt: nil)
 
-    await workspace.trackSubtasks { _ in ([], [running]) }?.value
+    // соседний тест мог спросить то же окно в этот момент, и тогда опрос пропускается: ждем своей очереди
+    func poll(_ shell: BackgroundShell) async throws -> Task<Void, Never>? {
+        for _ in 0..<500 {
+            if let task = workspace.trackSubtasks({ _ in ([], [shell]) }) { return task }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return nil
+    }
+
+    try await poll(running)?.value
     #expect(state() == ["running"] && workspace.remoteTabs().first?.working == 1)
     let killed = running.finished("killed", code: nil, at: Date())
-    await workspace.trackSubtasks { _ in ([], [killed]) }?.value
+    try await poll(killed)?.value
     #expect(state() == ["failed"] && workspace.remoteTabs().first?.working == 0)
 
     // пока читали, вкладка перешла на другую сессию: чужое не берем
-    let late = workspace.trackSubtasks { _ in ([], [running]) }
+    let late = try await poll(running)
     tab.sessionId = "other"
     await late?.value
     #expect(tab.shells == [killed])

@@ -768,7 +768,9 @@ private func repository(_ files: [String: String]) throws -> String {
     w.update(up: true, look: "en0")
     w.update(up: true, look: "en0,utun4")
     #expect(w.online)
-    try await Task.sleep(for: .seconds(1.3))
+    // очередь главного потока делят все тесты: ждем событие, а потом смотрим, что второго нет
+    for _ in 0..<100 where count == 0 { try await Task.sleep(for: .milliseconds(100)) }
+    try await Task.sleep(for: .seconds(0.3))
     #expect(count == 1)  // два изменения подряд это одно
 }
 
