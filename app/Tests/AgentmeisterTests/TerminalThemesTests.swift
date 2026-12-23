@@ -39,6 +39,21 @@ final class TerminalThemesTests: XCTestCase {
         XCTAssertEqual(theme.id, "user-solarized-dark-iterm")
     }
 
+    /// Компонент вне 0...1 прижимается к краю, а nan вместо числа дает понятный отказ, а не падение.
+    func testITermColorsOutOfRange() throws {
+        func theme(_ background: Any) throws -> TerminalTheme {
+            func color(_ r: Any) -> [String: Any] { ["Red Component": r, "Green Component": 0.5, "Blue Component": -0.02] }
+            var plist: [String: Any] = ["Background Color": color(background), "Foreground Color": color(1)]
+            for i in 0..<16 { plist["Ansi \(i) Color"] = color(0.2) }
+            return try TerminalThemes.fromITerm(plist, name: "x")
+        }
+        XCTAssertEqual(try theme(1.02).background, "#ff8000")
+        XCTAssertNotNil(TerminalThemes.resolved(try theme(1.02), key: "x"))
+        for bad in [Double.nan, .infinity, -.infinity] {
+            XCTAssertThrowsError(try theme(bad)) { XCTAssertEqual($0 as? TerminalThemes.ImportError, .noColors) }
+        }
+    }
+
     /// Импорт в своей временной папке: ~/.config/agentmeister тест не трогает.
     private func inTemporaryThemes(_ body: (URL) throws -> Void) throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("themes-\(UUID().uuidString)")
