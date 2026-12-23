@@ -140,6 +140,7 @@ final class ScreenAwake: ObservableObject {
 struct MenuBarLabel: View {
     @ObservedObject var backend: Backend
     @ObservedObject private var liveSessions = LiveSessions.shared
+    @ObservedObject private var marks = TabMarks.shared
     @ObservedObject var workspace: Workspace
     /// Кадр спиннера. Таймер идет, только пока агент пишет, и 4 раза в секунду: каждый кадр AppKit перерисовывает
     /// значок на каждом мониторе, при 8 кадрах это было около 5% времени главного потока.
@@ -181,6 +182,7 @@ struct MenuBarLabel: View {
 struct MenuBarPanel: View {
     @EnvironmentObject var backend: Backend
     @ObservedObject private var liveSessions = LiveSessions.shared
+    @ObservedObject private var marks = TabMarks.shared
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     @Environment(\.openWindow) private var openWindow

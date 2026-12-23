@@ -21,7 +21,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// строкой вывода, и за ним следят только полоса запроса и метки, а не все виды вкладки.
     let prompts = PromptModel()
     @Published var title: String
-    @Published var running = true
+    @Published var running = true { didSet { TabMarks.shared.note(oldValue, running) } }
     @Published var exitCode: Int32?
     /// Когда во вкладке набрали /exit или /quit (в терминале exit): если процесс вскоре завершится, вкладка
     /// закроется сама. Перезапуск через /quit (задание restart_job) процесс вкладки не завершает, его это не задевает.
@@ -42,7 +42,12 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     var oriLastReply: String?
     /// Часть вопроса Ori, на которую еще не ответили: ее телефон показывает выбором с кнопками.
     var oriPendingQuestion: OriStatus.Wait.Question? { oriWait?.questions.first { oriAnswers[$0.id] == nil } }
-    @Published var status: String? { didSet { trackTodo(from: oldValue) } }
+    @Published var status: String? {
+        didSet {
+            TabMarks.shared.note(oldValue, status)
+            trackTodo(from: oldValue)
+        }
+    }
     /// Ход вкладки, начатой с задачи бэклога (spec.todo).
     @Published var todoTurn = TodoTurn.none
     /// Агент свободен. Claude Code пишет shell вместо idle, если ход кончился, а фоновая команда еще идет.
@@ -53,7 +58,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// Ссылка на эту сессию в Remote Control (claude.ai/code), пока она подключена. Для QR-кода на телефон.
     @Published var remoteURL: URL?
     /// Вкладка закончила или прозвенела, пока ее не было видно. Сбрасывается, когда ее показали.
-    @Published var rang = false
+    @Published var rang = false { didSet { TabMarks.shared.note(oldValue, rang) } }
     private var completionToken: Int32 = -1
 
     /// Агент закончил или в терминале прозвенел звонок: если вкладки не видно, она подсвечивается (когда так выбрано в
