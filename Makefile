@@ -5,6 +5,8 @@ BIN := $(PREFIX)/bin
 
 # проверки сверяют русский вывод, а lang в config у каждого свой
 test: export AGENTMEISTER_LANG := ru
+# настоящий claude тесты не запускают: первым в PATH стоит заглушка, которая отказывает
+test: export PATH := $(CURDIR)/tests/fixtures/no-agents:$(PATH)
 # тесты не наследуют маршрут сессии, из которой их запустили: proxy, подписку, строгость, счетчик трафика вкладки
 SESSION_VARS := HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy \
 	MNRH_PROXY MNRH_PROXY_SUB MNRH_PROXY_STRICT MNRH_PROXY_TZ PROMPTSILL_PROXY_LABEL PROMPTSILL_PROXY_DETAIL \

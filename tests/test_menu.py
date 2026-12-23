@@ -18,6 +18,18 @@ import menu  # noqa: E402
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
+# правая панель спрашивает версии в фоне: без подмены тест запускал бы настоящий claude этого Mac
+no_agents = patch.object(m, "capture", side_effect=OSError("agents are not started in tests"))
+
+
+def setUpModule():
+    no_agents.start()
+
+
+def tearDownModule():
+    no_agents.stop()
+
+
 class Menu(unittest.TestCase):
     def setUp(self):
         self.saved = mnrhlib.lang, m.mode_on
