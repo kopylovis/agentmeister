@@ -81,7 +81,7 @@ session come back after a restart.
 
 ## Settings
 
-Settings (⌘,) have ten sections.
+Settings (⌘,) have these sections.
 
 - General, with the language, appearance, menu bar icon and first-run setup
 - Proxy and host-run
@@ -90,6 +90,7 @@ Settings (⌘,) have ten sections.
 - Remote access from a phone and from another Mac
 - Terminal, with the font, size and colors
 - Agents
+- Rules and skills, where they differ between Claude Code and Codex and how to bring them together
 - Shortcuts
 - Usage
 - Diagnostics, with the `agentmeister doctor` checks
@@ -114,7 +115,8 @@ route menu on the project screen offer a choice of subscription. In order means 
 same place as the choice in the terminal menu (`proxy remember vps:<name>`).
 
 A tab remembers its subscription in `tabs.json`, and a terminal opened from it goes through `proxy run --via <name>`. The
-tab menu and the button in the row under the tab change the subscription of an open tab, which restarts the same session.
+tab menu and the button with two arrows in the window header change the subscription of an open tab, which restarts the
+same session. In a narrow window that button moves to the "…" menu.
 
 Settings › Proxy and host-run shows all subscriptions, adds a new one (`proxy add`, with its output and exit check in a
 sheet) and removes one you don't need (`proxy remove <name>`). Routes of individual agents and the "Ask every time" mode
@@ -166,8 +168,8 @@ a file opens its diff in the Changes window. That window shows every diff in the
 numbers, and refreshes every 5 seconds while it is in front. For an image, "Open" starts the macOS app for that format,
 and "Save a Copy…" copies the original file.
 
-The context chip in the row under the tab shows the context size and offers `/compact`, `/slim` or both. Codex has only
-`/compact` there.
+The context button in the window header shows how full the context is, with a bar and a percentage, and offers `/compact`,
+`/slim` or both. Codex has only `/compact` there.
 
 ### Pinned prompt
 
