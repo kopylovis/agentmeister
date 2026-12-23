@@ -496,6 +496,38 @@ class Wiring(unittest.TestCase):
             self.assertFalse(notify.approval_pending({"notification_type": "idle_prompt"}, SID))
             self.assertFalse(notify.approval_pending(prompt, "other"))
 
+    def test_notify_waits_for_the_codex_buttons(self):
+        """У Codex оба хука стартуют разом: обычное сообщение ждет сообщения с кнопками и молчит, только если оно пришло."""
+        import codex_harness
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        naps = []
+
+        def asked(wanted, hooks, comes=True):
+            pending = os.path.join(d, "abc.pending")
+            if os.path.exists(pending):
+                os.remove(pending)
+            naps.clear()
+
+            def nap(seconds):
+                naps.append(seconds)
+                if comes:
+                    with open(pending, "w") as f:
+                        json.dump({"sid": SID, "message_id": 1, "at": ta.time.time()}, f)
+
+            with mock.patch.object(ta, "DIR", d), mock.patch.object(ta, "wanted", lambda p: wanted), \
+                    mock.patch.object(codex_harness, "configured_hooks", lambda name: hooks), \
+                    mock.patch.object(notify, "CODEX_ASK_WAIT", 5 if comes else 0), \
+                    mock.patch.object(notify.time, "sleep", nap):
+                return notify.approval_pending(payload(), SID)
+
+        self.assertTrue(asked(True, 1))
+        self.assertEqual(len(naps), 1)
+        self.assertFalse(asked(True, 1, comes=False))  # хуку не доверили: кнопок не будет
+        for wanted, hooks in ((False, 1), (True, 0), (True, None)):
+            self.assertFalse(asked(wanted, hooks))
+            self.assertEqual(naps, [])
+
 
 class Keychain(unittest.TestCase):
     """Токен бота живет под agentmeister.notify/telegram. Старая запись mnrh-telegram/bot копируется туда

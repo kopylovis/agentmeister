@@ -888,10 +888,30 @@ def native_push(payload):
 
 def approval_pending(payload, sid):
     """Запрос разрешения уже ушел в Telegram с кнопками (approve-hook): второе сообщение о нем там не нужно."""
-    if payload.get("notification_type") != "permission_prompt":
-        return False
     import telegram_approve
-    return telegram_approve.pending_for(sid)
+    if payload.get("hook_event_name") == "PermissionRequest":
+        return codex_asked(payload, sid)
+    return payload.get("notification_type") == "permission_prompt" and telegram_approve.pending_for(sid)
+
+
+# сколько ждать сообщения с кнопками от approve-hook Codex
+CODEX_ASK_WAIT = 10
+
+
+def codex_asked(payload, sid):
+    """То же для Codex. Его approve-hook и notify-hook стартуют одновременно, поэтому сообщения с кнопками надо подождать.
+    Его не будет, если хука нет (setup давно не запускали), ему не дали доверия в /hooks или Telegram не ответил: тогда
+    уходит обычное уведомление."""
+    import codex_harness
+    import telegram_approve
+    if not telegram_approve.wanted(payload) or not codex_harness.configured_hooks("approve-hook"):
+        return False
+    deadline = time.monotonic() + CODEX_ASK_WAIT
+    while not telegram_approve.pending_for(sid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.3)
+    return True
 
 
 def signal_tab_done(tab):
