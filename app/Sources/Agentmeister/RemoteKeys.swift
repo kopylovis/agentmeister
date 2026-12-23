@@ -200,6 +200,8 @@ struct IssuedRelayKey: Identifiable {
         return URL(string: "mailto:\(safe(email))?subject=\(safe(l.t("Ключ доступа Agentmeister", "Your Agentmeister access key")))&body=\(safe(message(l)))")
     }
 
+    static let androidApp = "https://github.com/kopylovis/agentmeister-mobile-releases/releases/latest/download/agentmeister.apk"
+
     /// Текст, который хозяин ретранслятора отправляет человеку.
     func message(_ l: L) -> String {
         let pick = shared ? l.t("Раскрой \"Ретранслятор\" и в строке с адресом нажми \"Общий\", если такая кнопка есть.", "Open Relay and press Shared in the address row if the button is there.")
@@ -213,7 +215,9 @@ struct IssuedRelayKey: Identifiable {
             3. В строке "Ключ ретранслятора" вставь ключ.
             4. Включи доступ и подключи телефон по QR.
 
-            Приложение для iPhone ставится по ссылке TestFlight на https://remote.monoroh.com/ru/. На Android приглашение придет отдельным письмом. Ключ только для тебя, никому его не передавай.
+            Приложение для iPhone ставится по ссылке TestFlight на https://remote.monoroh.com/ru/. Для Android скачай APK: \(Self.androidApp)
+
+            Ключ только для тебя, никому его не передавай.
             """, """
             Hi! Here's your key to the Agentmeister relay:
             \(key)
@@ -223,7 +227,9 @@ struct IssuedRelayKey: Identifiable {
             3. Paste the key in the Relay key row.
             4. Turn access on and connect your phone with the QR code.
 
-            The iPhone app installs from the TestFlight link on https://remote.monoroh.com. For Android, the invite comes in a separate email. The key is only for you, so please don't pass it on.
+            The iPhone app installs from the TestFlight link on https://remote.monoroh.com. For Android, download the APK: \(Self.androidApp)
+
+            The key is only for you, so please don't pass it on.
             """)
     }
 }
@@ -703,9 +709,9 @@ struct RelayKeySheet: View {
                     .font(.system(size: 12)).foregroundStyle(mailed ? Ink.teal : Ink.amber).fixedSize(horizontal: false, vertical: true)
             }
             if issued.shared, issued.isForOthers {
-                Label(l.t("На iPhone человек сам поставит приложение по ссылке TestFlight с remote.monoroh.com. На Android пригласи его в Firebase App Distribution.",
-                          "On an iPhone, they install the app from the TestFlight link on remote.monoroh.com. For Android, invite them in Firebase App Distribution."), systemImage: "iphone")
-                    .font(.system(size: 12)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
+                Label(l.t("Приложение человек поставит сам: на iPhone из TestFlight, на Android из APK. Обе ссылки есть на remote.monoroh.com.",
+                          "They install the app themselves: on an iPhone from TestFlight, on Android from the APK. Both links are on remote.monoroh.com."), systemImage: "iphone")
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
                 if issued.mailed != true, let mail = issued.mail(l) {

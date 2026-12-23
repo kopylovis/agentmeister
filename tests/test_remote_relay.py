@@ -936,6 +936,25 @@ class MailTest(unittest.TestCase):
         self.assertIn("https://relay.example/?a=1&amp;b=&lt;2&gt;", html)
         self.assertNotIn("TestFlight", text + html)
 
+    def test_letter_and_site_give_the_android_app_right_away(self):
+        """Раньше письмо и страницы велели ждать приглашение, которое никто не обещал прислать."""
+        def read(*path):
+            with open(os.path.join(ROOT, *path), encoding="utf-8") as f:
+                return f.read()
+
+        self.assertIn(rl.Mail.ANDROID, read("README.md"))
+        self.assertIn(rl.Mail.ANDROID, read("app", "Sources", "Agentmeister", "RemoteKeys.swift"))
+        places = {f"{lang} {kind}": body for lang in ("en", "ru") for kind, body in
+                  zip(("text", "html"), self.parts(self.mail().letter("a@example.com", lang, "amr_x"))[1:])}
+        for page in ("index.html", "access/index.html", "access/sent/index.html"):
+            for lang in ("", "ru/"):
+                places[lang + page] = read("remote", "page", lang + page)
+        for name, body in places.items():
+            with self.subTest(name):
+                self.assertIn(rl.Mail.IPHONE, body)
+                self.assertIn(rl.Mail.ANDROID, body)
+                self.assertNotRegex(body, "(?i)invite|приглаш|firebase")
+
     def test_letter_carries_its_icon_and_loads_nothing(self):
         mail = self.mail()
         letter, _, html = self.parts(mail.letter("a@example.com", "en", "amr_x"))

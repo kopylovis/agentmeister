@@ -97,6 +97,7 @@ import Testing
     #expect(own.message(L("en")).contains("amr_x"))
     #expect(own.message(L("en")).contains("https://relay.example"))
     #expect(!IssuedRelayKey(name: "A", key: "amr_x", relay: "https://r.example", shared: true).message(L("en")).contains("r.example"))
+    for lang in ["ru", "en"] { #expect(own.message(L(lang)).contains(IssuedRelayKey.androidApp)) }
 }
 
 @Test func keyLetterGoesToTheAddressFromTheRequest() throws {
