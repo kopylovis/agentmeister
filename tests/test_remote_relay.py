@@ -884,6 +884,18 @@ class RequestsTest(RelayTest):
         self.post(email="a@example.com", about="y" * 2000)
         self.assertEqual(len(self.relay.keys.requests[0]["about"]), rl.MAX_ABOUT)
 
+    def test_address_in_a_cyrillic_zone(self):
+        """Chrome присылает домен уже в виде xn--…, другие браузеры буквами. Письмо уходит на один и тот же адрес."""
+        self.assertEqual(self.post(email="anna@xn--80a1acny.xn--p1ai"), ORIGIN + "/access/sent/")
+        self.assertEqual(self.post(email="ivan@Почта.рф"), ORIGIN + "/access/sent/")
+        self.assertEqual([r["email"] for r in self.relay.keys.requests], ["anna@xn--80a1acny.xn--p1ai", "ivan@xn--80a1acny.xn--p1ai"])
+        for email in ("иван@почта.рф", "a@почта", "a@.рф", "a@example.xn--", "a@" + "п" * 70 + ".рф", "почта.рф"):
+            with self.subTest(email):
+                self.assertEqual(self.post(email=email), ORIGIN + "/access/error/")
+        # длинный домен не переводится: на это ушла бы секунда, и все это время ретранслятор никому не отвечал бы
+        long = "a@" + "п." * rl.MAX_EMAIL + "рф"
+        self.assertEqual(rl.ascii_email(long), long)
+
     def test_limit_per_address(self):
         got = [self.post(email=f"a{i}@example.com") for i in range(rl.REQUESTS_PER_IP + 1)]
         self.assertEqual(got[-2:], [ORIGIN + "/access/sent/", ORIGIN + "/access/error/"])
