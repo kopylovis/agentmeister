@@ -6,13 +6,15 @@ extension Workspace {
         tabs.filter { $0.running && $0.status == "waiting" } + tabs.filter { $0.rang && !($0.running && $0.status == "waiting") }
     }
 
-    /// Куда ведет ⌘J: следующая ждущая после выбранной, по кругу. Никто не ждет: следующая закончившая.
+    /// Куда ведет ⌘J: следующая ждущая после выбранной, по кругу. Никто не ждет: следующая закончившая. Выбранную, но
+    /// закрытую экраном проекта или вместе с окном, тоже надо показать, и она первая.
     func nextWaiting() -> TerminalTab? {
         let waiting = tabs.filter { $0.running && $0.status == "waiting" }
         let list = waiting.isEmpty ? tabs.filter(\.rang) : waiting
         guard let i = tabs.firstIndex(where: { $0.id == selected }) else { return list.first }
-        let after = Set(tabs[(i + 1)...].map(\.id))
-        return list.first { after.contains($0.id) } ?? list.first { $0.id != selected }
+        let shown = watchedTab
+        let after = Set(tabs[(shown == nil ? i : i + 1)...].map(\.id))
+        return list.first { after.contains($0.id) } ?? list.first { $0 !== shown }
     }
 }
 
