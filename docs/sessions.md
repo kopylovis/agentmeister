@@ -50,8 +50,8 @@ or a branch switch in one affects the other. A worktree and a submodule are sepa
 - The window header shows the open tab: its title, then the folder, branch and route, Heads up notes and the tab's controls.
 - Next to the branch stands its open pull request with the state of its [CI checks](claude-code.md#pull-requests-and-ci-checks).
 - Every tab shows the country of its route next to the project, for example KZ, or direct. The tooltip has the full route.
-- A restart, Slim, Fresh start, another subscription, a switch to or from the proxy and strict mode ask first: what stops
-  and which route comes next. Esc cancels, Enter does nothing.
+- A restart, Slim, Fresh start, Forget, another subscription, a switch to or from the proxy and strict mode ask first: what
+  stops and which route comes next. Esc cancels, Enter does nothing.
 - The tab's buttons in the header: phone, stay awake (a cup), context with its percentage, restart and route (two arrows). In
   a narrow window the rarely used ones move to the "…" menu.
 - A click on the context opens the condense menu. It also shows the mark at which Claude Code condenses the conversation on
@@ -74,7 +74,8 @@ or a branch switch in one affects the other. A worktree and a submodule are sepa
 - ⌘J goes to the next waiting tab, round and round. When no one is waiting, it goes to the next finished one.
 - On a project's screen the right panel belongs to that project: its backlog, open pull requests, host-run commands,
   parallel tasks, [working copies](claude-code.md#every-working-copy-of-the-project) and latest commits. ⌘K acts on the
-  open project too.
+  open project too. The preview of a saved session shows its project the same way. The tab beneath can't be restarted or
+  forgotten from there.
 - The modes at the bottom of the sidebar are tiles, a click turns one on or off. The tooltip says what the mode does.
 - Settings have a search field. It finds a single setting by its name in Russian or English, opens its section and
   scrolls to it. ⌘K finds settings as well.

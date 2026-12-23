@@ -80,8 +80,6 @@ final class UIState: ObservableObject {
     var screenOpen: Bool { projectScreen != nil || sessionPreview != nil }
     /// Главное окно сейчас впереди. Команды вкладок (⌘W, ⌘R) работают только тогда.
     @Published var mainKey = true
-    /// Вкладка, сессию которой просят забыть. Пока не nil, окно спрашивает подтверждение.
-    @Published var forgetting: TerminalTab?
     /// Команда host-run, чей вывод открыт листом.
     @Published var hostRunOutput: HostRunTarget?
     /// Вкладка, сессию которой переименовывают.

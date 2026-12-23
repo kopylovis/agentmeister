@@ -126,6 +126,10 @@ struct MainView: View {
                 ui.sidebarCollapsed = false
             case "project", "pr-project", "worktrees", "worktrees-narrow":
                 ui.projectScreen = workspace.current.flatMap { backend.state.project(containing: $0.spec.projectPath)?.path }
+            case "session-preview":
+                // превью закрытой сессии: справа ее проект, а не вкладка под превью
+                let open = Set(workspace.tabs.compactMap(\.sessionId))
+                ui.sessionPreview = backend.state.sessions.first { !open.contains($0.id) }?.id
             case "settings", "settings-modes", "settings-notify", "settings-remote", "settings-remote-keys", "settings-remote-key-new", "settings-remote-key-issued", "settings-remote-key-limits", "settings-remote-details", "settings-remote-rename", "remote-pair", "remote-pair-mac", "remote-pair-confirm", "settings-notify-phone", "settings-notify-add", "settings-general", "settings-buildlog", "settings-lid", "settings-humanize", "settings-guard", "settings-setup-steps", "settings-agents", "settings-search", "settings-skills", "settings-agents-progress", "settings-agents-codex", "settings-agents-agy", "settings-terminal", "settings-terminal-lower", "settings-theme-editor", "settings-doctor", "settings-doctor-toggle", "settings-doctor-fixing", "settings-doctor-failed", "settings-doctor-fixed", "settings-usage", "settings-usage-lower", "settings-proxy-lower", "headsup", "command-running", "command-done", "command-failed", "proxy-change", "proxy-add", "proxy-edit", "telegram-token", "telegram-wait", "telegram-shared":
                 // settings-modes: раздел режимов; settings-notify: уведомления; headsup: раздел агентов с историей заметок Heads up под карточками
                 let section = ["settings-remote": "remote", "settings-remote-keys": "remote", "settings-remote-key-new": "remote", "settings-remote-key-issued": "remote", "settings-remote-key-limits": "remote", "settings-remote-details": "remote", "settings-remote-rename": "remote", "remote-pair": "remote", "remote-pair-mac": "remote", "remote-pair-confirm": "remote", "settings-modes": "modes", "settings-notify": "notify", "settings-notify-phone": "notify", "settings-notify-add": "notify", "settings-general": "general", "settings-buildlog": "modes", "settings-lid": "modes", "settings-humanize": "modes", "settings-guard": "modes", "settings-setup-steps": "agents", "settings-agents": "agents", "settings-skills": "skills", "settings-agents-progress": "agents", "settings-agents-codex": "agents", "settings-agents-agy": "agents", "settings-terminal": "terminal", "settings-terminal-lower": "terminal", "settings-theme-editor": "terminal", "settings-doctor": "doctor", "settings-doctor-toggle": "doctor", "settings-doctor-fixing": "doctor", "settings-doctor-failed": "doctor", "settings-doctor-fixed": "doctor", "settings-usage": "usage", "settings-usage-lower": "usage", "headsup": "agents", "command-failed": "agents", "telegram-token": "notify", "telegram-wait": "notify", "telegram-shared": "notify"][Demo.scene] ?? "proxy"
@@ -240,17 +244,6 @@ struct MainView: View {
         }
         .sheet(item: ui.afterNews($ui.signingIn), onDismiss: { backend.refresh() }) { agent in
             AuthDialog(agent: agent)
-        }
-        .confirmationDialog(l.t("Забыть сессию?", "Forget this session?"),
-                            isPresented: Binding(get: { ui.forgetting != nil }, set: { if !$0 { ui.forgetting = nil } })) {
-            Button(l.forget, role: .destructive) {
-                ui.forgetting?.forget(note: l.forgetting)
-                ui.forgetting = nil
-            }
-        } message: {
-            let work = ui.forgetting.map { RunningWork($0).text(l) } ?? ""
-            Text((work.isEmpty ? "" : work + " ") + l.t("Агент остановится, переписка, история правок и строки в history.jsonl удалятся. Вернуть нельзя. Во вкладке откроется чистая сессия.",
-                     "The agent stops, and the transcript, its file history and its lines in history.jsonl are deleted. This can't be undone. A clean session opens in the tab."))
         }
         .sheet(isPresented: Binding(get: { workspace.pendingRestore != nil && ui.news.isEmpty },
                                     set: { if !$0, let pending = workspace.pendingRestore { workspace.finishRestore([], skipped: pending.specs) } })) {

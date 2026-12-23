@@ -34,8 +34,25 @@ private let ru = L("ru")
         tab.askRemoteControl()
         tab.askSlim()
         tab.askFresh()
-        try await wait { asked.count == 8 }
-        #expect(asked.count == 8 && tab.spec == before && tab.running == running && tab.pendingRestart == nil)
+        tab.askForget()
+        try await wait { asked.count == 9 }
+        #expect(asked.count == 9 && tab.spec == before && tab.running == running && tab.pendingRestart == nil)
+    }
+
+    /// Пока вопрос был на экране, во вкладке начали другую сессию: согласие было не о ней.
+    @Test func forgettingKeepsASessionNobodyAskedAbout() async throws {
+        let real = TerminalTab.confirm
+        defer { TerminalTab.confirm = real }
+        let tab = tab(agent: .claude)
+        defer { tab.terminate() }
+        tab.sessionId = "asked"
+        tab.runCommand = { _ in (false, "удаляла бы") }
+        var answered = false
+        TerminalTab.confirm = { _ in tab.sessionId = "other"; answered = true; return true }
+        tab.askForget()
+        try await wait { answered }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(tab.sessionId == "other" && tab.running && tab.commandFailed == nil)
     }
 
     @Test func aTabWaitingForTheUpdateIsNotAskedAgain() async throws {
@@ -147,6 +164,11 @@ private let ru = L("ru")
         #expect(slim.text.contains("npm run dev") && slim.text.contains("/compact") && slim.text.contains("с того же места"))
         let fresh = Question(.fresh, tab: tab(agent: .claude), proxy: nil, work: work, l: ru)
         #expect(fresh.text.contains("посреди ответа") && fresh.text.contains("останется в списке") && !fresh.text.contains("с того же места"))
+        let named = tab(agent: .claude)
+        named.title = "Повторы вебхуков"
+        let forget = Question(.forget, tab: named, proxy: nil, work: work, l: ru)
+        #expect(forget.title.contains("Повторы вебхуков") && forget.destructive && forget.text.contains("npm run dev"))
+        #expect(forget.text.contains("Проект p.") && forget.text.contains("вернуть их нельзя") && forget.text.contains("чистая сессия"))
         let route = Question(.subscription("backup"), tab: tab(direct: true), proxy: nil, work: RunningWork(), l: ru)
         #expect(route.text.contains("Сейчас напрямую, станет proxy backup"))
     }

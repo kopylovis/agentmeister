@@ -1,8 +1,11 @@
 import AppKit
 import SwiftUI
 
+/// Правая панель рассказывает о том, что в центре окна: о вкладке, об экране проекта или о проекте сессии, чье превью
+/// открыто. Вкладку под превью не показывает: «Забыть» и «Перезапуск» достались бы сессии, которой не видно.
 struct InspectorView: View {
     @Environment(\.appLang) private var lang
+    @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
 
@@ -11,7 +14,15 @@ struct InspectorView: View {
     var body: some View {
         if let path = ui.projectScreen {
             ProjectPanel(path: path).id(path)
-        } else if let tab = workspace.current {
+        } else if let id = ui.sessionPreview {
+            if let path = backend.state.project(ofSession: id)?.path {
+                ProjectPanel(path: path).id(path)
+                    // на экране проекта его данные берет сам экран, а превью их не читает
+                    .task(id: path) { await ProjectInfo.shared.reload(path) }
+            } else {
+                ContentUnavailableView(l.t("Сессия не из папки проектов", "The session isn't from the projects folder"), systemImage: "sidebar.right")
+            }
+        } else if let tab = workspace.visibleTab {
             TabInspector(tab: tab)
         } else {
             ContentUnavailableView(l.noTabs, systemImage: "sidebar.right")
@@ -24,7 +35,6 @@ struct InspectorView: View {
 struct TabInspector: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
-    @EnvironmentObject var ui: UIState
     @ObservedObject var tab: TerminalTab
     @ObservedObject private var backlog = Backlog.shared
     @AppStorage("restartWithUpdate") private var withUpdate = true
@@ -271,7 +281,7 @@ struct TabInspector: View {
             tiles.append(ActionTile(icon: "trash", title: l.forget,
                                     hint: l.t("удалить без следа и открыть чистую", "delete without a trace, open a clean one"),
                                     destructive: true) {
-                ui.forgetting = tab
+                tab.askForget()
             })
         }
         return tiles
