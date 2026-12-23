@@ -110,6 +110,15 @@ def hooks_outdated():
         return False
 
 
+def settings_broken():
+    """settings.json есть, но не читается: хуки в него не поставить, пока файл не починят."""
+    try:
+        claude_settings.load()
+        return False
+    except (OSError, ValueError):
+        return True
+
+
 def legacy():
     """True, если /restart, хуки или MCP-сервер еще из mnrh: вызывают mnrh claude, а не agentmeister."""
     def text(path):
@@ -152,6 +161,9 @@ def pending():
         done = done - set(LEGACY)
     if "hooks" in done and hooks_outdated():
         done = done - {"hooks"}
+    elif "hooks" not in done and settings_broken():
+        # setup упадет на том же файле, а предложение вернется при каждом запуске. Про файл говорит doctor
+        done = done | {"hooks"}
     return [s for s in IDS if s not in done and s not in skipped], False
 
 

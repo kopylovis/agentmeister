@@ -101,12 +101,13 @@ def rename_rule(rule, names):
 
 
 def notice_hook(install, rename_rules=()):
+    """Хуки, разрешения и строка состояния в settings.json. False, если файл не читается и остался как был."""
     try:
         settings = claude_settings.load()
     except ValueError as e:
         print("✗ " + tr(f"{tilde(SETTINGS)} не читается как JSON ({e}), хуки Claude Code не трогаю",
                         f"{tilde(SETTINGS)} isn't valid JSON ({e}), leaving the Claude Code hooks alone"))
-        return
+        return False
     claude_settings.ensure_hooks(settings, install)
     retention = claude_settings.ensure_retention(settings, install)
     line = settings.get("statusLine")
@@ -173,6 +174,7 @@ def notice_hook(install, rename_rules=()):
                       if retention else
                       tr(f"переписки хранятся {days} дней (cleanupPeriodDays, твое значение)",
                          f"transcripts are kept {days} days (cleanupPeriodDays, your value)")))
+    return True
 
 
 SETUP_USAGE = f"""agentmeister setup [--country DE] [--only <имя>]
@@ -340,7 +342,7 @@ def setup(args):
                 [os.path.join(COMMANDS, f"{n}.md") for n in EXTRA_COMMANDS]:
             if os.path.exists(f) and command_is_ours(f):
                 os.remove(f)
-        notice_hook(False, legacy_names)
+        hooks = notice_hook(False, legacy_names)
         lines = zshrc_lines()
         kept = [l for l in lines if not is_zsh_hook(l)]
         if kept != lines:
@@ -351,7 +353,7 @@ def setup(args):
                  f"/humanize, /import-codex, the {MCP_NAME} MCP server and the hook from {tilde(ZSHRC)}."))
         # agentmeister больше не предлагает setup при запуске; вернуть все: agentmeister setup
         setup_steps.write(set(), set(setup_steps.IDS))
-        return 0
+        return 0 if hooks else 1
     # что сделано, узнаем до записи: по /restart.md без файла состояния current() считает старые шаги сделанными
     done, skipped = setup_steps.current()
     os.makedirs(os.path.dirname(COMMAND_FILE), exist_ok=True)
@@ -371,8 +373,7 @@ def setup(args):
 
     # до хуков: если promptsill поставится сейчас, notice_hook сразу пропишет его в statusLine
     promptsill = setup_steps.promptsill_step(opts["yes"]) if "promptsill" in want else None
-    if "hooks" in want:
-        notice_hook(True, legacy_names)
+    hooks = notice_hook(True, legacy_names) if "hooks" in want else None
     if "zsh" in want:
         install_restart_hook()
     if "mcp" in want:
@@ -389,7 +390,8 @@ def setup(args):
                         "couldn't build the notification app: swiftc is needed (xcode-select --install)"))
     proxy = setup_steps.proxy_step(opts["country"], opts["only"], opts["yes"]) if "proxy" in want else None
     results = {"proxy": proxy, "promptsill": promptsill,
-               "notify-app": None if notify_ready is None else "done" if notify_ready else "failed"}
+               "notify-app": None if notify_ready is None else "done" if notify_ready else "failed",
+               "hooks": None if hooks is None else "done" if hooks else "failed"}
     done.update(setup_steps.AUTO & want)
     for step, result in results.items():
         if result is None:
