@@ -29,20 +29,35 @@ def load(path=PATH):
     return data
 
 
+def setting_files(cwd=None, user=PATH, legacy=LEGACY, managed=MANAGED):
+    """Файлы настроек Claude Code по старшинству: managed, settings.local.json и settings.json проекта,
+    пользовательский, потом ~/.claude.json от старых версий."""
+    project = [os.path.join(cwd, ".claude", name) for name in ("settings.local.json", "settings.json")] if cwd else []
+    return [managed, *project, user, legacy]
+
+
 def setting(key, cwd=None, user=PATH, legacy=LEGACY, managed=MANAGED):
-    """Значение ключа настроек Claude Code с учетом старшинства файлов: managed, settings.local.json и
-    settings.json проекта, пользовательский, потом ~/.claude.json от старых версий. None, если нигде нет."""
-    files = [managed]
-    if cwd:
-        files += [os.path.join(cwd, ".claude", "settings.local.json"), os.path.join(cwd, ".claude", "settings.json")]
-    files += [user, legacy]
-    for path in files:
+    """Значение ключа настроек Claude Code с учетом старшинства файлов. None, если нигде нет."""
+    for path in setting_files(cwd, user, legacy, managed):
         try:
             data = load(path)
         except (OSError, ValueError):
             continue
         if key in data:
             return data[key]
+    return None
+
+
+def sandbox_setting(key, cwd=None):
+    """Ключ из раздела sandbox настроек Claude Code (его собственная песочница). Claude Code складывает раздел из всех
+    файлов по ключам, поэтому каждый ключ ищется отдельно. None, если нигде не задан."""
+    for path in setting_files(cwd):
+        try:
+            sandbox = load(path).get("sandbox")
+        except (OSError, ValueError):
+            continue
+        if isinstance(sandbox, dict) and key in sandbox:
+            return sandbox[key]
     return None
 
 

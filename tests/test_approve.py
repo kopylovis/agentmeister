@@ -436,6 +436,45 @@ class Guard(unittest.TestCase):
         self.assertNotIn("agentmeister guard", ta.message(payload()))
 
 
+class Unsandboxed(unittest.TestCase):
+    """dangerouslyDisableSandbox значит что-то, только если включена песочница самого Claude Code."""
+
+    CALL = {"command": "npm install", "description": "Install deps", "dangerouslyDisableSandbox": True}
+
+    def warned(self, project=None, user=None, call=CALL, tool="Bash"):
+        import claude_settings
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".claude"))
+            for name, data in ((".claude/settings.local.json", project), ("user.json", user)):
+                if data is not None:
+                    with open(os.path.join(tmp, name), "w") as f:
+                        json.dump(data, f)
+            files = [os.path.join(tmp, ".claude", "settings.local.json"), os.path.join(tmp, "user.json")]
+            with mock.patch.object(claude_settings, "setting_files", lambda cwd=None: files if cwd == tmp else files[1:]), \
+                    mock.patch.dict(os.environ):
+                os.environ.pop("CLAUDE_PROJECT_DIR", None)
+                text = ta.message(payload(tool_name=tool, tool_input=call, cwd=tmp))
+                self.assertEqual("без песочницы" in text, bool(ta.unsandboxed(tool, call, tmp)))
+        return "без песочницы Claude Code" in text
+
+    def test_warns_only_with_the_sandbox_on(self):
+        on = {"sandbox": {"enabled": True}}
+        self.assertFalse(self.warned())
+        self.assertFalse(self.warned(user={"sandbox": {"enabled": False}}))
+        self.assertTrue(self.warned(user=on))
+        # раздел складывается из файлов по ключам, проектный enabled важнее
+        self.assertTrue(self.warned(project={"sandbox": {"excludedCommands": ["git"]}}, user=on))
+        self.assertFalse(self.warned(project={"sandbox": {"enabled": False}}, user=on))
+        # выход из песочницы запрещен настройкой: поле не действует
+        self.assertFalse(self.warned(user={"sandbox": {"enabled": True, "allowUnsandboxedCommands": False}}))
+        self.assertFalse(self.warned(user=on, call={"command": "npm install"}))
+
+    def test_background_is_named(self):
+        run = {"command": "npm run dev", "run_in_background": True}
+        self.assertEqual(ta.render("Bash", run), ("npm run dev", "В фоне", False))
+        self.assertEqual(ta.render("Bash", dict(run, description="Dev server"))[1], "Dev server (в фоне)")
+
+
 class Wiring(unittest.TestCase):
     def test_hook_row_and_timeout(self):
         self.assertIn(("PermissionRequest", "approve-hook", False, None), HOOKS)
@@ -638,6 +677,12 @@ class PhoneApprovals(unittest.TestCase):
         self.assertEqual(self.seen["text"], "rm -rf build")
         self.assertEqual(self.seen["project"], "app")
         self.assertEqual(os.listdir(self.req), [])  # запрос убран, приложение снимет его с телефона
+
+    def test_phone_sees_that_the_command_leaves_the_sandbox(self):
+        with mock.patch.object(ta, "unsandboxed", lambda *call: "мимо песочницы"), \
+                mock.patch.object(ta, "guard_warning", lambda *call: "ключи"), self.app_answers("allow"):
+            self.assertEqual(self.hook()["hookSpecificOutput"]["decision"]["behavior"], "allow")
+        self.assertEqual(self.seen["warning"], "ключи\nмимо песочницы")
 
     def test_long_russian_plan_and_title_fit_the_app(self):
         """Приложение меряет байты и слишком длинный запрос не показывает совсем."""
