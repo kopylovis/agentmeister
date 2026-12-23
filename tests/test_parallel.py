@@ -355,6 +355,46 @@ class ParallelPr(ParallelFixture):
         text, bad = p.finish("fix", "merge", self.root)
         self.assertFalse(bad, text)
 
+    def test_merge_removes_a_branch_that_went_to_github_before_the_last_commit(self):
+        path = self.task()
+        text, bad = self.run_pr(merge=False)
+        self.assertFalse(bad, text)
+        self.commit(path, "later.txt", "later\n")
+        text, bad = p.finish("fix", "merge", self.root)
+        self.assertFalse(bad, text)
+        self.assertIn("worktree и ветку убрал", text)
+        self.assertEqual(sh(self.root, "branch", "--list", "parallel/fix"), "")
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "later.txt")))
+
+    def test_what_git_refused_to_remove_is_reported(self):
+        path = self.task()
+        sh(self.root, "config", "branch.parallel/fix.mnrhTask", "fix it")
+        sh(self.root, "worktree", "lock", path)
+        for action, done in (("drop", "не полностью"), ("merge", "убрал не все")):
+            text, bad = p.finish("fix", action, self.root, force=True)
+            self.assertTrue(bad, text)
+            self.assertIn(done, text)
+            self.assertIn("locked", text)
+            self.assertIn("ветка parallel/fix осталась", text)
+            self.assertEqual([(e["base"], e["task"]) for e in p.entries(self.root)], [("main", "fix it")])
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "fix.txt")))
+        self.commit(path, "more.txt", "more\n")
+        text, bad = self.run_pr()
+        self.assertIn("на Mac убрал не все", text)
+        sh(self.root, "worktree", "unlock", path)
+        text, bad = p.finish("fix", "drop", self.root, force=True)
+        self.assertFalse(bad, text)
+        self.assertEqual(p.entries(self.root), [])
+
+    def test_commit_made_during_the_merge_keeps_the_branch(self):
+        path = self.task()
+        entry = p.entries(self.root)[0]
+        left = p.forget_task(self.root, entry, "main")
+        self.assertEqual(len(left), 1)
+        self.assertIn("которых нет в main", left[0])
+        self.assertFalse(os.path.exists(path))
+        self.assertTrue(sh(self.root, "branch", "--list", "parallel/fix"))
+
     def test_unknown_action_deletes_nothing(self):
         path = self.task()
         for action in ("Drop", "", None):
