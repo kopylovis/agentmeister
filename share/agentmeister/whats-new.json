@@ -1,5 +1,23 @@
 [
  {
+  "version": "1.86.1",
+  "groups": [
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь кнопки в вопросах перед перезапуском, сменой маршрута и закрытием нажимаются всегда. В 1.86.0 они могли не отвечать.",
+      "en": "Now the buttons in the questions before a restart, a route change or closing always respond. In 1.86.0 they could stay dead."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.86.0",
   "groups": [
    {

@@ -68,3 +68,20 @@ private let ru = L("ru")
         #expect(q.destructive && q.text.contains("настоящий IP") && !q.text.contains("\n"))
     }
 }
+
+/// Диалог открывают и из действия кнопки SwiftUI. Пока оно ждет ответа, другие кнопки SwiftUI молчат, поэтому кнопки и
+/// галочка диалога должны быть из AppKit.
+@MainActor
+@Test func questionButtonsAreAppKitAndAnswer() throws {
+    func controls(_ view: NSView?) -> [NSButton] { (view?.subviews ?? []).flatMap { ($0 as? NSButton).map { [$0] } ?? controls($0) } }
+    let question = Question(title: "T", text: "t", button: "Go", cancel: "No", option: "Too")
+    for (title, agreed) in [("Go", true), ("No", false)] {
+        let panel = QuestionPanel(question)
+        panel.layoutIfNeeded()
+        let all = controls(panel.contentView)
+        #expect(Set(all.map(\.title)) == ["Go", "No", "Too"])
+        try #require(all.first { $0.title == "Too" }).performClick(nil)
+        try #require(all.first { $0.title == title }).performClick(nil)
+        #expect(panel.answer == agreed && panel.option)
+    }
+}
