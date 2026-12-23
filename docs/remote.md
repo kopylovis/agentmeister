@@ -144,7 +144,8 @@ device slot, like a phone.
 
 While it connects, the window draws the path from this Mac through the relay to the other one. If the connection fails,
 the break is on the part that didn't answer. If the other Mac allows this one notifications only, the window says so
-and stops trying until you press Retry.
+and stops trying until you press Retry. With View and answer there, New session, the browser and closing tabs are
+hidden, and the modes are only shown.
 
 ### Working with its tabs
 

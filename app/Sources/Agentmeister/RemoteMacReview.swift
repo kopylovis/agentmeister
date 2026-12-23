@@ -188,7 +188,7 @@ struct RemoteReviewView: View {
                 Text(detail.isEmpty ? " " : detail).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.muted).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 12)
-            if case .project(let id) = place {
+            if case .project(let id) = place, session.hello.canManage {
                 Button(l.newSession) { mode.askNewSession(project: id) }.buttonStyle(PillStyle(small: true)).disabled(!online)
             }
             Button(tab == nil ? l.t("К вкладкам", "Back to tabs") : l.t("К вкладке", "Back to the tab")) { mode.review = nil }
@@ -263,7 +263,7 @@ struct RemoteReviewView: View {
             }
             if info.parallel.isEmpty { Text(l.t("Ни одной", "None")).font(.system(size: 12)).foregroundStyle(Ink.faint) }
             ForEach(info.parallel, id: \.branch) { p in
-                RemoteParallelCard(project: info.id, item: p, run: model.runs[p.branch], enabled: session.hello.canParallel && online,
+                RemoteParallelCard(project: info.id, item: p, run: model.runs[p.branch], enabled: session.hello.canParallel && online, canOpen: session.hello.canManage,
                                    finish: { action, force in mode.perform { _ in try await model.finish(p.branch, action, force: force) } }, l: l)
             }
         }
@@ -390,6 +390,7 @@ struct RemoteParallelCard: View {
     let item: RemoteProjectInfo.Parallel
     let run: RemoteParallelRun?
     let enabled: Bool
+    let canOpen: Bool
     let finish: (_ action: String, _ force: Bool) -> Void
     let l: L
     @State private var dropping = false
@@ -436,7 +437,7 @@ struct RemoteParallelCard: View {
         HStack(spacing: 6) {
             if let tab = item.tab {
                 Button(l.t("К вкладке", "Go to tab")) { RemoteMacMode.shared.select(tab) }.buttonStyle(PillStyle(small: true))
-            } else if !item.running {
+            } else if !item.running, canOpen {
                 Button(l.t("Открыть вкладку", "Open tab")) { RemoteMacMode.shared.askNewSession(project: project, branch: item.branch) }
                     .buttonStyle(PillStyle(small: true)).disabled(run?.phase == "running")
             }

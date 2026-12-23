@@ -428,8 +428,9 @@ struct MenuBarPanel: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.hoverCapsule(.brighten))
-            .disabled(mode.active && !mode.connected)
-            .opacity(mode.active && !mode.connected ? 0.5 : 1)
+            .disabled(mode.disabled(.newSession))
+            .opacity(mode.disabled(.newSession) ? 0.5 : 1)
+            .help(mode.connected && mode.disabled(.newSession) ? RemoteMacText.limited(l) : "")
             .padding(.top, 2)
 
             Rectangle().fill(Ink.hairline).frame(height: 1).padding(.horizontal, 4)
@@ -446,8 +447,8 @@ struct MenuBarPanel: View {
                         showMain()
                         mode.askBrowser()
                     }
-                    .disabled(!mode.connected)
-                    .opacity(mode.connected ? 1 : 0.5)
+                    .disabled(mode.disabled(.browser))
+                    .opacity(mode.disabled(.browser) ? 0.5 : 1)
                 } else if !routes.isEmpty {
                     Menu {
                         ForEach(routes, id: \.self) { route in

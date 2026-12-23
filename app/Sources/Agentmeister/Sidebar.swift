@@ -150,6 +150,7 @@ struct ModeTile: View {
     /// Включен, но работать не может: переводу не дали ключ.
     var warning = false
     let toggle: () -> Void
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: toggle) {
@@ -182,7 +183,8 @@ struct ModeTile: View {
     }
 
     private var tooltip: String {
-        let state = on ? l.t("Включен, клик выключает", "On, click to turn off") : l.t("Выключен, клик включает", "Off, click to turn on")
+        let state = !enabled ? (on ? l.t("Включен", "On") : l.t("Выключен", "Off"))
+            : on ? l.t("Включен, клик выключает", "On, click to turn off") : l.t("Выключен, клик включает", "Off, click to turn on")
         return [l.modeTitle(name), hint, state].joined(separator: "\n")
     }
 }

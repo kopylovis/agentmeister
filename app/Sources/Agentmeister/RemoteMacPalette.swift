@@ -61,7 +61,8 @@ struct RemoteMacPalette: View {
                 if sheet { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { run() } } else { run() }
             }))
         }
-        tool("new", l.newSession, session.mac.name, label(.newSession), sheet: true) { mode.askNewSession() }
+        let canManage = session.hello.canManage
+        if canManage { tool("new", l.newSession, session.mac.name, label(.newSession), sheet: true) { mode.askNewSession() } }
         if session.hello.canParallel {
             tool("parallel", l.t("Параллельная задача", "Parallel task"), l.t("в своей ветке и worktree", "in its own branch and worktree"),
                  label(.parallel), sheet: true) { mode.askParallel() }
@@ -69,7 +70,7 @@ struct RemoteMacPalette: View {
         if session.hello.canSearch {
             tool("conversations", l.t("Найти в переписках", "Search conversations"), session.mac.name, sheet: true) { mode.askSearch() }
         }
-        tool("browser", l.t("Браузер через proxy", "Proxy browser"), session.mac.name, label(.browser), sheet: true) { mode.askBrowser() }
+        if canManage { tool("browser", l.t("Браузер через proxy", "Proxy browser"), session.mac.name, label(.browser), sheet: true) { mode.askBrowser() } }
         if session.tabs.contains(where: { $0.status == "waiting" }) {
             tool("waiting", l.t("К вкладке, которая ждет ответа", "Go to the tab waiting for you"), "", label(.waitingTab)) { mode.selectWaiting() }
         }
@@ -77,10 +78,10 @@ struct RemoteMacPalette: View {
         if !session.shownNotes.isEmpty {
             tool("notes", l.t("Заметки Claude Code", "Claude Code notes"), "Heads up, You should know", sheet: true) { mode.showNotes = true }
         }
-        if let tab = mode.tab, !tab.readOnly {
+        if canManage, let tab = mode.tab, !tab.readOnly {
             tool("close", l.closeTab, tab.title, label(.closeTab), sheet: true) { mode.closing = tab }
         }
-        if let tab = mode.tab, !tab.readOnly, tab.status != "exited" {
+        if canManage, let tab = mode.tab, !tab.readOnly, tab.status != "exited" {
             tool("awake", tab.awake ? l.t("Разрешить сон", "Let it sleep") : l.t("Не спать", "Stay awake"), tab.title) {
                 mode.perform { try await $0.set(tab.id, awake: !tab.awake) }
             }
@@ -106,7 +107,7 @@ struct RemoteMacPalette: View {
                 })
             }
         }
-        for p in projects {
+        for p in projects where canManage {
             out.append(PaletteItem(id: "p-" + p.id, group: .projects, title: p.name, detail: l.t("новая сессия", "new session")) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { mode.askNewSession(project: p.id) }
             })
