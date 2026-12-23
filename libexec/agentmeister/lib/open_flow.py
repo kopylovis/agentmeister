@@ -2,7 +2,7 @@
 """Вопросы перед запуском Claude Code на одном экране: проект, сессия, режим, сеть.
 
 Esc возвращает на шаг назад, на первом шаге отменяет все. Экран не закрывается между шагами, поэтому
-меню не мигает. Зовут его главное меню (функция flow) и cli.sh (командная строка, ответ четырьмя строками).
+меню не мигает. Зовут его главное меню (функция flow) и cli.sh (командная строка, ответ: сессия, режим, сеть и папка с новой строки).
 """
 import argparse
 import os
@@ -261,7 +261,7 @@ def codex_resume_args(sid, cwd):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description="вопросы перед запуском; ответ: папка, сессия, режим, сеть по строке")
+    p = argparse.ArgumentParser(description="вопросы перед запуском; ответ: сессия, режим, сеть, папка по строке")
     p.add_argument("--dir")
     p.add_argument("--no-session", action="store_true")
     p.add_argument("--mode", choices=("caffeinate", "normal"))
@@ -276,7 +276,8 @@ def main(argv=None):
         screen.close()
     if state is None:
         return 130
-    print("\n".join([state["dir"], state["sid"], state["mode"], state["net"]]))
+    # папка последней: перевод строки в ее имени не сойдет за ответ про сеть
+    print("\n".join([state["sid"], state["mode"], state["net"], state["dir"]]))
     return 0
 
 

@@ -243,9 +243,10 @@ def reopen(r):
     except launch_policy.Refused:
         plan = None
     if plan is None or plan.proxy and not proxy_lib.configured():
-        return tr(f"Сессия {r['sid'][:8]} шла через proxy, а он не настроен. Открой ее сам: claude --resume {r['sid']}",
+        return tr(f"Сессия {r['sid'][:8]} шла через proxy, а он не настроен. Открой ее сам: "
+                  f"agentmeister sessions resume {r['sid']}",
                   f"Session {r['sid'][:8]} went through the proxy, which isn't set up. Open it yourself: "
-                  f"claude --resume {r['sid']}"), True
+                  f"agentmeister sessions resume {r['sid']}"), True
     proxy, strict = plan.proxy, plan.strict
     groups = restart_job.flag_groups(plan.flags)
     # имя у --remote-control open_claude дает свое, по папке

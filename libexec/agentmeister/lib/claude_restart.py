@@ -287,9 +287,9 @@ def notice_text(n):
                   f"✓ agentmeister: Claude Code restarted ({ver}). Session \"{title}\" continues.")
     if n["kind"] == "fresh":
         return tr(f"✓ agentmeister: новая чистая сессия. Прошлая «{title}» сохранена, вернуться к ней: "
-                  f"/resume или claude --resume {n.get('old_sid', '')}",
+                  f"/resume или agentmeister sessions resume {n.get('old_sid', '')}",
                   f"✓ agentmeister: new clean session. The previous one, \"{title}\", is saved. To go back to it: "
-                  f"/resume or claude --resume {n.get('old_sid', '')}")
+                  f"/resume or agentmeister sessions resume {n.get('old_sid', '')}")
     if n.get("status") == "done":
         return tr(f"✓ agentmeister: прошлая сессия «{title}» удалена — переписка, история запросов и file-history. "
                   "Это новая чистая сессия.",

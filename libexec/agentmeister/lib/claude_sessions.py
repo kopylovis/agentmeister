@@ -11,18 +11,17 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mac_files import RENAME_EXCL, rename_with_flags
-from mnrhlib import HOME, confirm, has_flag, paint, projects, tilde, tr, write_json  # noqa: E402
+from mnrhlib import HOME, LOCAL_CLI, confirm, has_flag, paint, projects, tilde, tr, write_json  # noqa: E402
 from menu import Quit, Screen, facts as fact_lines, pick  # noqa: E402
 from session_store import (PROJECTS, UUID, ago, by_id, clip, decode, delete, encode, find, forget_deleted_session, fmt_size, folder,  # noqa: E402
                            is_junk, load, misnamed_home, offline, remove_if_empty, require_idle, rewrite, running_ids, SessionInUse, tree_size)
 import claude_search  # noqa: E402
 
-CLAUDE_BIN = os.environ.get("MNRH_CLAUDE_BIN", "claude")
-
 
 USAGE = """agentmeister sessions     сохранённые сессии: выбрать стрелками, продолжить, перенести, удалить
 agentmeister sessions -l  просто список
-agentmeister sessions resume <id> [-n] продолжить в её папке (по умолчанию через caffeinate, -n обычная)
+agentmeister sessions resume <id> [-n] [-x|-d]  продолжить в её папке (по умолчанию через caffeinate, -n обычная);
+                                      сеть спросит, как при обычном запуске, -x через proxy, -d напрямую
 agentmeister sessions mv <id> <папка>  перенести в другую папку: путь, имя проекта из папки проектов или root
 agentmeister sessions rm <id>... [-y]  удалить вместе с историей запросов этой сессии
 agentmeister sessions rename <id> <название>  переименовать, как /rename в Claude Code
@@ -42,7 +41,8 @@ agentmeister sessions slim <id> [-y]   сжать; --copy — сжатую ко�
 
 USAGE_EN = """agentmeister sessions     saved sessions: pick one with the arrows, resume, move, delete
 agentmeister sessions -l  plain list
-agentmeister sessions resume <id> [-n] resume in its folder (with caffeinate by default, -n for a normal one)
+agentmeister sessions resume <id> [-n] [-x|-d]  resume in its folder (with caffeinate by default, -n for a normal
+                                      one); asks about the network like any start, -x proxy, -d direct
 agentmeister sessions mv <id> <folder>  move to another folder: a path, a project name from the projects folder, or root
 agentmeister sessions rm <id>... [-y]  delete along with the prompt history of this session
 agentmeister sessions rename <id> <title>  rename, like /rename in Claude Code
@@ -181,11 +181,13 @@ def move(s, dest):
     remove_if_empty(s["pdir"])
     print(tr(f"Перенесено: {tilde(s['cwd'])} → {tilde(dest)}", f"Moved: {tilde(s['cwd'])} → {tilde(dest)}")
           + (tr(f", cwd переписан в {changed} строках", f", cwd rewritten in {changed} lines") if changed else ""))
-    print(paint(tr(f"Продолжить: cd {tilde(dest)} && claude --resume {s['id']}",
-                   f"Resume: cd {tilde(dest)} && claude --resume {s['id']}"), "2"))
+    print(paint(tr(f"Продолжить: agentmeister sessions resume {s['id']}",
+                   f"Resume: agentmeister sessions resume {s['id']}"), "2"))
 
 
-def resume(s, mode):
+def resume(s, mode, route=()):
+    """Продолжить сессию обычным запуском agentmeister: он спросит сеть и сам применит строгий режим. route: флаги
+    сети из командной строки, с ними вопроса нет."""
     if s["running"]:
         sys.exit(tr("agentmeister sessions: сессия уже открыта в другом окне",
                     "agentmeister sessions: the session is already open in another window"))
@@ -194,17 +196,10 @@ def resume(s, mode):
                     f"agentmeister sessions mv {s['id'][:8]} <папка>",
                     f"agentmeister sessions: the folder {tilde(s['cwd'])} is gone, move the session: "
                     f"agentmeister sessions mv {s['id'][:8]} <folder>"))
-    os.chdir(s["cwd"])
-    print(f"-> {tilde(s['cwd'])} · {mode} · {s['title'] or s['id']}")
-    sys.stdout.flush()
-    cmd = [CLAUDE_BIN, "--resume", s["id"]]
-    if mode == "caffeinate":
-        cmd = ["caffeinate", "-is"] + cmd
-    try:
-        os.execvp(cmd[0], cmd)
-    except OSError as e:
-        sys.exit(tr(f"agentmeister sessions: не запустился {cmd[0]}: {e}",
-                    f"agentmeister sessions: could not start {cmd[0]}: {e}"))
+    print(s["title"] or s["id"], flush=True)
+    # папка записана в переписке, полный путь не даст ей сойти за флаг или команду
+    os.execv(LOCAL_CLI, [LOCAL_CLI, os.path.abspath(s["cwd"]), "-k" if mode == "caffeinate" else "-n", *route,
+                         "--", "--resume", s["id"]])
 
 
 def file_version(info):
@@ -807,7 +802,11 @@ def main():
         print_list(load())
     elif cmd == "resume" and len(args) >= 2:
         mode = "normal" if has_flag(args, "-n", "--normal") else "caffeinate"
-        resume(lookup(args[1]), mode)
+        route = [a for a in args[2:] if a not in ("-n", "--normal")]
+        if "--" in route:
+            usage()
+            return 2
+        resume(lookup(args[1]), mode, route)
     elif cmd == "mv" and len(args) == 3:
         move(lookup(args[1]), resolve_dest(args[2]))
     elif cmd == "rename" and len(args) >= 3:

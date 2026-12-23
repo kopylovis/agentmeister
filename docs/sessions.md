@@ -24,7 +24,8 @@ or delete it.
   on disk (with their `memory`). It also finds folders misnamed by the old `mv`, which Claude Code can't see, and
   moves their sessions to correctly named ones. It asks about each group separately, and
   `--only empty,broken,orphans,misnamed` picks the groups.
-- `resume <id> [-n]` resumes a session in its own folder (caffeinate unless `-n`).
+- `resume <id> [-n] [-x|-d]` resumes a session in its own folder (caffeinate unless `-n`). Like any start, it asks about
+  the network when the proxy is set up and follows the strict mode setting. `-x` and `-d` answer the question in advance.
 - `rename <id> <title>` renames it, like `/rename` in Claude Code.
 - `-l` prints a plain list with ids, no menu.
 - `search <words>` [searches](#searching-past-sessions) all sessions of all projects, and `show <id> [N]` reads a
