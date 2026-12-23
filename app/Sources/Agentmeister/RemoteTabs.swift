@@ -1374,7 +1374,7 @@ extension Workspace: RemoteTabSource {
             if let strict, strict != t.spec.strict {
                 // как переключатель в меню вкладки на Mac: только у Claude Code через proxy
                 guard t.spec.proxied, t.spec.agent == .claude, !t.spec.terminal else { return .route }
-                t.switchStrict()
+                t.switchStrict(to: strict)
             }
             if let awake, awake != t.spec.awake { t.setAwake(awake) }
             return nil

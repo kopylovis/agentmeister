@@ -204,6 +204,11 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     func start() {
         restarting = false
         guard !closed else { return }
+        if !edits.isEmpty {
+            edits.forEach { $0(&spec) }
+            edits = []
+            Workspace.main?.save()
+        }
         exitCode = nil
         commandFailed = nil
         running = true
@@ -702,34 +707,36 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         }
     }
 
+    /// Согласованные смены маршрута и режима, которые возьмет следующий запуск, по порядку.
+    private var edits: [(inout LaunchSpec) -> Void] = []
+
+    /// Та же сессия с другим маршрутом или режимом. Значение передают целиком, а не переворачивают: пока на экране
+    /// вопрос, то же самое могли сменить с телефона. Вкладка, которая уже перезапускается, второй раз не остановится,
+    /// новое значение подхватит ее запуск (start).
+    private func change(_ edit: @escaping (inout LaunchSpec) -> Void) {
+        var now = spec
+        edits.forEach { $0(&now) }
+        var next = now
+        edit(&next)
+        if next != now { edits.append(edit) }
+        // список не пуст и тогда, когда прежнюю смену никто не взял: сессию не вышло забыть, и вкладка осталась стоять
+        if !edits.isEmpty { afterStop { self.relaunch() } }
+    }
+
     /// Та же сессия через proxy, но через другую подписку: nil значит по очереди по всем.
     func switchSubscription(_ name: String?) {
-        afterStop {
-            self.spec.direct = false
-            self.spec.subscription = name
-            Workspace.main?.save()
-            self.relaunch()
+        change {
+            $0.direct = false
+            $0.subscription = name
         }
     }
 
     /// Та же сессия через proxy, со строгим режимом или без. Строгость вкладки запоминается при открытии,
     /// и переключатель в настройках ее не меняет: снять или включить ее у открытой вкладки можно только здесь.
-    func switchStrict() {
-        afterStop {
-            self.spec.strict.toggle()
-            Workspace.main?.save()
-            self.relaunch()
-        }
-    }
+    func switchStrict(to on: Bool) { change { $0.strict = on } }
 
     /// Та же сессия, другой маршрут: через proxy или напрямую.
-    func switchRoute() {
-        afterStop {
-            self.spec.direct.toggle()
-            Workspace.main?.save()
-            self.relaunch()
-        }
-    }
+    func switchRoute(direct: Bool) { change { $0.direct = direct } }
 
     /// Команда agentmeister над сессией этой вкладки, когда агент уже остановлен, потом продолжение.
     /// Пока команда идет, во вкладке видно, что происходит.
