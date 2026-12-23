@@ -216,6 +216,16 @@ private let ru = L("ru")
         #expect(Question(.restart, tab: tab, proxy: nil, work: RunningWork(), l: ru).text.contains("Команда запустится заново"))
     }
 
+    /// Без настроенного proxy меню вкладки не предлагает на него перейти: новый запуск вышел бы с ошибкой.
+    @Test func routeChangesOnlyWhenThereIsAProxy() throws {
+        func proxy(_ on: Bool) throws -> AppState.Proxy { try JSONDecoder().decode(AppState.Proxy.self, from: Data(#"{"configured": \#(on)}"#.utf8)) }
+        #expect(!TabRouteMenu.available(tab(direct: true), proxy: nil))
+        #expect(try !TabRouteMenu.available(tab(direct: true), proxy: proxy(false)))
+        #expect(try TabRouteMenu.available(tab(direct: true), proxy: proxy(true)))
+        // с proxy на прямой маршрут уйти можно всегда
+        #expect(try TabRouteMenu.available(tab(), proxy: proxy(false)))
+    }
+
     @Test func leavingTheProxyIsRed() {
         let q = Question(.direct, tab: tab(), proxy: nil, work: RunningWork(), l: ru)
         #expect(q.destructive && q.text.contains("настоящий IP") && !q.text.contains("\n"))
