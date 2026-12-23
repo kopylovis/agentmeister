@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libexec" / "agentmeister" / "lib"))
 import codex_harness
 import codex_sessions
+import doctor
 import open_flow
 
 
@@ -30,6 +32,29 @@ class CodexHarness(unittest.TestCase):
                          [("mcp_servers.agentmeister", dict(legacy, command=codex_harness.CM,
                                                              args=codex_harness.MCP_ARGS)),
                           ("mcp_servers.claudemeister", None)])
+
+    def test_setup_rewrites_the_mcp_entry_of_a_removed_install(self):
+        plain = {"command": "/opt/gone/bin/agentmeister", "args": codex_harness.MCP_ARGS}
+        for transport, options, added in ((plain, {}, True), (dict(plain, env={"MODE": "test"}), {}, False),
+                                          (dict(plain, command="/opt/other"), {}, False)):
+            entry = {"name": "agentmeister", "enabled": True, "transport": transport, **options}
+            calls = []
+
+            def run(cmd, **kw):
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps([entry] if "list" in cmd else entry))
+
+            with self.subTest(transport=transport), patch.object(subprocess, "run", side_effect=run), \
+                    patch.object(codex_harness, "configure_hooks"), patch.object(codex_harness, "configure_skill"), \
+                    patch.object(codex_harness, "configure_restart_presets"), \
+                    patch.object(codex_harness, "configure_footer"), patch("setup_cmd.install_restart_hook"):
+                if added:
+                    self.assertEqual(codex_harness.setup("codex", []), 0)
+                    self.assertEqual(calls[-1], ["codex", "mcp", "add", "agentmeister", "--", codex_harness.CM,
+                                                 *codex_harness.MCP_ARGS])
+                else:
+                    with self.assertRaises(ValueError):
+                        codex_harness.setup("codex", [])
 
     def test_launch_isolates_direct_and_vps_sessions_from_shared_daemon(self):
         sid = "11111111-2222-4333-8444-555555555555"
@@ -244,6 +269,35 @@ class CodexHarness(unittest.TestCase):
             self.assertEqual(codex_harness.configured_hooks("notify-hook"), len(codex_harness.NOTIFY_EVENTS))
             codex_harness.configure_hooks(True)
             self.assertEqual(json.loads(path.read_text()), original)
+
+    def test_hooks_of_a_removed_install_are_rewritten(self):
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"CODEX_HOME": home}):
+            path = Path(home) / "hooks.json"
+            codex_harness.configure_hooks(False)
+            installed = json.loads(path.read_text())
+            broken = json.loads(path.read_text())
+            for groups in broken["hooks"].values():
+                for handler in (h for g in groups for h in g["hooks"]):
+                    handler["command"] = "'/opt/gone dir/bin/agentmeister' " + shlex.join(shlex.split(handler["command"])[1:])
+            path.write_text(json.dumps(broken))
+            for name, events in codex_harness.HOOK_COMMANDS.items():
+                self.assertEqual(codex_harness.configured_hooks(name), 0, name)
+                hooks = [dict(command=f"/opt/gone/bin/agentmeister {name} --codex", eventName=e[0].lower() + e[1:],
+                              enabled=True, trustStatus="trusted") for e in events]
+                self.assertEqual(doctor.check_codex_hooks(hooks, name)[0], "bad", name)
+            codex_harness.configure_hooks(False)
+            self.assertEqual(json.loads(path.read_text()), installed)
+
+    def test_remove_takes_out_the_mcp_entry_of_any_our_install(self):
+        for command, args, gone in (("/opt/gone/bin/agentmeister", codex_harness.MCP_ARGS, True), (codex_harness.CM, ["mcp"], True),
+                                    ("/opt/other", codex_harness.MCP_ARGS, False)):
+            entry = {"name": "agentmeister", "enabled": True, "transport": {"command": command, "args": args}}
+            done = subprocess.CompletedProcess([], 0, stdout=json.dumps([entry]))
+            with self.subTest(command=command, args=args), patch.object(subprocess, "run", return_value=done) as run, \
+                    patch.object(codex_harness, "configure_hooks"), patch.object(codex_harness, "configure_skill"), \
+                    patch.object(codex_harness, "configure_restart_presets"):
+                self.assertEqual(codex_harness.setup("codex", ["--remove"]), 0)
+                self.assertEqual(run.call_args.args[0] == ["codex", "mcp", "remove", "agentmeister"], gone)
 
     def test_approve_hook_waits_for_the_phone_synchronously(self):
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"CODEX_HOME": home}):

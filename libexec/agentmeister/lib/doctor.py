@@ -157,9 +157,11 @@ def check_mcp():
         return [("bad", tr(f"MCP-сервер {MCP_NAME} не подключен: agentmeister setup",
                            f"MCP server {MCP_NAME} isn't connected: agentmeister setup"))]
     rows = []
-    if registered[1:] != ["mcp"] or os.path.realpath(registered[0]) != os.path.realpath(CM):
-        rows.append(("warn", tr(f"MCP-сервер подключен к {' '.join(registered)}, а не к {tilde(CM)} mcp",
-                                f"MCP server points to {' '.join(registered)}, not {tilde(CM)} mcp")))
+    if registered[1:] != ["mcp"] or not setup_cmd.is_our_cli(registered[0]):
+        rows.append(("warn", tr(f"MCP-сервер подключен к {' '.join(registered)}, а не к {tilde(CM)} mcp. "
+                                "agentmeister setup перепишет",
+                                f"MCP server points to {' '.join(registered)}, not {tilde(CM)} mcp. "
+                                "agentmeister setup rewrites it")))
     req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
     code, out = run(registered or [CM, "mcp"], timeout=20, stdin=req)
     try:
@@ -174,7 +176,14 @@ def check_mcp():
 
 def check_zsh():
     import setup_cmd
-    if any(setup_cmd.is_zsh_hook(line) for line in setup_cmd.zshrc_lines()):
+    lines = setup_cmd.zshrc_lines()
+    lost = setup_cmd.lost_zsh_hook(lines)
+    if lost:
+        return [("warn", tr(f"хук перезапуска в {tilde(setup_cmd.ZSHRC)} ведет к {tilde(lost)}, а файла нет. "
+                            "agentmeister setup перепишет",
+                            f"the restart hook in {tilde(setup_cmd.ZSHRC)} points to {tilde(lost)}, but the file is gone. "
+                            "agentmeister setup rewrites it"))]
+    if any(setup_cmd.is_zsh_hook(line) for line in lines):
         return [("ok", tr(f"хук перезапуска в {tilde(setup_cmd.ZSHRC)}", f"restart hook in {tilde(setup_cmd.ZSHRC)}"))]
     return [("warn", tr(f"нет хука перезапуска в {tilde(setup_cmd.ZSHRC)}: /restart вернется во вкладку только в "
                         "Terminal и iTerm2. agentmeister setup добавит",
@@ -221,6 +230,7 @@ def check_codex_hooks(hooks, name="humanize-hook"):
         event_name = event[0].lower() + event[1:]
         handlers = [hook for hook in hooks if hook.get("eventName") == event_name
                     and codex_harness.covers_tools(name, hook.get("matcher")) and is_hook(hook.get("command"), name)
+                    and not claude_settings.lost_program(hook["command"])
                     and not (codex_harness.requires_sync(name, event) and hook.get("async"))]
         if not handlers:
             missing.append(event)

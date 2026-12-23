@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import open_flow
+from claude_settings import lost_program
 from harness_launch import exec_session, launch_args as parse_launch_args, project_directory
 from menu import Quit, Screen
 from mnrhlib import CM, HOME, HOOK_TIMEOUTS, LOCAL_CLI, RESTART_QUEUE, ROOT, UUID_RE, hook_command, is_hook, promptsill_path, tr, write_json
@@ -279,6 +280,7 @@ def configured_hooks(name):
     try:
         hooks = json.loads(hooks_path().read_text(encoding="utf-8")).get("hooks", {})
         return sum(any(handler.get("type") == "command" and is_hook(handler.get("command"), name)
+                       and not lost_program(handler["command"])
                        and not (requires_sync(name, event) and handler.get("async"))
                        for group in hooks.get(event, []) if covers_tools(name, group.get("matcher"))
                        for handler in group["hooks"]) for event in HOOK_COMMANDS[name])
@@ -338,6 +340,11 @@ def configure_hooks(remove):
                 name = next((n for n in commands if isinstance(cmd, str) and is_hook(cmd, n)), None)
                 if name is None:
                     continue
+                words = shlex.split(cmd) if not remove and lost_program(cmd) else []
+                if name in words:
+                    # хук прежней установки: agentmeister переехал или его там больше нет
+                    handler["command"] = hook_command(shlex.join(words[words.index(name):]))
+                    changed = True
                 if remove and cmd.split()[-1:] == ["--codex"]:
                     group["hooks"].remove(handler)
                     if not group["hooks"]:
@@ -505,10 +512,13 @@ def setup(codex, argv):
         servers = json.loads(listed.stdout)
     existing = next((server for server in servers if server.get("name") == MCP), None)
     transport = (existing or {}).get("transport") or {}
-    own_command = transport.get("command") in {CM, LOCAL_CLI}
-    ours = own_command and transport.get("args") == MCP_ARGS
+    # запись от прежней установки: agentmeister переехал или его там больше нет
+    moved = transport.get("command") not in {CM, LOCAL_CLI}
+    own_command = not moved or os.path.basename(transport.get("command") or "") == "agentmeister"
+    ours = own_command and (transport.get("args") in (MCP_ARGS, ["mcp"]) if remove else
+                            transport.get("args") == MCP_ARGS and not moved)
     migrate = False
-    if own_command and transport.get("args") == ["mcp"] and not remove:
+    if own_command and not remove and (transport.get("args") == ["mcp"] or moved and transport.get("args") == MCP_ARGS):
         current = subprocess.run([codex, "mcp", "get", MCP, "--json"], capture_output=True, text=True, check=True)
         entry = json.loads(current.stdout)
         migrate = entry.get("enabled") and all(entry.get(key) is None for key in

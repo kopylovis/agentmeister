@@ -125,6 +125,17 @@ class Hooks(unittest.TestCase):
         self.assertEqual(len(s["hooks"]["Stop"]), 1)
         self.assertEqual(cs.add_missing_hooks(s, rows), [])
 
+    def test_hook_of_a_removed_install_is_replaced_not_doubled(self):
+        # humanize on, translate on и кнопки Telegram ставят только свои хуки, без setup
+        rows = cs.rows("humanize-hook")
+        gone = {"type": "command", "command": "/opt/gone/bin/agentmeister humanize-hook"}
+        s = {"hooks": {"Stop": [{"hooks": [FOREIGN, gone]}]}}
+        self.assertEqual(cs.missing(s, rows), rows)
+        self.assertEqual(cs.add_missing_hooks(s, rows), [r[0] for r in rows])
+        stop = [h["command"] for e in s["hooks"]["Stop"] for h in e["hooks"]]
+        self.assertEqual((len(stop), stop[0]), (2, FOREIGN["command"]))
+        self.assertNotIn(gone["command"], stop)
+
     def test_foreign_hook_sharing_an_entry_with_ours_is_kept(self):
         mixed = {"matcher": "Bash", "hooks": [FOREIGN, LEGACY, {"type": "command", "command": "~/bin/after.sh"}]}
         s = {"hooks": {"Stop": [mixed]}}
