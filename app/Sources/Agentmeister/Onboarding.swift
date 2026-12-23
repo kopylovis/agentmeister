@@ -20,6 +20,8 @@ struct OnboardingView: View {
     @State private var step = 0
     @State private var data: SettingsData?
     @State private var doctor: DoctorData?
+    /// Почему состояние не прочиталось в последний раз. То, что прочитали раньше, остается на экране.
+    @State private var problem: SetupProblem?
     @State private var subscription = ""
     /// Адрес своего прокси для proxy setup --upstream -: уходит через stdin, на экране скрыт.
     @State private var upstream = ""
@@ -37,7 +39,12 @@ struct OnboardingView: View {
 
     var l: L { L(backend.state.lang) }
 
-    private enum Step: Int, CaseIterable { case look, projects, agents, proxy, signIn, modes, permissions }
+    private enum Step: Int, CaseIterable {
+        case look, projects, agents, proxy, signIn, modes, permissions
+
+        /// Шаг показывает то, что отвечает agentmeister app-state.
+        var readsState: Bool { [.agents, .proxy, .signIn, .modes].contains(self) }
+    }
 
     private func name(_ s: Step) -> String {
         switch s {
@@ -93,17 +100,22 @@ struct OnboardingView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(title(current)).font(.system(size: 22, weight: .semibold))
                         lead(lead(current))
-                        switch current {
-                        case .look: lookStep
-                        case .projects: projectsStep
-                        case .agents: agentsStep
-                        case .proxy: proxyStep
-                        case .signIn: signInStep
-                        case .modes:
-                            // первой: под карточками режимов ее не видно без прокрутки
-                            if let missing = DoctorFix.missingCommand(doctor?.rows ?? []) { pathCard(missing.row, missing.args) }
-                            modesStep
-                        case .permissions: permissionsStep
+                        // без инструментов не работает ни один шаг, даже язык и папки: о них сразу
+                        if let problem, current.readsState || problem == .noTools { problemCard(problem) }
+                        // без состояния строки агентов и proxy были бы пустыми. Режимы переключаются и без него
+                        if problem == nil || data != nil || !current.readsState || current == .modes && problem != .noTools {
+                            switch current {
+                            case .look: lookStep
+                            case .projects: projectsStep
+                            case .agents: agentsStep
+                            case .proxy: proxyStep
+                            case .signIn: signInStep
+                            case .modes:
+                                // первой: под карточками режимов ее не видно без прокрутки
+                                if let missing = DoctorFix.missingCommand(doctor?.rows ?? []) { pathCard(missing.row, missing.args) }
+                                modesStep
+                            case .permissions: permissionsStep
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -137,6 +149,17 @@ struct OnboardingView: View {
                              onFinish: { await reload() })
         }
         .task { await reload() }
+        // инструменты Xcode ставит сама macOS: как только они появятся, мастер продолжит
+        .task(id: problem == .noTools) {
+            while problem == .noTools, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled, await SetupProblem.toolsInstalled() else { continue }
+                backend.refresh()
+                // отдельной задачей: эта закончится, как только причина сменится
+                Task { await reload() }
+                return
+            }
+        }
         // вернулись из Системных настроек: разрешение уже могло появиться
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in checkPermissions() }
         .interactiveDismissDisabled(!done)
@@ -200,9 +223,51 @@ struct OnboardingView: View {
     }
 
     private func reload() async {
-        data = await backend.settings()
-        if Step(rawValue: step) == .modes { doctor = await backend.doctor() }
         checkPermissions()
+        // без инструментов agentmeister не запустится, а сама попытка открыла бы окно macOS. Раз он уже отвечал, они есть
+        if data == nil, await !tools() {
+            problem = .noTools
+            return
+        }
+        var failed: SetupProblem?
+        if let fresh = await backend.settings() { data = fresh } else { failed = await SetupProblem.reason(["app-state", "settings"]) }
+        if Step(rawValue: step) == .modes {
+            if let fresh = await backend.doctor() { doctor = fresh } else if failed == nil { failed = await SetupProblem.reason(["app-state", "doctor"]) }
+        }
+        guard !Task.isCancelled else { return }
+        problem = failed
+    }
+
+    private func tools() async -> Bool {
+        if Demo.active { return true }
+        return await SetupProblem.toolsInstalled()
+    }
+
+    /// Состояние не прочиталось: причина и что с ней сделать, вместо индикатора без конца.
+    private func problemCard(_ problem: SetupProblem) -> some View {
+        card {
+            switch problem {
+            case .noTools:
+                Text(l.t("Нужны Xcode Command Line Tools", "Xcode Command Line Tools are missing")).font(.system(size: 14, weight: .semibold))
+                Note(text: l.t("На них работает agentmeister. Установка идет в окне macOS и занимает несколько минут. Мастер продолжит сам, когда они появятся.",
+                               "agentmeister runs on them. macOS installs them in its own window, it takes a few minutes. Setup continues by itself once they are there."))
+                HStack(spacing: 12) {
+                    PillButton(title: l.t("Установить", "Install"), prominent: true, small: true) { SetupProblem.installTools() }
+                    ProgressView().controlSize(.small)
+                    Text(l.t("Жду, пока они появятся", "Waiting for them")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                }
+            case .failed(let text):
+                Text(l.t("Состояние не прочиталось", "Couldn't read the state")).font(.system(size: 14, weight: .semibold))
+                if text.isEmpty {
+                    Note(text: l.t("agentmeister app-state ответил не то, чего ждет приложение. Скорее всего, команда agentmeister старее приложения.",
+                                   "agentmeister app-state answered with something the app doesn't expect. The agentmeister command is probably older than the app."))
+                } else {
+                    Text(text).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.text2)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+                PillButton(title: l.t("Повторить", "Try again"), small: true) { Task { await reload() } }
+            }
+        }
     }
 
     private func checkPermissions() {
@@ -581,7 +646,7 @@ struct OnboardingView: View {
             }
             Spacer()
             if doctor == nil {
-                ProgressView().controlSize(.small)
+                if problem == nil { ProgressView().controlSize(.small) }
             } else if ok {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.tealDot)
             } else if data?.claude?.installed == false {
