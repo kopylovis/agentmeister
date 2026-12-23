@@ -217,6 +217,22 @@ class GuardHoldsItself(unittest.TestCase):
             with self.subTest(command):
                 self.assertEqual(self.rule(command), "protection")
 
+    def test_files_put_into_the_folder(self):
+        proxy_dir = f"{self.dir}/proxy"
+        for command in (f"cp /tmp/switches {proxy_dir}/", f"mv /tmp/switches {proxy_dir}", f"cp -R /tmp/proxy {self.dir}/",
+                        f"rsync -a /tmp/new/ {self.dir}/", f"ditto /tmp/new {proxy_dir}", f"ln -sfn /tmp/new {proxy_dir}",
+                        f"install -m 600 /tmp/switches {proxy_dir}/", f"dd if=/tmp/x of={proxy_dir}/switches",
+                        f"cp /tmp/x {proxy_dir}/SWITCHES", f"cp /tmp/x {proxy_dir.upper()}/switches",
+                        f"cp /tmp/x {proxy_dir}/switches 2>/dev/null", f"cd {proxy_dir} && cp /tmp/switches .",
+                        f"mv {proxy_dir} /tmp/old", f"cp -R /tmp/{os.path.basename(self.dir)} {os.path.dirname(self.dir)}/"):
+            with self.subTest(command):
+                self.assertEqual(self.rule(command), "protection")
+        for command in (f"cp {proxy_dir}/switches /tmp/", f"cp -R {self.dir} /tmp/backup", f"rsync -a {self.dir}/ /tmp/backup/",
+                        f"cp -R {self.dir} {self.dir}.bak", f"cp a {self.dir}/host-run/x", "cp a b", "mv a b", "cp", "dd if=a of=b"):
+            with self.subTest(command):
+                self.assertIsNone(self.rule(command))
+        self.assertEqual(claude_guard.check("Edit", {"file_path": f"{proxy_dir}/SWITCHES"}, "/tmp")[0], "protection")
+
     def test_harmless_commands(self):
         for command in ("agentmeister guard", "agentmeister guard on", "agentmeister guard test 'rm -rf /'",
                         "agentmeister guard unskip destructive", "agentmeister proxy strict on", "agentmeister proxy strict",
