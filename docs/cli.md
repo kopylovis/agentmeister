@@ -148,7 +148,8 @@ updates), and `agentmeister defaults ask-model opus` picks the model for `/ask`.
 
 caffeinate doesn't help with a closed lid on battery, the Mac sleeps anyway. `agentmeister lid setup` gets around that.
 It asks for your sudo password and installs `/etc/sudoers.d/mnrh-pmset`, a passwordless rule for exactly
-`pmset -a disablesleep 1` and `pmset -a disablesleep 0`.
+`pmset -a disablesleep 1` and `pmset -a disablesleep 0`. In the app the lid tile at the bottom of the sidebar does the
+same, and the password is asked in a macOS window.
 
 From then on each caffeinate session starts a watcher. It turns `disablesleep` on while at least one such session is
 alive and off two minutes after the last one ends, which covers a restart with `claude update`. It also lets go when

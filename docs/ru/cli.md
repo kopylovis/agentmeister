@@ -147,7 +147,8 @@ Remote Control с телефона, потому что уснувший Mac о�
 
 Закрытую крышку на батарее caffeinate не перебивает, Mac без зарядки все равно уснет. Это обходит
 `agentmeister lid setup`. Он спрашивает пароль sudo и ставит `/etc/sudoers.d/mnrh-pmset`, правило без пароля ровно
-на `pmset -a disablesleep 1` и `pmset -a disablesleep 0`.
+на `pmset -a disablesleep 1` и `pmset -a disablesleep 0`. В приложении то же делает плитка lid внизу боковой панели, а
+пароль спрашивает окно macOS.
 
 Дальше каждая caffeinate-сессия запускает сторожа. Он включает `disablesleep`, пока жива хоть одна такая сессия, и
 снимает его через две минуты после последней, этого хватает на перезапуск с `claude update`. Еще он снимает запрет,

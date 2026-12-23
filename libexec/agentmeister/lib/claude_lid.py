@@ -283,9 +283,13 @@ def setup(gui=False):
 
 def remove():
     release()
-    r = subprocess.run(["sudo", "rm", "-f", SUDOERS])
-    print(tr("Правило убрано, крышка снова усыпляет Mac.", "Rule removed, closing the lid puts the Mac to sleep again.")
-          if r.returncode == 0 else tr("не убрал", "not removed"))
+    if subprocess.run(["sudo", "rm", "-f", SUDOERS]).returncode:
+        print(tr("не убрал", "not removed"), file=sys.stderr)
+        return False
+    if read_config().get("lid") == "on":
+        write_config(lid=None)
+    print(tr("Правило убрано, крышка снова усыпляет Mac.", "Rule removed, closing the lid puts the Mac to sleep again."))
+    return True
 
 
 def status_lines():
@@ -333,7 +337,8 @@ def main(args):
             print("agentmeister lid setup     sudoers rule for pmset: agent caffeinate sessions stay awake with the lid")
             print(f"                            closed on battery (down to {low_battery()}% charge)")
             print("agentmeister lid setup --gui   the same, the password is asked in a macOS window instead of sudo")
-            print("agentmeister lid on | off  turn on or off (on without the rule installs it first)")
+            print("agentmeister lid on | off  turn on or off (on without the rule installs it first, on --gui asks for the")
+            print("                            password in a macOS window)")
             print("agentmeister lid release   let go now, until the next caffeinate session")
             print("agentmeister lid remove    turn off and remove the rule")
             print(f"agentmeister lid grace <min>|default    how long to wait after the last session (now {grace() // 60})")
@@ -343,7 +348,8 @@ def main(args):
         print("agentmeister lid setup     правило sudoers для pmset: caffeinate-сессии агентов не уснут и с закрытой")
         print(f"                            крышкой на батарее (до {low_battery()}% заряда)")
         print("agentmeister lid setup --gui   то же, пароль спросит окно macOS вместо sudo")
-        print("agentmeister lid on | off  включить или выключить (on без правила сначала поставит его)")
+        print("agentmeister lid on | off  включить или выключить (on без правила сначала поставит его, on --gui спросит")
+        print("                            пароль окном macOS)")
         print("agentmeister lid release   отпустить сейчас, до следующей caffeinate-сессии")
         print("agentmeister lid remove    выключить и убрать правило")
         print(f"agentmeister lid grace <мин>|default    через сколько отпустить после последней сессии (сейчас {grace() // 60})")
@@ -369,11 +375,14 @@ def main(args):
     elif cmd == "setup":
         setup(gui="--gui" in args[1:])
     elif cmd == "remove":
-        remove()
+        if not remove():
+            return 1
     elif cmd == "on":
+        # сначала правило: после отказа в пароле режим не считается включенным
+        # None: из proxy-сессии sudo не запустить, но файл правила есть
+        if ready() is False:
+            setup(gui="--gui" in args[1:])
         write_config(lid="on")
-        if not ready():
-            setup()
         if sessions():
             keep()  # сессии уже идут: держать их сейчас, а не со следующей
         print(tr("Включено: caffeinate-сессии агентов не уснут и с закрытой крышкой.",
