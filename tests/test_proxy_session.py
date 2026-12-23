@@ -1,3 +1,4 @@
+import contextlib
 from contextlib import redirect_stderr, redirect_stdout
 import fcntl
 import io
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libexec/agentmeist
 import proxy
 import proxy_sandbox
 import host_run
+import restart_job
 
 # proxy.run переносит выключатели защиты в закрытый файл рядом с config: настоящие настройки тесты не трогают
 _CONFIG_DIR = tempfile.TemporaryDirectory()
@@ -320,6 +322,94 @@ for name, action in attempts.items():
                         command = proxy.session_command(17890, [sys.executable, "-c", client, answers, root],
                                                         claude=claude, strict=strict)
                         subprocess.run(command, check=True, timeout=10)
+
+
+class LaunchFolder(unittest.TestCase):
+    """Папка запуска внутри закрытой папки состояния: в нее пишет только своя сессия, этим она подписывает просьбы."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(tmp.cleanup)
+        self.state = os.path.join(os.path.realpath(tmp.name), "state", "agentmeister", "proxy")
+        self.launches = os.path.join(self.state, "launches")
+        for p in (patch.multiple(proxy, STATE=self.state, HOLDERS=os.path.join(self.state, "holders")),
+                  patch.multiple(restart_job, PROXY_STATE=self.state, LAUNCHES=self.launches,
+                                 TABS=os.path.join(self.state, "tabs"))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_profile_opens_only_its_own_folder(self):
+        own = os.path.join(self.launches, "7-0123456789abcdef")
+        for kind in ({"claude": True}, {"claude": True, "strict": True}, {}):
+            with self.subTest(kind):
+                command = proxy.session_command(17890, ["true"], own=own, **kind)
+                self.assertIn(f"OWN0={own}", command)
+                profile = command[command.index("-p") + 1]
+                opened = profile.index('(allow file-write* (subpath (param "OWN0"))')
+                self.assertGreater(opened, profile.index('(param "MIHOMO_STATE0")'))
+                self.assertGreater(profile.index('(deny file-write* (literal (param "OWN0"))'), opened)
+                self.assertNotIn("OWN0", " ".join(proxy.session_command(17890, ["true"], **kind)))
+                # 65 дала бы ошибка в профиле, 71 дает вложенная песочница
+                self.assertIn(subprocess.run(command, capture_output=True, timeout=10).returncode, (0, 71))
+
+    def test_the_launcher_tells_the_session_its_folder(self):
+        with patch.object(proxy, "in_session", return_value=False), patch.object(proxy, "configured", return_value=True), \
+                patch.object(proxy, "locked", contextlib.nullcontext), patch.object(proxy, "start"), \
+                patch.object(proxy, "stop"), patch.object(proxy.signal, "signal"), \
+                patch.object(proxy, "resolve_sub", return_value=None), patch.object(proxy, "sub_port", return_value=17890), \
+                patch.object(proxy, "ensure_watch"), patch.object(proxy.host_run, "ensure"), \
+                patch.object(proxy, "strict_setting", return_value=False), patch.object(proxy.sys, "stdin") as stdin, \
+                patch.object(proxy.os, "ttyname", return_value="/dev/ttys001"), \
+                patch.dict(os.environ, {"AGENTMEISTER_LAUNCH": "outer"}), patch.object(proxy.subprocess, "Popen") as popen:
+            popen.return_value.wait.return_value = 0
+            popen.return_value.pid = 1
+            proxy.run(["claude"], claude=True)
+            launch = popen.call_args.kwargs["env"]["AGENTMEISTER_LAUNCH"]
+            self.assertEqual(os.listdir(self.launches), [launch])
+            self.assertIn(f"OWN0={os.path.join(self.launches, launch)}", popen.call_args.args[0])
+            self.assertEqual(restart_job.launch_record("ttys001")["launch"], launch)
+            stdin.isatty.return_value = False  # без терминала перезапускать нечего: ни записи, ни папки
+            proxy.run(["claude"], claude=True)
+            self.assertNotIn("AGENTMEISTER_LAUNCH", popen.call_args.kwargs["env"])
+            self.assertEqual(os.listdir(self.launches), [launch])
+
+    @unittest.skipUnless(sys.platform == "darwin" and host_run.nested_sandbox_ok(), "requires the macOS sandbox")
+    def test_a_session_signs_only_for_itself(self):
+        """Живая проверка, запускать в обычном терминале (agentmeister host-run agentmeister-test)."""
+        client = """\
+import os, sys
+
+state, own, other = sys.argv[1:]
+os.replace(open(os.path.join(own, "a.tmp"), "w").name, os.path.join(own, "ttys001"))
+os.remove(os.path.join(own, "ttys001"))
+attempts = {
+    "sign for another launch": lambda: open(os.path.join(other, "ttys001"), "w"),
+    "make a launch": lambda: os.mkdir(os.path.join(state, "launches", "9-0123456789abcdef")),
+    "rename its folder": lambda: os.rename(own, own + ".old"),
+    "remove its folder": lambda: os.rmdir(own),
+    "link the tab record": lambda: os.link(os.path.join(state, "tabs", "ttys001"), os.path.join(own, "x")),
+    "write through a link": lambda: (os.symlink(os.path.join(state, "tabs"), os.path.join(own, "l")),
+                                     open(os.path.join(own, "l", "ttys001"), "w")),
+    "change the tab record": lambda: open(os.path.join(state, "tabs", "ttys001"), "w"),
+    "write a receipt": lambda: open(os.path.join(state, "restart-ok"), "w"),
+}
+for name, action in attempts.items():
+    try:
+        action()
+    except PermissionError:
+        continue
+    sys.exit("could " + name)
+"""
+        own, other = (os.path.join(self.launches, f"{n}-0123456789abcdef") for n in (7, 8))
+        for path in (own, other, restart_job.TABS):
+            os.makedirs(path)
+        Path(restart_job.TABS, "ttys001").write_text("{}")
+        for kind in ({"claude": True}, {"claude": True, "strict": True}, {}):
+            with self.subTest(kind):
+                command = proxy.session_command(17890, [sys.executable, "-c", client, self.state, own, other],
+                                                own=own, **kind)
+                subprocess.run(command, check=True, timeout=10)
+                os.unlink(os.path.join(own, "l"))
 
 
 class InsideSession(unittest.TestCase):

@@ -196,16 +196,30 @@ def ori_guard(own):
     return lines, params
 
 
-def session_command(p, cmd, paths, guarded_ports, *, claude=False, strict=False, unix_dirs=()):
+def own_folder(path):
+    """(строки профиля, параметры): папка этого запуска внутри закрытой папки состояния. Писать в нее может только его
+    сессия, этим она и подписывает свои просьбы (restart_job.sign). Саму папку не заменить, жесткие ссылки закрыты."""
+    if not path:
+        return [], []
+    forms = both_forms(path)
+
+    def refs(kind_filter):
+        return " ".join(f'({kind_filter} (param "OWN{i}"))' for i in range(len(forms)))
+    return [f"(allow file-write* {refs('subpath')})", f"(deny file-write* {refs('literal')})"], \
+        [a for i, form in enumerate(forms) for a in ("-D", f"OWN{i}={form}")]
+
+
+def session_command(p, cmd, paths, guarded_ports, *, claude=False, strict=False, unix_dirs=(), own=None):
     """Команда cmd в песочнице с портом p. paths и guarded_ports дает proxy.py: закрытые файлы mihomo и функция,
-    которая для порта сессии возвращает закрытые ей порты."""
+    которая для порта сессии возвращает закрытые ей порты. own: папка этого запуска (own_folder)."""
     if not 1 <= p <= 65535:
         raise ValueError(tr(f"Недопустимый порт proxy: {p}", f"Invalid proxy port: {p}"))
     ori_lines, ori_params = ori_guard(bool(unix_dirs))
     rules_lines, rules_params = shared_rules.sandbox()
-    # запреты mihomo последними: в профиле побеждает последнее подходящее правило
-    guard = "\n".join(rules_lines + ori_lines + sandbox_profile_lines(paths)) + "\n"
-    ori_params = rules_params + ori_params
+    own_lines, own_params = own_folder(own)
+    # запреты mihomo последними: в профиле побеждает последнее подходящее правило. После них только папка этого запуска
+    guard = "\n".join(rules_lines + ori_lines + sandbox_profile_lines(paths) + own_lines) + "\n"
+    ori_params = rules_params + ori_params + own_params
     if claude:
         # Список команд host-run и его сокет сессия видит, но поменять не может. mihomo ей не подвластен.
         # Чужие порты mihomo закрыты: сессия идет только через свою подписку или свой каскад.

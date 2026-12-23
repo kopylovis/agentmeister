@@ -100,10 +100,15 @@ class Read(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.path = os.path.join(self.dir, "ttys001")
         state = os.path.join(self.dir, "state")
-        for name, sub in (("TABS", "tabs"), ("VOUCHES", "restart-ok")):
+        for name, sub in (("PROXY_STATE", ""), ("TABS", "tabs"), ("VOUCHES", "restart-ok"), ("LAUNCHES", "launches")):
             p = patch.object(rj, name, os.path.join(state, sub))
             p.start()
             self.addCleanup(p.stop)
+        # тесты могут идти и из сессии через proxy, а хук здесь снаружи
+        for p in (patch.dict(os.environ), patch.object(rj, "inside", return_value=False)):
+            p.start()
+            self.addCleanup(p.stop)
+        os.environ.pop(rj.LAUNCH_VAR, None)
         # proxy настроен: перезапуск без расписки идет через него
         config = os.path.join(self.dir, "config.yaml")
         open(config, "w").close()
@@ -201,6 +206,84 @@ class Confine(Read):
         rj.vouch(self.path, rj.claude_job(self.dir, "slim", SID))
         job, _ = self.sandboxed(proxy=False, flags=["--plugin-dir", "/tmp/p"])
         self.assertEqual((job["proxy"], job["strict"], job["flags"]), (True, True, []))
+
+    def launched(self, proxy=True, strict=False, argv=(), kind="claude", tty="ttys001"):
+        """Лаунчер запустил сессию во вкладке: ее id."""
+        launch = rj.new_launch()
+        rj.note_launch("/dev/" + tty, proxy, strict, [rj.CLAUDE_BIN, *argv], kind, launch)
+        return launch
+
+    def asked(self, launch, job):
+        """Задание для ttys001 от сессии запуска launch, из песочницы: папка расписок закрыта, открыта только своя."""
+        real = rj.write_private
+
+        def closed(path, data):
+            if path.startswith(rj.PROXY_STATE) and not path.startswith(os.path.join(rj.LAUNCHES, launch) + os.sep):
+                raise PermissionError(path)
+            real(path, data)
+        with patch.object(rj, "write_private", closed), patch.dict(os.environ, {rj.LAUNCH_VAR: launch}):
+            rj.write(self.path, job)
+        code, out, err = self.take()
+        self.assertEqual(code, 0, err)
+        return json.loads(out.split("\0")[2]), err
+
+    def test_the_session_of_the_tab_keeps_its_way(self):
+        flags = ["--dangerously-skip-permissions", "--add-dir", "/a"]
+        launch = self.launched("home", False, flags)
+        for mode, new in (("restart", None), ("slim", None), ("fresh", NEW), ("forget", NEW)):
+            with self.subTest(mode):
+                job, err = self.asked(launch, rj.claude_job(self.dir, mode, SID, new, proxy="home", flags=flags))
+                self.assertEqual((job["proxy"], job["strict"], job["flags"], err), ("home", False, flags, ""))
+        self.assertEqual(os.listdir(os.path.join(rj.LAUNCHES, launch)), [])  # подпись на один раз
+
+    def test_a_job_from_another_tab_is_strict_and_without_its_flags(self):
+        flags = ["--dangerously-skip-permissions", "--verbose"]
+        self.launched("home", False, flags)
+        other = self.launched(True, True, tty="ttys002")
+        job, err = self.asked(other, rj.claude_job(self.dir, "slim", NEW, proxy="kz", flags=flags))
+        self.assertEqual((job["proxy"], job["strict"], job["flags"]), ("home", True, ["--verbose"]))
+        self.assertIn("не видно, что перезапуск просила сессия этой вкладки", err)
+
+    def test_a_signature_is_for_one_job(self):
+        launch = self.launched(True, False)
+        with patch.dict(os.environ, {rj.LAUNCH_VAR: launch}):
+            rj.sign("ttys001", rj.claude_job(self.dir, "slim", SID, proxy=True))
+        job, _ = self.sandboxed(proxy=True, mode="restart")
+        self.assertTrue(job["strict"])
+        # старая подпись под тем же заданием тоже не считается
+        with patch.dict(os.environ, {rj.LAUNCH_VAR: launch}), patch.object(rj.time, "time", return_value=time.time() - 600):
+            rj.sign("ttys001", rj.claude_job(self.dir, "slim", SID, proxy=True))
+        self.assertTrue(self.sandboxed(proxy=True)[0]["strict"])
+
+    def test_inside_the_sandbox_strictness_is_not_raised(self):
+        """Вкладка терминала через proxy: хук в той же песочнице, строгий режим изнутри не включить."""
+        launch = self.launched("home", False, kind="other")
+        job = rj.claude_job(self.dir, "fresh", SID, NEW, proxy="home", flags=["--model", "opus"])
+        with patch.object(rj, "inside", return_value=True), patch.dict(os.environ, {rj.LAUNCH_VAR: launch}):
+            done, err = self.asked(launch, job)
+            self.assertEqual((done["proxy"], done["strict"], done["flags"], err), ("home", False, ["--model", "opus"], ""))
+            os.environ[rj.LAUNCH_VAR] = self.launched(tty="ttys009")  # tmux: запись под этим tty от другого запуска
+            done, err = self.asked(os.environ[rj.LAUNCH_VAR], job)
+            self.assertEqual((done["proxy"], done["strict"], done["flags"], err), ("home", False, ["--model", "opus"], ""))
+
+    def test_record_of_an_older_launcher(self):
+        rj.note_launch("/dev/ttys001", "home", False, [rj.CLAUDE_BIN])
+        self.assertFalse(self.sandboxed(proxy="home")[0]["strict"])
+        with patch.object(rj.time, "time", return_value=time.time() - 40 * 86400):
+            rj.note_launch("/dev/ttys001", "home", False, [rj.CLAUDE_BIN])
+        self.assertTrue(self.sandboxed(proxy="home")[0]["strict"])
+
+    def test_old_launch_folders_go_away(self):
+        dead, busy = self.launched(), self.launched()
+        for launch in (dead, busy):
+            os.utime(os.path.join(rj.LAUNCHES, launch), (1, 1))
+        renamed = f"4242-{busy.split('-')[1]}"
+        os.rename(os.path.join(rj.LAUNCHES, busy), os.path.join(rj.LAUNCHES, renamed))
+        os.makedirs(os.path.join(rj.PROXY_STATE, "holders"))
+        open(os.path.join(rj.PROXY_STATE, "holders", "4242"), "w").close()
+        self.assertEqual(sorted(os.listdir(rj.LAUNCHES)), sorted([renamed, dead]))
+        fresh = rj.new_launch()
+        self.assertEqual(sorted(os.listdir(rj.LAUNCHES)), sorted([renamed, fresh]))
 
     def test_codex_job_keeps_proxy(self):
         rj.note_launch("/dev/ttys001", "kz", False, ["codex"], "other")
