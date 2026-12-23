@@ -169,13 +169,18 @@ def ori_paths():
     """Ключ OpenRouter, который сохранил ori login, и сокеты серверов Ori Code. Ключ лежит в credentials.json и
     хранилище ~/.ori/auth, а ключ шифрования к нему рядом, в простом файле: кто читает папку, тот тратит кредиты.
     control.key подписывает токены управления Ori Code, http.token пускает к его серверу по HTTP. Через сокет
-    сервер без пароля создает сессии и выполняет команды с правами того, кто его запустил."""
+    сервер без пароля создает сессии и выполняет команды с правами того, кто его запустил. ROUTES это папка серверов
+    маршрутов: приложение спрашивает каждый сокет в ней, и чужая сессия не должна положить туда свой. UP это папки над
+    ними: переименованная папка увела бы ключ и сокеты из-под запретов. Папок, которых еще нет, в списке нет: их
+    создает сам ori при первом запуске."""
     home = os.environ.get("AGENTMEISTER_ORI_DIR") or os.path.join(HOME, ".ori")
     agent = os.path.join(home, "agent")
     files = [f for path in (os.path.join(home, "credentials.json"), os.path.join(agent, "credentials.toml"),
                             os.path.join(agent, "control.key"), os.path.join(agent, "run", "http.token"))
              for f in both_forms(path)]
-    return {"FILE": files, "AUTH": both_forms(os.path.join(home, "auth")), "AGENT": both_forms(agent)}
+    return {"FILE": files, "AUTH": both_forms(os.path.join(home, "auth")), "AGENT": both_forms(agent),
+            "ROUTES": both_forms(os.path.join(agent, "am")),
+            "UP": [p for p in host_run.parents(os.path.join(agent, "am")) if os.path.isdir(p)]}
 
 
 def ori_guard(own):
@@ -189,9 +194,12 @@ def ori_guard(own):
         return " ".join(f'({kind_filter} (param "ORI_{kind}{i}"))' for i in range(len(paths[kind])))
 
     lines = [f"(deny file-read* file-write* file-link {refs('FILE', 'literal')} {refs('AUTH', 'subpath')})",
+             f"(deny file-write* file-link {refs('ROUTES', 'subpath')})",
              f"(deny network-outbound {refs('AGENT', 'subpath')})",
              "(deny network-outbound " + " ".join(f'(remote unix-socket (subpath (param "ORI_AGENT{i}")))'
                                                    for i in range(len(paths["AGENT"]))) + ")"]
+    if paths["UP"]:
+        lines.append(f"(deny file-write* {refs('UP', 'literal')})")
     params = [a for kind, found in paths.items() for i, path in enumerate(found) for a in ("-D", f"ORI_{kind}{i}={path}")]
     return lines, params
 

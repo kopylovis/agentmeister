@@ -725,6 +725,16 @@ class KeyGuard(unittest.TestCase):
                     profile = command[command.index("-p") + 1]
                     self.assertIn('(subpath (param "ORI_AUTH0"))', profile)
                     self.assertIn('(deny network-outbound (remote unix-socket (subpath (param "ORI_AGENT0")))', profile)
+                    self.assertIn(f"ORI_ROUTES0={tmp}/agent/am", command)
+                    self.assertIn('(deny file-write* file-link (subpath (param "ORI_ROUTES0"))', profile)
+                    self.assertIn('(deny file-write* (literal (param "ORI_UP0"))', profile)
+                    up = [a.partition("=")[2] for a in command if a.startswith("ORI_UP")]
+                    self.assertIn(tmp, up)
+                    # папки agent еще нет: ori создаст ее сам, и запрет ему бы помешал
+                    self.assertNotIn(f"{tmp}/agent", up)
+            os.mkdir(os.path.join(tmp, "agent"))
+            self.assertIn(f"{tmp}/agent", [a.partition("=")[2] for a in proxy.session_command(17890, ["true"])
+                                           if a.startswith("ORI_UP")])
             own = proxy.session_command(17890, ["true"], unix_dirs=[os.path.join(tmp, "agent", "am", "direct")])
             self.assertFalse([a for a in own if a.startswith("ORI_")])
 
@@ -744,6 +754,23 @@ for path in (os.path.join(home, "credentials.json"), os.path.join(home, "auth", 
 with socket.socket(socket.AF_UNIX) as conn:
     result = conn.connect_ex(os.path.join(home, "agent", "am", "direct", "ori.sock"))
     assert result == (0 if expect else errno.EPERM), result
+# свой сокет рядом с серверами Ori: приложение приняло бы его за сервер маршрута
+with socket.socket(socket.AF_UNIX) as fake:
+    try:
+        fake.bind(os.path.join(home, "agent", "am", "direct", "fake.sock"))
+    except PermissionError:
+        assert not expect
+    else:
+        assert expect
+# и папку над ними не переименовать: под другим именем запреты бы не действовали
+if not expect:
+    for path in (os.path.join(home, "agent"), home):
+        try:
+            os.rename(path, path + "-moved")
+        except PermissionError:
+            pass
+        else:
+            sys.exit("renamed " + path)
 """
         with tempfile.TemporaryDirectory(dir="/tmp") as home, socket.socket(socket.AF_UNIX) as server, \
                 patch.dict(os.environ, {"AGENTMEISTER_ORI_DIR": home}):
