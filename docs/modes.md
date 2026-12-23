@@ -111,8 +111,10 @@ text.
 The project is the git root above Claude's working folder (or the folder itself outside git). A session started in `~`
 has no project, so any `rm -r` outside temp folders asks. Commands are found inside `bash -c`, `sh -c`, `zsh -c` and
 `eval` too, and behind `sudo`, `env`, `xargs`, `nohup`, `time`. `git push origin main`, `rm -rf build` inside the
-project and `curl … | python3 -m json.tool` go through. Everything else (`rm` on ordinary files in the project,
-fastlane uploads, SQL, commands on a server) is left to Claude Code's normal permissions.
+project and `curl … | python3 -m json.tool` go through. Searching for a word (`rg credentials src`,
+`grep -rn .env src`) isn't reading a file, and `cp .env.example .env` doesn't ask while there is no `.env` yet: it would
+wipe an existing file with keys. Running with `--env-file .env` goes through too. Everything else (`rm` on ordinary
+files in the project, fastlane uploads, SQL, commands on a server) is left to Claude Code's normal permissions.
 
 ### Confirming a held call
 

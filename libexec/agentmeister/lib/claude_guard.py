@@ -87,6 +87,27 @@ GIT_SHOWS = {"diff", "difftool", "show", "blame", "annotate", "grep", "cat-file"
 GIT_NAMES_ONLY = {"--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--summary", "-l", "--files-with-matches"}
 # ключи jq со значениями; первый аргумент после них сам фильтр (.key, .env), а не файл
 JQ_VALUES = {"--arg": 2, "--argjson": 2, "--slurpfile": 2, "--rawfile": 2, "--indent": 1, "-L": 1, "-f": 1, "--from-file": 1}
+# У этих команд первое слово без ключа это образец или программа, а не файл. Здесь их ключи со значением: буквы коротких
+# и имена длинных. Если ключа нет в списке, за образец сойдет его значение: это лишний вопрос, а файл не пропустим.
+GREP = ("efABCDdm", {"--regexp", "--file", "--after-context", "--before-context", "--context", "--max-count", "--include",
+                     "--exclude", "--exclude-dir", "--exclude-from", "--binary-files", "--label", "--devices", "--directories"})
+AWK = ("efFv", {"--file", "--source", "--field-separator", "--assign"})
+SED = ("ef", {"--expression", "--file"})
+PATTERN_FIRST = {
+    **dict.fromkeys(("grep", "egrep", "fgrep", "ggrep", "zgrep"), GREP), **dict.fromkeys(("awk", "gawk", "mawk", "nawk"), AWK),
+    "sed": SED, "gsed": SED,
+    "rg": ("efgrjmtABCEMTd", {
+        "--regexp", "--file", "--after-context", "--before-context", "--context", "--max-count", "--glob", "--iglob", "--type",
+        "--type-not", "--type-add", "--type-clear", "--replace", "--threads", "--max-columns", "--max-depth", "--maxdepth",
+        "--encoding", "--sort", "--sortr", "--colors", "--color", "--engine", "--pre", "--pre-glob", "--ignore-file",
+        "--max-filesize", "--path-separator", "--regex-size-limit", "--dfa-size-limit", "--field-context-separator",
+        "--field-match-separator", "--context-separator", "--hostname-bin", "--hyperlink-format"})}
+# с такими ключами образец уже задан (или не нужен), и все слова без ключа это файлы. Длинные имена можно сокращать
+PATTERN_KEYS = ("-e", "-f", "--regexp", "--file", "--files", "--type-list", "--expression", "--source")
+# значения этих ключей называют сами файлы, которые команда прочитает
+FILE_KEYS = {"-f", "--file", "-g", "--glob", "--iglob", "--include"}
+# --env-file отдает переменные запускаемой программе, на экран их не выводит
+ENV_FILE_KEYS = {"--env-file", "--env-file-if-exists"}
 
 
 def enabled():
@@ -397,6 +418,32 @@ def without_heredocs(cmd):
     return "\n".join(out)
 
 
+# текст, в котором > и < ничего не значат: в кавычках или после \\
+QUOTED = r"""'[^']*'|"(?:\\.|[^"\\])*"|\\."""
+REDIRECT = re.compile(rf"""{QUOTED}|(?:(?<!\S)\d+|&)?(<<<|<<-?|<>|[<>]&|<|>>|>\||>)[ \t]*((?:{QUOTED}|[^\s<>'"\\;&|])*)""", re.S)
+
+
+def cut_redirects(segment):
+    """(команда без перенаправлений, [(знак, файл)]). > и < в кавычках остаются текстом: в grep '>' .env файл это .env."""
+    found = []
+
+    def cut(m):
+        if not m.group(1):
+            return m.group(0)
+        found.append((m.group(1), " ".join(words(m.group(2)))))
+        return " "
+    return REDIRECT.sub(cut, segment), found
+
+
+LOST = "?cwd"  # отметка в env: был cd "$X", cd - или popd, и папка, где идет команда, уже неизвестна
+
+
+def absent(path, cwd, env):
+    """Такого файла точно нет: запись в него ничего не сотрет."""
+    full = None if LOST in env else resolve(path, cwd, env)
+    return full is not None and not os.path.lexists(full)
+
+
 def names_secret(word, cwd, env):
     """Файл-секрет, который называет аргумент любой команды (не только READERS), или None. Похожее на код и адреса
     (.key у jq, x.key у node -e, https://…/a.pem) файлом не считаем, если такого файла нет."""
@@ -411,20 +458,55 @@ def names_secret(word, cwd, env):
     if re.search(r"[\s()|;{}\[\]$,\"'=<>]", path) or name.startswith(".") and name not in SECRET_NAMES and \
             not name.startswith(".env."):
         return None
-    return path
+    return None if path == "credentials" else path  # без пути и без такого файла это слово: pytest -k credentials
+
+
+def searched_files(exe, args):
+    """Файлы и маски файлов у grep, rg, sed и awk, без образца. Образец снимаем в конце: ключ -e бывает и после файла."""
+    short, longs = PATTERN_FIRST[exe]
+    files, plain, given, i = [], [], False, 0
+    while i < len(args):
+        w = args[i]
+        i += 1
+        if w == "--":
+            plain += args[i:]
+            break
+        if not w.startswith("-") or w == "-":
+            plain.append(w)
+            continue
+        if w.startswith("--"):
+            name, attached, value = w.partition("=")
+            takes = name in longs and not attached
+        else:
+            at = next((n for n, c in enumerate(w) if n and c in short), None)
+            if at is None:
+                continue
+            name, value = "-" + w[at], w[at + 1:]
+            takes = not value
+        # --type у rg это свой ключ, а не сокращенный --type-list
+        given = given or name in PATTERN_KEYS or name not in longs and any(key.startswith(name) for key in PATTERN_KEYS)
+        # у grep из BSD число после -C не обязательно, и следующее слово может быть уже образцом
+        if takes and i < len(args) and (name not in ("-C", "--context") or args[i].isdigit()):
+            value = args[i]
+            i += 1
+        if name in FILE_KEYS and value:
+            files.append(value)
+    return files + (plain if given else plain[1:])
 
 
 def file_words(ws):
-    """Аргументы, которые могут быть файлами: без цели > и без фильтра jq."""
+    """Аргументы, которые могут быть файлами, из команды без перенаправлений: без образца grep, без фильтра jq."""
     exe, args, out, i = os.path.basename(ws[0]), ws[1:], [], 0
+    if exe in PATTERN_FIRST:
+        return searched_files(exe, args)
     filtered = exe not in ("jq", "yq")
     if exe == "yq" and args[:1] and args[0] in ("e", "eval", "ea", "eval-all"):
         args = args[1:]
     while i < len(args):
         w = args[i]
         i += 1
-        if re.match(r"^(?:\d*|&)>", w):
-            i += bool(re.match(r"^(?:\d*|&)>{1,2}[|&]?$", w))  # имя файла следующим словом
+        if w in ENV_FILE_KEYS:
+            i += 1
         elif exe == "jq" and w in JQ_VALUES:
             filtered = filtered or w in ("-f", "--from-file")
             out += args[i:i + JQ_VALUES[w]]
@@ -464,6 +546,13 @@ def find_parts(ws):
     return paths or ["."], names, commands, "-delete" in args or any(deletes(c) for c in commands)
 
 
+def only_empty(ws):
+    """find возьмет только пустые файлы и папки: -empty до удаления, без отрицания, без скобок и без «или»."""
+    act = next((n for n, w in enumerate(ws) if w == "-delete" or w.startswith(("-exec", "-ok"))), len(ws))
+    return any(w == "-empty" and ws[n - 1] not in ("!", "-not") for n, w in enumerate(ws[:act])) and \
+        not {"-o", "-or", ",", "("} & set(ws)
+
+
 def shown_secret(ws, cwd, env):
     """Файл-секрет, который команда не из READERS покажет или куда-то передаст, или None."""
     exe = os.path.basename(ws[0])
@@ -485,29 +574,47 @@ def shown_secret(ws, cwd, env):
         patch = args[:1] == ["log"] and ({"-p", "-u", "--patch"} & set(args))
         if not args or args[0] not in GIT_SHOWS and not patch or GIT_NAMES_ONLY & set(args):
             return None
+        if args[0] == "grep":
+            return next((w for w in searched_files("grep", args[1:]) if names_secret(w, cwd, env)), None)
         # HEAD:.env это файл из коммита
         return next((w for w in args[1:] if names_secret(w.rpartition(":")[2], cwd, env)), None)
+    if exe == "dotenv":
+        # dotenv -e .env -- next dev отдает переменные команде, а с -p печатает их
+        end = ws.index("--") if "--" in ws else len(ws)
+        if "-p" not in ws[:end]:
+            ws = [w for n, w in enumerate(ws) if n in (0, *range(end, len(ws))) or "-e" not in (w, ws[n - 1])]
     return next((w for w in file_words(ws) if names_secret(w, cwd, env)), None)
 
 
-def check_secrets_cmd(ws, segment, cwd=None, env=None, wide=False):
-    """wide: держать секрет в аргументах любой команды, а не только READERS."""
-    if not ws:
-        return None
-    exe = os.path.basename(ws[0])
+def check_secrets_cmd(segment, cwd, env, wide=False):
+    """segment: команда, где подстановки уже заменены. wide: держать секрет в аргументах любой команды, а не только
+    READERS."""
+    plain, redirects = cut_redirects(segment)
+    ws = strip_env(words(plain))
+    exe = os.path.basename(ws[0]) if ws else ""
     if exe == "security" and len(ws) > 1 and (ws[1] == "dump-keychain" or
                                                (ws[1].startswith("find-") and ("-w" in ws or "-g" in ws))):
         return "secrets-read", tr("пароль из связки ключей попадёт в переписку", "a keychain password would end up in the conversation")
     if exe in READERS:
-        for w in ws[1:]:
-            if not w.startswith("-") and is_secret(w):
-                return "secrets-read", f"{exe} {tilde(os.path.expanduser(w))}: " + tr("содержимое секрета попадёт в переписку",
-                                                                                        "the secret's contents would end up in the conversation")
-    for m in re.finditer(r"<\s*([^\s<>|;&]+)", segment):
-        if is_secret(m.group(1)):
-            return "secrets-read", tr(f"чтение {m.group(1)}: содержимое секрета попадёт в переписку",
-                                      f"reading {m.group(1)}: the secret's contents would end up in the conversation")
-    found = shown_secret(ws, cwd, env or {}) if wide and exe not in READERS else None
+        files = [w for w in file_words(ws) if not w.startswith("-")]
+        # cp .env.example .env и cat .env.example > .env заводят файл. Если он уже есть, прежние ключи пропадут
+        written = files[-1:] if exe == "cp" and len(files) > 1 else []
+        flags = short_flags(ws[1:])
+        kept = written if "n" in flags and not flags & {"f", "t"} else []  # cp -n готовый файл не трогает
+        written = written + [w for sign, w in redirects if sign in (">", ">|", ">&")]
+        lost = next((w for w in written if is_secret(w) and w not in kept and not absent(w, cwd, env)), None)
+        if lost:
+            return "secrets-read", f"{exe} {tilde(os.path.expanduser(lost))}: " + tr(
+                "файл с секретами уже есть, его содержимое сотрется", "the secrets file already exists, its contents would be overwritten")
+        shown = next((w for w in files if is_secret(w) and w not in written), None)
+        if shown:
+            return "secrets-read", f"{exe} {tilde(os.path.expanduser(shown))}: " + tr(
+                "содержимое секрета попадёт в переписку", "the secret's contents would end up in the conversation")
+    source = next((w for sign, w in redirects if sign in ("<", "<>") and is_secret(w)), None)
+    if source:
+        return "secrets-read", tr(f"чтение {source}: содержимое секрета попадёт в переписку",
+                                  f"reading {source}: the secret's contents would end up in the conversation")
+    found = shown_secret(ws, cwd, env) if ws and wide and exe not in READERS else None
     if found:
         return "secrets-read", tr(f"{exe} {found}: содержимое секрета может попасть в переписку или уйти из проекта",
                                   f"{exe} {found}: the secret's contents could end up in the conversation or leave the project")
@@ -551,7 +658,7 @@ def check_secret_delete(ws, cwd, env):
         if secret:
             return "secrets-delete", tr(f"find удалит {secret} — это секрет, восстановить не получится",
                                         f"find deletes {secret}: it's a secret, it can't be restored")
-        targets = [] if names else paths  # с отбором по имени остальные файлы папки целы
+        targets = [] if names or only_empty(ws) else paths  # с отбором по имени остальные файлы папки целы
     elif exe not in DELETERS:
         return None
     for t in targets:
@@ -791,7 +898,7 @@ def check_find(ws, cwd, env, root):
     paths, names, _, deletes = find_parts(ws)
     if not deletes:
         return None
-    if (names or "-empty" in ws) and not within(HOME, root):
+    if (names or only_empty(ws)) and not within(HOME, root):
         paths = [t for t in paths if not within(resolve(t, cwd, env) or "/", root)]
     return check_tree_delete(paths, "find -delete", cwd, env, root)
 
@@ -872,7 +979,8 @@ def scan_bash(cmd, cwd, env, root, depth=0, wide=False):
                     yield from scan_bash(inner, cwd, dict(env), root, depth + 1, wide)
                 masked += [seg[last:start], "$PWD" if PWD_SUB.match(seg[start:end]) else CMD_SUB]
                 last = end
-            raw = words("".join(masked) + seg[last:])
+            text = "".join(masked) + seg[last:]
+            raw = words(text)
             for w in raw:
                 m2 = re.match(r"^([A-Za-z_]\w*)=(.*)$", w)
                 if not m2:
@@ -887,12 +995,14 @@ def scan_bash(cmd, cwd, env, root, depth=0, wide=False):
                     if m2:
                         env[m2.group(1)] = assigned(m2.group(2), cwd, env)
                 continue
-            if ws[0] == "cd" and len(ws) > 1:
-                nxt = resolve(ws[1], cwd, env)
+            if ws[0] in ("cd", "pushd", "popd"):
+                nxt = resolve(ws[1], cwd, env) if len(ws) > 1 and ws[1] != "-" else None
                 if nxt:
                     cwd = env["PWD"] = nxt
+                else:
+                    env[LOST] = "1"
                 continue
-            for found in (check_secret_delete(ws, cwd, env), check_secrets_cmd(ws, seg, cwd, env, wide)):
+            for found in (check_secret_delete(ws, cwd, env), check_secrets_cmd(text, cwd, env, wide)):
                 if found:
                     yield found
             weak = check_protection(ws, seg, cwd, env)
