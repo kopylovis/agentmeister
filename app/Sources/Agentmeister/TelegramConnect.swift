@@ -23,6 +23,8 @@ struct TelegramConnectForm: View {
             TelegramRunView(run: run, l: l, retry: { start(force: run.args.contains("--force")) },
                             force: { start(force: true) }, otherToken: { token = ""; self.run = nil },
                             failed: { reason in problem = reason; self.run = nil }, cancel: cancel, done: done)
+                // у каждой попытки свой отсчет и своя ссылка: без id время первой осталось бы у второй
+                .id(run.id)
         } else {
             tokenStep
         }
