@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,15 +50,24 @@ class Doctor(unittest.TestCase):
             self.assertEqual(doctor.check_codex_mcp(config)[0], "warn")
         run.assert_not_called()
 
-    def doctor_in_fresh_home(self, lang):
+    def doctor_in_fresh_home(self, lang, *agents):
         home = tempfile.mkdtemp(prefix="cm-doctor-")
+        self.addCleanup(shutil.rmtree, home, True)
+        # агенты этого Mac в тест не попадают: в PATH только заглушки из agents
+        programs = os.path.join(home, "bin")
+        os.makedirs(programs)
+        for name in agents:
+            with open(os.path.join(programs, name), "w") as f:
+                f.write("#!/bin/sh\necho 1.0\n")
+            os.chmod(f.name, 0o755)
         # без lang в config язык берется из macOS, тест закрепляет его
         config = os.path.join(home, ".config", "agentmeister", "config")
         os.makedirs(os.path.dirname(config))
         with open(config, "w") as f:
             f.write(f"lang={lang}\n")
         env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=os.path.join(home, ".config"), ZDOTDIR=home,
-                   PYTHONDONTWRITEBYTECODE="1", MNRH_CLAUDE_BIN="/nonexistent/claude")
+                   PYTHONDONTWRITEBYTECODE="1", MNRH_CLAUDE_BIN="/nonexistent/claude",
+                   PATH=programs + ":/usr/bin:/bin:/usr/sbin:/sbin")
         env.pop("MNRH_CLAUDE_HOME", None)
         env.pop("AGENTMEISTER_LANG", None)
         r = subprocess.run([os.path.join(ROOT, "bin", "agentmeister"), "doctor"], env=env, capture_output=True,
@@ -69,16 +79,27 @@ class Doctor(unittest.TestCase):
 
     def test_fresh_home_is_reported_broken(self):
         out = self.doctor_in_fresh_home("ru")
-        self.assertIn("нет /nonexistent/claude в PATH", out)
-        self.assertIn("нет команд", out)
+        self.assertIn("✗ нет /nonexistent/claude в PATH", out)
         self.assertIn("Есть ошибки установки", out)
 
     def test_fresh_home_report_in_english(self):
         out = self.doctor_in_fresh_home("en")
         self.assertIn("/nonexistent/claude isn't in PATH: install Claude Code", out)
-        self.assertIn("missing commands", out)
         self.assertIn("The install has errors", out)
         self.assertNotRegex(out, "[а-яА-ЯёЁ]")
+
+    def test_another_agent_without_claude_code_gets_one_quiet_row(self):
+        out = self.doctor_in_fresh_home("ru", "agy")
+        self.assertIn("- Claude Code не установлен", out)
+        for text in ("в PATH: поставь", "нет команд", "нет хуков", "MCP-сервер", "нет хука перезапуска", "проверка упала"):
+            self.assertNotIn(text, out)
+
+    def test_claude_checks_run_when_claude_is_there(self):
+        with patch.object(doctor, "CLAUDE_BIN", "sh"), patch("setup_cmd.mcp_get", return_value=(False, [])):
+            self.assertEqual(doctor.check_mcp()[0][0], "bad")
+        with patch.object(doctor, "CLAUDE_BIN", "/nonexistent/claude"):
+            self.assertEqual([check() for check in doctor.CHECKS if hasattr(check, "__wrapped__")], [[]] * 5)
+        self.assertEqual(doctor.check_mcp.__name__, "check_mcp")
 
 
 class ItermHooks(unittest.TestCase):

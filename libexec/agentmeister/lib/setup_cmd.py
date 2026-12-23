@@ -26,6 +26,8 @@ OLD_MCP_NAMES = ("mnrh", "claudemeister")
 ZSH_MARKERS = ("share/agentmeister/restart.zsh", "share/claudemeister/restart.zsh", "share/mnrh/restart.zsh")
 ZSHRC = os.path.join(os.environ.get("ZDOTDIR") or HOME, ".zshrc")
 CODEX_SETUP = "agentmeister --harness codex setup"
+# Шаги для самого Claude Code. Остальные (уведомления, прокси, promptsill) нужны и тем, у кого только Codex или другой агент
+NEED_CLAUDE = {"commands", "hooks", "mcp"}
 
 
 # Файл команды наш, если вызывает agentmeister или его прежние имена. Свою /todo.md или /ask.md пользователя
@@ -323,14 +325,14 @@ def setup(args):
     opts = setup_args(args)
     if opts is None:
         return 2
-    if not shutil.which(CLAUDE_BIN):
+    want = opts["steps"] or set(setup_steps.IDS)
+    if not shutil.which(CLAUDE_BIN) and (opts["remove"] or want & NEED_CLAUDE):
         # без claude не зарегистрировать MCP-сервер, а setup бросил бы работу на полпути с traceback
         print(tr(f"Не нашел {CLAUDE_BIN} в PATH. Для установки Claude Code запусти agentmeister --harness claude install. "
                  f"Для Codex запусти {CODEX_SETUP}.",
                  f"{CLAUDE_BIN} isn't in PATH. To install Claude Code, run agentmeister --harness claude install. "
                  f"For Codex, run {CODEX_SETUP}."), file=sys.stderr)
         return 1
-    want = opts["steps"] or set(setup_steps.IDS)
     try:
         legacy_names = configure_mcp(opts["remove"]) if opts["remove"] or "mcp" in want else []
     except (OSError, ValueError, subprocess.CalledProcessError):
@@ -356,7 +358,8 @@ def setup(args):
         return 0 if hooks else 1
     # что сделано, узнаем до записи: по /restart.md без файла состояния current() считает старые шаги сделанными
     done, skipped = setup_steps.current()
-    os.makedirs(os.path.dirname(COMMAND_FILE), exist_ok=True)
+    if "commands" in want:
+        os.makedirs(COMMANDS, exist_ok=True)
     if os.path.exists(OLD_FORGET_FILE):
         os.remove(OLD_FORGET_FILE)
     pages = [(COMMAND_FILE, SLASH), (FORGET_FILE, FORGET_SLASH), (FRESH_FILE, FRESH_SLASH), (SLIM_FILE, SLIM_SLASH)] + \
@@ -408,8 +411,9 @@ def setup(args):
                         f"Поставь его: brew install kopylovis/tap/agentmeister или make install в {tilde(ROOT)}",
                         f"agentmeister isn't in PATH, and /restart, /todo and other commands call it by name. "
                         f"Install it: brew install kopylovis/tap/agentmeister or make install in {tilde(ROOT)}"))
-    print(tr("Настройки Claude Code подхватятся при запуске новой сессии или перезапуске открытой.",
-             "Claude Code picks up the settings in a new session or after restarting an open one."))
-    print(tr(f"Для Codex запусти {CODEX_SETUP}, затем подтверди хуки через /hooks.",
-             f"For Codex run {CODEX_SETUP}, then approve the hooks with /hooks."))
+    if want & NEED_CLAUDE:
+        print(tr("Настройки Claude Code подхватятся при запуске новой сессии или перезапуске открытой.",
+                 "Claude Code picks up the settings in a new session or after restarting an open one."))
+        print(tr(f"Для Codex запусти {CODEX_SETUP}, затем подтверди хуки через /hooks.",
+                 f"For Codex run {CODEX_SETUP}, then approve the hooks with /hooks."))
     return 1 if "failed" in results.values() else 0

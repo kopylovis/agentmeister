@@ -346,6 +346,18 @@ class Setup(unittest.TestCase):
             flags = [line for line in out.splitlines() if line.startswith(("True", "False"))]
             self.assertEqual(flags, ["False False", "True", "True False"])
 
+    def test_steps_for_other_agents_work_without_claude_code(self):
+        out, _ = sandbox({}, """
+            import os, notify, setup_cmd as s
+            s.CLAUDE_BIN = "/nonexistent/claude"
+            notify.ensure_app = lambda: True
+            print(s.setup(["--steps", "notify-app"]), os.path.exists(s.COMMANDS))
+            print(s.setup(["--steps", "notify-app,mcp"]))
+        """)
+        self.assertIn("приложение уведомлений", out)
+        self.assertNotIn("Настройки Claude Code", out)
+        self.assertEqual(out.splitlines()[-2:], ["0 False", "1"])
+
     def test_remove_says_when_the_hooks_stayed(self):
         out, after = sandbox({SETTINGS: "{oops"}, """
             import setup_cmd as s

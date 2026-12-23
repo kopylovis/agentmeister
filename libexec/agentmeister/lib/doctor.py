@@ -1,4 +1,5 @@
 """agentmeister doctor: одной командой проверить, что все части agentmeister на месте и работают."""
+import functools
 import json
 import os
 import shlex
@@ -34,6 +35,21 @@ def version():
         return "?"
 
 
+def other_agents():
+    """Есть ли на этом Mac другой агент: тогда Claude Code человеку может быть и не нужен."""
+    import agy_harness
+    import ori_harness
+    return any(harness.executable() for harness in (codex_harness, agy_harness, ori_harness))
+
+
+def needs_claude(check):
+    """Проверка того, что setup ставит в Claude Code. Без него проверять нечего, про сам Claude Code говорит check_install."""
+    @functools.wraps(check)
+    def wrapped():
+        return check() if shutil.which(CLAUDE_BIN) else []
+    return wrapped
+
+
 def check_install():
     where = "Homebrew" if any(f"/Cellar/{name}/" in ROOT + "/" for name in ("agentmeister", "claudemeister")) \
         else tr(f"из папки {tilde(ROOT)}", f"from {tilde(ROOT)}")
@@ -46,6 +62,8 @@ def check_install():
         rows.append(("warn", tr("настройки лежат в ~/.config/mnrh, старой папке: agentmeister migrate в обычном терминале перенесет их",
                                 "settings are in ~/.config/mnrh, the old folder: agentmeister migrate in a regular terminal moves them")))
     claude = shutil.which(CLAUDE_BIN)
+    if not claude and other_agents():
+        return rows + [("off", tr("Claude Code не установлен", "Claude Code isn't installed"))]
     if not claude:
         return rows + [("bad", tr(f"нет {CLAUDE_BIN} в PATH: поставь Claude Code",
                                   f"{CLAUDE_BIN} isn't in PATH: install Claude Code"))]
@@ -54,6 +72,7 @@ def check_install():
     return rows
 
 
+@needs_claude
 def check_commands():
     import setup_cmd
     from slash import EXTRA_SLASH, FORGET_SLASH, FRESH_SLASH, SLASH, SLIM_SLASH
@@ -81,6 +100,7 @@ def check_commands():
                       f"commands /restart, /forget and {len(pages) - 2} more in place"))]
 
 
+@needs_claude
 def check_settings():
     try:
         settings = claude_settings.load()
@@ -142,6 +162,7 @@ def iterm_rows(settings):
                         f"iTerm2 hooks are old and call {', '.join(map(tilde, sorted(old)))}. They still work. {fix}"))]
 
 
+@needs_claude
 def check_iterm():
     try:
         return iterm_rows(claude_settings.load())
@@ -149,6 +170,7 @@ def check_iterm():
         return []  # битый settings.json уже показал check_settings
 
 
+@needs_claude
 def check_mcp():
     import setup_cmd
     from mcp_server import MCP_NAME
@@ -174,6 +196,7 @@ def check_mcp():
     return rows
 
 
+@needs_claude
 def check_zsh():
     import setup_cmd
     lines = setup_cmd.zshrc_lines()
@@ -432,8 +455,8 @@ def check_notify():
         return [("ok", tr("уведомления выключены (agentmeister notify on)", "notifications off (agentmeister notify on)"))]
     if os.path.isdir(notify.AGENT.app):
         return [("ok", tr(f"уведомления: {tilde(notify.AGENT.app)}", f"notifications: {tilde(notify.AGENT.app)}"))]
-    return [("bad", tr("уведомления включены, но приложения нет: agentmeister setup соберет его (нужен swiftc)",
-                       "notifications are on, but the app is missing: agentmeister setup builds it (needs swiftc)"))]
+    return [("bad", tr("уведомления включены, но приложения нет: agentmeister setup --steps notify-app соберет его (нужен swiftc)",
+                       "notifications are on, but the app is missing: agentmeister setup --steps notify-app builds it (needs swiftc)"))]
 
 
 def check_proxy():
