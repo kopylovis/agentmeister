@@ -115,6 +115,24 @@ struct TrafficUsage: View {
     }
 }
 
+extension TrafficRoute {
+    /// Лимит в байтах из поля в ГБ, nil, если это не число. Точка и запятая обе десятичные: разбор по языку прочитал бы
+    /// "1.5" на русском как 1. commaGroups: на этом языке и регионе запятая разделяет тысячи (en_US, но не en_RU). Тогда
+    /// "1,000" и "12,500.5" с группами ровно по три цифры это тысячи, а "0,500" остается половиной. Пробел между
+    /// группами ("1 000", так пишут по-русски) десятичным не бывает, его читаем везде.
+    static func limit(_ text: String, commaGroups: Bool) -> Int64? {
+        var number = text.trimmingCharacters(in: .whitespaces)
+        if number.range(of: #"^\d{1,3}(\s\d{3})+([.,]\d+)?$"#, options: .regularExpression) != nil {
+            number.removeAll(where: \.isWhitespace)
+        } else if commaGroups, number.range(of: #"^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$"#, options: .regularExpression) != nil {
+            number = number.replacingOccurrences(of: ",", with: "")
+        }
+        guard let value = Double(number.replacingOccurrences(of: ",", with: ".")),
+              value.isFinite, value >= 1e-9, value <= 1_000_000 else { return nil }
+        return Int64((value * 1e9).rounded())
+    }
+}
+
 private struct TrafficLimitSheet: View {
     @Environment(\.dismiss) private var dismiss
     let route: TrafficRoute
@@ -135,10 +153,13 @@ private struct TrafficLimitSheet: View {
     }
 
     private var bytes: Int64? {
-        guard on else { return 0 }
-        guard let value = Double(amount.replacingOccurrences(of: ",", with: ".")),
-              value.isFinite, value >= 1e-9, value <= 1_000_000 else { return nil }
-        return Int64((value * 1e9).rounded())
+        on ? TrafficRoute.limit(amount, commaGroups: l.locale.groupingSeparator == ",") : 0
+    }
+
+    /// Как понято число в поле: по нему видно, что "1,000" это тысяча, а не один.
+    private var meaning: String {
+        guard let bytes else { return l.t("Нужно число больше 0, не больше 1000000", "Needs a number above 0, up to 1000000") }
+        return l.t("\(l.trafficBytes(bytes)) в месяц", "\(l.trafficBytes(bytes)) a month")
     }
 
     var body: some View {
@@ -146,9 +167,12 @@ private struct TrafficLimitSheet: View {
             Text(l.t("Лимит ", "Limit for ") + route.name).font(.system(size: 19, weight: .semibold))
             HStack { Text(l.t("Месячный лимит", "Monthly limit")); Spacer()
                 HeaderSwitch(label: l.t("Месячный лимит", "Monthly limit"), on: on) { on = $0 } }
-            HStack { Text(l.t("Объем", "Allowance")); Spacer()
-                TextField("10", text: $amount).multilineTextAlignment(.trailing).frame(width: 88)
-                Text(l.t("ГБ", "GB")).foregroundStyle(Ink.muted) }.disabled(!on)
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack { Text(l.t("Объем", "Allowance")); Spacer()
+                    TextField("10", text: $amount).multilineTextAlignment(.trailing).frame(width: 88)
+                    Text(l.t("ГБ", "GB")).foregroundStyle(Ink.muted) }.disabled(!on)
+                if on { Text(meaning).font(.system(size: 11)).foregroundStyle(bytes == nil ? Ink.red : Ink.faint) }
+            }
             Divider()
             HStack { Text(l.t("Расход за месяц", "Used this month")); Spacer(); Text(l.trafficBytes(route.month)) }
             Text(l.t("Когда прием и отправка вместе достигнут лимита, соединения этого маршрута закроются. Счетчик обнуляется первого числа.",
