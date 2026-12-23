@@ -63,7 +63,8 @@ window, and starts an empty one, with no reply from Claude, from scratch. After 
 asks which sessions to reopen. After a normal quit the tabs open without asking.
 
 A session that is open in another window (iTerm2, Terminal, a second Agentmeister) is not resumed, and the app shows a
-warning. A second Claude on the same conversation would mix up the replies of both.
+warning. A second Claude on the same conversation would mix up the replies of both. If the agent in a tab has exited and
+you open its session again, it continues in that tab.
 
 ### Restarting from a tab
 
