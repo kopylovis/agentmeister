@@ -590,19 +590,19 @@ def pending_tool(transcript, name, tail=262144):
     return None
 
 
-def pending_call(transcript, tail=262144):
-    """(имя, input) последнего вызова инструмента в конце переписки, на который еще нет ответа: его и ждет запрос
-    разрешения. None, если такого нет."""
+def pending_calls(transcript, tail=262144):
+    """[(имя, input)] вызовов из последнего сообщения агента, на которые еще нет ответа, по порядку. Claude часто
+    отправляет несколько вызовов сразу, каждый своей строкой с тем же id сообщения, а разрешение спрашивает по очереди."""
     if not isinstance(transcript, str) or not transcript:
-        return None
+        return []
     try:
         with open(transcript, "rb") as f:
             f.seek(0, os.SEEK_END)
             f.seek(max(0, f.tell() - tail))
             lines = f.read().split(b"\n")
     except OSError:
-        return None
-    answered = set()
+        return []
+    answered, calls, last = set(), [], None
     for line in reversed(lines):
         if b'"tool_use"' not in line and b'"tool_result"' not in line:
             continue
@@ -610,37 +610,58 @@ def pending_call(transcript, tail=262144):
             d = json.loads(line)
         except ValueError:
             continue
-        content = d.get("message", {}).get("content") if isinstance(d, dict) else None
+        message = d.get("message") if isinstance(d, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
         for part in reversed(content if isinstance(content, list) else []):
             if not isinstance(part, dict):
                 continue
             if part.get("type") == "tool_result":
                 answered.add(part.get("tool_use_id"))
-            elif part.get("type") == "tool_use" and part.get("id") not in answered and isinstance(part.get("name"), str):
-                inp = part.get("input")
-                return part["name"], inp if isinstance(inp, dict) else {}
-    return None
+            elif part.get("type") == "tool_use" and isinstance(part.get("name"), str):
+                if last and message.get("id") != last[0]:
+                    return calls[::-1]
+                last = (message.get("id"),)
+                if part.get("id") not in answered:
+                    inp = part.get("input")
+                    calls.append((part["name"], inp if isinstance(inp, dict) else {}))
+    return calls[::-1]
 
 
 SUBAGENT_TOOLS = ("Agent", "Task")
 
 
-def subagent_call(transcript):
-    """Ожидающий вызов в переписке субагента. Claude Code пишет ее рядом с главной, в <сессия>/subagents/. Субагентов
-    может работать несколько: разрешения ждет тот, чья переписка менялась последней, ведь его вызов записан только что."""
+def subagent_calls(transcript, tool=""):
+    """Ожидающие вызовы в переписке субагента, с tool только этого инструмента. Claude Code пишет ее рядом с главной, в
+    <сессия>/subagents/. Субагентов может работать несколько: разрешения ждет тот, чья переписка менялась последней,
+    ведь его вызов записан только что."""
     if not isinstance(transcript, str) or not transcript.endswith(".jsonl"):
-        return None
+        return []
     folder = os.path.join(transcript[: -len(".jsonl")], "subagents")
     try:
         files = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith("agent-") and n.endswith(".jsonl")]
         files.sort(key=os.path.getmtime, reverse=True)
     except OSError:
-        return None
+        return []
     for path in files[:8]:
-        call = pending_call(path)
-        if call and call[0] not in SUBAGENT_TOOLS:
-            return call
-    return None
+        calls = [c for c in pending_calls(path) if c[0] not in SUBAGENT_TOOLS and tool in ("", c[0])]
+        if calls:
+            return calls
+    return []
+
+
+def asked_calls(transcript, tool=""):
+    """Вызовы, о которых может быть запрос разрешения: первым тот, о котором Claude Code спрашивает сейчас, за ним
+    остальные такие же. tool: инструмент из текста уведомления, пусто, если Claude Code его не назвал. Если очередь дошла
+    до вызова субагента, разрешение просит инструмент внутри него."""
+    calls = pending_calls(transcript)
+    for i, (name, _) in enumerate(calls):
+        if name in SUBAGENT_TOOLS:
+            inner = subagent_calls(transcript, tool)
+            if inner:
+                return inner
+        elif tool in ("", name):
+            return [c for c in calls[i:] if c[0] not in SUBAGENT_TOOLS and tool in ("", c[0])]
+    return []
 
 
 def describe_call(name, inp, full=False):
@@ -789,13 +810,9 @@ def message_for(payload, st, codex=False, text=plain):
         transcript = payload.get("transcript_path")
         full = text is full_text
         # Claude Code бывает пишет просто "Claude needs your permission", без инструмента: тогда он берется из
-        # ожидающего вызова в переписке. Если там висит вызов субагента, разрешение просит инструмент внутри него.
-        call = pending_call(transcript)
-        if call and call[0] in SUBAGENT_TOOLS:
-            call = subagent_call(transcript)
-        if call and tool and call[0] != tool:
-            call = None
-        tool = tool or (call[0] if call else "")
+        # ожидающего вызова в переписке
+        calls = asked_calls(transcript, tool)
+        tool = tool or (calls[0][0] if calls else "")
         # вопрос и план Claude Code тоже проводит через запрос разрешения на инструмент, но это не разрешение
         # в ленту Tossling и ntfy (text=full_text) уходят все вопросы с вариантами и сам план, в баннер коротко
         if tool == "AskUserQuestion":
@@ -804,10 +821,13 @@ def message_for(payload, st, codex=False, text=plain):
         if tool == "ExitPlanMode":
             plan = pending_plan(transcript) if full else None
             return tr("Нужно одобрить план", "Plan needs approval"), text(plan or "") or tr("Claude предлагает план", "Claude proposes a plan")
-        if call:
+        if calls:
             # в баннере команду не чистим от Markdown, как остальной текст: _ и | в ней значимы
-            said = describe_call(*call, full=full)
-            return tr("Нужно разрешение", "Permission needed"), text(said) if full else oneline(said)
+            said = describe_call(*calls[0], full=full)
+            more = tr(f" (и еще {len(calls) - 1})", f" (+{len(calls) - 1} more)") if len(calls) > 1 else ""
+            if full:
+                return tr("Нужно разрешение", "Permission needed"), text(said + ("\n\n" + more.strip() if more else ""))
+            return tr("Нужно разрешение", "Permission needed"), oneline(said, 180 - len(more)) + more
         return tr("Нужно разрешение", "Permission needed"), (tool or text(msg))
     if kind in ("elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"):
         return tr("Нужен ответ", "Answer needed"), text(msg) or tr("Claude задаёт вопрос", "Claude has a question")
