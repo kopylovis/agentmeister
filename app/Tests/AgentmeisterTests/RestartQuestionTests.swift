@@ -12,7 +12,13 @@ private let ru = L("ru")
         return TerminalTab(spec: spec)
     }
 
-    @Test func nothingChangesWithoutConsent() {
+    /// Вопрос открывается после нынешнего события: ждем, пока его зададут.
+    private func wait(_ done: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(10)
+        while !done(), Date() < end { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test func nothingChangesWithoutConsent() async throws {
         let real = TerminalTab.confirm
         defer { TerminalTab.confirm = real }
         var asked: [String] = []
@@ -25,18 +31,107 @@ private let ru = L("ru")
         tab.askStrict()
         tab.askDirect()
         tab.askRemoteControl()
+        try await wait { asked.count == 6 }
         #expect(asked.count == 6 && tab.spec == before && tab.running == running && tab.pendingRestart == nil)
     }
 
-    @Test func aTabWaitingForTheUpdateIsNotAskedAgain() {
+    @Test func aTabWaitingForTheUpdateIsNotAskedAgain() async throws {
         let real = TerminalTab.confirm
         defer { TerminalTab.confirm = real }
-        var asked = 0
-        TerminalTab.confirm = { _ in asked += 1; return false }
+        var asked: [String] = []
+        TerminalTab.confirm = { asked.append($0.title); return false }
         let tab = tab(agent: .claude)
         tab.pendingRestart = PendingRestart()
         tab.askRestart()
-        #expect(asked == 0)
+        tab.askStrict()
+        try await wait { !asked.isEmpty }
+        #expect(asked.count == 1 && asked[0].contains("p") && !asked[0].contains("Перезапустить") && !asked[0].contains("Restart"))
+    }
+
+    /// Вопрос из меню открывался внутри блока главной очереди, и до ответа она стояла: терминалы не рисовались, а
+    /// запросы с телефона ждали.
+    @Test func mainQueueRunsWhileTheQuestionIsOpen() async throws {
+        let real = TerminalTab.confirm
+        defer { TerminalTab.confirm = real }
+        var alive: Bool?
+        TerminalTab.confirm = { _ in
+            var ran = false
+            DispatchQueue.main.async { ran = true }
+            let end = Date().addingTimeInterval(2)
+            while !ran, Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+            alive = ran
+            return false
+        }
+        let tab = tab(direct: true)
+        DispatchQueue.main.async { tab.askProxy() }
+        try await wait { alive != nil }
+        #expect(alive == true)
+    }
+
+    /// Вопрос обещал, что ничего не прервется, а агента тем временем попросили с телефона: спрашиваем еще раз.
+    @Test func workStartedDuringTheQuestionIsNamed() {
+        let server = RunningWork(commands: ["npm run dev"]), busy = RunningWork(answering: true, commands: ["npm run dev"])
+        var asked: [RunningWork] = []
+        #expect(RunningWork.agreed(to: server, now: { busy }) { asked.append($0); return true } && asked == [server, busy])
+        // отказаться можно и во второй раз
+        #expect(!RunningWork.agreed(to: server, now: { busy }) { $0 == server })
+        // то, что успело закончиться, не мешает
+        asked = []
+        #expect(RunningWork.agreed(to: busy, now: { RunningWork() }) { asked.append($0); return true } && asked == [busy])
+        // цикл в терминале, где команда каждый раз другая: двух согласий хватает, вкладку можно закрыть
+        var step = 0
+        asked = []
+        #expect(RunningWork.agreed(to: server, now: { step += 1; return RunningWork(commands: ["sleep \(step)"]) }) { asked.append($0); return true })
+        #expect(asked.count == 2)
+    }
+
+    /// Агент открыл несколько ссылок подряд, и вопросы легли бы друг на друга: следующий ждет ответа на прежний.
+    @Test func questionsOpenOneAtATime() async throws {
+        var (order, open, most) = ([Int](), 0, 0)
+        func ask(_ n: Int) {
+            Question.later {
+                open += 1
+                most = max(most, open)
+                // следующий задают, пока этот на экране
+                if n < 2 { ask(n + 1) }
+                let end = Date().addingTimeInterval(0.1)
+                while Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+                open -= 1
+                order.append(n)
+            }
+        }
+        ask(0)
+        try await wait { order.count == 3 }
+        #expect(order == [0, 1, 2] && most == 1)
+    }
+
+    /// Вкладка подзадачи, где главный агент свободен, а сервер идет: крестик спрашивает и называет его.
+    @Test func closingATabNamesItsServer() async throws {
+        let real = TerminalTab.confirm
+        defer { TerminalTab.confirm = real }
+        var asked: [String] = [], agree = false
+        TerminalTab.confirm = { asked.append($0.text); return agree }
+        let workspace = Workspace()
+        let tabs = (0..<2).map { _ in TerminalTab(spec: LaunchSpec(projectName: "p", projectPath: "/tmp", demoScreen: "/dev/null")) }
+        defer { tabs.forEach { $0.terminate() } }
+        tabs[1].spec.parent = tabs[0].id
+        workspace.tabs = tabs
+        let server = BackgroundShell(id: "s", description: "", command: "npm run dev", output: nil, started: Date(), status: nil, exitCode: nil, finishedAt: nil)
+        for tab in tabs { tab.status = "idle" }
+        tabs[1].shells = [server]
+        workspace.closeAsking(tabs[1].id)
+        try await wait { !asked.isEmpty }
+        #expect(asked.count == 1 && asked[0].contains("npm run dev") && workspace.tabs.count == 2)
+        // ⌘W дважды: закрытую вкладку второй раз не спрашивают
+        agree = true
+        workspace.closeAsking(tabs[1].id)
+        workspace.closeAsking(tabs[1].id)
+        try await wait { workspace.tabs.count == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(asked.count == 2 && workspace.tabs.map(\.id) == [tabs[0].id])
+        // останавливать нечего: закрывается сразу
+        workspace.closeAsking(tabs[0].id)
+        #expect(asked.count == 2 && workspace.tabs.isEmpty)
     }
 
     @Test func questionSaysWhatStopsAndWhereTheTrafficGoes() {

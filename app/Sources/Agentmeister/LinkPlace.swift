@@ -143,7 +143,7 @@ enum ChromeProfile {
                     let alert = NSAlert()
                     alert.messageText = L(ProxyBrowser.shared.lang).t("Proxy не поднялся", "The proxy didn't start")
                     alert.informativeText = problem
-                    alert.runModal()
+                    Question.later { alert.runModal() }
                     return
                 }
                 watch(path)
@@ -200,15 +200,28 @@ enum ChromeProfile {
     private static func launchChecked(_ app: URL, link: URL?, path: String, proxyPort: Int?, identity: BrowserIdentity,
                                       clean: Bool) {
         let want = Launch(proxyPort: proxyPort, zone: identity.zone, language: identity.language)
-        guard let pid = runningPid(path) else {
+        func outdated() -> (pid: pid_t, had: Launch?)? {
+            guard let pid = runningPid(path) else { return nil }
+            let had = (try? Data(contentsOf: URL(fileURLWithPath: stampPath(path)))).flatMap { try? JSONDecoder().decode(Launch.self, from: $0) }
+            return stale(had: had, want: want) ? (pid, had) : nil
+        }
+        guard outdated() != nil else {
             launch(app, link: link, dir: path, want: want, identity: identity, clean: clean)
             return
         }
-        let had = (try? Data(contentsOf: URL(fileURLWithPath: stampPath(path)))).flatMap { try? JSONDecoder().decode(Launch.self, from: $0) }
-        guard stale(had: had, want: want) else {
-            launch(app, link: link, dir: path, want: want, identity: identity, clean: clean)
-            return
+        // ссылку мог открыть агент, пока у Mac никого нет: вопрос не должен останавливать остальное
+        Question.later {
+            // пока ссылка ждала прежнего вопроса, профиль уже могли перезапустить
+            guard let (pid, had) = outdated() else {
+                launch(app, link: link, dir: path, want: want, identity: identity, clean: clean)
+                return
+            }
+            askRestart(app, link: link, path: path, pid: pid, had: had, want: want, identity: identity, clean: clean)
         }
+    }
+
+    private static func askRestart(_ app: URL, link: URL?, path: String, pid: pid_t, had: Launch?, want: Launch,
+                                   identity: BrowserIdentity, clean: Bool) {
         let l = L(ProxyBrowser.shared.lang)
         let alert = NSAlert()
         alert.messageText = l.t("Профиль \(name) запущен с прежними настройками", "The \(name) profile is running with old settings")

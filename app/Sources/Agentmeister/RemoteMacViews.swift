@@ -807,7 +807,7 @@ struct RemoteTabToggles: View {
 
     /// Строгий режим перезапускает сессию, поэтому сначала вопрос, когда меню или палитра уже закрылись.
     static func askStrict(_ tab: RemoteTab, _ l: L) {
-        DispatchQueue.main.async {
+        Question.later {
             guard TerminalTab.confirm(.remoteStrict(tab, l)) else { return }
             RemoteMacMode.shared.perform { try await $0.set(tab.id, strict: !tab.strict) }
         }

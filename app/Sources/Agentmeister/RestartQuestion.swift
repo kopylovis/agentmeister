@@ -19,7 +19,7 @@ extension Question {
     @MainActor
     init(_ change: RestartChange, tab: TerminalTab, proxy: AppState.Proxy?, work: RunningWork, l: L) {
         let spec = tab.spec
-        let update = change == .restart && TerminalTab.restartUpdates && spec.agent == .claude && spec.utility == nil
+        let update = tab.waitsForAgent(change)
         var lines: [String] = []
         var (button, destructive, cancel) = (l.t("Перезапустить", "Restart"), false, String?.none)
         let title: String
@@ -55,8 +55,7 @@ extension Question {
             lines.append(l.t("Сначала обновится Claude Code, вкладка перезапустится, когда агент освободится.",
                              "Claude Code updates first, and the tab restarts once the agent is free."))
         }
-        let running = update ? RunningWork(agents: work.agents, commands: work.commands) : work
-        if !running.isEmpty { lines.append(running.text(l) + " " + l.t("Все это остановится.", "All of it stops.")) }
+        if !work.isEmpty { lines.append(work.text(l) + " " + l.t("Все это остановится.", "All of it stops.")) }
         lines.append(spec.utility != nil ? l.t("Команда запустится заново.", "The command runs again.")
                      : spec.terminal ? l.t("Терминал откроется заново в той же папке.", "The terminal opens again in the same folder.")
                      : spec.agent == .agy && tab.sessionId == nil ? l.t("Откроется новая сессия Antigravity.", "A new Antigravity session opens.")
@@ -85,38 +84,45 @@ extension TerminalTab {
     /// Задать вопрос. Тесты подставляют свой ответ.
     static var confirm: (Question) -> Bool = { $0.ask() }
 
-    private func confirmed(_ change: RestartChange) -> Bool {
-        let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
-        return Self.confirm(Question(change, tab: self, proxy: Backend.main?.state.proxy, work: RunningWork(self), l: l))
+    /// Перезапуск с обновлением останавливает не посреди ответа, а когда агент освободится (PendingRestart).
+    func waitsForAgent(_ change: RestartChange) -> Bool {
+        change == .restart && Self.restartUpdates && spec.agent == .claude && spec.utility == nil
+    }
+
+    private func stops(by change: RestartChange) -> RunningWork {
+        var work = RunningWork(self)
+        if waitsForAgent(change) { work.answering = false }
+        return work
+    }
+
+    /// Спросить и, если согласились, сделать. Отсюда идут все вопросы о вкладке: из кнопок, меню, палитры и баннеров.
+    private func ask(_ change: RestartChange, then act: @escaping @MainActor () -> Void) {
+        Question.later {
+            // вкладку закрыли, или она уже ждет обновления, и об этом говорит баннер
+            guard !self.closed, change != .restart || self.pendingRestart == nil else { return }
+            let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
+            let agreed = RunningWork.agreed(to: self.stops(by: change), now: { self.stops(by: change) }) {
+                Self.confirm(Question(change, tab: self, proxy: Backend.main?.state.proxy, work: $0, l: l))
+            }
+            if agreed, !self.closed { act() }
+        }
     }
 
     /// Перезапуск по кнопке, из меню, по ⌘R и из палитры: всегда после вопроса.
-    func askRestart() {
-        // вкладка уже ждет обновления, и об этом говорит баннер
-        guard pendingRestart == nil, confirmed(.restart) else { return }
-        restartPreferred()
-    }
+    func askRestart() { ask(.restart) { self.restartPreferred() } }
 
-    func askProxy() {
-        if confirmed(.proxy) { switchRoute(direct: false) }
-    }
+    func askProxy() { ask(.proxy) { self.switchRoute(direct: false) } }
 
     /// Мимо proxy.
-    func askDirect() {
-        if confirmed(.direct) { switchRoute(direct: true) }
-    }
+    func askDirect() { ask(.direct) { self.switchRoute(direct: true) } }
 
     /// Перезапустить, чтобы Remote Control переключился сейчас. Отказ: переключится при следующем запуске.
-    func askRemoteControl() {
-        if confirmed(.remoteControl(spec.remoteControl)) { restart() }
-    }
+    func askRemoteControl() { ask(.remoteControl(spec.remoteControl)) { self.restart() } }
 
-    func askSubscription(_ name: String?) {
-        if confirmed(.subscription(name)) { switchSubscription(name) }
-    }
+    func askSubscription(_ name: String?) { ask(.subscription(name)) { self.switchSubscription(name) } }
 
     func askStrict() {
         let on = !spec.strict
-        if confirmed(.strict(on)) { switchStrict(to: on) }
+        ask(.strict(on)) { self.switchStrict(to: on) }
     }
 }

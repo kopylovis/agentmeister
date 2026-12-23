@@ -911,7 +911,7 @@ final class Backend: ObservableObject {
         // без окна (приложение в строке меню, команда из панели) отдельным окном, иначе ошибка пропала бы молча
         guard let window = NSApp.keyWindow ?? NSApp.mainWindow else {
             NSApp.activate()
-            alert.runModal()
+            Question.later { alert.runModal() }
             return
         }
         alert.beginSheetModal(for: window)

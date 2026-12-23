@@ -556,7 +556,7 @@ struct TabMenu: View {
         if tab.spec.utility == nil {
             Button {
                 // напрямую только после вопроса: proxy снимается с той же сессии
-                DispatchQueue.main.async { if tab.spec.proxied { tab.askDirect() } else { tab.askProxy() } }
+                if tab.spec.proxied { tab.askDirect() } else { tab.askProxy() }
             } label: {
                 Text(tab.spec.proxied ? l.t("Перейти напрямую", "Switch to direct") : l.t("Перейти на proxy", "Switch to proxy"))
                 Text(tab.spec.agent == .agy ? l.t("новая сессия Antigravity", "new Antigravity session")
@@ -564,7 +564,7 @@ struct TabMenu: View {
             }
             SubscriptionSwitchMenu(tab: tab)
             if tab.spec.proxied && tab.spec.agent == .claude && !tab.spec.terminal {
-                Toggle(isOn: Binding(get: { tab.spec.strict }, set: { _ in DispatchQueue.main.async { tab.askStrict() } })) {
+                Toggle(isOn: Binding(get: { tab.spec.strict }, set: { _ in tab.askStrict() })) {
                     Text(l.t("Строгий режим", "Strict mode"))
                     Text(l.t("перезапуск той же сессии", "restarts the same session"))
                 }

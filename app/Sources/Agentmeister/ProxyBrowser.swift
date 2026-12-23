@@ -755,7 +755,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
         alert.informativeText = url.absoluteString
         alert.addButton(withTitle: l.t("Отмена", "Cancel"))
         alert.addButton(withTitle: l.t("Открыть", "Open"))
-        if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(url) }
+        if await Question.answer(alert) == .alertSecondButtonReturn { NSWorkspace.shared.open(url) }
         return .cancel
     }
 

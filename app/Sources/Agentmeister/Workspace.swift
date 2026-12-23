@@ -442,9 +442,13 @@ final class Workspace: ObservableObject {
     /// как при выходе (AppDelegate.confirmQuit). Закрытие с телефона и /exit идут в close без вопроса.
     func closeAsking(_ id: UUID?) {
         guard let id, let tab = tabs.first(where: { $0.id == id }) else { return }
-        let work = RunningWork(tab)
-        if !Demo.active, !work.isEmpty, !AppDelegate.confirmClose(tab, work) { return }
-        close(id)
+        guard !Demo.active, !RunningWork(tab).isEmpty else { return close(id) }
+        Question.later {
+            // вопрос мог ждать ответа на прежний, а вкладку за это время закрыли или работа в ней кончилась
+            guard !tab.closed else { return }
+            let work = RunningWork(tab)
+            if work.isEmpty || RunningWork.agreed(to: work, now: { RunningWork(tab) }, ask: { AppDelegate.confirmClose(tab, $0) }) { self.close(id) }
+        }
     }
 
     func close(_ id: UUID?) {
