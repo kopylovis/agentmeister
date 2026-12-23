@@ -544,9 +544,13 @@ struct OnboardingView: View {
                 ProgressView().controlSize(.small)
             } else if ok {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.tealDot)
+            } else if data?.claude?.installed == false {
+                // setup ставит это в Claude Code и без него сразу выходит
+                Text(l.t("Нужен Claude Code", "Needs Claude Code")).font(.system(size: 12)).foregroundStyle(Ink.faint).fixedSize()
             } else {
                 UtilityButton(title: l.t("Поставить", "Install"), args: ["setup", "--yes"], small: true, symbol: "arrow.down.circle",
                               sheetTitle: l.t("Поставить для Claude Code", "Install for Claude Code"), onFinish: { await reload() })
+                    .fixedSize()
             }
         }
         .padding(14)
