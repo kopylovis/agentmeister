@@ -826,6 +826,20 @@ private func repository(_ files: [String: String]) throws -> String {
     try await s.send("a", text: "закоммить")
     _ = try await s.open(project: project, agent: "claude", text: "тесты")
     #expect(net.tabs.typed.count == 2 && net.tabs.tabs.count == tabs + 2)
+
+    // ответа не было, а поле стерли и набрали то же самое: это новый запрос. Черновик другой вкладки ничего не меняет
+    net.mute = true
+    await #expect(throws: RemoteMacError.self) { try await s.send("a", text: "продолжай") }
+    #expect(net.tabs.typed.count == 3)
+    let before = net.dials
+    net.mute = false
+    net.drop()
+    try await until("связь снова") { net.dials > before && s.connection == .online }
+    s.draftEdited("b")
+    #expect(s.unanswered.count == 1)
+    s.draftEdited("a")
+    try await s.send("a", text: "продолжай")
+    #expect(net.tabs.typed.count == 4)
     s.stop()
 }
 
@@ -1702,7 +1716,7 @@ private func uploadsDir(_ net: Net) -> String {
     // второй файл в пути, а запрос другой вкладки остался без ответа
     net.mute = true
     files.add([late])
-    m.session?.unanswered["send x"] = ("r1", net.t)
+    m.session?.unanswered["send x"] = .init(req: "r1", at: net.t)
     m.leave()
     #expect(m.drafts.isEmpty && files.items.isEmpty)
     net.mute = false
