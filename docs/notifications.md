@@ -100,8 +100,13 @@ Apps Script does, and that counts as sent.
 command outside a terminal, and agentmeister takes the token from the clipboard and clears it), then press Start in the
 chat with the bot.
 
-The token is kept in the Keychain under the account `telegram`, and the config only holds the chat id. Before 1.28.1
-the service was `mnrh-telegram`, which is copied over and kept for older versions until `telegram off`.
+The token is kept in the Keychain under the account `telegram`. Before 1.28.1 the service was `mnrh-telegram`, which is
+copied over and kept for older versions until `telegram off`.
+
+The chat id and the button switch are in `~/.config/agentmeister/proxy/switches`, which a proxied session can't change,
+so a program in it can't send your requests to someone else's chat. They move there from `config` by themselves, and
+nothing has to be connected again. From a proxied session `telegram setup`, `telegram off` and `telegram approve` say so
+and change nothing: use a regular terminal or Settings.
 
 `telegram test` sends a test message, `telegram always` sends every time, and `telegram off` disconnects and deletes
 the token. `telegram away <sec>` does the same as `agentmeister notify away <sec>`.

@@ -337,6 +337,7 @@ class Api(unittest.TestCase):
                                   lambda t, code: {"id": 7, "first_name": "Me"} if opened[0][1].endswith(
                                       "?start=" + code) else None), \
                 mock.patch.object(telegram, "write_config", lambda **kw: saved.update(kw)), \
+                mock.patch.object(telegram, "write_switches", lambda **kw: saved.update(kw)), \
                 mock.patch.object(telegram, "away_after", lambda: 120), \
                 mock.patch("sys.stdout", io.StringIO()):
             self.assertEqual(telegram.setup(), 0)
@@ -349,6 +350,7 @@ class Api(unittest.TestCase):
                 mock.patch.object(telegram, "call", lambda *a, **k: {"username": "bot"}), \
                 mock.patch.object(telegram, "plugin_token", lambda: tok), \
                 mock.patch.object(telegram, "save_token") as save, \
+                mock.patch.object(telegram, "write_switches"), \
                 mock.patch.object(telegram.sys, "stdin", io.StringIO("")), \
                 mock.patch("sys.stdout", out):
             self.assertEqual(telegram.setup(), telegram.SHARED_BOT)
