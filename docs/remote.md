@@ -156,7 +156,8 @@ until you quit the app.
 Files up to 100 MB go with the prompt. Paste them with ⌘V, drop them on the tab or use the paperclip. The file is
 copied to the other Mac, and the agent gets its path there. ⌘⇧T translates the prompt with that Mac's key. "Edit"
 takes messages back from the Claude Code queue, and "Now" next to it sends the queue without waiting for the turn to
-end. Esc, ⌃C and ⌃O in the prompt field go to the agent, as in its terminal.
+end. If the connection drops before the messages arrive, they go back into the prompt on that Mac. Esc, ⌃C and ⌃O in the
+prompt field go to the agent, as in its terminal.
 The chip on the left shows the model of a Claude Code or Codex tab, and a click changes it. Claude Code also keeps the choice
 for new sessions, Codex changes only this one.
 ⌃O opens and closes Claude Code's full transcript, and a new prompt closes it too. While the field is empty and the

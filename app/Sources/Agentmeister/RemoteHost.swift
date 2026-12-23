@@ -184,6 +184,16 @@ final class RemoteHost {
     private var opened: [(req: String, reply: [String: Any])] = []
     /// То же, пока вкладка еще открывается: worktree параллельной задачи создается не сразу.
     private var opening: [String: Task<Result<RemoteOpened, RemoteRefusal>, Never>] = [:]
+    /// Забранное из очереди Claude Code: «телефон req» -> текст. Там его уже нет, и потерянный по дороге ответ был бы
+    /// потерянным сообщением.
+    private var taken: [(req: String, tab: String, text: String)] = []
+    /// Кому отдать текст, который еще забирают. Повтор из нового канала встает на место прежнего.
+    private var taking: [String: (Result<String, RemoteRefusal>) -> UInt32?] = [:]
+    /// Текст ушел в канал, а тот мог умереть молча: пока телефон в нем ничего не прислал, дошел ли он, неизвестно.
+    private var unproven: [(sid: UInt32, req: String?, tab: String, text: String)] = []
+    /// Текст, за которым еще могут вернуться: не пришли, и он встанет обратно в поле вкладки.
+    private var unclaimed: [String: Task<Void, Never>] = [:]
+    var queueHold: TimeInterval = 20
     /// Последние события для других Mac: после сна и обрыва связи досылаем те, что еще в силе.
     private var recentAlerts: [RemotePushEvent] = []
     static let alertsKept = 50
@@ -288,6 +298,7 @@ final class RemoteHost {
         let gone = Array(channels.values)
         channels.removeAll()
         left(gone)
+        gone.forEach { returnQueue(of: $0.sid) }
         onLiveChanged(0)
         if offer?.sid != nil { failPairing(.relayDropped) }
     }
@@ -320,6 +331,7 @@ final class RemoteHost {
         ch.web.removeAll()
         if tellRelay { sendFrame(RelayFrame.sid(RelayFrame.close, sid)) }
         left([ch])
+        returnQueue(of: sid)
         if let phone = ch.phoneId, unheard.contains(where: { $0.phone == phone }) { pushUnheard(phone) }
         if ch.pairing, offer?.sid == sid {
             failPairing(.phoneLeft)
@@ -428,6 +440,7 @@ final class RemoteHost {
             return drop(ch.sid, tellRelay: true)
         }
         if !ch.alertsOnly, let phone = ch.phoneId { unheard.removeAll { $0.phone == phone } }
+        unproven.removeAll { $0.sid == ch.sid }
         if ch.phase == .waitingFirst {
             // только первое сообщение телефона подтверждает его эфемерный ключ: до этого Mac ему ничего не шлет
             ch.phase = .live
@@ -487,6 +500,38 @@ final class RemoteHost {
         if data.count > NoiseCrypto.maxPlaintext { return }
         guard let sealed = try? NoiseCrypto.seal(send, data) else { return drop(ch.sid, tellRelay: true) }
         sendFrame(RelayFrame.sid(RelayFrame.data, ch.sid, sealed))
+    }
+
+    /// Текст из очереди стерт на этом Mac. sid: канал, в который он ушел, nil: того канала уже нет.
+    private func tookFromQueue(_ text: String, tab: String, req: String?, sid: UInt32?) {
+        if let req {
+            taken.append((req, tab, text))
+            if taken.count > 16 { taken.removeFirst(taken.count - 16) }
+        }
+        if let sid { unproven.append((sid, req, tab, text)) } else { returnQueue(text, tab: tab, req: req) }
+    }
+
+    /// Канал закрылся, а телефон после ответа с текстом в нем промолчал.
+    private func returnQueue(of sid: UInt32) {
+        let lost = unproven.filter { $0.sid == sid }
+        unproven.removeAll { $0.sid == sid }
+        lost.forEach { returnQueue($0.text, tab: $0.tab, req: $0.req) }
+    }
+
+    /// Текст до телефона не дошел: ждем повтора с тем же req, а без него возвращаем в поле вкладки.
+    private func returnQueue(_ text: String, tab: String, req: String?) {
+        guard let req else {
+            source?.remoteQueueBack(tab, text: text)
+            return
+        }
+        unclaimed[req]?.cancel()
+        unclaimed[req] = Task { [weak self, queueHold] in
+            try? await Task.sleep(for: .seconds(queueHold))
+            guard !Task.isCancelled, let self else { return }
+            self.unclaimed[req] = nil
+            self.taken.removeAll { $0.req == req }
+            self.source?.remoteQueueBack(tab, text: text)
+        }
     }
 
     /// Прикладные сообщения (раздел 8): вкладки, экран, запрос и клавиши. Разрешения приходят с этапом 1e.
@@ -613,6 +658,8 @@ final class RemoteHost {
             if source != nil { out["moveToClaude"] = true }
             // повтор new, parallel-new, parallel-open и move-to-claude с тем же req второй вкладки не открывает
             if source != nil { out["openReq"] = true }
+            // повтор queue-edit с тем же req получает прежний текст
+            if source != nil { out["queueReq"] = true }
             answer(access.hello(out))
         case "tabs":
             guard let source else { return refuse("unsupported") }
@@ -808,14 +855,34 @@ final class RemoteHost {
         case "queue-edit":
             // сообщения из очереди Claude Code в поле ввода телефона: несколько секунд, пока экран перерисуется
             guard let source else { return refuse("unsupported") }
+            if let openReq, let old = taken.first(where: { $0.req == openReq }) {
+                unclaimed.removeValue(forKey: openReq)?.cancel()
+                unproven.removeAll { $0.req == openReq }
+                unproven.append((ch.sid, openReq, old.tab, old.text))
+                return answer(["t": "queue-text", "text": old.text, "repeat": true])
+            }
             let sid = ch.sid
-            if let r = source.remoteQueueEdit(tab, done: { [weak self, weak ch] result in
-                guard let self, let ch, self.channels[sid] === ch else { return }
+            /// Возвращает канал, в который ушел ответ. nil: того, кто просил, уже нет.
+            let deliver: (Result<String, RemoteRefusal>) -> UInt32? = { [weak self, weak ch] result in
+                guard let self, let ch, self.channels[sid] === ch else { return nil }
                 switch result {
                 case .success(let text): answer(["t": "queue-text", "text": text])
                 case .failure(let r): refuse(r.rawValue)
                 }
-            }) { refuse(r.rawValue) }
+                return self.channels[sid] === ch ? sid : nil
+            }
+            if let openReq {
+                let running = taking[openReq] != nil
+                taking[openReq] = deliver
+                if running { return }
+            }
+            if let r = source.remoteQueueEdit(tab, done: { [weak self] result in
+                let sent = (openReq.flatMap { self?.taking.removeValue(forKey: $0) } ?? deliver)(result)
+                if case .success(let text) = result { self?.tookFromQueue(text, tab: tab, req: openReq, sid: sent) }
+            }) {
+                if let openReq { taking[openReq] = nil }
+                refuse(r.rawValue)
+            }
         case "sessions":
             // последние сессии проекта для «Продолжить» в листе новой сессии
             guard let source else { return refuse("unsupported") }

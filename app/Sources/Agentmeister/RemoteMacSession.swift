@@ -415,9 +415,10 @@ final class RemoteMacSession: ObservableObject {
         return (reply["text"] as? String, reply["reason"] as? String)
     }
 
-    /// Забрать сообщения из очереди Claude Code на правку: там они исчезают. Очереди уже нет, отказ gone.
+    /// Забрать сообщения из очереди Claude Code на правку: там они исчезают. Очереди уже нет, отказ gone. Ответ потерялся,
+    /// и просьба уходит еще раз: старый Mac повтора не узнал бы и ответил, что очереди нет.
     func queueEdit(_ tab: String) async throws -> String {
-        guard let text = try await ask("queue-edit", ["tab": tab])["text"] as? String else { throw RemoteMacError.broken("no text") }
+        guard let text = try await once("queue-edit", ["tab": tab], tries: hello.canRepeatQueue ? 2 : 1)["text"] as? String else { throw RemoteMacError.broken("no text") }
         return text
     }
 

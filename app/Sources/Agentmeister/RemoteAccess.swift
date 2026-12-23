@@ -20,7 +20,7 @@ enum RemoteAccess: String, CaseIterable, Decodable {
                                     "notes", "notes-read", "status", "project", "changes", "diff", "parallel-runs", "search", "read", "icon"]
     private static let reply: Set = ["approval", "send", "translate", "choice-key", "card-key"]
     /// Возможности из hello, без которых приложение прячет свои кнопки. Старое приложение про access не знает, но эти поля понимает.
-    private static let abilities: Set = ["restart", "queueEdit", "models", "subtaskStop", "parallel", "direct", "newFiles", "moveToClaude", "openReq"]
+    private static let abilities: Set = ["restart", "queueEdit", "queueReq", "models", "subtaskStop", "parallel", "direct", "newFiles", "moveToClaude", "openReq"]
 
     func allows(_ msg: [String: Any]) -> Bool {
         guard self != .all, let type = msg["t"] as? String else { return true }
