@@ -1,0 +1,4 @@
+#!/bin/sh
+# Стоит первым в PATH у make test: тесты не запускают настоящего агента этого Mac.
+echo "make test: the real claude is not started here" >&2
+exit 97
