@@ -466,10 +466,41 @@ def prune_states():
                 os.remove(p)
 
 
+CODE_SPAN = re.compile(r"(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+# строка-разделитель таблицы: |---|:--:|
+TABLE_RULE = re.compile(r"^[ \t]*\|?[ \t:|-]*-[ \t:|-]*\|[ \t:|-]*$", re.M)
+TABLE_ROW = re.compile(r"^[ \t]*\|.*$", re.M)
+# заголовок, цитата и пункт списка со звездочкой в начале строки
+LINE_MARK = re.compile(r"^(?:[ \t]*(?:#{1,6}(?=[ \t])|>+(?=[ \t]|$)|\*(?=[ \t])))+[ \t]*", re.M)
+# выделение: пара звездочек или подчеркиваний на границах слов, после пары может идти русское окончание (**PR**ы). Внутри
+# слова это часть имени, *.py и **kwargs не пара. С точки и косой черты начинаются маски (**/*.kt), парой они бывают только
+# вокруг одного имени: **.env**, **/compact**
+STARS = re.compile(r"(?<![\w*])(\*{1,3})(?:(?=[^\s*/.,;:)])|(?=[/.]\w[^\s*]*[^\s*/]\1))(.+?)(?<=[^\s*])\1(?![A-Za-z0-9_*])")
+UNDERSCORES = re.compile(r"(?<!\w)(_{1,2})(?=[^\s_])(.+?)(?<=[^\s_])\1(?!\w)")
+
+
+def without_markup(text):
+    """Текст ответа без разметки Markdown. Символы внутри слов и в коде остаются: parse_config, 2*3, a > b, #12."""
+    code = []
+
+    def keep(m):
+        code.append(m[2].strip())
+        return f"\ue000{len(code) - 1}\ue001"
+
+    def underscored(m):
+        # __init__ и __main__ это имена, а не жирный текст
+        return m[0] if m[1] == "__" and re.fullmatch(r"[A-Za-z0-9_]+", m[2]) else m[2]
+
+    text = CODE_SPAN.sub(keep, re.sub(r"[\ue000\ue001]", "", text)).replace("`", "")
+    text = TABLE_ROW.sub(lambda m: m[0].replace("|", " "), TABLE_RULE.sub("", text))
+    text = UNDERSCORES.sub(underscored, STARS.sub(r"\2", LINE_MARK.sub("", text)))
+    return re.sub(r"\ue000(\d+)\ue001", lambda m: code[int(m[1])], text)
+
+
 def plain(text, n=180):
     text = re.sub(r"```.*?```", " ", text or "", flags=re.S)
-    text = re.sub(r"[*_`#>|]+", "", text)
-    text = " ".join(text.split())
+    # в баннер попадет только начало, разбирать весь длинный ответ незачем
+    text = " ".join(without_markup(text[: n * 20]).split())
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
