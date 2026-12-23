@@ -172,6 +172,9 @@ enum SessionContext {
         let used: Int
         let size: Int?
 
+        /// Сколько процентов окна модели занято. Nil, если окно неизвестно.
+        var percent: Int? { size.map { min(100, used * 100 / max(1, $0)) } }
+
         /// Порог "пора сжать": 200 тыс. или 80% окна, если окно меньше.
         var over: Bool { used >= min(SessionContext.compactHint, size.map { $0 * 4 / 5 } ?? .max) }
     }

@@ -153,13 +153,26 @@ struct MainHeader: View {
     var l: L { L(lang) }
 
     var body: some View {
-        HStack(spacing: 10) {
+        // шапка берет самую просторную ступень, которая помещается, и никогда не раздвигает колонку под собой
+        ViewThatFits(in: .horizontal) {
+            row(.full)
+            row(.compact)
+            row(.tight)
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .frame(height: 40)
+        .padding(.top, 2)
+        .background(WindowDragArea())
+    }
+
+    private func row(_ density: HeaderDensity) -> some View {
+        HStack(spacing: density == .tight ? 8 : 10) {
             SidebarToggle()
                 .padding(3)
                 .glassEffect(.regular, in: .capsule)
             let tab = ui.projectScreen == nil && ui.sessionPreview == nil ? workspace.current : nil
             if let tab {
-                InfoBar(tab: tab)
+                InfoBar(tab: tab, density: density)
             } else {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Agentmeister").font(.system(size: 15, weight: .semibold))
@@ -170,7 +183,7 @@ struct MainHeader: View {
                 Spacer(minLength: 12)
             }
             WaitingButton().fixedSize()
-            SearchCapsule(compact: tab != nil)
+            SearchCapsule(compact: tab != nil, iconOnly: density == .tight || (tab != nil && density == .compact))
             AgentUpdateBadge().fixedSize()
             if tab == nil { ProxyBadge().fixedSize() }
             HStack(spacing: 0) {
@@ -180,9 +193,12 @@ struct MainHeader: View {
                     ui.showNewSession = true
                 } label: {
                     // в узком окне от кнопки остается только плюс
-                    ViewThatFits(in: .horizontal) {
-                        Label(l.newSession, systemImage: "plus").labelStyle(.titleAndIcon).fixedSize()
-                        Image(systemName: "plus")
+                    Group {
+                        if density == .full {
+                            Label(l.newSession, systemImage: "plus").labelStyle(.titleAndIcon).fixedSize()
+                        } else {
+                            Image(systemName: "plus")
+                        }
                     }
                     .fontWeight(.medium)
                     // на экране проекта главная кнопка в поле запроса, эта рядом с ней тихая
@@ -209,9 +225,6 @@ struct MainHeader: View {
             .padding(3)
             .glassEffect(.regular, in: .capsule)
         }
-        .frame(height: 40)
-        .padding(.top, 2)
-        .background(WindowDragArea())
     }
 }
 

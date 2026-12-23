@@ -502,6 +502,8 @@ struct SessionHeadsUpChip: View {
     @Environment(\.appLang) private var lang
     @EnvironmentObject var workspace: Workspace
     @ObservedObject var tab: TerminalTab
+    /// Только значок и число.
+    var compact = false
     @ObservedObject private var store = HeadsUpStore.shared
     @State private var open = false
     @State private var sheet: HeadsUpSheet.Filter?
@@ -516,7 +518,7 @@ struct SessionHeadsUpChip: View {
                 Chip(background: fresh ? Ink.claudeBadgeBg : Ink.chip, foreground: fresh ? Ink.claudeBadge : Ink.text2,
                      action: { open.toggle() }) {
                     if fresh { Circle().fill(Ink.amberDot).frame(width: 6, height: 6) }
-                    Text("Heads up")
+                    if compact { Image(systemName: "note.text").font(.system(size: 11)) } else { Text("Heads up") }
                     Text("\(notes.count)").foregroundStyle(Ink.text)
                 }
                 .help(l.t("Заметки Heads up этой сессии", "Heads up notes from this session"))

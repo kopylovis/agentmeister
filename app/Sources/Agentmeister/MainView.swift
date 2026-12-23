@@ -355,10 +355,13 @@ struct SearchCapsule: View {
     @ObservedObject private var shortcuts = ShortcutStore.shared
     /// Только сочетание клавиш: место в заголовке занято названием вкладки.
     var compact = false
+    /// Только лупа: окно узкое.
+    var iconOnly = false
     var l: L { L(lang) }
 
     var body: some View {
-        let key = shortcuts.label(.palette)
+        let compact = compact || iconOnly
+        let key = iconOnly ? "" : shortcuts.label(.palette)
         Button {
             ui.showPalette = true
         } label: {
