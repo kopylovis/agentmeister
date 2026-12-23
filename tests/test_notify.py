@@ -89,6 +89,34 @@ class BannerText(unittest.TestCase):
             ("Нужен ответ", "Claude задаёт вопрос"), ("Ждёт тебя", "Claude ждёт ответа")])
 
 
+class PlainText(unittest.TestCase):
+    """Из ответа агента уходит разметка, а имена файлов, код и знаки внутри слов остаются."""
+
+    def test_names_and_signs_stay(self):
+        for text in ("Поправил parse_config и telegram_approve.py, теперь a > b, см. issue #12", "2*3 и x**2, y**2",
+                     "ls *.py и *.md, (**/*.kt), (**/*.md)", "def f(*args, **kwargs)", "__init__.py и __main__.py",
+                     "_private, _other", "cat log | grep x", "#12 закрыт", ">= 5", "**/build/** и **/*.kt"):
+            with self.subTest(text):
+                self.assertEqual(notify.plain(text), text)
+
+    def test_markup_goes(self):
+        for text, want in (("## Итог\n\n**Готово**, _почти_ *все*.", "Итог Готово, почти все."),
+                           ("> цитата\n>> глубже\n* пункт\n- другой", "цитата глубже пункт - другой"),
+                           ("Файл `a_b*c*.py` и ``x`y``, **код `__init__`**", "Файл a_b*c*.py и x`y, код __init__"),
+                           ("***важно*** и __очень важно__", "важно и очень важно"),
+                           ("**.env**, **/compact** и **PR**ы", ".env, /compact и PRы"),
+                           ("| Файл | Итог |\n|---|:--:|\n| a_b.py | ok |", "Файл Итог a_b.py ok"),
+                           ("до\n```py\nx = 1\n```\nпосле\n```\nобрыв", "до после обрыв"), (None, "")):
+            with self.subTest(text):
+                self.assertEqual(notify.plain(text), want)
+
+    def test_long_answer_is_cut(self):
+        self.assertEqual(len(notify.plain("слово " * 5000)), 180)
+        started = time.monotonic()
+        notify.plain("*a " * 100000 + "_b " * 100000)
+        self.assertLess(time.monotonic() - started, 1)
+
+
 class QuestionNotPermission(unittest.TestCase):
     """AskUserQuestion и ExitPlanMode приходят как permission_prompt, но это вопрос и план, а не разрешение."""
 
