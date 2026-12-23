@@ -4,7 +4,7 @@ import os
 import re
 import time
 
-from mnrhlib import CONFIG, HOME, find_project, locked, tilde, tr, write_text
+from mnrhlib import CM, CONFIG, HOME, find_project, locked, tilde, tr, write_text
 
 TODO_DIR = os.path.join(os.path.dirname(CONFIG), "todo")
 HEAD = re.compile(r"^# (.+?) \((.+)\)$")
@@ -148,6 +148,23 @@ def remove(root, ref):
     return tr("Удалил: ", "Removed: ") + f"{it['text']}\n{fmt(root)}", False
 
 
+def start(root, ref):
+    """Начать задачу: новая сессия Claude Code в папке проекта, текст задачи первым запросом. Открывается так же, как
+    open_claude: из вкладки Agentmeister вкладкой там же, из терминала вкладкой терминала. Метка todo уходит
+    приложению, чтобы задача стояла там в работе, пока вкладка жива."""
+    it, err = pick(root, ref)
+    if err:
+        return err, True
+    import claude_open
+    if not claude_open.trusted(root):  # ответ open_claude написан для агента: у команды нет параметра trust
+        return tr(f"Claude Code еще не доверяет папке {tilde(root)}. Открой в ней сессию, ответь на его вопрос о доверии "
+                  "и повтори команду.",
+                  f"Claude Code doesn't trust {tilde(root)} yet. Open a session there, answer its trust question and run "
+                  "the command again."), True
+    text, bad = claude_open.open_claude({"path": root, "prompt": it["text"], "todo": it["text"]}, CM)
+    return tr("Начинаю: ", "Starting: ") + f"{it['text']}\n{text}", bad
+
+
 def everything():
     lines = []
     for f in sorted(glob.glob(os.path.join(glob.escape(TODO_DIR), "*.md"))):
@@ -218,12 +235,14 @@ def handle(name, a, cwd=None):
 def usage():
     print(tr("""agentmeister todo                 бэклог этого проекта (папка git, где ты сейчас)
 agentmeister todo <текст>         добавить задачу; то же: agentmeister todo add <текст>
+agentmeister todo start <N|текст> начать в новой сессии Claude Code, задача станет первым запросом
 agentmeister todo done <N|текст>  отметить сделанной
 agentmeister todo rm <N|текст>    удалить
 agentmeister todo all             открытые задачи всех проектов
 agentmeister todo -p <проект> …   для другого проекта
 """, """agentmeister todo                 this project's backlog (the git folder you're in)
 agentmeister todo <text>          add a task; same as agentmeister todo add <text>
+agentmeister todo start <N|text>  start it in a new Claude Code session, the task becomes the first prompt
 agentmeister todo done <N|text>   mark done
 agentmeister todo rm <N|text>     remove
 agentmeister todo all             open tasks of all projects
@@ -253,10 +272,10 @@ def cli(args):
         return 1
     if not args or args[:1] == ["list"]:
         text, bad = fmt(root), False
-    elif args[0] in ("done", "rm"):
+    elif args[0] in ("start", "done", "rm"):
         ref = " ".join(args[1:]).strip()
         if ref:
-            text, bad = (done if args[0] == "done" else remove)(root, ref)
+            text, bad = {"start": start, "done": done, "rm": remove}[args[0]](root, ref)
         else:
             text, bad = fmt(root) + "\n" + tr(f"Укажи номер: agentmeister todo {args[0]} <N>",
                                               f"Give a number: agentmeister todo {args[0]} <N>"), True

@@ -285,8 +285,7 @@ struct NewTabSheet: View {
         // та же вкладка, что текущая: повторяем ее с подпиской и флагами, а Remote Control берем из настройки
         if pending == nil, baseRepeatable, !base.terminal, base.agent == agent, base.proxied == !direct,
            asking ? base.subscription == subscription : true {
-            var spec = base
-            spec.startOver()
+            var spec = base.repeated
             spec.remoteControl = agent == .claude && claudeRemote
             workspace.open(spec)
             return

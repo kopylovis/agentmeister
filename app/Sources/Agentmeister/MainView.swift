@@ -22,7 +22,7 @@ struct MainView: View {
                 window.title = "Agentmeister Demo"
                 // в сцене tabs-list окно узкое, чтобы вкладки не поместились в полосу, в bar-narrow чтобы панель
                 // сессии прокручивалась. В inspector-scroll окно низкое, чтобы прокручивалась правая панель
-                window.setFrame(NSRect(x: 40, y: 40, width: ["bar-narrow", "pr-checks-narrow", "busy-folder-narrow"].contains(Demo.scene) ? 760 : ["remote-mac-narrow", "waiting-rule-narrow", "worktrees-narrow"].contains(Demo.scene) ? 900 : Demo.scene == "tabs-list" ? 1000 : 1440,
+                window.setFrame(NSRect(x: 40, y: 40, width: ["bar-narrow", "pr-checks-narrow", "busy-folder-narrow"].contains(Demo.scene) ? 760 : Demo.scene.hasSuffix("-narrow") ? 900 : Demo.scene == "tabs-list" ? 1000 : 1440,
                                        height: Demo.scene == "inspector-scroll" ? 560 : 880),
                                 display: true)
                 // снимок с активным окном: цветные кнопки, даже если фокус был у другого приложения
@@ -67,6 +67,8 @@ struct MainView: View {
                 if scene == "remote-mac-rail" { ui.sidebarCollapsed = true }
             case "palette":
                 ui.showPalette = true
+            case let scene where scene.hasPrefix("backlog-"):
+                await Backlog.shared.demo(scene, workspace: workspace, ui: ui, state: backend.state)
             case "sign-in":
                 ui.signingIn = .claude
             case "new-browser":

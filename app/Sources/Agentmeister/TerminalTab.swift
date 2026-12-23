@@ -42,7 +42,9 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     var oriLastReply: String?
     /// Часть вопроса Ori, на которую еще не ответили: ее телефон показывает выбором с кнопками.
     var oriPendingQuestion: OriStatus.Wait.Question? { oriWait?.questions.first { oriAnswers[$0.id] == nil } }
-    @Published var status: String?
+    @Published var status: String? { didSet { trackTodo(from: oldValue) } }
+    /// Ход вкладки, начатой с задачи бэклога (spec.todo).
+    @Published var todoTurn = TodoTurn.none
     /// Агент свободен. Claude Code пишет shell вместо idle, если ход кончился, а фоновая команда еще идет.
     var idle: Bool { status == "idle" || status == "shell" }
     /// Сессия сейчас подключена к Remote Control: в реестре Claude Code у нее есть bridgeSessionId.
@@ -57,6 +59,11 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// Агент закончил, пока вкладка в фоне: звонок на вкладке, если в настройках звонок подсвечивает вкладку.
     func markCompletion() {
         if (Workspace.main?.selected != id || RemoteMacMode.shared.active) && TerminalPrefs.bell == "tab" { rang = true }
+        // у Codex статуса нет, о конце хода говорит только это событие
+        if status == nil, let todo = spec.todo {
+            todoTurn = .ended
+            askAboutTodo(todo)
+        }
     }
 
     deinit {

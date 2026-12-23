@@ -167,7 +167,7 @@ extension Workspace.SavedTab {
         self.init(projectName: spec.projectName, projectPath: spec.projectPath, agent: spec.agent.rawValue, direct: spec.direct,
                   subscription: spec.subscription, sessionId: sessionId, selected: selected, awake: spec.awake,
                   remoteControl: spec.remoteControl, id: id?.uuidString.lowercased(), parent: spec.parent?.uuidString.lowercased(),
-                  strict: spec.strict ? true : nil, terminal: spec.terminal ? true : nil)
+                  strict: spec.strict ? true : nil, terminal: spec.terminal ? true : nil, todo: spec.todo)
     }
 
     /// Запись из старой папки, куда могла писать и сессия в песочнице. «Напрямую» из нее не берем: маршрут либо из
@@ -200,6 +200,7 @@ extension Workspace.SavedTab {
         spec.remoteControl = remoteControl ?? false
         spec.strict = strict ?? false
         spec.parent = parent.flatMap(UUID.init(uuidString:))
+        spec.todo = todo
         spec.resumeId = resume
         if let resume, let saved = routes[resume] {
             spec.direct = saved.direct
