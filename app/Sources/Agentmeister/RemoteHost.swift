@@ -559,11 +559,13 @@ final class RemoteHost {
         let access = phones.first { $0.id == ch.phoneId }?.allowed ?? .all
         guard access.allows(msg) else { return refuse("not-allowed") }
         /// Записать в журнал, что устройство сделало. place: вкладка запроса, если проект не назван.
-        func log(_ what: RemoteJournal.What, project: String? = nil, place named: String? = nil, text: String? = nil, direct: Bool? = nil) {
+        func log(_ what: RemoteJournal.What, project: String? = nil, place named: String? = nil, text: String? = nil, direct: Bool? = nil,
+                 action: String? = nil, force: Bool? = nil) {
             guard let phone = ch.phoneId else { return }
             let place = named ?? project.map { id in source?.remoteProjects().first { $0.id == id }?.name ?? "" } ?? source?.remoteTabs().first { $0.id == tab }?.project
             onAction(.init(at: now().timeIntervalSince1970, phone: phone, what: what, place: place?.isEmpty == false ? place : nil,
-                           text: text.map { RemotePushEvent.clip($0, 80) }, direct: direct == true ? true : nil))
+                           text: text.map { RemotePushEvent.clip($0, 80) }, direct: direct == true ? true : nil,
+                           action: action, force: force == true ? true : nil))
         }
         switch msg["t"] as? String {
         case "hello":
@@ -688,7 +690,10 @@ final class RemoteHost {
         case "tab-set":
             // «Не спать» и строгий режим вкладки с телефона, как в ее меню на Mac
             guard let source else { return refuse("unsupported") }
-            if let r = source.remoteSet(tab, awake: msg["awake"] as? Bool, strict: msg["strict"] as? Bool) { return refuse(r.rawValue) }
+            let awake = msg["awake"] as? Bool, strict = msg["strict"] as? Bool, before = source.remoteTabs().first { $0.id == tab }
+            if let r = source.remoteSet(tab, awake: awake, strict: strict) { return refuse(r.rawValue) }
+            if let strict, strict != before?.strict { log(.mode, text: "strict" + (strict ? " on" : " off")) }
+            if let awake, awake != before?.awake { log(.mode, text: "awake" + (awake ? " on" : " off")) }
             answer(["t": "ok"])
             // переключатель у того, кто просил, ждет список: не держим его до следующего опроса
             refreshTabs()
@@ -951,8 +956,10 @@ final class RemoteHost {
             }
         case "parallel-finish":
             guard let source else { return refuse("unsupported") }
-            if let r = source.remoteParallelFinish(project: msg["project"] as? String ?? "", branch: msg["branch"] as? String ?? "",
-                                                   action: msg["action"] as? String ?? "", force: msg["force"] as? Bool ?? false) { return refuse(r.rawValue) }
+            let project = msg["project"] as? String ?? "", branch = msg["branch"] as? String ?? ""
+            let action = msg["action"] as? String ?? "", force = msg["force"] as? Bool ?? false
+            if let r = source.remoteParallelFinish(project: project, branch: branch, action: action, force: force) { return refuse(r.rawValue) }
+            log(.finished, project: project, text: branch, action: action, force: force && action == "drop")
             answer(["t": "ok"])
         case "parallel-runs":
             guard let source else { return refuse("unsupported") }
