@@ -53,7 +53,8 @@ PREFIX = {"admin": "ama_", "user": "amr_"}
 LIMITS = {"macs": 1000, "phones": 1000, "rate": 10 ** 9}    # пределы ключа пользователя и их потолок, 0 без предела
 MAX_KEYS = 1000
 MAX_BODY = 8192
-EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}$")
+EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,180}\.([A-Za-z]{2,24}|[Xx][Nn]--[A-Za-z0-9-]{1,59})$")
+MAX_EMAIL = 200
 MAX_ABOUT = 500
 MAIL_WAIT = 8.0         # сколько выдача ключа ждет почтовый сервер: Mac ждет ответа 15 секунд, а ключ виден только в нем
 MAX_REQUESTS = 200      # заявок ждут решения
@@ -321,6 +322,18 @@ def version():
         return number, hashlib.sha256(f.read()).hexdigest()[:12]
 
 
+def ascii_email(email):
+    """Адрес с доменом вроде почта.рф в виде xn--…, который понимает почта. Одни браузеры переводят его сами, другие
+    шлют как есть. Слишком длинный адрес все равно не пройдет, а перевод длинного домена занял бы ретранслятор надолго."""
+    name, at, domain = email.rpartition("@")
+    if domain.isascii() or len(email) > MAX_EMAIL:
+        return email
+    try:
+        return name + at + domain.encode("idna").decode()
+    except UnicodeError:
+        return email
+
+
 def reason(e):
     """Почему не ушло, без адресов, токенов и текста ответа."""
     code = getattr(e, "code", None) or getattr(e, "smtp_code", None)
@@ -578,13 +591,13 @@ class Relay:
         await self.respond(writer, 303, location=f"{self.requests_page}{lang}/access/{'sent' if ok else 'error'}/")
 
     def take_request(self, fields, ip):
-        email = fields.get("email", "").strip()
+        email = ascii_email(fields.get("email", "").strip())
         # текст увидят в терминале хозяина: управляющие символы убрать
         about = "".join(c if c.isprintable() else " " for c in fields.get("about", ""))
         about = " ".join(about.split())[:MAX_ABOUT]
         if fields.get("website"):
             return True     # поле скрыто от людей, его заполняют только роботы: пусть считают, что получилось
-        if len(email) > 200 or not EMAIL_RE.match(email):
+        if len(email) > MAX_EMAIL or not EMAIL_RE.match(email):
             return False
         if any(r["email"].lower() == email.lower() for r in self.keys.requests):
             return True     # уже ждет решения
