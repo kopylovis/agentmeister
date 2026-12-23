@@ -20,7 +20,9 @@ import Testing
     try FileManager.default.createDirectory(at: dir.appendingPathComponent(".git"), withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     try "ref: refs/heads/feature\n".write(to: dir.appendingPathComponent(".git/HEAD"), atomically: true, encoding: .utf8)
-    let tab = TerminalTab(spec: LaunchSpec(projectName: "p", projectPath: dir.path))
+    // demoScreen: во вкладке теста не должен запуститься настоящий агент
+    let tab = TerminalTab(spec: LaunchSpec(projectName: "p", projectPath: dir.path, demoScreen: "/dev/null"))
+    defer { tab.terminate() }
     await tab.readBranch()
     #expect(tab.header.branch(for: dir.path) == "feature")
 }

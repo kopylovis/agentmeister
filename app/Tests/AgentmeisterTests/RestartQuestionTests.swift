@@ -7,7 +7,8 @@ private let ru = L("ru")
 /// Без согласия ни перезапуск, ни смена маршрута ничего не делают. Ответ подставной и общий, поэтому по порядку.
 @Suite(.serialized) @MainActor struct RestartQuestionTests {
     private func tab(direct: Bool = false, agent: LaunchSpec.Agent = .codex) -> TerminalTab {
-        var spec = LaunchSpec(projectName: "p", projectPath: NSTemporaryDirectory(), agent: agent)
+        // demoScreen: во вкладке теста не должен запуститься настоящий агент
+        var spec = LaunchSpec(projectName: "p", projectPath: NSTemporaryDirectory(), agent: agent, demoScreen: "/dev/null")
         spec.direct = direct
         return TerminalTab(spec: spec)
     }
@@ -148,6 +149,41 @@ private let ru = L("ru")
         #expect(fresh.text.contains("посреди ответа") && fresh.text.contains("останется в списке") && !fresh.text.contains("с того же места"))
         let route = Question(.subscription("backup"), tab: tab(direct: true), proxy: nil, work: RunningWork(), l: ru)
         #expect(route.text.contains("Сейчас напрямую, станет proxy backup"))
+    }
+
+    /// «Перезапустить N» после обновления молчал про серверы и останавливал агента, который начал работать, пока лист или
+    /// вопрос были на экране.
+    @Test func severalTabsNameWhatStopsAndBusyOnesWait() async throws {
+        let real = TerminalTab.confirm
+        defer { TerminalTab.confirm = real }
+        // экран свободного Claude Code: пустая строка ввода и курсор в ней
+        let screen = NSTemporaryDirectory() + "agentmeister-idle-\(UUID().uuidString)"
+        try "\u{1b}[H❯ \r\n────\u{1b}[1;3H".write(toFile: screen, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(atPath: screen) }
+        let tabs = (0..<2).map { _ in TerminalTab(spec: LaunchSpec(projectName: "p", projectPath: "/tmp", demoScreen: screen)) }
+        defer { tabs.forEach { $0.terminate() } }
+        let started = tabs.map(\.startedAt)
+        for tab in tabs { tab.status = "idle" }
+        tabs[1].shells = [BackgroundShell(id: "s", description: "", command: "npm run dev", output: nil, started: Date(), status: nil, exitCode: nil, finishedAt: nil)]
+        var text = ""
+        TerminalTab.confirm = { text = $0.text; tabs[1].status = "busy"; return true }
+        TerminalTab.askRestart(tabs)
+        try await wait { tabs[0].startedAt != started[0] && tabs[1].pendingRestart?.hold == .answering }
+        #expect(text.contains("npm run dev"))
+        #expect(tabs[0].running && tabs[0].startedAt != started[0] && tabs[0].pendingRestart == nil)
+        #expect(tabs[1].startedAt == started[1] && tabs[1].pendingRestart?.phase == .ready)
+        // освободилась и перезапускается сама
+        tabs[1].status = "idle"
+        try await wait { tabs[1].startedAt != started[1] }
+        #expect(tabs[1].startedAt != started[1] && tabs[1].pendingRestart == nil)
+        // пока ждала, ее перезапустили по другой причине: второй раз не нужно
+        tabs[0].status = "busy"
+        tabs[0].restartOnceFree()
+        #expect(tabs[0].pendingRestart != nil)
+        let before = tabs[0].startedAt
+        tabs[0].switchStrict(to: true)
+        try await wait { tabs[0].startedAt != before }
+        #expect(tabs[0].spec.strict && tabs[0].running && tabs[0].pendingRestart == nil)
     }
 
     /// Enter, набранный в терминал, ничего не перезапустит, Esc отменяет.
