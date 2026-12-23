@@ -458,6 +458,13 @@ struct AppCommands: Commands {
                 .disabled(mode.disabled(.inspector))
         }
         CommandGroup(replacing: .help) {
+            Button(l.t("Что нового", "What's New")) {
+                Workspace.bringMainWindowForward()
+                // открытый лист закрылся бы вместе с тем, что в нем набрали
+                let main = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }
+                if main?.attachedSheet == nil { ui.news = WhatsNew.all }
+            }
+            .disabled(WhatsNew.all.isEmpty)
             Button(l.t("Мастер первого запуска", "First-run setup")) {
                 ui.onboardingStep = 0
                 ui.showOnboarding = true

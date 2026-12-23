@@ -550,30 +550,31 @@ struct RemotePromptField: NSViewRepresentable {
 /// Листы и вопросы режима. Висят на окне, а не на виде того Mac: сопряжение открывают и с этого.
 struct RemoteMacSheets: ViewModifier {
     @EnvironmentObject var backend: Backend
+    @EnvironmentObject var ui: UIState
     @ObservedObject private var mode = RemoteMacMode.shared
     var l: L { L(backend.state.lang) }
 
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: $mode.showPairing, onDismiss: { mode.pairingClosed() }) {
+            .sheet(isPresented: ui.afterNews($mode.showPairing), onDismiss: { mode.pairingClosed() }) {
                 RemoteMacPairSheet(pairing: mode.pairing(), l: l)
             }
-            .sheet(isPresented: $mode.showNewSession) {
+            .sheet(isPresented: ui.afterNews($mode.showNewSession)) {
                 if let session = mode.session { RemoteNewSessionSheet(session: session, initialProject: mode.newSessionProject, branch: mode.newSessionBranch, l: l) }
             }
-            .sheet(isPresented: $mode.showSearch) {
+            .sheet(isPresented: ui.afterNews($mode.showSearch)) {
                 if let session = mode.session { RemoteSearchSheet(session: session, query: mode.searchQuery, l: l) }
             }
-            .sheet(isPresented: $mode.showBrowser) {
+            .sheet(isPresented: ui.afterNews($mode.showBrowser)) {
                 if let session = mode.session { RemoteBrowserSheet(session: session, l: l) }
             }
-            .sheet(isPresented: $mode.showParallel) {
+            .sheet(isPresented: ui.afterNews($mode.showParallel)) {
                 if let session = mode.session { RemoteParallelSheet(session: session, initialProject: mode.newSessionProject, l: l) }
             }
-            .sheet(isPresented: $mode.showNotes, onDismiss: { mode.notesShown() }) {
+            .sheet(isPresented: ui.afterNews($mode.showNotes), onDismiss: { mode.notesShown() }) {
                 if let session = mode.session { RemoteNotesSheet(session: session, l: l) }
             }
-            .sheet(isPresented: $mode.showPalette) {
+            .sheet(isPresented: ui.afterNews($mode.showPalette)) {
                 if let session = mode.session { RemoteMacPalette(session: session, l: l) }
             }
             .confirmationDialog(l.t("Закрыть вкладку на \(mode.mac?.name ?? "")?", "Close the tab on \(mode.mac?.name ?? "")?"),
@@ -600,7 +601,7 @@ struct RemoteMacSheets: ViewModifier {
                      + (tab.direct ? " " + l.directWarning : ""))
             }
             .confirmationDialog(l.t("Перезапустить Agentmeister на \(mode.mac?.name ?? "")?", "Restart Agentmeister on \(mode.mac?.name ?? "")?"),
-                                isPresented: $mode.confirmingRestart) {
+                                isPresented: ui.afterNews($mode.confirmingRestart)) {
                 Button(l.t("Перезапустить", "Restart"), role: .destructive) { mode.perform { try await $0.restart() } }
                 Button(l.cancel, role: .cancel) {}
             } message: { Text(restartText) }
@@ -611,7 +612,7 @@ struct RemoteMacSheets: ViewModifier {
                 Button(l.cancel, role: .cancel) {}
             } message: { _ in Text(restartText) }
             .alert(l.t("Не получилось", "That didn't work"),
-                   isPresented: Binding(get: { mode.failure != nil }, set: { if !$0 { mode.failure = nil } })) {
+                   isPresented: Binding(get: { mode.failure != nil && ui.news.isEmpty }, set: { if !$0 { mode.failure = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(mode.failure.map { RemoteMacText.refusal($0, l) } ?? "") }
     }

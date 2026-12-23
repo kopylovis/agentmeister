@@ -12,6 +12,18 @@ final class UIState: ObservableObject {
     @Published var showNewSession = false
     @Published var showPalette = false
     @Published var showOnboarding = false
+    /// Что нового после обновления. Пока не пусто, лист открыт, а все остальные листы окна ждут своей очереди.
+    @Published var news = WhatsNew.atLaunch()
+
+    /// Лист ждет, пока открыто «Что нового»: второй лист поверх первого SwiftUI не показывает.
+    func afterNews(_ shown: Binding<Bool>) -> Binding<Bool> {
+        Binding(get: { shown.wrappedValue && self.news.isEmpty }, set: { shown.wrappedValue = $0 })
+    }
+
+    func afterNews<T>(_ item: Binding<T?>) -> Binding<T?> {
+        Binding(get: { self.news.isEmpty ? item.wrappedValue : nil }, set: { item.wrappedValue = $0 })
+    }
+
     /// С какого шага открыть мастер первого запуска (agentmeister://onboarding?step=N, перезапуск ради разрешений).
     @Published var onboardingStep = 0
     @Published var showInspector = UserDefaults.standard.object(forKey: "layout.showInspector") as? Bool ?? true {

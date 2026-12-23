@@ -13,7 +13,10 @@ description: Выпустить новую версию Agentmeister. Подъе
 1. Все нужные PR уже в main. Номер версии по коммитам после прошлого тега (`git log v<прошлая>..origin/main`). Новые
    возможности поднимают минорную версию (1.39.0 → 1.40.0), одни исправления поднимают патч.
 2. Ворктри. Если `~/Developer/agentmeister-release` нет, `git worktree add --detach ~/Developer/agentmeister-release origin/main`.
-3. Подъем версии отдельным PR. В ворктри `git checkout -b version/<версия> origin/main`, в `VERSION` только номер,
+3. Изменения версии. Первой записью в `share/agentmeister/whats-new.json` добавить новую версию: разделы и строки на
+   русском и английском в формате ниже. Этот файл показывает окно "Что нового" после обновления, и из него же берутся
+   заметки к релизу. Отдельный PR или вместе с подъемом версии, но до сборки DMG.
+   Затем подъем версии отдельным PR. В ворктри `git checkout -b version/<версия> origin/main`, в `VERSION` только номер,
    коммит `version: <версия>`, push, `gh pr create`, `gh pr merge --merge` (в main есть merge-коммиты). CI в
    репозитории нет. Потом `git checkout --detach origin/main` после `git fetch`, ветку удалить локально и на origin.
 4. DMG. `agentmeister host-run agentmeister-release-wt` запускает `app/release.sh` в ворктри вне песочницы (нужны
@@ -26,7 +29,8 @@ description: Выпустить новую версию Agentmeister. Подъе
    `git push origin v<версия>`. Без `-m` git откажется (стоит `tag.forceSignAnnotated`). `gh release create --target`
    с коротким хешем не работает, поэтому тег ставится до релиза.
 6. Релиз. `gh release create v<версия> --verify-tag --title "Agentmeister <версия>" --notes-file <файл> <dmg> <appcast>`.
-   Оба файла обязательны, Sparkle читает `appcast.xml` из latest release. Текст на английском, формат ниже.
+   Оба файла обязательны, Sparkle читает `appcast.xml` из latest release. Текст на английском:
+   `python3 .claude/skills/release/notes.py <версия>` дает разделы и строки, строку о главном и ссылку дописать.
 7. Homebrew. В `kopylovis/homebrew-tap` (клон в scratchpad) в `Formula/agentmeister.rb` заменить `tag` и
    `revision` (полный sha merge-коммита из шага 5). Ветка `agentmeister/<версия>`, коммит `agentmeister: <версия>`,
    PR и `gh pr merge --rebase --delete-branch` (в tap нет merge-коммитов, CI нет).

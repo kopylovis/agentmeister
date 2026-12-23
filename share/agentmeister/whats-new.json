@@ -1,0 +1,186 @@
+[
+ {
+  "version": "1.86.0",
+  "groups": [
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь на каждой вкладке видно, через какую страну она идет, или direct.",
+      "en": "Now every tab shows the country of its route, or direct."
+     },
+     {
+      "ru": "Теперь кнопки в заголовке говорят сами за себя: чашка не дает Mac уснуть, две стрелки меняют маршрут, на контексте стоит процент.",
+      "en": "Now the header buttons speak for themselves: a cup keeps the Mac awake, two arrows change the route, and the context shows its percentage."
+     },
+     {
+      "ru": "Теперь кнопки не мерцают, когда переходишь с вкладки на вкладку.",
+      "en": "Now the buttons don't flicker when you switch tabs."
+     },
+     {
+      "ru": "Теперь заголовок помещается и в узкое окно, а редкие кнопки уходят в меню «…».",
+      "en": "Now the header fits a narrow window, and rarely used buttons move to the \"…\" menu."
+     },
+     {
+      "ru": "Теперь после обновления открывается это окно. Вернуться к нему можно из меню «Справка».",
+      "en": "Now this window opens after an update. You can open it again from the Help menu."
+     }
+    ]
+   },
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Сессии",
+     "en": "Sessions"
+    },
+    "items": [
+     {
+      "ru": "Теперь перезапуск и смена маршрута сначала спрашивают и говорят, что остановится.",
+      "en": "Now a restart and a route change ask first and say what will stop."
+     },
+     {
+      "ru": "Теперь в меню контекста видно, на какой отметке сработает autocompact и сколько весит файл сессии.",
+      "en": "Now the context menu shows the mark at which autocompact runs and the size of the session file."
+     },
+     {
+      "ru": "Теперь все вопросы выглядят одинаково: отмена слева, действие справа, красное, если что-то пропадет. Enter ничего не нажимает.",
+      "en": "Now all questions look the same: Cancel on the left, the action on the right, red when something is lost. Enter does nothing."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.85.0",
+  "groups": [
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь в заголовке видно, кто ждет ответа, и на короткий запрос можно ответить прямо там.",
+      "en": "Now the header shows who is waiting for an answer, and you can answer a short request right there."
+     },
+     {
+      "ru": "Теперь ⌘J обходит по кругу все вкладки, которые ждут.",
+      "en": "Now ⌘J goes round all the waiting tabs."
+     },
+     {
+      "ru": "Теперь ветка, маршрут и кнопки вкладки стоят в заголовке окна, а не отдельным рядом. Путь к папке в меню по правому клику на названии.",
+      "en": "Now the branch, the route and the tab's buttons sit in the window header instead of a separate row. The folder path is in the right-click menu of the title."
+     },
+     {
+      "ru": "Теперь режимы стоят плитками в два столбца.",
+      "en": "Now modes are a two-column grid."
+     },
+     {
+      "ru": "Теперь на экране проекта одно главное действие.",
+      "en": "Now the project screen has one main action."
+     },
+     {
+      "ru": "Теперь в настройках можно найти отдельную настройку.",
+      "en": "Now you can search for a single setting."
+     },
+     {
+      "ru": "Теперь настройки показывают, какие правила и скиллы разошлись у Claude Code и Codex, и сводят их.",
+      "en": "Now settings show which rules and skills differ between Claude Code and Codex, and link them."
+     }
+    ]
+   },
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Сессии",
+     "en": "Sessions"
+    },
+    "items": [
+     {
+      "ru": "Теперь сессия продолжается тем маршрутом, которым шла в прошлый раз.",
+      "en": "Now a session resumes on the route it last ran on."
+     },
+     {
+      "ru": "Теперь обновление качается, пока агент работает, и приложение спрашивает, прежде чем его остановить.",
+      "en": "Now an update downloads while the agent keeps working, and the app asks before stopping it."
+     },
+     {
+      "ru": "Теперь при закрытии вкладки видно, какие серверы, агенты и команды остановятся вместе с ней.",
+      "en": "Now closing a tab names the servers, agents and commands that stop with it."
+     },
+     {
+      "ru": "Теперь отказ от восстановления не теряет прошлые вкладки, и терминалы тоже возвращаются.",
+      "en": "Now declining the restore doesn't lose your previous tabs, and terminals come back too."
+     },
+     {
+      "ru": "Теперь остановка фоновой команды не может закрыть вкладку или само приложение.",
+      "en": "Now stopping a background command can't close a tab or the app itself."
+     }
+    ]
+   },
+   {
+    "icon": "shield",
+    "title": {
+     "ru": "Защита и скорость",
+     "en": "Protection and speed"
+    },
+    "items": [
+     {
+      "ru": "Теперь guard спрашивает перед удалением ветки на сервере, `stash drop`, `find -delete` и командами с файлами секретов.",
+      "en": "Now guard asks before deleting a remote branch, `stash drop`, `find -delete` and commands that touch files with secrets."
+     },
+     {
+      "ru": "Теперь строгие сессии не могут менять общие правила и скиллы.",
+      "en": "Now strict sessions can't change shared rules and skills."
+     },
+     {
+      "ru": "Теперь git не запускает программы из настроек репозитория, когда приложение читает его состояние.",
+      "en": "Now git doesn't run programs named in a repository's config when the app reads its status."
+     },
+     {
+      "ru": "Теперь одна неудачная проверка страны не закрывает подписку на полчаса.",
+      "en": "Now one failed country check doesn't close a subscription for half an hour."
+     },
+     {
+      "ru": "Теперь большие переписки читаются по частям, а выключенные хуки не запускают Python.",
+      "en": "Now large transcripts are read in parts, and hooks that are off don't start Python."
+     }
+    ]
+   },
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефон и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь у каждого устройства свой уровень доступа: все, смотреть и отвечать или только уведомления.",
+      "en": "Now every device has an access level: everything, only watch and answer, or only notifications."
+     },
+     {
+      "ru": "Теперь клавиша с телефона отвечает только на тот вопрос, который на нем открыт.",
+      "en": "Now a key sent from a phone answers only the question that phone is showing."
+     },
+     {
+      "ru": "Теперь сайты не достанут до домашней сети Mac через его браузер.",
+      "en": "Now websites can't reach your Mac's home network through its browser."
+     },
+     {
+      "ru": "Теперь владелец ретранслятора держит ключ администратора под Touch ID и видит состояние сервера над ключами.",
+      "en": "Now the relay owner can keep the admin key under Touch ID and sees the relay's status above the keys."
+     },
+     {
+      "ru": "Теперь большие файлы загружаются быстрее.",
+      "en": "Now big files upload faster."
+     }
+    ]
+   }
+  ]
+ }
+]

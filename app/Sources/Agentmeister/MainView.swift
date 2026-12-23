@@ -185,36 +185,40 @@ struct MainView: View {
         }
         .onChange(of: backend.state.lang) { UserDefaults.standard.set(backend.state.lang, forKey: "lastLang") }
         .commandSheets(.main)
-        .sheet(isPresented: $ui.showNewSession) {
+        // первым после обновления идет «Что нового», остальное открывается, когда его закрыли
+        .sheet(isPresented: Binding(get: { !ui.news.isEmpty }, set: { if !$0 { ui.news = []; WhatsNew.markSeen() } })) {
+            WhatsNewSheet(news: ui.news)
+        }
+        .sheet(isPresented: ui.afterNews($ui.showNewSession)) {
             NewSessionSheet(initialProject: ui.newSessionProject)
         }
-        .sheet(isPresented: $ui.showParallel) {
+        .sheet(isPresented: ui.afterNews($ui.showParallel)) {
             ParallelSheet(initialProject: ui.newSessionProject)
         }
-        .sheet(isPresented: $ui.showNewTab) {
+        .sheet(isPresented: ui.afterNews($ui.showNewTab)) {
             NewTabSheet()
         }
-        .sheet(isPresented: $ui.showBrowser) {
+        .sheet(isPresented: ui.afterNews($ui.showBrowser)) {
             NewBrowserSheet()
         }
-        .sheet(isPresented: $ui.showPalette) {
+        .sheet(isPresented: ui.afterNews($ui.showPalette)) {
             PaletteView()
         }
-        .sheet(isPresented: $ui.showOnboarding) {
+        .sheet(isPresented: ui.afterNews($ui.showOnboarding)) {
             OnboardingView()
         }
         // лист обновлений агентов ждет, пока закроются восстановление вкладок, мастер первого запуска и другие листы:
         // поверх открытого листа SwiftUI второй не показывает, и проверка по расписанию думала бы, что он открыт
-        .sheet(isPresented: Binding(get: { agentUpdates.showing && workspace.pendingRestore == nil && !ui.showOnboarding
+        .sheet(isPresented: Binding(get: { agentUpdates.showing && ui.news.isEmpty && workspace.pendingRestore == nil && !ui.showOnboarding
                                         && !ui.showNewSession && !ui.showParallel && !ui.showNewTab && !ui.showBrowser
                                         && !ui.showPalette && ui.renaming == nil && ui.signingIn == nil && !remoteMac.sheetOpen },
                                     set: { if !$0 { agentUpdates.showing = false } })) {
             AgentUpdatesSheet()
         }
-        .sheet(item: $ui.renaming) { tab in
+        .sheet(item: ui.afterNews($ui.renaming)) { tab in
             RenameSheet(tab: tab)
         }
-        .sheet(item: $ui.signingIn, onDismiss: { backend.refresh() }) { agent in
+        .sheet(item: ui.afterNews($ui.signingIn), onDismiss: { backend.refresh() }) { agent in
             AuthDialog(agent: agent)
         }
         .confirmationDialog(l.t("Забыть сессию?", "Forget this session?"),
@@ -227,12 +231,12 @@ struct MainView: View {
             Text(l.t("Агент остановится, переписка, история правок и строки в history.jsonl удалятся. Вернуть нельзя. Во вкладке откроется чистая сессия.",
                      "The agent stops, and the transcript, its file history and its lines in history.jsonl are deleted. This can't be undone. A clean session opens in the tab."))
         }
-        .sheet(isPresented: Binding(get: { workspace.pendingRestore != nil },
+        .sheet(isPresented: Binding(get: { workspace.pendingRestore != nil && ui.news.isEmpty },
                                     set: { if !$0, let pending = workspace.pendingRestore { workspace.finishRestore([], skipped: pending.specs) } })) {
             if let pending = workspace.pendingRestore { RestoreSheet(pending: pending) }
         }
         .alert(l.t("Сессия уже открыта в другом окне", "The session is already open in another window"),
-               isPresented: Binding(get: { workspace.notice != nil }, set: { if !$0 { workspace.notice = nil } })) {
+               isPresented: Binding(get: { workspace.notice != nil && ui.news.isEmpty }, set: { if !$0 { workspace.notice = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(l.t("Она идет в iTerm2, Terminal или другом окне Agentmeister. Второй Claude на той же переписке перемешал бы ответы. Закрой ее там и открой здесь.",
