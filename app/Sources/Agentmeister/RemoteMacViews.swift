@@ -800,13 +800,21 @@ struct RemoteTabToggles: View {
     let tab: RemoteTab
     let l: L
 
+    /// Строгий режим перезапускает сессию, поэтому сначала вопрос, когда меню или палитра уже закрылись.
+    static func askStrict(_ tab: RemoteTab, _ l: L) {
+        DispatchQueue.main.async {
+            guard TerminalTab.confirm(.remoteStrict(tab, l)) else { return }
+            RemoteMacMode.shared.perform { try await $0.set(tab.id, strict: !tab.strict) }
+        }
+    }
+
     var body: some View {
         Toggle(isOn: Binding(get: { tab.awake }, set: { on in RemoteMacMode.shared.perform { try await $0.set(tab.id, awake: on) } })) {
             Text(l.t("Не спать", "Stay awake"))
             Text(l.t("тот Mac не уснет, пока идет сессия", "that Mac stays awake while the session runs"))
         }
         if tab.canStrict {
-            Toggle(isOn: Binding(get: { tab.strict }, set: { on in RemoteMacMode.shared.perform { try await $0.set(tab.id, strict: on) } })) {
+            Toggle(isOn: Binding(get: { tab.strict }, set: { _ in Self.askStrict(tab, l) })) {
                 Text(l.t("Строгий режим", "Strict mode"))
                 Text(l.t("перезапуск той же сессии", "restarts the same session"))
             }

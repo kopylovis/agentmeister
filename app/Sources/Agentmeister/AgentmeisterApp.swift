@@ -121,18 +121,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return alert.runModal() == .alertSecondButtonReturn
     }
 
-    /// Вопрос перед перезапуском вкладки без обновления, когда агент посреди ответа.
-    @MainActor static func confirmRestart(_ tab: TerminalTab) -> Bool {
-        let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
-        let alert = NSAlert()
-        alert.messageText = l.t("Перезапустить «\(tab.title)»?", "Restart “\(tab.title)”?")
-        alert.informativeText = l.t("Агент посреди ответа и остановится. Сессия продолжится с того же места.",
-                                    "The agent is mid-answer and will stop. The session resumes where it left off.")
-        alert.addButton(withTitle: l.t("Отмена", "Cancel"))
-        alert.addButton(withTitle: l.t("Перезапустить", "Restart"))
-        return alert.runModal() == .alertSecondButtonReturn
-    }
-
     /// Есть ли текст на живом экране терминала (нижние строки, даже если вывод прокручен вверх).
     @MainActor private static func screenShows(_ text: String, in view: AppTerminalView) -> Bool {
         guard let viewport = view.terminalContentSnapshot(region: .viewport) else { return false }
@@ -402,7 +390,7 @@ struct AppCommands: Commands {
             }
                 .shortcut(.closeTab)
                 .disabled(!ui.mainKey || (mode.active ? mode.disabled(.closeTab) : !ui.screenOpen && workspace.current == nil))
-            Button(l.restart) { if !mode.run(.restart) { workspace.current?.restartPreferred() } }
+            Button(l.restart) { if !mode.run(.restart) { workspace.current?.askRestart() } }
                 .shortcut(.restart)
                 .disabled(mode.disabled(.restart) || workspace.current == nil || !ui.mainKey || ui.screenOpen)
             // переход между запросами в выводе Claude Code, как метки в Terminal и iTerm2

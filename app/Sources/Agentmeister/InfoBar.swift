@@ -29,16 +29,21 @@ struct SubscriptionSwitchMenu: View {
         return []
     }
 
+    /// Вопрос задаем, когда меню уже закрылось.
+    private func ask(_ name: String?) {
+        DispatchQueue.main.async { tab.askSubscription(name) }
+    }
+
     @ViewBuilder private func items(_ l: L) -> some View {
         let subs = Self.options(tab: tab, proxy: backend.state.proxy)
         let cascade = subs.filter { $0.inCascade != false }.map(\.name)
         // напрямую не отмечен ни один пункт
         let current: String?? = tab.spec.proxied ? .some(tab.spec.subscription) : .none
         Toggle(l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", "), isOn: Binding(
-            get: { current == .some(nil) }, set: { if $0 && current != .some(nil) { tab.switchSubscription(nil) } }))
+            get: { current == .some(nil) }, set: { if $0 && current != .some(nil) { ask(nil) } }))
         ForEach(subs, id: \.name) { s in
             Toggle(l.t("Только ", "Only ") + s.name + ((s.exit ?? s.country).map { " " + $0 } ?? ""), isOn: Binding(
-                get: { current == .some(s.name) }, set: { if $0 && current != .some(s.name) { tab.switchSubscription(s.name) } }))
+                get: { current == .some(s.name) }, set: { if $0 && current != .some(s.name) { ask(s.name) } }))
         }
         Divider()
         Text(tab.spec.agent == .agy ? l.t("новая сессия Antigravity", "new Antigravity session")
@@ -385,7 +390,7 @@ extension InfoBar {
             }
             // перезапуск той же сессии тем же маршрутом. Напрямую уходят только из меню вкладки, с вопросом:
             // кнопка рядом с перезапуском снимала бы proxy одним случайным нажатием
-            Button { tab.restartPreferred() } label: { Label(l.restart, systemImage: "arrow.clockwise") }
+            Button { tab.askRestart() } label: { Label(l.restart, systemImage: "arrow.clockwise") }
                 .buttonStyle(ChipStyle(iconOnly: true))
                 .accessibilityLabel(l.restart)
                 .help(restartHelp)
@@ -393,7 +398,7 @@ extension InfoBar {
                 // обратно на proxy можно одной кнопкой: это безопасная сторона
                 if !tab.spec.proxied {
                     let title = l.t("Перезапустить через proxy", "Restart via proxy")
-                    Button { tab.switchRoute() } label: { Label(title, systemImage: "shield") }
+                    Button { tab.askProxy() } label: { Label(title, systemImage: "shield") }
                         .buttonStyle(ChipStyle(iconOnly: true))
                         .accessibilityLabel(title)
                         .help(tab.spec.agent == .agy ? l.t("Открыть новую сессию Antigravity", "Open a new Antigravity session")

@@ -258,7 +258,7 @@ struct TabInspector: View {
                        hint: l.t("та же сессия, с того же места", "same session, picks up where it stopped"),
                        highlighted: !tab.running,
                        toggle: claude ? $withUpdate : nil, toggleTitle: l.t("сначала обновить", "update first")) {
-                tab.restartPreferred()
+                tab.askRestart()
             }
         ]
         if claude && tab.sessionId != nil {

@@ -86,7 +86,7 @@ struct RemoteMacPalette: View {
             }
             if tab.canStrict {
                 tool("strict", tab.strict ? l.t("Снять строгий режим", "Turn strict mode off") : l.t("Строгий режим", "Strict mode"),
-                     l.t("перезапуск той же сессии", "restarts the same session")) { mode.perform { try await $0.set(tab.id, strict: !tab.strict) } }
+                     l.t("перезапуск той же сессии", "restarts the same session")) { RemoteTabToggles.askStrict(tab, l) }
             }
         }
         if session.hello.canRestart {
