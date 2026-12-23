@@ -553,7 +553,8 @@ struct TabMenu: View {
             Button(l.slim) { tab.askSlim() }
             Button(l.rename + "…") { ui.renaming = tab }
         }
-        if tab.spec.utility == nil {
+        // без настроенного proxy менять нечего: агент остановился бы, а новый запуск вышел бы с ошибкой
+        if TabRouteMenu.available(tab, proxy: backend.state.proxy) {
             Button {
                 // напрямую только после вопроса: proxy снимается с той же сессии
                 if tab.spec.proxied { tab.askDirect() } else { tab.askProxy() }
