@@ -232,7 +232,7 @@ app, the attempt repeats once an hour, at most 24 times per version. The brew ou
 
 Updates are on only in a build signed with Developer ID, and only if `app/sparkle-public-key` has the public key. The
 secret half is in the Mac keychain under the name agentmeister. It is created once with
-`generate_keys --account agentmeister` from the Sparkle archive (`app/build/cache/sparkle-2.10.0/bin`).
+`generate_keys --account agentmeister` from the Sparkle archive (`bin` in `app/build/cache/Sparkle-2.10.0.tar.xz`).
 `generate_keys --account agentmeister -x <file>` makes a backup, which belongs in a password manager. Without this key
 the next update can't be signed, and installed copies will have to be updated by hand from a DMG.
 

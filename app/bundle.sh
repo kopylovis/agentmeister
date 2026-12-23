@@ -12,6 +12,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
+. "$here/pinned.sh"
 bin=${1:-}
 if [[ -z $bin ]]; then
   for candidate in "$here/.build/out/Products/Release/Agentmeister" "$here/.build/release/Agentmeister" \
@@ -50,22 +51,17 @@ fi
 [[ -x $cli/bin/agentmeister ]] || { echo "bundle.sh: CLI не скопировался в $cli" >&2; exit 1; }
 
 # promptsill, строка состояния Claude Code, тоже едет внутри: ссылку ~/.local/bin/promptsill приложение ставит
-# при первом запуске, если promptsill еще нигде нет. Версия закреплена, файл проверяется по sha256 и кэшируется.
+# при первом запуске, если promptsill еще нигде нет. Версия закреплена, файлы сверяет pinned.
 promptsill_ref=v0.13.1
 promptsill_sha256=92560425537c9ae8dadd36b7199d4840f259f5c1998a59113c4e7d49308b906b
+license_sha256=14511247a97656512c7fe54177258967678cd031d549df48a239997e4cc4b533
 cached=$here/build/cache/promptsill-$promptsill_ref
-if [[ ! -f $cached/promptsill ]]; then
-  mkdir -p "$cached"
-  base=https://raw.githubusercontent.com/kopylovis/promptsill/$promptsill_ref
-  curl -fsSL "$base/promptsill" -o "$cached/promptsill.part" && curl -fsSL "$base/LICENSE" -o "$cached/LICENSE" \
-    || { echo "bundle.sh: не скачал promptsill $promptsill_ref" >&2; exit 1; }
-  [[ $(shasum -a 256 "$cached/promptsill.part" | cut -d' ' -f1) == "$promptsill_sha256" ]] \
-    || { rm -f "$cached/promptsill.part"; echo "bundle.sh: promptsill $promptsill_ref не сошелся по sha256" >&2; exit 1; }
-  mv "$cached/promptsill.part" "$cached/promptsill"
-fi
+base=https://raw.githubusercontent.com/kopylovis/promptsill/$promptsill_ref
+pinned "$cached/promptsill" "$promptsill_sha256" "$base/promptsill" "$tmp/promptsill"
+pinned "$cached/LICENSE" "$license_sha256" "$base/LICENSE" "$tmp/promptsill-license"
 mkdir -p "$stage/Contents/Resources/promptsill"
-install -m 755 "$cached/promptsill" "$stage/Contents/Resources/promptsill/promptsill"
-cp "$cached/LICENSE" "$stage/Contents/Resources/promptsill/LICENSE"
+install -m 755 "$tmp/promptsill" "$stage/Contents/Resources/promptsill/promptsill"
+install -m 644 "$tmp/promptsill-license" "$stage/Contents/Resources/promptsill/LICENSE"
 
 icon=$root/share/agentmeister/icon.png
 if [[ -f $icon ]]; then

@@ -14,6 +14,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
+. "$here/pinned.sh"
 version=$(cat "$root/VERSION")
 profile=${AGENTMEISTER_NOTARY_PROFILE:-tossling-notary}
 identity=${AGENTMEISTER_SIGN:-$(security find-identity -v -p codesigning 2>/dev/null \
@@ -30,8 +31,8 @@ check_tree() {
   [[ $(git -C "$root" cat-file tag "refs/tags/$tag" 2>/dev/null) == *"-----BEGIN "*" SIGNATURE-----"* ]] || die "тег $tag без подписи"
   commit=$(git -C "$root" rev-parse HEAD)
   [[ $commit == "$tagged" ]] || die "HEAD на $commit, а тег $tag на $tagged. Перейди на него: git checkout --detach $tag"
-  dirty=$(git -C "$root" status --porcelain -- bin libexec share VERSION app/Sources app/Package.swift app/Package.resolved \
-    app/bundle.sh app/release.sh app/sparkle-public-key)
+  dirty=$(git -C "$root" status --porcelain --untracked-files=all -- bin libexec share VERSION app/Sources app/Package.swift app/Package.resolved \
+    app/bundle.sh app/pinned.sh app/release.sh app/sparkle-public-key)
   [[ -z $dirty ]] || die "есть незакоммиченные изменения, в теге их нет:
 $dirty"
 }
@@ -41,23 +42,25 @@ news=$(/usr/bin/python3 -c 'import json, sys; print(json.load(open(sys.argv[1], 
 [[ $news == "$version" ]] || die "первая запись whats-new.json про $news, а версия $version: окно \"Что нового\" осталось бы пустым"
 [[ $identity == "Developer ID Application:"* ]] || die "нет сертификата Developer ID Application в связке ключей"
 # Sparkle: sign_update подписывает DMG для appcast секретным ключом из связки (generate_keys --account agentmeister).
-# Инструменты из архива Sparkle той же версии, что в Package.swift, архив сверяется по sha256.
+# Инструменты из архива Sparkle той же версии, что в Package.swift. Они работают с секретным ключом, поэтому в кеше
+# лежит только архив: перед каждым запуском он сверяется и распаковывается заново во временную папку.
 sparkle_version=2.10.0
 sparkle_sha256=c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c
-sparkle_tools=$here/build/cache/sparkle-$sparkle_version
+tools=$(mktemp -d)
+cleanup() { rm -rf "$tools" "${out:-}" "${stage:-}"; }
+trap cleanup EXIT
+unpack_sparkle() {
+  rm -rf "$tools/bin"
+  pinned "$here/build/cache/Sparkle-$sparkle_version.tar.xz" "$sparkle_sha256" \
+    "https://github.com/sparkle-project/Sparkle/releases/download/$sparkle_version/Sparkle-$sparkle_version.tar.xz" \
+    "$tools/sparkle.tar.xz" || die "нет архива Sparkle $sparkle_version"
+  tar -xf "$tools/sparkle.tar.xz" -C "$tools" bin || die "не распаковал Sparkle $sparkle_version"
+}
 pubkey=$(tr -d ' \n' < "$here/sparkle-public-key" 2>/dev/null || true)
 if [[ -n $pubkey ]]; then
-  if [[ ! -x $sparkle_tools/bin/sign_update ]]; then
-    mkdir -p "$sparkle_tools"
-    curl -fsSL "https://github.com/sparkle-project/Sparkle/releases/download/$sparkle_version/Sparkle-$sparkle_version.tar.xz" \
-      -o "$sparkle_tools/sparkle.tar.xz" || die "не скачал Sparkle $sparkle_version"
-    [[ $(shasum -a 256 "$sparkle_tools/sparkle.tar.xz" | cut -d' ' -f1) == "$sparkle_sha256" ]] \
-      || { rm -f "$sparkle_tools/sparkle.tar.xz"; die "архив Sparkle не сошелся по sha256"; }
-    tar -xf "$sparkle_tools/sparkle.tar.xz" -C "$sparkle_tools" bin LICENSE
-    rm -f "$sparkle_tools/sparkle.tar.xz"
-  fi
+  unpack_sparkle
   # ключ в связке должен совпадать с тем, что встанет в приложение, иначе обновление не примут
-  [[ $("$sparkle_tools/bin/generate_keys" --account agentmeister -p 2>/dev/null | tr -d ' \n') == "$pubkey" ]] \
+  [[ $("$tools/bin/generate_keys" --account agentmeister -p 2>/dev/null | tr -d ' \n') == "$pubkey" ]] \
     || die "в связке ключей нет ключа Sparkle agentmeister с публичной частью из app/sparkle-public-key"
 fi
 xcrun notarytool history --keychain-profile "$profile" >/dev/null 2>&1 \
@@ -87,8 +90,6 @@ final=$here/build/release
 out=$here/build/release.partial
 rm -rf "$out"
 mkdir -p "$out"
-cleanup() { rm -rf "$out" "${stage:-}"; }
-trap cleanup EXIT
 AGENTMEISTER_SIGN="$identity" ./bundle.sh "$binary" "$out" >/dev/null
 check_tree  # сборка идет минуты, за это время папку могли переключить
 app=$out/Agentmeister.app
@@ -114,7 +115,8 @@ spctl --assess --type open --context context:primary-signature "$dmg"
 if [[ -n $pubkey ]]; then
   # appcast для Sparkle: одна запись, файл уходит в релиз на GitHub рядом с DMG, SUFeedURL смотрит на latest
   build=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Contents/Info.plist")
-  signed=$("$sparkle_tools/bin/sign_update" --account agentmeister "$dmg")
+  unpack_sparkle
+  signed=$("$tools/bin/sign_update" --account agentmeister "$dmg")
   [[ $signed == *edSignature=* ]] || die "sign_update не подписал DMG"
   cat > "$out/appcast.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
