@@ -231,9 +231,9 @@ Agentmeister, пункт "Перезапустить и обновить до <�
 
 Обновления включаются только у сборки с подписью Developer ID, если в `app/sparkle-public-key` лежит публичный ключ.
 Секретная половина живет в связке ключей Mac под именем agentmeister. Ее создает один раз
-`generate_keys --account agentmeister` из архива Sparkle (`app/build/cache/sparkle-2.10.0/bin`). Резервную копию делает
-`generate_keys --account agentmeister -x <файл>`, ее место в менеджере паролей. Без этого ключа подписать следующее
-обновление нечем, и установленные копии придется обновлять вручную через DMG.
+`generate_keys --account agentmeister` из архива Sparkle (папка `bin` в `app/build/cache/Sparkle-2.10.0.tar.xz`).
+Резервную копию делает `generate_keys --account agentmeister -x <файл>`, ее место в менеджере паролей. Без этого ключа
+подписать следующее обновление нечем, и установленные копии придется обновлять вручную через DMG.
 
 `release.sh` проверяет, что ключ в связке совпадает с `app/sparkle-public-key`, подписывает DMG и кладет `appcast.xml`
 рядом с ним, оба файла уходят в релиз на GitHub. Шаги выпуска описаны в
