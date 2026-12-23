@@ -368,8 +368,7 @@ struct ProjectView: View {
             Spacer(minLength: 12)
             if let first = openTabs.first {
                 Button {
-                    workspace.selected = first.id
-                    ui.projectScreen = nil
+                    workspace.show(first)
                 } label: {
                     HStack(spacing: 7) {
                         Circle().fill(Ink.tealDot).frame(width: 7, height: 7)

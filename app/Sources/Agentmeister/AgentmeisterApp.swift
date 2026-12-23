@@ -512,7 +512,7 @@ struct AppCommands: Commands {
                 .shortcut(.previousTab)
             Button(l.t("К вкладке, которая ждет", "Jump to the waiting tab")) {
                 if mode.run(.waitingTab) { return }
-                if let tab = workspace.nextWaiting() { workspace.attend(tab, ui: ui) }
+                if let tab = workspace.nextWaiting() { workspace.show(tab) }
             }
             .shortcut(.waitingTab)
             Divider()

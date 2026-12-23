@@ -215,12 +215,12 @@ struct DiffNotesTests {
     @MainActor @Test func nothingIsPastedIntoATabThatWouldPressEnter() {
         let tab = TerminalTab(spec: LaunchSpec(projectName: "test", projectPath: "/tmp", agent: .claude))
         defer { tab.terminate() }
-        let workspace = Workspace(), ui = UIState()
-        #expect(tab.insertText("a\nb", workspace: workspace, ui: ui) == .notReady)
+        let workspace = Workspace()
+        #expect(tab.insertText("a\nb", workspace: workspace) == .notReady)
         tab.status = "waiting"
-        #expect(tab.insertText("a\nb", workspace: workspace, ui: ui) == .waiting)
+        #expect(tab.insertText("a\nb", workspace: workspace) == .waiting)
         tab.running = false
-        #expect(tab.insertText("a\nb", workspace: workspace, ui: ui) == .closed)
+        #expect(tab.insertText("a\nb", workspace: workspace) == .closed)
         #expect(workspace.selected == nil)
     }
 }

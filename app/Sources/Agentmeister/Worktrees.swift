@@ -263,8 +263,7 @@ struct WorktreesSection: View {
             HStack(spacing: 6) {
                 if let tab = open.first {
                     Button(l.t("К вкладке", "Go to tab")) {
-                        workspace.selected = tab.id
-                        ui.projectScreen = nil
+                        workspace.show(tab)
                     }
                     .buttonStyle(PillStyle(small: true))
                 } else if tree.usable, !tree.main {

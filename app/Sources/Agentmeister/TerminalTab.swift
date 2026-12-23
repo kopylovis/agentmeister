@@ -514,7 +514,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// и переводы строк внутри не отправляют сообщение. Вкладка выходит вперед, фокус в терминале. Заметка, которая уже
     /// стоит в поле, второй раз не вставляется.
     func insertNote(_ note: HeadsUpData.Entry, workspace: Workspace) {
-        workspace.selected = id
+        workspace.show(self)
         Workspace.bringMainWindowForward()
         view.window?.makeFirstResponder(view)
         guard !RemoteInput.holds(workspace.remoteScreen(id.uuidString, from: nil, to: nil)?.draft, note: note.headline) else { return }
@@ -537,12 +537,11 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
 
     /// Вставить в строку ввода текст в несколько строк, не отправляя: как вставку из буфера (bracketed paste). Без нее
     /// каждый перевод строки стал бы Enter, поэтому пока агент ее не включил, не вставляем ничего. Вкладка выходит вперед.
-    func insertText(_ text: String, workspace: Workspace, ui: UIState) -> InsertIssue? {
+    func insertText(_ text: String, workspace: Workspace) -> InsertIssue? {
         guard running, !closed else { return .closed }
         guard status != "waiting" else { return .waiting }
         guard view.terminalInputStateSnapshot()?.bracketedPasteMode == true else { return .notReady }
-        RemoteMacMode.shared.leave()
-        workspace.attend(self, ui: ui)
+        workspace.show(self)
         Workspace.bringMainWindowForward()
         view.window?.makeFirstResponder(view)
         view.pasteText(text)
@@ -874,7 +873,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         // вкладок здесь не ищем: ею может быть свой же агент, который еще не вышел
         if keepsSession, !running, let sid = sessionId,
            let other = Workspace.main?.tabs.first(where: { $0 !== self && $0.running && $0.sessionId == sid }) {
-            Workspace.main?.selected = other.id
+            Workspace.main?.show(other)
             return false
         }
         restarting = true

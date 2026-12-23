@@ -343,6 +343,15 @@ final class Workspace: ObservableObject {
     /// Почему последнее открытие не удалось. Окно показывает это предупреждением.
     @Published var notice: String?
 
+    /// Показать вкладку: выбрать и убрать то, что ее закрывает, экран проекта, превью сессии или другой Mac. Одного
+    /// selected мало: нужная вкладка могла быть выбрана и под ними.
+    func show(_ tab: TerminalTab) {
+        RemoteMacMode.shared.leave()
+        if ui?.screenOpen == true { ui?.projectScreen = nil }
+        selected = tab.id
+        if tab.rang { tab.rang = false }
+    }
+
     /// select: false оставляет выбранной нынешнюю вкладку. Так открываются вкладки, которые попросил агент.
     /// remoteControl: выбор из листа новой сессии. Без него завершившаяся вкладка этой сессии оставляет свою настройку.
     func open(_ spec: LaunchSpec, select: Bool = true, remoteControl: Bool? = nil) {
@@ -350,8 +359,7 @@ final class Workspace: ObservableObject {
         if select { RemoteMacMode.shared.leave() }
         // Сессия уже открыта во вкладке: переходим к ней, а не запускаем второй Claude на той же переписке
         if let sid = spec.resumeId, let tab = tabs.first(where: { $0.sessionId == sid && $0.running }) {
-            selected = tab.id
-            return
+            return show(tab)
         }
         // Открыта в другом окне: второй Claude на той же переписке перемешал бы ответы обоих
         if let sid = spec.resumeId, liveElsewhere.contains(sid) {
@@ -375,7 +383,7 @@ final class Workspace: ObservableObject {
         } else {
             tabs.append(tab)
         }
-        if select || selected == nil { selected = tab.id }
+        if select { show(tab) } else if selected == nil { selected = tab.id }
         // продолжение скрытой переписки не успевает показаться другим устройствам
         RemoteBridge.shared.syncHidden()
     }
@@ -807,10 +815,8 @@ final class Workspace: ObservableObject {
     func focus(tab: String, session: String? = nil, state: AppState? = nil, allowResume: Bool = false) -> Bool {
         let tabId = UUID(uuidString: tab)
         let sid = session.flatMap { $0.range(of: Self.sessionPattern, options: .regularExpression) != nil ? $0.lowercased() : nil }
-        if let tabId, let target = tabs.first(where: { $0.id == tabId }) {
-            selected = target.id
-        } else if let sid, let target = tabs.first(where: { $0.sessionId == sid }) {
-            selected = target.id
+        if let target = tabs.first(where: { $0.id == tabId }) ?? sid.flatMap({ sid in tabs.first { $0.sessionId == sid } }) {
+            show(target)
         } else if allowResume, let sid, !liveElsewhere.contains(sid), let state,
                   let saved = state.sessions.first(where: { $0.id == sid }),
                   let project = state.project(containing: saved.cwd) {
@@ -819,8 +825,6 @@ final class Workspace: ObservableObject {
         } else {
             return false
         }
-        current?.rang = false
-        RemoteMacMode.shared.leave()
         Self.bringMainWindowForward()
         return true
     }

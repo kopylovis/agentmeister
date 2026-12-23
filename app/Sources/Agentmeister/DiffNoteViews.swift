@@ -260,7 +260,6 @@ struct ChangesBar: View {
     let narrow: Bool
     let l: L
     @EnvironmentObject private var workspace: Workspace
-    @EnvironmentObject private var ui: UIState
     @EnvironmentObject private var backend: Backend
     @ObservedObject private var reviews = Reviews.shared
     /// Открыт лист проверки.
@@ -379,7 +378,7 @@ struct ChangesBar: View {
         let notes = waiting()
         guard !notes.isEmpty else { return }
         problem = nil
-        if let issue = tab.insertText(DiffNotes.message(notes, l), workspace: workspace, ui: ui) {
+        if let issue = tab.insertText(DiffNotes.message(notes, l), workspace: workspace) {
             problem = issue.text(l)
         } else {
             sent(notes)

@@ -143,7 +143,6 @@ struct HostRunSection: View {
 struct HostRunSheet: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
-    @EnvironmentObject var ui: UIState
     @Environment(\.dismiss) private var dismiss
     let name: String
     @ObservedObject private var runs = HostRuns.shared
@@ -304,7 +303,7 @@ struct HostRunSheet: View {
             Button(l.t("Отдать конец лога агенту", "Give the end of the log to the agent")) {
                 guard let tab, let shown, let excerpt = HostRunLog.excerpt(output, title: title(shown)) else { return }
                 dismiss()
-                workspace.paste(excerpt, into: tab, ui: ui)
+                workspace.paste(excerpt, into: tab)
             }
             .buttonStyle(PillStyle())
             .disabled(tab == nil || output.isEmpty)
