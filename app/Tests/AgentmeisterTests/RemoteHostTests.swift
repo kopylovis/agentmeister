@@ -2213,6 +2213,48 @@ private final class SlowPhone {
     #expect(RemoteJournal.Entry(at: 1, phone: "p", what: .allowed, text: "npm test").line(L("en")) == "allowed npm test")
 }
 
+/// Запись, которой эта версия не знает, не прячет остальные и не стирается следующей.
+@Test func journalSurvivesAnEntryFromANewerVersion() throws {
+    let dir = NSTemporaryDirectory() + "remote-journal-" + UUID().uuidString
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let old = #"[{"at":1,"phone":"p","what":"opened","place":"ledger"},{"at":2,"phone":"p","what":"future","extra":{"n":1}}]"#
+    try RemoteStore.write(RemoteJournal.fileName, Data(old.utf8), dir: dir)
+    let journal = RemoteJournal(dir: dir)
+    #expect(journal.entries().map(\.at) == [1])
+    journal.add(.init(at: 3, phone: "p", what: .finished, place: "ledger", text: "par/x", action: "drop", force: true))
+    #expect(journal.entries(of: "p").map(\.at) == [3, 1])
+    #expect(try String(contentsOfFile: dir + "/journal.json", encoding: .utf8).contains("future"))
+}
+
+/// Потеряли телефон: в журнале видно выброшенную ветку и вкладку, с которой сняли строгий режим.
+@MainActor
+@Test func journalShowsFinishedTasksAndTabSwitches() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))]), source = FakeTabs()
+    rig.host.source = source
+    var journal: [RemoteJournal.Entry] = []
+    rig.host.onAction = { journal.append($0) }
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    let project = RemoteProject.id("/Users/x/ledger")
+    let ops: [[String: Any]] = [
+        ["t": "tab-set", "tab": "a", "strict": false, "awake": false], ["t": "tab-set", "tab": "a", "awake": true], ["t": "tab-set", "tab": "t", "strict": true],
+        ["t": "parallel-finish", "project": project, "branch": "par/x", "action": "pr"], ["t": "parallel-finish", "project": project, "branch": "par/live", "action": "drop"],
+        ["t": "parallel-finish", "project": project, "branch": "par/x", "action": "merge", "force": true],
+        ["t": "parallel-finish", "project": project, "branch": "par/x", "action": "drop", "force": true],
+    ]
+    for op in ops {
+        rig.data(1, try phone.seal(op.merging(["id": 1]) { $1 }))
+        _ = try phone.open(try #require(rig.lastData(1)))
+    }
+    // то, что уже стояло, и отказы в журнал не идут
+    #expect(journal.map { $0.line(L("en")) } == ["switched the mode strict off in ledger", "switched the mode awake on in ledger", "asked to merge par/x through a PR in ledger",
+                                                 "asked to merge par/x in ledger", "asked to drop par/x from ledger with its unmerged work"])
+    #expect(journal.last?.line(L("ru")) == "попросил выбросить par/x из ledger вместе с невлитой работой")
+    #expect(RemoteJournal.Entry(at: 1, phone: "p", what: .mode, text: "guard off").line(L("en")) == "switched the mode guard off")
+}
+
 /// Телефон уснул, а канал еще числится открытым: событие приходит через push, когда канал закрылся.
 @MainActor
 @Test func eventOfASilentPhoneGoesToPush() throws {

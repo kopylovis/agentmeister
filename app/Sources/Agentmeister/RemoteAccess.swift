@@ -65,7 +65,7 @@ enum RemoteAccess: String, CaseIterable, Decodable {
 /// Что делали с этим Mac телефоны и другие Mac: журнал в закрытой папке удаленного доступа. Текст запросов сюда не
 /// попадает, только куда он ушел.
 struct RemoteJournal {
-    enum What: String, Codable { case wrote, allowed, denied, answered, opened, closed, mode, updated, restarted, browser }
+    enum What: String, Codable { case wrote, allowed, denied, answered, opened, closed, mode, updated, restarted, browser, finished }
 
     struct Entry: Codable, Equatable {
         var at: Double
@@ -73,10 +73,14 @@ struct RemoteJournal {
         var what: What
         /// Проект или название вкладки.
         var place: String?
-        /// Что разрешили, какой режим переключили.
+        /// Что разрешили, какой режим переключили, какую ветку завершали.
         var text: String?
         /// Новая сессия мимо proxy.
         var direct: Bool?
+        /// Как завершали параллельную задачу: pr, merge или drop.
+        var action: String?
+        /// Выбросить вместе с работой, которой больше нигде нет.
+        var force: Bool?
     }
 
     static let fileName = "journal.json"
@@ -84,22 +88,32 @@ struct RemoteJournal {
     static let kept = 50
     var dir = RemoteStore.dir
 
-    func entries() -> [Entry] {
+    /// Записи как лежат в файле. Ту, которую написала версия новее, эта не покажет, но и не сотрет.
+    private func stored() -> [[String: Any]] {
         guard let data = FileManager.default.contents(atPath: (dir as NSString).appendingPathComponent(Self.fileName)) else { return [] }
-        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+        return (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+    }
+
+    func entries() -> [Entry] {
+        stored().compactMap { o in
+            guard JSONSerialization.isValidJSONObject(o), let data = try? JSONSerialization.data(withJSONObject: o) else { return nil }
+            return try? JSONDecoder().decode(Entry.self, from: data)
+        }
     }
 
     /// Последние действия устройства, новые первыми.
     func entries(of phone: String) -> [Entry] { entries().filter { $0.phone == phone }.reversed() }
 
     func add(_ entry: Entry) {
-        var all = entries()
+        guard let fresh = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(entry))) as? [String: Any] else { return }
+        func mine(_ o: [String: Any]) -> Bool { o["phone"] as? String == entry.phone }
+        var all = stored()
         // одно и то же подряд, например переписка в одной вкладке, занимает одну строку с последним временем
-        if let i = all.lastIndex(where: { $0.phone == entry.phone }), entry.what == .wrote || entry.what == .browser,
-           all[i].what == entry.what, all[i].place == entry.place { all.remove(at: i) }
-        all.append(entry)
-        if all.filter({ $0.phone == entry.phone }).count > Self.kept, let i = all.firstIndex(where: { $0.phone == entry.phone }) { all.remove(at: i) }
-        guard let data = try? JSONEncoder().encode(all) else { return }
+        if let i = all.lastIndex(where: mine), entry.what == .wrote || entry.what == .browser,
+           all[i]["what"] as? String == entry.what.rawValue, all[i]["place"] as? String == entry.place { all.remove(at: i) }
+        all.append(fresh)
+        if all.filter(mine).count > Self.kept, let i = all.firstIndex(where: mine) { all.remove(at: i) }
+        guard JSONSerialization.isValidJSONObject(all), let data = try? JSONSerialization.data(withJSONObject: all) else { return }
         try? RemoteStore.write(Self.fileName, data, dir: dir)
     }
 }
@@ -115,10 +129,20 @@ extension RemoteJournal.Entry {
         case .opened: direct == true ? l.t("открыл прямую сессию в \(place)", "opened a direct session in \(place)")
             : l.t("открыл сессию в \(place)", "opened a session in \(place)")
         case .closed: l.t("закрыл вкладку \(text)", "closed the tab \(text)")
-        case .mode: l.t("переключил режим \(text)", "switched the mode \(text)")
+        // у режима всего Mac места нет, у переключателя вкладки это ее проект
+        case .mode: self.place == nil ? l.t("переключил режим \(text)", "switched the mode \(text)")
+            : l.t("переключил режим \(text) в \(place)", "switched the mode \(text) in \(place)")
         case .updated: l.t("обновил Agentmeister", "updated Agentmeister")
         case .restarted: l.t("перезапустил Agentmeister", "restarted Agentmeister")
         case .browser: l.t("открыл браузер через этот Mac", "opened the browser through this Mac")
+        // чем кончилось, журнал не знает: команда идет минуты, а записано то, о чем попросили
+        case .finished:
+            switch action {
+            case "drop": force == true ? l.t("попросил выбросить \(text) из \(place) вместе с невлитой работой", "asked to drop \(text) from \(place) with its unmerged work")
+                : l.t("попросил выбросить \(text) из \(place)", "asked to drop \(text) from \(place)")
+            case "pr": l.t("попросил слить \(text) через PR в \(place)", "asked to merge \(text) through a PR in \(place)")
+            default: l.t("попросил влить \(text) в \(place)", "asked to merge \(text) in \(place)")
+            }
         }
     }
 
