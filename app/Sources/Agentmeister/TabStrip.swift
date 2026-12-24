@@ -145,10 +145,10 @@ struct TabStrip: View {
         return Button { hiddenList = hiddenList == edge ? nil : edge } label: {
             // точка ожидания: статус вкладок меняется без перерисовки полосы, поэтому раз в 2 секунды
             TimelineView(.periodic(from: .now, by: 2)) { _ in
-                let waiting = tabs.contains { $0.status == "waiting" || $0.rang }
+                let waiting = tabs.contains { $0.needsYou || $0.rang }, failed = tabs.contains { $0.cutOff != nil }
                 HStack(spacing: 4) {
                     if edge == .leading { Image(systemName: "chevron.left").font(.system(size: 8, weight: .bold)) }
-                    if waiting { Circle().fill(Ink.amberDot).frame(width: 6, height: 6) }
+                    if waiting { Circle().fill(failed ? SessionDot.failed : Ink.amberDot).frame(width: 6, height: 6) }
                     if !tabs.isEmpty { Text("\(tabs.count)").font(.system(size: 11, weight: .semibold).monospacedDigit()) }
                     if edge == .trailing { Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)) }
                 }
@@ -255,7 +255,7 @@ private struct HiddenTabRow: View {
     var body: some View {
         Button(action: pick) {
             HStack(spacing: 10) {
-                SessionDot(status: tab.rang ? "waiting" : tab.status, size: 7).frame(width: 10)
+                SessionDot(status: tab.cutOff == nil && tab.rang ? "waiting" : tab.shownStatus, size: 7).frame(width: 10)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(tab.title).font(.system(size: 13)).foregroundStyle(Ink.text).lineLimit(1)
                     Text(tab.spec.projectName).font(.system(size: 11)).foregroundStyle(Ink.faint).lineLimit(1)
@@ -301,8 +301,8 @@ struct TabChip: View {
     /// Точка в центре кольца: состояние самого агента, звонок или ничего.
     @ViewBuilder private var ringCenter: some View {
         // агент снова работает или ждет ответа: это важнее звонка о прошлом ходе
-        if tab.running && (tab.status == "waiting" || tab.status == "busy") {
-            SessionDot(status: tab.status, size: 6)
+        if tab.running && ["waiting", "failed", "busy"].contains(tab.shownStatus) {
+            SessionDot(status: tab.shownStatus, size: 6)
         } else if tab.rang && !selected {
             Image(systemName: "bell.fill").font(.system(size: 7)).foregroundStyle(Ink.amber)
         } else if tab.running && tab.idle {
@@ -313,6 +313,7 @@ struct TabChip: View {
     /// Полное имя сессии, если в вкладку оно не влезло, под ним проект и маршрут.
     private var tooltip: String {
         var lines = [tab.title, tab.spec.projectName]
+        if let cut = tab.cutOff { lines.append(cut.title(l)) }
         if tab.spec.utility == nil || tab.spec.terminal || tab.spec.proxied {
             lines.append(tab.spec.routeLabel(l, proxy: backend.state.proxy))
         }
@@ -398,8 +399,8 @@ struct TabChip: View {
                         .help(l.t("Подзадачи агента: готово \(done) из \(total)", "Agent's subtasks: \(done) of \(total) done"))
                         .accessibilityElement()
                         .accessibilityLabel(l.t("подзадачи, готово \(done) из \(total)", "subtasks, \(done) of \(total) done"))
-                    } else if tab.running && (tab.status == "waiting" || tab.status == "busy") {
-                        SessionDot(status: tab.status)
+                    } else if tab.running && ["waiting", "failed", "busy"].contains(tab.shownStatus) {
+                        SessionDot(status: tab.shownStatus)
                     } else if tab.rang && !selected {
                         Image(systemName: "bell.fill").font(.system(size: 9)).foregroundStyle(Ink.amber)
                     } else if !tab.running {
@@ -509,7 +510,7 @@ struct SubtaskChip: View {
                     if !tab.running {
                         Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.teal)
                     } else {
-                        SessionDot(status: tab.status, size: 7)
+                        SessionDot(status: tab.shownStatus, size: 7)
                     }
                 }
                 .frame(width: 10)

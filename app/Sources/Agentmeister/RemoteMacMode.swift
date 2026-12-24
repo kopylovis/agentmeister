@@ -456,7 +456,7 @@ final class RemoteMacMode: ObservableObject {
     func selectWaiting() {
         // следующая после выбранной, по кругу
         let start = known.firstIndex { $0.id == selected }.map { $0 + 1 } ?? 0
-        if let t = (known[start...] + known[..<start]).first(where: { $0.status == "waiting" && $0.id != selected }) { select(t.id) }
+        if let t = (known[start...] + known[..<start]).first(where: { ["waiting", "failed"].contains(RemoteMenuSessions.status($0)) && $0.id != selected }) { select(t.id) }
     }
 
     /// Вписать текст в поле запроса вкладки, не отправляя. first: перед тем, что там уже набрано. Поля в этот момент

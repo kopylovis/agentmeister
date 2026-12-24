@@ -25,6 +25,7 @@ import ntfy_alert
 import ntfy_channel
 import presence
 import pushover_channel
+import session_signals
 import telegram
 import webhook_channel
 
@@ -933,9 +934,18 @@ def message_for(payload, st, codex=False, text=plain):
     if codex and event == "PermissionRequest":
         return (tr("Нужно разрешение", "Permission needed"),
                 text(payload.get("tool_name")) or tr("Codex ждет разрешения", "Codex is waiting for permission"))
+    failed = session_signals.failure(payload, time.time())
+    if not failed and payload.get("notification_type") == "idle_prompt":
+        # ход оборвался, пока вкладка была перед тобой: напоминание через минуту называет ту же причину
+        failed = session_signals.failed({"sessionId": payload.get("session_id"), "status": "idle"})
+    if failed:
+        return session_signals.message(failed)
     if event != "Notification":
         return None
     kind, msg = payload.get("notification_type"), payload.get("message") or ""
+    if kind == "quota_auto_resume_fired":
+        # не только в час сброса: лимит могли поднять или сменить модель
+        return tr("Claude продолжил работу", "Claude is back to work"), tr("Лимит больше не мешает", "The usage limit is no longer in the way")
     if kind == "permission_prompt":
         m = re.search(r"permission to use (.+?)\.?$", msg)
         tool = m.group(1) if m else ""
@@ -1064,7 +1074,16 @@ def hook(codex=False, agy=False, ori=False, payload=None):
         except Exception:
             pass
     event = payload.get("hook_event_name")
-    if event == "Stop" and not codex and not agy:  # и Ori: звонок на его вкладке, как у Claude
+    if not codex and not agy and not ori:
+        # раньше звонка: по нему приложение сразу читает запись
+        try:
+            session_signals.note(payload)
+        except Exception:
+            pass
+    # ошибка субагента ход сессии не обрывает
+    if event == "StopFailure" and (codex or agy or ori or payload.get("agent_id")):
+        return 0
+    if event in ("Stop", "StopFailure") and not codex and not agy:  # и Ori: звонок на его вкладке, как у Claude
         # звонок на вкладке приложения не зависит от баннера: его нет, когда уведомления выключены или ход короткий
         signal_tab_done(app_tab())
     if not enabled():
@@ -1124,7 +1143,7 @@ def hook(codex=False, agy=False, ori=False, payload=None):
     if on_phone and not native_push(payload) and channels.any_on():
         title = notice_title(payload, codex or agy, ori)
         long = message_for(payload, st, codex, text=full_text)
-        msg = channels.Message(agent, head, project if cwd else "", title, body, urgent=event != "Stop",
+        msg = channels.Message(agent, head, project if cwd else "", title, body, urgent=event != "Stop" and payload.get("notification_type") != "quota_auto_resume_fired",
                                full=long[1] if long else "")
         job = {"id": secrets.token_hex(8), "agent": "codex" if codex else "agy" if agy else "ori" if ori else "claude",
                "payload": {k: payload.get(k) for k in DELIVERY_KEYS}, "prompt_at": st.get("prompt_at"), "msg": msg._asdict()}
@@ -1204,12 +1223,12 @@ def deliver(job):
 ASK_WAIT = 1800
 LEFT_SOON = 60
 AWAY_STEP = 10
-ASKS = {"permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"}
+ASKS = {"permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input", *session_signals.WAITS}
 
 
 def is_ask(payload):
-    """Агент ждет ответа на запрос или вопрос, а не просто закончил ход."""
-    return payload.get("hook_event_name") == "PermissionRequest" or payload.get("notification_type") in ASKS
+    """Агент ждет ответа на запрос или вопрос или остановлен ошибкой, а не просто закончил ход."""
+    return payload.get("hook_event_name") in ("PermissionRequest", "StopFailure") or payload.get("notification_type") in ASKS
 
 
 def left_mac(job):
@@ -1249,7 +1268,9 @@ def still_waiting(job):
     status = telegram_approve.session_status(payload["session_id"])
     if payload.get("notification_type") == "permission_prompt":
         return status == "waiting"
-    # None: сессию закрыли
+    # None: сессию закрыли. После обрыва busy бывает и у сессии, которая ждет сброса лимита, а новый запрос виден выше
+    if payload.get("hook_event_name") == "StopFailure":
+        return status is not None
     return status is not None and not (is_ask(payload) and status == "busy")
 
 

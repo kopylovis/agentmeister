@@ -17,13 +17,14 @@ struct RemoteMenuSessions: View {
         var subtasks: [RemoteTab] = []
     }
 
-    /// Статус строки: свободный агент, чьи подзадачи идут, тоже работает.
+    /// Статус строки: свободный агент, чьи подзадачи идут, тоже работает, а оборвавшийся ход важнее их.
     static func status(_ t: RemoteTab) -> String? {
         if t.status == "unknown" || t.agent == "terminal" { return nil }
+        if t.status == "idle", t.failed != nil { return "failed" }
         return t.status == "idle" && t.working > 0 ? "busy" : t.status
     }
 
-    static func rank(_ status: String?) -> Int { status == "waiting" ? 0 : status == "busy" ? 1 : 2 }
+    static func rank(_ status: String?) -> Int { SessionDot.rank(status) }
 
     /// Завершенных вкладок в меню нет, как и у этого Mac.
     static func groups(_ tabs: [RemoteTab]) -> [Family] {
@@ -50,7 +51,7 @@ struct RemoteMenuSessions: View {
     var body: some View {
         let online = session.connection == .online
         let groups = Self.groups(session.shownTabs)
-        let waiting = session.shownTabs.filter { $0.status == "waiting" }.count
+        let waiting = session.shownTabs.filter { ["waiting", "failed"].contains(Self.status($0)) }.count
         HStack(spacing: 8) {
             GlowDot(color: online ? Ink.tealDot : session.connection == .locked ? Ink.dotOff : Ink.amberDot, glow: online, size: 7)
             Text(session.mac.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1).truncationMode(.middle)
@@ -108,7 +109,7 @@ struct RemoteMenuSessions: View {
 
     private func title(_ t: RemoteTab) -> String { t.title.isEmpty ? l.untitled : t.title }
 
-    private func text(_ t: RemoteTab) -> String { Self.status(t).map { l.statusTitle($0) } ?? l.t("открыта", "open") }
+    private func text(_ t: RemoteTab) -> String { t.failed?.text ?? Self.status(t).map { l.statusTitle($0) } ?? l.t("открыта", "open") }
 
     /// Почему вкладок нет или они старые и что с этим сделать.
     private var notice: (title: String, detail: String?, action: String?, run: () -> Void)? {

@@ -150,7 +150,7 @@ private struct LocalWaitingDot: View {
     var body: some View {
         // статус вкладки меняется в ней самой, а не в Workspace, поэтому раз в две секунды
         TimelineView(.periodic(from: .now, by: 2)) { _ in
-            if workspace.tabs.contains(where: { $0.running && $0.spec.utility == nil && $0.status == "waiting" }) {
+            if workspace.tabs.contains(where: { $0.spec.utility == nil && $0.needsYou }) {
                 Image(systemName: "laptopcomputer").font(.system(size: 10)).foregroundStyle(Ink.amber)
                     .help(L(backend.state.lang).t("На этом Mac агент ждет ответа", "An agent on this Mac is waiting for you"))
             }
@@ -225,7 +225,7 @@ struct RemoteMacHeader: View {
 
     private var subtitle: String {
         guard session.connection == .online else { return RemoteMacText.status(session.connection, l) }
-        let waiting = session.tabs.filter { $0.status == "waiting" }.count
+        let waiting = session.tabs.filter { ["waiting", "failed"].contains(RemoteMenuSessions.status($0)) }.count
         let count = l.tabs(session.tabs.count)
         return waiting > 0 ? count + ", " + l.count(waiting, "ждет ответа", "ждут ответа", "ждут ответа", "waiting for you", "waiting for you") : count
     }
@@ -447,7 +447,7 @@ struct RemoteTabDot: View {
             SessionDot(status: nil, open: false)
         } else {
             // подзадачи в работе: сам агент свободен, но дело еще идет
-            SessionDot(status: tab.status == "idle" && tab.working > 0 ? "busy" : tab.status)
+            SessionDot(status: RemoteMenuSessions.status(tab))
         }
     }
 }
@@ -798,7 +798,7 @@ struct RemoteTabChip: View {
                     } else {
                         SubtaskRing(segments: ring, scheme: scheme)
                         // свободный агент с идущими подзадачами тоже с точкой, как в полосе вкладок этого Mac
-                        if ["waiting", "busy", "idle"].contains(tab.status) { SessionDot(status: tab.status, size: 6) }
+                        if ["waiting", "busy", "idle"].contains(tab.status) { SessionDot(status: tab.failed != nil && tab.status == "idle" ? "failed" : tab.status, size: 6) }
                     }
                 }
                 .frame(width: 20, height: 20)

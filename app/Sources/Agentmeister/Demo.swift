@@ -239,6 +239,24 @@ enum Demo {
         ]
     }
 
+    /// Сцены turn-failed: ход выбранной вкладки оборвали лимит (turn-failed), ошибка сервера (-error) или вход (-login).
+    /// В waiting-failed оборвался ход соседней вкладки.
+    @MainActor static func fillSignals(_ workspace: Workspace) {
+        let day = Calendar.current.startOfDay(for: Date())
+        func cut(_ kind: SessionSignals.Failure.Kind, _ code: String, _ text: String = "") -> SessionSignals.Failure {
+            .init(at: Date(), kind: kind, code: code, text: text, resets: kind == .limit ? day.addingTimeInterval(86400 - 900) : nil)
+        }
+        switch scene {
+        case "turn-failed", "turn-failed-narrow": workspace.current?.failure = cut(.limit, "rate_limit")
+        case "turn-failed-error": workspace.current?.failure = cut(.server, "server_error", "API Error: Connection lost mid-response. The response above may be incomplete.")
+        case "turn-failed-login": workspace.current?.failure = cut(.login, "authentication_failed")
+        case "waiting-failed":
+            workspace.tabs.first { $0.spec.agent == .codex }?.status = "waiting"
+            workspace.tabs.last { $0.spec.claudeSession }?.failure = cut(.limit, "rate_limit")
+        default: break
+        }
+    }
+
     /// Файл с текстом вкладки. В светлом окне берется вариант с цветами светлой темы Claude Code (claude-light.txt
     /// рядом с claude.txt), если он есть.
     static func screenPath(_ name: String) -> String? {

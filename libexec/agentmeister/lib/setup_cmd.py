@@ -160,9 +160,9 @@ def notice_hook(install, rename_rules=()):
                         "long build and test output: Claude sees a digest, the full log goes to ~/.cache/agentmeister/logs, in iTerm2 "
                         "a running build is labeled in the tab → PreToolUse, PostToolUse and PostToolUseFailure hooks "
                         "(agentmeister buildlog)"))
-        print("✓ " + tr("уведомления, когда Claude ждёт тебя → хуки UserPromptSubmit, Stop и Notification "
+        print("✓ " + tr("уведомления, когда Claude ждёт тебя → хуки UserPromptSubmit, Stop, StopFailure и Notification "
                         "(agentmeister notify -h)",
-                        "notifications when Claude is waiting for you → UserPromptSubmit, Stop and Notification hooks "
+                        "notifications when Claude is waiting for you → UserPromptSubmit, Stop, StopFailure and Notification hooks "
                         "(agentmeister notify -h)"))
         print("✓ " + tr("humanize → хуки SessionStart, UserPromptSubmit и Stop. Включить через /humanize "
                         "или agentmeister humanize on",

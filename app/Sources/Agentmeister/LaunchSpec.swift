@@ -100,6 +100,8 @@ struct LaunchSpec: Hashable {
     var remoteControl = false
     /// Не давать Mac уснуть, пока идет сессия. Держит caffeinate, который запускает само приложение.
     var awake = false
+    /// Включено только до этого времени: до сброса лимита (TerminalTab.keepAwake).
+    var awakeUntil: Date?
     /// Дополнительные флаги агента после --, например --resume <id> --fork-session для форка разговора.
     var extraFlags: [String] = []
     /// Служебная команда запускается как есть, без agentmeister впереди: вход напрямую из диалога входа.

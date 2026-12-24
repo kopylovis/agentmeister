@@ -43,7 +43,8 @@ struct RemoteMacPalette: View {
         let label = ShortcutStore.shared.label
         var out: [PaletteItem] = []
         for (i, tab) in session.shownTabs.enumerated() {
-            let waiting = tab.status == "waiting" ? " · " + l.t("ждет ответа", "waiting for you") : ""
+            let waiting = tab.status == "waiting" ? " · " + l.t("ждет ответа", "waiting for you")
+                : RemoteMenuSessions.status(tab) == "failed" ? " · " + l.t("ход оборвался", "turn cut off") : ""
             out.append(PaletteItem(id: "tab-" + tab.id, group: .sessions, title: tab.title.isEmpty ? l.untitled : tab.title,
                                    detail: tab.project + waiting, shortcut: i < 9 ? "⌘\(i + 1)" : "") { mode.select(tab.id) })
         }
@@ -71,8 +72,8 @@ struct RemoteMacPalette: View {
             tool("conversations", l.t("Найти в переписках", "Search conversations"), session.mac.name, sheet: true) { mode.askSearch() }
         }
         if canManage { tool("browser", l.t("Браузер через proxy", "Proxy browser"), session.mac.name, label(.browser), sheet: true) { mode.askBrowser() } }
-        if session.tabs.contains(where: { $0.status == "waiting" }) {
-            tool("waiting", l.t("К вкладке, которая ждет ответа", "Go to the tab waiting for you"), "", label(.waitingTab)) { mode.selectWaiting() }
+        if session.tabs.contains(where: { ["waiting", "failed"].contains(RemoteMenuSessions.status($0)) }) {
+            tool("waiting", l.t("К вкладке, которая ждет тебя", "Go to the tab waiting for you"), "", label(.waitingTab)) { mode.selectWaiting() }
         }
         if mode.canFind { tool("find", l.t("Найти в выводе", "Find in output"), l.t("вместе с историей", "with history"), "⌘F", sheet: true) { mode.feed?.find.find(.showFindInterface) } }
         if !session.shownNotes.isEmpty {

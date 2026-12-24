@@ -79,10 +79,8 @@ final class RemoteBridge: ObservableObject {
     let approvals = RemoteApprovals()
     let push = RemotePush()
     var dialogs = RemoteDialogWait()
-    /// Статусы вкладок с прошлого опроса: переходы будят телефон push без содержимого.
-    private var lastStatus: [String: String] = [:]
-    /// Когда начался ход, который идет сейчас.
-    private var busySince: [String: Date] = [:]
+    /// Ходы вкладок с прошлого опроса: их конец будит телефон.
+    private var turns = RemoteTurns()
     /// Когда push через ретранслятор уходил телефону по ключу события (RemotePushEvent.quietKey).
     private var relayPushed: [String: Date] = [:]
     private var host: RemoteHost?
@@ -404,26 +402,10 @@ final class RemoteBridge: ObservableObject {
     private func wake(added: [RemoteApproval]) {
         let tabs = Workspace.main?.remoteTabs() ?? []
         let byId = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let t = Date()
-        for (id, tab) in byId where tab.status == "busy" && lastStatus[id] != "busy" {
-            // запрос разрешения ход не прерывает, отсчет идет дальше
-            if lastStatus[id] != "waiting" || busySince[id] == nil { busySince[id] = t }
-        }
-        busySince = busySince.filter { byId[$0.key] != nil }
         var events = added.map { a in RemotePushEvent.approval(a, tab: a.tab.flatMap { byId[$0] }) }
-        let now = Dictionary(tabs.map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a })
-        for (id, status) in now where lastStatus[id] == "busy" {
-            guard let tab = byId[id] else { continue }
-            // ждет из-за запроса разрешения: о нем уже есть свой push
-            if status == "waiting", !added.contains(where: { $0.tab == id }) {
-                events.append(.status("waiting", tab: tab, reply: Workspace.main?.remoteLastReply(id)))
-            }
-            if status == "idle" {
-                events.append(.status("done", tab: tab, reply: Workspace.main?.remoteLastReply(id),
-                                      took: busySince[id].map { Int(t.timeIntervalSince($0)) }))
-            }
+        events += turns.step(tabs, asked: Set(added.compactMap(\.tab)), now: Date(), l: L(Backend.main?.state.lang ?? "en")) {
+            Workspace.main?.remoteLastReply($0)
         }
-        lastStatus = now
         guard !events.isEmpty, let host else { return }
         events.forEach(host.alert)
         let watching = host.watchingPhones

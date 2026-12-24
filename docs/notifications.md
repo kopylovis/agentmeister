@@ -7,12 +7,15 @@ requests from Telegram.
 
 ## On the Mac
 
-`agentmeister setup` installs the `UserPromptSubmit`, `Stop` and `Notification` hooks (asynchronous, Claude doesn't
-wait for them). A macOS notification arrives when Claude
+`agentmeister setup` installs the `UserPromptSubmit`, `Stop`, `StopFailure` and `Notification` hooks (asynchronous,
+Claude doesn't wait for them). If you set agentmeister up before one of them appeared, the app, `agentmeister doctor` and
+`agentmeister notify` say that a hook is missing. A macOS notification arrives when Claude
 
 - asks for permission to use a tool or asks a question (including one from an MCP server),
 - finishes a turn that took longer than 20 seconds (`agentmeister notify after <sec>` changes that),
-- has been waiting for an answer for a minute with no "done" notification.
+- has been waiting for an answer for a minute with no "done" notification,
+- was cut off by an error or a limit, however short the turn was,
+- goes on after a usage limit has reset, or stopped waiting for the reset.
 
 The title is the project and what happened, followed by the session title and the start of the answer. If you're
 already looking at that tab (Terminal or iTerm2 in front with that tab selected) or at the IDE window Claude runs in,
@@ -26,6 +29,22 @@ If an agent of a workflow asks for permission, the text names it: "Agent build:a
 
 The desktop app also notifies you when the [CI checks](claude-code.md#pull-requests-and-ci-checks) of the open tab's pull
 request fail or all pass, once per commit and through the same phone channels.
+
+### When a turn is cut off
+
+A limit, an expired sign-in or a server error ends the turn without an answer. The tab gets a red dot, and "waiting" in the
+header and the menu bar list it with the reason, for example "turn cut off: limit until 15:45". A banner over the terminal says
+the same and offers what helps:
+
+- Retry types "continue" into the prompt and sends it. It does so only when you click, and only into an empty prompt.
+- Sign in opens the sign-in window.
+- Keep the Mac awake until 15:45 turns on the tab's Stay awake button and turns it off by itself after the reset, once
+  the agent is done. Claude Code usually continues after a reset on its own, but not while the Mac sleeps. If the reset is
+  more than a day away, Claude Code doesn't wait for it, and the button isn't there.
+
+The close button on the banner also removes the red dot. The state goes away by itself as soon as the session works again.
+It takes Claude Code's `StopFailure` hook, so only Claude Code tabs have it. The error text is shown without links and is
+never run or opened.
 
 ### Sounds
 

@@ -15,14 +15,16 @@ struct TabAlert: View {
 
     enum Tone { case red, amber, teal }
 
+    typealias Action = (String, () -> Void)
+
     struct Item {
         let id: String
         let tone: Tone
         let icon: String
         let title: String
         let body: String
-        let primary: (String, () -> Void)?
-        let secondary: (String, () -> Void)?
+        let primary: Action?
+        let secondary: Action?
         var onDismiss: (() -> Void)? = nil
     }
 
@@ -92,6 +94,9 @@ struct TabAlert: View {
                               }),
                               secondary: (l.t("Журнал", "Log"), { showUpdateLog(failed) })))
         }
+        // proxy закрыт: причина ошибки сервера в нем, о нем баннер ниже
+        if tab.cutOff?.kind != .server || proxy?.isBlocked(tab.spec.subscription) != true || !tab.spec.proxied,
+           let cut = tab.failureItem(l, ui: ui) { items.append(cut) }
         if tab.spec.agent == .codex, tab.spec.utility == nil, backend.state.signedIn?["codex"] == false {
             items.append(Item(id: "codex-signin", tone: .amber, icon: "key",
                               title: l.t("Codex просит войти снова", "Codex wants you to sign in again"),

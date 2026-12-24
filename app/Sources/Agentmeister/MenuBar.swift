@@ -22,7 +22,12 @@ enum MenuBarStatus: Equatable {
 
     /// Этот Mac и тот, которым управляет окно: ждет любой из них, значок тоже ждет.
     static func sum(_ statuses: [String?]) -> MenuBarStatus {
-        statuses.contains("waiting") ? .waiting : statuses.contains("busy") ? .busy : .idle
+        // оборвавшийся ход тоже ждет человека
+        switch SessionDot.summary(statuses) {
+        case "waiting", "failed": .waiting
+        case "busy": .busy
+        default: .idle
+        }
     }
 
     @MainActor
@@ -30,7 +35,7 @@ enum MenuBarStatus: Equatable {
         let (tabs, others) = workspace.openSessions()
         // реестр Claude Code знает и наши вкладки, поэтому статусы берутся и из него: вкладка узнает свой статус
         // только после sync, а значок перерисовывается по новому состоянию сразу
-        let statuses = tabs.map(\.status) + others.map(\.status) + LiveSessions.shared.list.map(\.status)
+        let statuses = tabs.map(\.shownStatus) + others.map(\.status) + LiveSessions.shared.list.map(\.status)
         let here = sum(statuses)
         return here == .waiting || other == .waiting ? .waiting : here == .busy || other == .busy ? .busy : .idle
     }
@@ -209,22 +214,14 @@ struct MenuBarPanel: View {
         var subtasks: [TerminalTab] = []
     }
 
-    private static func rank(_ status: String?) -> Int {
-        switch status {
-        case "waiting": return 0
-        case "busy": return 1
-        default: return 2
-        }
-    }
-
     private var entries: [Entry] {
         let (tabs, others) = workspace.openSessions()
         let open = Set(tabs.map(\.id))
         // подзадача, чей агент открыт, идет под ним; группа встает по самому важному статусу в ней
         let list = tabs.filter { tab in tab.spec.parent.map { !open.contains($0) } ?? true }.map { tab -> Entry in
             let subtasks = tabs.filter { $0.spec.parent == tab.id }.enumerated()
-                .sorted { (Self.rank($0.element.status), $0.offset) < (Self.rank($1.element.status), $1.offset) }.map(\.element)
-            let status = ([tab.status] + subtasks.map(\.status)).min { Self.rank($0) < Self.rank($1) } ?? nil
+                .sorted { (SessionDot.rank($0.element.shownStatus), $0.offset) < (SessionDot.rank($1.element.shownStatus), $1.offset) }.map(\.element)
+            let status = ([tab.shownStatus] + subtasks.map(\.shownStatus)).min { SessionDot.rank($0) < SessionDot.rank($1) } ?? nil
             return Entry(id: "tab-" + tab.id.uuidString, tab: tab, live: nil, status: status, subtasks: subtasks)
         }
             + others.enumerated().map { index, live in
@@ -234,7 +231,7 @@ struct MenuBarPanel: View {
             }
         // сортировка устойчивая: внутри одного статуса порядок вкладок как в окне
         return list.enumerated().sorted { a, b in
-            (Self.rank(a.element.status), a.offset) < (Self.rank(b.element.status), b.offset)
+            (SessionDot.rank(a.element.status), a.offset) < (SessionDot.rank(b.element.status), b.offset)
         }.map(\.element)
     }
 
@@ -271,8 +268,8 @@ struct MenuBarPanel: View {
     /// Этот Mac одной строкой, клик возвращает к нему окно.
     private var thisMacRow: some View {
         let items = entries
-        let all = items.flatMap { $0.tab == nil ? [$0.status] : [$0.tab?.status] + $0.subtasks.map(\.status) }
-        let waiting = all.filter { $0 == "waiting" }.count, busy = all.filter { $0 == "busy" }.count
+        let all = items.flatMap { $0.tab == nil ? [$0.status] : [$0.tab?.shownStatus] + $0.subtasks.map(\.shownStatus) }
+        let waiting = all.filter { $0 == "waiting" || $0 == "failed" }.count, busy = all.filter { $0 == "busy" }.count
         return MenuBarLine(dot: waiting > 0 ? Ink.amberDot : busy > 0 ? SessionDot.busy : Ink.dotOff, glow: waiting + busy > 0, icon: "laptopcomputer",
                            title: l.t("Этот Mac", "This Mac"),
                            trailing: waiting > 0 ? l.t("ждут ответа: \(waiting)", "\(waiting) waiting") : busy > 0 ? l.t("работают: \(busy)", "\(busy) working")
@@ -289,8 +286,7 @@ struct MenuBarPanel: View {
         let items = entries
         // ждущие считаются вместе с подзадачами, а "открыто" считает только агентов
         let waiting = items.map { entry in
-            (entry.tab.map { $0.status == "waiting" ? 1 : 0 } ?? (entry.status == "waiting" ? 1 : 0))
-                + entry.subtasks.filter { $0.status == "waiting" }.count
+            (entry.tab.map { $0.needsYou ? 1 : 0 } ?? (entry.status == "waiting" ? 1 : 0)) + entry.subtasks.filter(\.needsYou).count
         }.reduce(0, +)
         HStack(spacing: 8) {
             Text("Agentmeister").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
@@ -506,9 +502,10 @@ private struct MenuBarTabRow: View {
     var body: some View {
         let l = L(backend.state.lang)
         let saved = backend.state.session(id: tab.sessionId)
-        MenuBarRow(status: tab.status, agent: tab.spec.agent,
+        MenuBarRow(status: tab.shownStatus, agent: tab.spec.agent,
                    title: saved?.title.isEmpty == false ? saved!.title : tab.title,
-                   detail: tab.spec.projectName + " · " + (tab.spec.agent != .claude && tab.status == nil ? l.t("открыта", "open") : l.statusTitle(tab.status)),
+                   detail: tab.spec.projectName + " · " + (tab.spec.agent != .claude && tab.status == nil ? l.t("открыта", "open")
+                       : tab.cutOff?.reason(l) ?? l.statusTitle(tab.status)),
                    elsewhere: false, help: "", reserve: subtasks > 0 ? 44 : 0, action: action)
             .overlay(alignment: .trailing) {
                 if subtasks > 0 {
@@ -545,8 +542,8 @@ private struct MenuBarSubtaskRow: View {
         let l = L(lang)
         let parts = tab.spec.projectName.components(separatedBy: " · ")
         let branch = parts.count > 1 ? parts.last! : nil
-        let status = tab.running ? l.statusTitle(tab.status) : l.t("готово", "done")
-        MenuBarSubtask(title: tab.title, detail: [branch, status].compactMap { $0 }.joined(separator: " · "), status: tab.status,
+        let status = tab.running ? l.statusTitle(tab.shownStatus) : l.t("готово", "done")
+        MenuBarSubtask(title: tab.title, detail: [branch, status].compactMap { $0 }.joined(separator: " · "), status: tab.shownStatus,
                        running: tab.running, last: last, action: action)
     }
 }
@@ -576,7 +573,7 @@ struct MenuBarSubtask: View {
                     Text(title).font(.system(size: 12)).foregroundStyle(Ink.text).lineLimit(1)
                     Text(detail)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(status == "waiting" ? Ink.amber : Ink.muted)
+                        .foregroundStyle(Ink.status(status, Ink.muted))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -667,7 +664,7 @@ struct MenuBarRow: View {
                         .truncationMode(.tail)
                     Text(detail)
                         .font(.system(size: 11))
-                        .foregroundStyle(status == "waiting" ? Ink.amber : Ink.muted)
+                        .foregroundStyle(Ink.status(status, Ink.muted))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }

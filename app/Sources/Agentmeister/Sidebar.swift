@@ -66,7 +66,7 @@ struct Sidebar: View {
     private var openSummary: String {
         let (tabs, others) = workspace.openSessions()
         let open = tabs.count + others.count
-        let waiting = tabs.filter { $0.status == "waiting" }.count + others.filter { $0.status == "waiting" }.count
+        let waiting = tabs.filter(\.needsYou).count + others.filter { $0.status == "waiting" }.count
         if open == 0 && projectsOpen { return "" }
         var text = l.t("открыто \(open)", "\(open) open")
         if waiting > 0 { text += l.t(waiting == 1 ? ", ждет 1" : ", ждут \(waiting)", ", \(waiting) waiting") }
@@ -408,10 +408,8 @@ struct ProjectRow: View {
         // вкладки этого окна и сессии в других окнах, без двойного счета
         let (tabs, others) = workspace.openSessions(in: project, state: backend.state)
         let count = tabs.count + others.count
-        let statuses = tabs.map(\.status) + others.map(\.status)
-        let waiting = statuses.contains("waiting")
         // как на свернутой рельсе: ждет ответа важнее, чем работает
-        let status = waiting ? "waiting" : statuses.contains("busy") ? "busy" : nil
+        let status = SessionDot.summary(tabs.map(\.shownStatus) + others.map(\.status))
         HStack(spacing: 0) {
             if let disclosure {
                 Button { withAnimation(.snappy(duration: 0.2)) { disclosure.wrappedValue.toggle() } } label: {
@@ -451,7 +449,7 @@ struct ProjectRow: View {
                 if !hover && count > 0 {
                     Text("\(count)")
                         .font(.system(size: 11))
-                        .foregroundStyle(waiting ? Ink.amber : Ink.faint)
+                        .foregroundStyle(Ink.status(status, Ink.faint))
                 }
             }
             .frame(minHeight: 28)
@@ -524,7 +522,7 @@ struct SessionRow: View {
     var body: some View {
         let tab = workspace.tabs.first { $0.sessionId == session.id && $0.running }
         let live = liveSessions.list.first { $0.sessionId == session.id }
-        let status = tab?.status ?? live?.status
+        let status = tab?.shownStatus ?? live?.status
         // пока открыт экран проекта, выделен он, а не вкладка
         let current = ui.sessionPreview == session.id || (tab != nil && tab === workspace.visibleTab)
         Button {
@@ -551,7 +549,7 @@ struct SessionRow: View {
                 }
                 Text(status.map { l.shortStatus($0) } ?? l.ago(session.mtime))
                     .font(.system(size: 11))
-                    .foregroundStyle(status == "waiting" ? Ink.amber : Ink.faint)
+                    .foregroundStyle(Ink.status(status, Ink.faint))
             }
             .frame(minHeight: 26)
             .contentShape(Rectangle())

@@ -75,6 +75,8 @@ final class Workspace: ObservableObject {
         var terminal: Bool?
         /// Задача бэклога, с которой начата вкладка.
         var todo: TodoLink?
+        /// «Не спать» до этого времени. Nil у обычного «не спать» и в tabs.json старых версий.
+        var awakeUntil: Double?
     }
 
     private let ownFiles: TabFiles?
@@ -214,6 +216,7 @@ final class Workspace: ObservableObject {
                 tabs.first { $0.spec.agent == .codex }?.status = "waiting"
                 tabs.last { $0.spec.agent == .claude && !$0.spec.terminal }?.rang = true
             }
+            Demo.fillSignals(self)
             return
         }
         let defaults = UserDefaults.standard
@@ -613,7 +616,7 @@ final class Workspace: ObservableObject {
                 if tab.remoteURL != nil { tab.remoteURL = nil }
             }
         }
-        DockAttention.update(waiting: tabs.filter { $0.running && $0.status == "waiting" }.count)
+        updateDockAttention()
     }
 
     func moveToClaude(_ tab: TerminalTab, state: AppState,
@@ -670,10 +673,13 @@ final class Workspace: ObservableObject {
                     if status == "waiting", let old = tab.status, old != "waiting" { QuestionSound.asked(by: tab) }
                     tab.status = status
                 }
-                DockAttention.update(waiting: self.tabs.filter { $0.running && $0.status == "waiting" }.count)
+                self.updateDockAttention()
             }
         }
     }
+
+    var signalsAt = Date.distantPast
+    var signalsReading = false
 
     private var subtaskTimer: Timer?
     private var tickTimer: Timer?
@@ -693,6 +699,7 @@ final class Workspace: ObservableObject {
                 self.takeOpenRequests(state: backend.state)
                 self.trackCodexThreads()
                 self.trackOri()
+                self.trackSignals()
             }
         }
         t.tolerance = 0.2
@@ -1027,6 +1034,8 @@ final class Workspace: ObservableObject {
         spec.extraFlags = flags
         // current: caffeinate и Remote Control как у вкладки, которая просит, если их не задали явно
         spec.awake = (o["awake"] as? Bool) ?? (inherit && requester.spec.awake)
+        // «не спать до» у нее, значит, и здесь только до этого времени
+        if o["awake"] as? Bool == nil, spec.awake { spec.awakeUntil = requester.spec.awakeUntil }
         spec.remoteControl = spec.agent == .claude && ((o["remote_control"] as? Bool) ?? (inherit && requester.remoteControlOn))
         if subtask { spec.parent = requester.id }
         // agentmeister todo start: только метка у задачи бэклога

@@ -38,7 +38,8 @@ Every session start records the session in `~/.cache/agentmeister/open/` with it
 proxy and launch flags, and a normal exit removes the record. Sessions started with `-i` aren't recorded.
 
 `agentmeister ps` lists the open sessions with their state (waiting for you, working, idle) and jumps to the chosen
-one's tab in Terminal or iTerm2. After a reboot, a macOS update or a crash, `agentmeister restore` reopens the sessions
+one's tab in Terminal or iTerm2. If the last turn was cut off by an error or a limit, the state is "error" and the reason
+stands at the end of the line. After a reboot, a macOS update or a crash, `agentmeister restore` reopens the sessions
 whose records are left, each in its own window with `--resume`, the same mode, proxy and flags. The list shown before the
 question says which ones aren't strict and which flags loosen their protection.
 
@@ -58,7 +59,8 @@ or a branch switch in one affects the other. A worktree and a submodule are sepa
   its own, the size of the session file and the "Show percentage" switch. The mark follows Claude Code's rules and your
   `/autocompact` setting, so it is approximate.
 - When a session asks you something, an amber "2 waiting" button appears in the header. It lists who is waiting on this Mac,
-  in other windows and on your other Macs, and which tabs have finished since you last looked. A permission request can be
+  in other windows and on your other Macs, whose turn was [cut off](notifications.md#when-a-turn-is-cut-off) and which tabs have
+  finished since you last looked. A permission request can be
   answered Yes or No right in the list. A long one opens in its tab first, so that you see all of it. Requests get into the
   list while [remote access](remote.md) is on and at least one device is paired.
 - When Claude Code offers a rule for such a request, the list has "Don't ask again" next to Yes and No, with the exact rule
@@ -71,7 +73,7 @@ or a branch switch in one affects the other. A worktree and a submodule are sepa
 - When another agent works in the same working copy, "1 more agent here" appears next to the branch in the header. Its
   menu names the agents and opens their tabs. The new session sheet and the project's screen say the same before you
   start, with a "Start in its own worktree" button. It's only a hint, you can start in the same folder.
-- ⌘J goes to the next waiting tab, round and round. When no one is waiting, it goes to the next finished one.
+- ⌘J goes to the next waiting tab, round and round. When no one else is waiting, it goes to the next finished one.
 - On a project's screen the right panel belongs to that project: its backlog, open pull requests, host-run commands,
   parallel tasks, [working copies](claude-code.md#every-working-copy-of-the-project) and latest commits. ⌘K acts on the
   open project too. The preview of a saved session shows its project the same way. The tab beneath can't be restarted or

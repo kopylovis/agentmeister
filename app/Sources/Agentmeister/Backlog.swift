@@ -319,7 +319,7 @@ private struct TodoProgress: View {
 
     private func face(_ text: String) -> some View {
         HStack(spacing: 5) {
-            SessionDot(status: tab.status, size: 6)
+            SessionDot(status: tab.shownStatus, size: 6)
             Text(text).lineLimit(1)
         }
         .font(.system(size: 11))
