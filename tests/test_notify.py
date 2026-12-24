@@ -1576,6 +1576,49 @@ class NotifyBuild(unittest.TestCase):
         self.assertEqual(calls[0][3:6], ["project: Нужен ответ", "", "Какой вариант?"])
 
 
+class StateFolder(unittest.TestCase):
+    """Папку записей может подменить сессия из песочницы, а хук сессии напрямую идет вне ее."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state, self.other = os.path.join(tmp.name, "notify"), os.path.join(tmp.name, "other")
+        os.makedirs(self.other)
+        state = mock.patch.object(notify, "STATE", self.state)
+        state.start()
+        self.addCleanup(state.stop)
+
+    def old(self, folder, name):
+        path = os.path.join(folder, name)
+        with open(path, "w") as f:
+            f.write("{}")
+        os.utime(path, (time.time() - 8 * 86400,) * 2)
+        return path
+
+    def test_only_old_records_go(self):
+        notify.save_state("fresh", {"prompt_at": 1})
+        for name in ("a.json", "errors.log", "b.json.12.tmp", "notes.txt"):
+            self.old(self.state, name)
+        notify.prune_states()
+        self.assertEqual(sorted(os.listdir(self.state)), ["fresh.json", "notes.txt"])
+
+    def test_a_folder_swapped_for_a_link_is_left_alone(self):
+        self.old(self.other, "a.json")
+        os.symlink(self.other, self.state)
+        notify.prune_states()
+        notify.save_state("s", {"prompt_at": 1})
+        notify.log_error("x")
+        self.assertEqual(os.listdir(self.other), ["a.json"])
+
+    def test_the_log_is_not_written_through_a_link(self):
+        target = self.old(self.other, "zshrc")
+        os.makedirs(self.state)
+        os.symlink(target, os.path.join(self.state, "errors.log"))
+        notify.log_error("x")
+        with open(target) as f:
+            self.assertEqual(f.read(), "{}")
+
+
 class ItermSession(unittest.TestCase):
     """Сессия iTerm2 в песочнице proxy: ps не работает, tty пустой, клик ведет в сессию по ее id."""
     GUID = "1C7B5E0A-9F3D-4D7E-8A21-3E5F6B7C8D90"
