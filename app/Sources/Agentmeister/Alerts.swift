@@ -142,6 +142,15 @@ struct TabAlert: View {
                                   NSWorkspace.shared.activateFileViewerSelecting([file])
                               }), secondary: nil, onDismiss: dismiss))
         }
+        if let todo = tab.spec.todo, tab.running, tab.todoTurn == .asked {
+            items.append(Item(id: tab.todoAlert, tone: .teal, icon: "checklist",
+                              title: l.t("Задача из бэклога сделана?", "Is the backlog task done?"), body: todo.text,
+                              primary: (l.t("Отметить сделанной", "Mark done"), {
+                                  Task { await Backlog.shared.markDone(todo.text, in: todo.project, backend: backend, workspace: workspace) }
+                              }),
+                              // спросим снова после следующего хода, а крестик убирает вопрос совсем
+                              secondary: (l.t("Еще нет", "Not yet"), { tab.todoTurn = .none })))
+        }
         return items.first { !tab.dismissedAlerts.contains($0.id) }
     }
 

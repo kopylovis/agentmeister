@@ -130,7 +130,6 @@ struct ProjectDetails: View {
     let path: String
     @ObservedObject private var info = ProjectInfo.shared
     @ObservedObject private var runs = CommandRuns.shared
-    @State private var newTask = ""
 
     var l: L { L(backend.state.lang) }
 
@@ -143,7 +142,7 @@ struct ProjectDetails: View {
 
     @ViewBuilder private var blocks: some View {
         if let data = info.data(path) {
-            backlog(data)
+            BacklogSection(path: path, todos: data.todos ?? [])
             ProjectPulls(path: path, l: l)
             parallel(data)
                 // список копий меняется вместе с задачами: начали новую, влили или выбросили
@@ -160,39 +159,6 @@ struct ProjectDetails: View {
             Text(title).font(.system(size: 14, weight: .semibold))
             Spacer()
             if let trailing { Text(trailing).font(.system(size: 12)).foregroundStyle(Ink.faint) }
-        }
-    }
-
-    private func backlog(_ d: ProjectData) -> some View {
-        let todos = d.todos ?? []
-        let open = todos.filter { !$0.done }.count
-        return VStack(alignment: .leading, spacing: 10) {
-            heading(l.t("Бэклог", "Backlog"), l.t("открыто \(open)", "\(open) open"))
-                .help(l.t("Тот же бэклог видят /todo и агенты через MCP.", "The same backlog is shared with /todo and with agents through MCP."))
-            TextField(l.t("Добавить задачу", "Add a task"), text: $newTask)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(addTask)
-            ForEach(todos, id: \.self) { item in
-                HStack(alignment: .top, spacing: 8) {
-                    Button {
-                        // текстом, а не номером: список мог поменяться в другой сессии, и номер показал бы на чужую задачу
-                        if !item.done { run(["todo", "-p", path, "done", item.text]) }
-                    } label: {
-                        Image(systemName: item.done ? "checkmark.square.fill" : "square")
-                            .foregroundStyle(item.done ? Ink.faint : Ink.muted)
-                    }
-                    .buttonStyle(.hover(4))
-                    .disabled(item.done)
-                    Text(item.text)
-                        .font(.system(size: 12))
-                        .strikethrough(item.done)
-                        .foregroundStyle(item.done ? Ink.faint : Ink.text)
-                    Spacer()
-                    if let n = item.n {
-                        Text("#\(n)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.faint)
-                    }
-                }
-            }
         }
     }
 
@@ -289,20 +255,6 @@ struct ProjectDetails: View {
     private func finish(_ action: String, _ branch: String) {
         CommandRuns.shared.start(ParallelFinish.args(action, branch: branch, path: path), title: ParallelFinish.title(action, l), icon: "arrow.triangle.merge",
                                  host: .main, sheet: action == "pr") { await info.refresh(path) }
-    }
-
-    private func addTask() {
-        let text = newTask.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return }
-        newTask = ""
-        run(["todo", "-p", path, "add", text])
-    }
-
-    private func run(_ args: [String]) {
-        Task {
-            _ = await backend.perform(args)
-            await info.refresh(path)
-        }
     }
 }
 

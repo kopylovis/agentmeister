@@ -145,6 +145,34 @@ class Backlog(unittest.TestCase):
         self.assertEqual(cli("done", "2")[0], 0)
         self.assertEqual([it["text"] for it in mnrh_todo.open_items("/x/app")], ["первая"])
 
+    def test_start_opens_a_session_with_the_task(self):
+        import claude_open
+        for text in ("тесты для proxy", "тесты"):
+            mnrh_todo.add("/x/app", text)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), patch.object(mnrh_todo, "root_for", return_value=("/x/app", None)), \
+                patch.object(claude_open, "open_claude", return_value=("Открыл вкладку", False)) as opened, \
+                patch.object(claude_open, "trusted", return_value=True) as trusted:
+            # целый текст сильнее номера и куска, как у done
+            for ref, text in ((["1"], "тесты для proxy"), (["тесты"], "тесты"), (["для", "proxy"], "тесты для proxy")):
+                self.assertEqual(mnrh_todo.cli(["start", *ref]), 0)
+                self.assertEqual(opened.call_args.args[0], {"path": "/x/app", "prompt": text, "todo": text})
+            self.assertIn("Открыл вкладку", out.getvalue())
+            opened.reset_mock()
+            for ref in ([], ["7"], ["нет такой"]):
+                self.assertEqual(mnrh_todo.cli(["start", *ref]), 1)
+            opened.assert_not_called()
+            opened.return_value = ("не открылась", True)
+            self.assertEqual(mnrh_todo.cli(["start", "1"]), 1)
+            # папке еще не доверяют: совет для человека, а не про параметры инструмента
+            trusted.return_value = False
+            opened.reset_mock()
+            self.assertEqual(mnrh_todo.cli(["start", "1"]), 1)
+            opened.assert_not_called()
+            self.assertIn("повтори команду", out.getvalue())
+        # начатая задача остается открытой, новых не появляется
+        self.assertEqual([it["text"] for it in mnrh_todo.open_items("/x/app")], ["тесты для proxy", "тесты"])
+
     def test_same_folder_name_means_another_backlog(self):
         base = tempfile.mkdtemp(prefix="cm-todo-projects-")
         self.addCleanup(shutil.rmtree, base, True)

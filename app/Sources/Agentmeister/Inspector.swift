@@ -26,6 +26,7 @@ struct TabInspector: View {
     @EnvironmentObject var workspace: Workspace
     @EnvironmentObject var ui: UIState
     @ObservedObject var tab: TerminalTab
+    @ObservedObject private var backlog = Backlog.shared
     @AppStorage("restartWithUpdate") private var withUpdate = true
     /// Свернутые секции через запятую: route, actions, changes, backlog, hostrun.
     @AppStorage("inspector.collapsed") private var collapsed = ""
@@ -44,6 +45,8 @@ struct TabInspector: View {
         let path: String
         let active: Bool
         var open = true
+        /// Бэклог поменяли из приложения (Backlog.revision).
+        var revision = 0
     }
 
     private func folded(_ section: String) -> Bool { collapsed.split(separator: ",").contains(Substring(section)) }
@@ -82,22 +85,7 @@ struct TabInspector: View {
                         Text("\(todos.count)").foregroundStyle(Ink.faint)
                     } content: {
                         VStack(alignment: .leading, spacing: 1) {
-                            ForEach(todos.prefix(6), id: \.self) { item in
-                                Button {
-                                    if !item.done { markDone(item.text) }
-                                } label: {
-                                    HStack(alignment: .top, spacing: 8) {
-                                        Image(systemName: "square").foregroundStyle(Ink.muted)
-                                        Text(item.text).foregroundStyle(Ink.text).multilineTextAlignment(.leading)
-                                        Spacer(minLength: 0)
-                                    }
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 3)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.hover(6))
-                                .help(l.t("Отметить сделанной", "Mark done"))
-                            }
+                            ForEach(todos.prefix(6), id: \.self) { BacklogRow(item: $0, path: tab.spec.projectPath) }
                         }
                         .padding(.horizontal, -4)
                     }
@@ -158,7 +146,7 @@ struct TabInspector: View {
                 try? await Task.sleep(for: .seconds(folded("changes") ? 30 : 5))
             }
         }
-        .task(id: ChangesPoll(path: tab.spec.projectPath, active: appearsActive)) {
+        .task(id: ChangesPoll(path: tab.spec.projectPath, active: appearsActive, revision: backlog.revision)) {
             let path = tab.spec.projectPath
             // ветка и бэклог прошлого проекта не должны стоять под новой вкладкой, пока грузится ее проект
             if projectPath != path { project = nil }
@@ -303,17 +291,6 @@ struct TabInspector: View {
     private var agentModel: String? {
         guard tab.spec.utility == nil else { return nil }
         return tab.spec.modelFlag ?? (backend.state.models?[tab.spec.agent.rawValue] ?? nil)
-    }
-
-    /// Задача называется текстом, а не номером: список мог поменяться в другой сессии, пока он на экране.
-    private func markDone(_ text: String) {
-        let path = tab.spec.projectPath
-        Task {
-            _ = await backend.perform(["todo", "-p", path, "done", text])
-            let fresh: ProjectData? = await Backend.json(["app-state", "project", path])
-            // пока шла команда, панель могла перейти к вкладке другого проекта
-            if let fresh, path == projectPath { project = fresh }
-        }
     }
 }
 

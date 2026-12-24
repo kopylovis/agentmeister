@@ -93,10 +93,12 @@ final class UIState: ObservableObject {
 struct SheetDraft: Equatable {
     var text = ""
     var images: [URL] = []
+    /// Задача бэклога, с которой открыли лист.
+    var todo: TodoLink?
 
     /// Картинки, которых на диске уже нет (временные из буфера), в лист не возвращаются.
     func existing(_ exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> SheetDraft {
-        SheetDraft(text: text, images: images.filter { exists($0.path) })
+        SheetDraft(text: text, images: images.filter { exists($0.path) }, todo: todo)
     }
 }
 

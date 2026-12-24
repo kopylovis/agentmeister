@@ -304,6 +304,12 @@ class AppSubtask(unittest.TestCase):
         self.assertIn("awake", seen[0])
         self.assertFalse(seen[0]["remote_control"])
         self.assertIn("home", text)
+        self.assertNotIn("todo", seen[0])
+
+    def test_backlog_task_is_named_to_the_app(self):
+        (_, bad), seen, _ = self.run_open({"ok": True, "tab": "x"}, subtask=False, prompt="тесты", todo="тесты")
+        self.assertFalse(bad)
+        self.assertEqual((seen[0]["prompt"], seen[0]["todo"]), ("тесты", "тесты"))
 
     def test_current_settings_go_to_the_app(self):
         own = ["--model", "claude-opus-5-5", "--permission-mode", "auto"]

@@ -16,7 +16,7 @@ project tools. `/restart`, `/forget`, `/fresh` and `/slim` are described in [ses
 | `/fresh` | new untitled session with an empty context, this one stays in `/resume` |
 | `/slim` | slim this session down and reopen it, `/slim list` for others |
 | `/where` | where we left off (git, the last session in this project, backlog, what's next) |
-| `/todo` | backlog, where `/todo` lists, `/todo <text>` adds and `/todo done 2` marks done |
+| `/todo` | backlog, where `/todo` lists, `/todo <text>` adds, `/todo start 2` opens a tab with the task and `/todo done 2` marks done |
 | `/release-notes` | "What's new" for fastlane in the project's languages |
 | `/parallel <task>` | the same task in its own branch in a second window, `--fork` takes this conversation along, `/parallel list` shows what's running |
 | `/shot <app> [question]` | screenshot of a window that Claude looks at and answers about |
@@ -46,6 +46,19 @@ Each project has one file, `~/.config/agentmeister/todo/<project>.md`, a plain c
 of the current folder, and `-p <project>` picks another one. Claude sees open items when a session starts. It can add
 them ("note this for later…") and close them itself, since `todo_add`, `todo_done` and `todo_list` run without asking
 for permission.
+
+`agentmeister todo start 2` opens a new Claude Code session in the project with the task as its first prompt, in a tab of
+Agentmeister or of the terminal, like the other commands that open a session.
+
+In the app the backlog is in the right panel and on the project screen. Point at a task and press Start:
+
+- In a new tab: the New session sheet opens with the task as the first prompt.
+- In parallel, in its own worktree: the same with the parallel task sheet.
+- Insert into the current tab: the text goes to the prompt of the agent.
+
+Nothing is sent by itself, so you can add details first. While that tab is open the task says "in progress" and takes you
+to the tab. When the agent finishes a turn, the tab offers to mark the task done. "Not yet" brings the question back after
+the next turn, the cross removes it from this tab. Otherwise only the square marks a task done.
 
 ## Release notes
 

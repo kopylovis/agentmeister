@@ -66,7 +66,7 @@ agentmeister remote         удаленный доступ с телефона:
 
 # Инструменты проекта
 agentmeister brief          где мы остановились: git, прошлая сессия, бэклог
-agentmeister todo           бэклог проекта между сессиями
+agentmeister todo           бэклог проекта между сессиями; start <N> начнет задачу в новой сессии
 agentmeister parallel       задача в своем worktree, во втором окне Claude; list --all покажет все рабочие копии
 agentmeister pr [проект]    открытые PR на GitHub и их проверки CI
 agentmeister ask            спросить отдельный Claude про другой проект

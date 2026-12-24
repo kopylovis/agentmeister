@@ -114,6 +114,8 @@ struct LaunchSpec: Hashable {
     /// песочнице, как у Codex: сеть только через mihomo и сокет ssh-agent, напрямую не уходит ничего. git по ssh
     /// идет через mihomo (GIT_SSH_COMMAND). Напрямую это сам shell. Собирает ее LaunchSpec.terminal.
     var terminal = false
+    /// Задача бэклога, с которой начата вкладка: пока вкладка жива, задача в работе (Backlog.swift).
+    var todo: TodoLink?
     /// Только демо для скриншотов: вместо агента вкладка печатает этот файл.
     var demoScreen: String?
 
@@ -227,6 +229,14 @@ extension LaunchSpec {
         firstPrompt = ""
         images = []
         extraFlags = Self.withoutResume(extraFlags)
+    }
+
+    /// Еще одна такая же вкладка. Задача бэклога остается у первой: новая начинает другое.
+    var repeated: LaunchSpec {
+        var copy = self
+        copy.startOver()
+        copy.todo = nil
+        return copy
     }
 
     static func withoutResume(_ flags: [String]) -> [String] {

@@ -44,6 +44,8 @@ struct NewSessionSheet: View {
     @State private var oriModel = OriModels.defaultModel ?? ""
     @State private var prompt = ""
     @State private var images: [URL] = []
+    /// Задача бэклога, с которой открыли лист.
+    @State private var todo: TodoLink?
     /// Вкладка с этим запросом открылась: черновик больше не нужен.
     @State private var opened = false
     @FocusState private var promptFocused: Bool
@@ -90,6 +92,7 @@ struct NewSessionSheet: View {
                 Spacer(minLength: 8)
                 TranslateFieldButton(text: asks ? $prompt : .constant(""), route: AskRoute.key(direct: direct, subscription: subscription)).opacity(asks ? 1 : 0.45)
             }
+            if asks, todo?.project == projectPath { TodoLinkLine(todo: $todo, l: l) }
             SessionWhereRow {
                 SessionProjectMenu(selection: $projectPath, projects: backend.state.projects.map { ($0.path, $0.name) }, l: l) {
                     ProjectIconView(path: projectPath)
@@ -183,6 +186,7 @@ struct NewSessionSheet: View {
             let draft = ui.newSessionDraft.existing()
             prompt = draft.text
             images = draft.images
+            todo = draft.todo
             if Demo.active, Demo.scene == "new-session-files" {
                 prompt = l.t("Сверь экран оплаты с макетом", "Compare the checkout screen with the mockup")
                 images = ["ledger-api", "atlas-web"].compactMap { Demo.dir.map { d in URL(fileURLWithPath: d + "/icons") }?.appendingPathComponent($0 + ".png") }
@@ -192,7 +196,7 @@ struct NewSessionSheet: View {
             if Demo.active, Demo.scene == "new-session-parallel" { mode = .parallel }
             if Demo.active, Demo.scene == "new-session-terminal" { terminal = true }
         }
-        .onDisappear { ui.newSessionDraft = opened ? SheetDraft() : SheetDraft(text: prompt, images: images) }
+        .onDisappear { ui.newSessionDraft = opened ? SheetDraft() : draft.kept }
         // "спрашивать каждый раз": выбранный маршрут в те же direct и subscription, что открытие ниже
         .onChange(of: asked) {
             direct = AskRoute.direct(asked)
@@ -211,6 +215,8 @@ struct NewSessionSheet: View {
             if mode == .resume { defaultRoute() }
         }
     }
+
+    private var draft: SheetDraft { SheetDraft(text: prompt, images: images, todo: todo) }
 
     private func placeholder(_ last: AppState.Session?) -> String {
         if terminal { return l.t("Терминал откроется в папке проекта, запрос ему не нужен", "The terminal opens in the project folder, no request needed") }
@@ -264,7 +270,10 @@ struct NewSessionSheet: View {
         var spec = LaunchSpec(projectName: project.name, projectPath: project.path, agent: agent, direct: direct,
                               subscription: direct ? nil : subscription)
         spec.remoteControl = remoteControl && agent == .claude
-        if mode != .resume { spec.images = images.map(\.path) }
+        if mode != .resume {
+            spec.images = images.map(\.path)
+            spec.todo = draft.link(in: project.path)
+        }
         if agent == .ori && mode != .resume && oriFlagModel == nil && !oriModel.isEmpty {
             spec.oriModel = oriModel
             OriModels.remember(oriModel)
@@ -318,6 +327,8 @@ struct ParallelSheet: View {
     @State private var asked: String?
     @State private var fork = false
     @State private var task = ""
+    /// Задача бэклога, с которой открыли лист.
+    @State private var todo: TodoLink?
     @State private var opened = false
     @State private var busy = false
     @State private var error: String?
@@ -402,6 +413,7 @@ struct ParallelSheet: View {
                                 .allowsHitTesting(false)
                         }
                     }
+                if todo?.project == projectPath { TodoLinkLine(todo: $todo, l: l).padding(.horizontal, -10) }
                 Toggle(l.t("С копией этого разговора, второй Claude знает все, что уже обсудили",
                            "With a copy of this conversation, so the second Claude knows everything said so far"),
                        isOn: $fork)
@@ -436,8 +448,9 @@ struct ParallelSheet: View {
             subscription = direct ? nil : backend.state.defaultSubscription(.claude)
             taskFocused = true
             task = ui.parallelDraft.text
+            todo = ui.parallelDraft.todo
         }
-        .onDisappear { ui.parallelDraft = opened ? SheetDraft() : SheetDraft(text: task) }
+        .onDisappear { ui.parallelDraft = opened ? SheetDraft() : draft.kept }
         // "спрашивать каждый раз": выбранный маршрут в те же direct и subscription, что открытие ниже
         .onChange(of: asked) {
             direct = AskRoute.direct(asked)
@@ -446,11 +459,14 @@ struct ParallelSheet: View {
         .onChange(of: projectPath) { if forkSource == nil { fork = false } }
     }
 
+    private var draft: SheetDraft { SheetDraft(text: task, todo: todo) }
+
     private func start() {
         guard let project else { return }
         var spec = LaunchSpec(projectName: project.name, projectPath: project.path, agent: .claude, direct: direct,
                               subscription: direct ? nil : subscription)
         spec.remoteControl = backend.state.remoteControlDefault
+        spec.todo = draft.link(in: project.path)
         busy = true
         error = nil
         let forkSid = fork ? forkSource : nil

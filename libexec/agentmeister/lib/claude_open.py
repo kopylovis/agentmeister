@@ -591,6 +591,8 @@ def open_claude(args, cm):
         request["awake"] = mode == "caffeinate"
     if not inherit or "remote_control" in args:
         request["remote_control"] = rc
+    if args.get("todo"):
+        request["todo"] = args["todo"]  # задача бэклога, с которой начата вкладка (agentmeister todo start)
     answer = via_app(request)
     if answer is not None:
         if not answer.get("ok"):

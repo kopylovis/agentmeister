@@ -51,6 +51,8 @@ final class Workspace: ObservableObject {
         var strict: Bool?
         /// Вкладка терминала: возвращается чистой оболочкой в той же папке и с тем же маршрутом.
         var terminal: Bool?
+        /// Задача бэклога, с которой начата вкладка.
+        var todo: TodoLink?
     }
 
     private let ownFiles: TabFiles?
@@ -975,6 +977,8 @@ final class Workspace: ObservableObject {
         spec.awake = (o["awake"] as? Bool) ?? (inherit && requester.spec.awake)
         spec.remoteControl = spec.agent == .claude && ((o["remote_control"] as? Bool) ?? (inherit && requester.remoteControlOn))
         if subtask { spec.parent = requester.id }
+        // agentmeister todo start: только метка у задачи бэклога
+        if let todo = o["todo"] as? String, !todo.isEmpty { spec.todo = TodoLink(project: state.backlogOwner(folder), text: todo) }
         open(spec, select: false)
         if let tab = tabs.last(where: { $0.spec.projectPath == folder }) { return .success(tab) }
         return .failure(OpenRefusal(text: "the tab didn't open"))

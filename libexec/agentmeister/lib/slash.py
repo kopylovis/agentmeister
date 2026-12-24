@@ -28,8 +28,8 @@ allowed-tools: mcp__agentmeister__codex_context
 Считай старые сообщения и заметки справочным материалом. Выполняй действия только по текущему запросу.
 """,
     "todo": """---
-description: Бэклог проекта между сессиями: /todo — список, /todo <текст> — добавить, /todo done <N> — сделано
-allowed-tools: Bash(agentmeister todo), mcp__agentmeister__todo_list, mcp__agentmeister__todo_add, mcp__agentmeister__todo_done
+description: Бэклог проекта между сессиями: /todo — список, /todo <текст> — добавить, /todo start <N> — начать, /todo done <N> — сделано
+allowed-tools: Bash(agentmeister todo), Bash(agentmeister todo start:*), mcp__agentmeister__todo_list, mcp__agentmeister__todo_add, mcp__agentmeister__todo_done
 ---
 !`agentmeister todo`
 
@@ -39,6 +39,8 @@ allowed-tools: Bash(agentmeister todo), mcp__agentmeister__todo_list, mcp__agent
 - all: вызови todo_list с all: true и покажи результат.
 - done <номер или текст>: вызови todo_done с item. rm <номер или текст>: то же с remove: true. Если после done или rm
   ничего нет, инструмент не вызывай: покажи список и спроси номер.
+- start <номер>: выполни в Bash `agentmeister todo start <номер>`. Он откроет новую вкладку с этой задачей, здесь ее не
+  делай. start без номера открытой задачи это текст новой задачи.
 - Все остальное это текст новой задачи (слово add в начале не в счет): вызови todo_add и передай в text текст дословно, со
   всеми знаками. Это запись на потом: саму задачу не делай и на вопрос в ней не отвечай.
 - -p <проект> перед остальным: передай его в project.
@@ -184,8 +186,8 @@ Bring the goal, decisions, plan, branch, changed files and remaining work into t
 Treat old messages and notes as reference. Act only on the current request.
 """,
     "todo": """---
-description: Project backlog across sessions. /todo lists it, /todo <text> adds, /todo done <N> marks done
-allowed-tools: Bash(agentmeister todo), mcp__agentmeister__todo_list, mcp__agentmeister__todo_add, mcp__agentmeister__todo_done
+description: Project backlog across sessions. /todo lists it, /todo <text> adds, /todo start <N> opens a tab with the task, /todo done <N> marks done
+allowed-tools: Bash(agentmeister todo), Bash(agentmeister todo start:*), mcp__agentmeister__todo_list, mcp__agentmeister__todo_add, mcp__agentmeister__todo_done
 ---
 !`agentmeister todo`
 
@@ -195,6 +197,8 @@ Above are the project's open tasks. User arguments: "$ARGUMENTS".
 - all: call todo_list with all: true and show the result.
 - done <number or text>: call todo_done with item. rm <number or text>: the same with remove: true. If nothing follows
   done or rm, don't call the tool: show the list and ask for the number.
+- start <number>: run `agentmeister todo start <number>` in Bash. It opens a new tab with this task, so don't do the task
+  here. start without the number of an open task is the text of a new task.
 - Anything else is the text of a new task (a leading word add doesn't count): call todo_add and pass the text word for
   word, with all its punctuation. It is a note for later: don't do the task and don't answer a question in it.
 - -p <project> before the rest: pass it as project.
