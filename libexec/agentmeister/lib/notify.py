@@ -456,17 +456,27 @@ def load_state(sid):
 
 
 def save_state(sid, st):
+    if os.path.islink(STATE):  # подменила сессия: в чужую папку не пишем
+        return
     os.makedirs(STATE, exist_ok=True)
     write_json(state_path(sid), st)
 
 
 def prune_states():
+    """Убрать записи старше недели. Папку может подменить ссылкой сессия из песочницы, а хук сессии напрямую идет вне ее:
+    смотрим только в саму папку и удаляем только свои файлы."""
     cutoff = time.time() - 7 * 86400
-    for name in os.listdir(STATE) if os.path.isdir(STATE) else []:
-        p = os.path.join(STATE, name)
-        with contextlib.suppress(OSError):
-            if os.path.getmtime(p) < cutoff:
-                os.remove(p)
+    try:
+        folder = os.open(STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return
+    try:
+        for name in os.listdir(folder):
+            with contextlib.suppress(OSError):
+                if name.endswith((".json", ".tmp", ".log")) and os.stat(name, dir_fd=folder, follow_symlinks=False).st_mtime < cutoff:
+                    os.unlink(name, dir_fd=folder)
+    finally:
+        os.close(folder)
 
 
 CODE_SPAN = re.compile(r"(`+)(?!`)(.+?)(?<!`)\1(?!`)")
@@ -1267,8 +1277,12 @@ def send_to(chans, msg):
 
 
 def log_error(text):
+    if os.path.islink(STATE):
+        return
     os.makedirs(STATE, exist_ok=True)
-    with open(os.path.join(STATE, "errors.log"), "a") as f:
+    # на месте журнала сессия могла оставить ссылку на чужой файл
+    with contextlib.suppress(OSError), \
+            open(os.open(os.path.join(STATE, "errors.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600), "a") as f:
         f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
 
 
