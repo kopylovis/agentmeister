@@ -15,6 +15,8 @@ struct RemoteMacAlert: Equatable {
     let at: Double
     /// Сколько секунд шел законченный ход.
     let took: Int?
+    /// Чего та сессия еще ждет после него.
+    let waits: String?
 
     init?(_ o: [String: Any]) {
         guard let kind = o["kind"] as? String, RemotePush.kinds.contains(kind), let at = (o["at"] as? NSNumber)?.doubleValue else { return nil }
@@ -29,6 +31,7 @@ struct RemoteMacAlert: Equatable {
         ask = o["ask"] as? String
         self.text = text("text", RemotePushEvent.textLimit)
         took = (o["took"] as? NSNumber)?.intValue
+        waits = (o["waits"] as? String).map { SessionSignals.clean($0, 120) }
     }
 
     /// Для agentmeister notify remote: текст уведомления, порог и звук решает он, как у своих агентов.
@@ -38,6 +41,7 @@ struct RemoteMacAlert: Equatable {
         out["tab"] = tab
         out["ask"] = ask
         out["took"] = took
+        out["waits"] = waits
         return (try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
 }

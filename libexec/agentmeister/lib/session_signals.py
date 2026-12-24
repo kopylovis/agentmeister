@@ -1,12 +1,15 @@
 """Чем закончился ход сессии Claude Code, если не ответом: его оборвала ошибка или лимит (хук StopFailure), или Claude
-перестал ждать сброса лимита (уведомления quota_auto_resume_*).
+перестал ждать сброса лимита (уведомления quota_auto_resume_*). И чего сессия еще ждет после хода: фоновой работы и своих
+расписаний (background_tasks и session_crons хука Stop).
 
 Хук notify пишет ~/.cache/agentmeister/signals/<id сессии>.json, читают его приложение (SessionSignals.swift) и agentmeister
 ps. Писать туда может и сама сессия из песочницы proxy, поэтому запись только показывают: на маршрут, строгость и права
 она не влияет, а из текста ошибки убраны ссылки, разметка и управляющие символы.
 
   {"failed": {"at": время, "kind": limit|login|server|other, "code": код из хука, "text": текст ошибки,
-              "resets": когда сбросится лимит, "wait": stale|disabled}}
+              "resets": когда сбросится лимит, "wait": stale|disabled},
+   "waits": {"at": время, "tasks": [{"type": вид, "name": что делает}],
+             "crons": [{"name": запрос, "times": [ближайшие запуски], "recurring": повторяется ли}]}}
 """
 import contextlib
 import datetime
@@ -126,6 +129,141 @@ def failure(payload, now):
     return failed
 
 
+# MARK: чего сессия ждет после хода
+
+
+# вид работы из background_tasks и как его сосчитать: остальные виды зовем задачами
+UNITS = {"shell": ("команду", "команды", "команд", "command", "commands"),
+         "subagent": ("агента", "агентов", "агентов", "agent", "agents"),
+         "teammate": ("агента", "агентов", "агентов", "agent", "agents"),
+         "workflow": ("workflow", "workflow", "workflow", "workflow", "workflows"),
+         "monitor": ("наблюдение", "наблюдения", "наблюдений", "monitor", "monitors"),
+         "task": ("задачу", "задачи", "задач", "task", "tasks")}
+OVER = {"completed", "failed", "killed", "stopped", "cancelled", "canceled", "done", "error"}
+MANY = 50
+FIRES = 10
+# разовый запуск, чье время прошло, ждем еще столько: Claude Code мог быть занят
+LATE = 300
+FIELDS = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
+
+
+def cron_field(text, low, high):
+    """Числа одного поля cron: *, 5, 1-5, 1,3, */10, 9-18/3. None, если поле кривое."""
+    out = set()
+    for part in text.split(","):
+        m = re.fullmatch(r"(?:\*|(\d{1,2})(?:-(\d{1,2}))?)(?:/(\d{1,2}))?", part)
+        if not m:
+            return None
+        first = int(m[1]) if m[1] else low
+        last = int(m[2]) if m[2] else high if not m[1] or m[3] else first
+        step = int(m[3]) if m[3] else 1
+        if not low <= first <= last <= high or not step:
+            return None
+        out.update(range(first, last + 1, step))
+    return out
+
+
+def fires(schedule, now, count=FIRES):
+    """Ближайшие запуски по расписанию cron из пяти полей, в поясе сессии: в нем их считает и Claude Code."""
+    parts = schedule.split() if isinstance(schedule, str) and len(schedule) < 200 else []
+    sets = [cron_field(p, *limits) for p, limits in zip(parts, FIELDS)]
+    if len(parts) != 5 or None in sets:
+        return []
+    minutes, hours, days, months, weekdays = sets
+    weekdays = {d % 7 for d in weekdays}
+    # заданы и число, и день недели: подходит любой из них
+    either = not parts[2].startswith("*") and not parts[4].startswith("*")
+    out, today = [], datetime.date.fromtimestamp(now)
+    for shift in range(367):
+        day = today + datetime.timedelta(days=shift)
+        by_date, by_week = day.day in days, (day.weekday() + 1) % 7 in weekdays
+        if day.month not in months or not (by_date or by_week if either else by_date and by_week):
+            continue
+        for hour in sorted(hours):
+            for minute in sorted(minutes):
+                at = time.mktime((day.year, day.month, day.day, hour, minute, 0, 0, 0, -1))
+                if at > now:
+                    out.append(at)
+                    if len(out) == count:
+                        return out
+    return out
+
+
+def waits(payload, now):
+    """Чего ждет сессия после хода, из события Stop. None: Claude Code об этом не сказал (старая версия), и все идет как
+    раньше."""
+    tasks, crons = payload.get("background_tasks"), payload.get("session_crons")
+    if payload.get("hook_event_name") != "Stop" or not isinstance(tasks, list) and not isinstance(crons, list):
+        return None
+    out = {"at": now, "tasks": [], "crons": []}
+    for t in (tasks if isinstance(tasks, list) else [])[:MANY]:
+        if not isinstance(t, dict) or str(t.get("status")).lower() in OVER:
+            continue
+        kind = t.get("type") if isinstance(t.get("type"), str) and t["type"] in UNITS else "task"
+        said = (t.get(k) for k in ("description", "name", "command", "tool", "agent_type"))
+        out["tasks"].append({"type": kind, "name": next((n for n in (clean(s, 80) for s in said) if n), "")})
+    for c in (crons if isinstance(crons, list) else [])[:MANY]:
+        if not isinstance(c, dict):
+            continue
+        again = c.get("recurring") is not False
+        # разовый запуск, до которого у занятой сессии не дошли руки, еще впереди, а не через год
+        times = fires(c.get("schedule"), now if again else now - LATE, FIRES if again else 1)
+        if not again and times and times[0] > now + 300 * 86400:
+            # срок прошел, пока шел длинный ход: в cron нет года, и следующий такой день был бы через год
+            times = [now]
+        if times:
+            prompt = c.get("prompt") if isinstance(c.get("prompt"), str) else ""
+            # <<autonomous-loop…>>: служебное имя, человеку оно ничего не скажет
+            out["crons"].append({"name": "" if prompt.startswith("<<") else clean(prompt, 80), "times": times,
+                                 "recurring": again, "key": prompt_key(prompt)})
+    return out
+
+
+def prompt_key(prompt):
+    """По нему узнаем запрос, который пришел от расписания. Claude Code обрезает текст расписания до 1000 знаков."""
+    import hashlib
+    return hashlib.sha256(prompt.strip()[:900].encode(errors="replace")).hexdigest()[:16] if prompt.strip() else ""
+
+
+# такими запросами Claude Code будит сессию сам: закончилась фоновая работа, сбросился лимит
+OWN_PROMPTS = ("<task-notification", "Your claude.ai usage limit has reset")
+
+
+def own_prompt(prompt, keys):
+    """Запрос не от человека: его прислали фоновая работа или расписание сессии."""
+    return isinstance(prompt, str) and (prompt.lstrip().startswith(OWN_PROMPTS) or prompt_key(prompt) in keys)
+
+
+def next_fire(crons, now):
+    """Ближайший запуск, который еще впереди, и чей он."""
+    found = [(t, c) for c in crons for t in c["times"] if t > now - (0 if c["recurring"] else LATE)]
+    return min(found, key=lambda f: f[0]) if found else (None, None)
+
+
+def counted(n, forms):
+    one, few, many, en_one, en_many = forms
+    ru = one if n % 10 == 1 and n % 100 != 11 else few if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else many
+    return tr(f"{n} {ru}", f"{n} {en_one if n == 1 else en_many}")
+
+
+def waiting_for(found, now=None):
+    """"ждет 1 команду и 2 агентов, проснется в 14:30". Пусто: ждать нечего."""
+    now = now or time.time()
+    parts, groups = [], {}
+    for t in found["tasks"]:
+        groups[UNITS[t["type"]]] = groups.get(UNITS[t["type"]], 0) + 1
+    if groups:
+        names = [counted(n, forms) for forms, n in groups.items()]
+        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + tr(" и ", " and ") + names[-1]
+        parts.append(tr(f"ждет {listed}", f"waits for {listed}"))
+    at, cron = next_fire(found["crons"], now)
+    if at:
+        # повторяющийся запуск Claude Code сдвигает на случайное время
+        about = tr("около", "about") if cron["recurring"] else tr("в", "at")
+        parts.append(tr(f"проснется {about} {clock(at, now)}", f"wakes up {about} {clock(at, now)}"))
+    return ", ".join(parts)
+
+
 # MARK: файл сессии
 
 
@@ -178,10 +316,22 @@ def note(payload, now=None):
     failed = failure(payload, now)
     if event == "UserPromptSubmit":
         prune(now)
-    if failed:
+    found = waits(payload, now)
+    if not failed and event not in ("UserPromptSubmit", "Stop") and payload.get("notification_type") != "quota_auto_resume_fired":
+        return
+    before = read(sid)
+    if event == "Stop":
+        # key нужен только самому хуку (notify), в запись для показа он не идет
+        kept = found and {"at": now, "tasks": found["tasks"], "crons": [{k: c[k] for k in ("name", "times", "recurring")} for c in found["crons"]]}
+        kept = kept if kept and (kept["tasks"] or kept["crons"]) else None
+    else:
+        # расписания живут и после нового запроса, и после обрыва
+        kept = before.get("waits")
+    record = {k: v for k, v in (("failed", failed), ("waits", kept)) if v}
+    if record:
         os.makedirs(FOLDER, exist_ok=True)
-        write_json(path(sid), {"failed": failed})
-    elif event in ("UserPromptSubmit", "Stop") or payload.get("notification_type") == "quota_auto_resume_fired":
+        write_json(path(sid), record)
+    elif before or os.path.lexists(path(sid)):
         forget(sid)
 
 
@@ -211,6 +361,24 @@ def failed(session):
     if found.get("wait") in WAITS.values():
         out["wait"] = found["wait"]
     return out
+
+
+def pending(session):
+    """Чего ждет свободная сессия из реестра Claude Code, в виде waits, или None."""
+    found = read(session.get("sessionId")).get("waits")
+    at = number(found.get("at")) if isinstance(found, dict) else 0
+    if not at or at > time.time() + 60 or at < number(session.get("startedAt")) / 1000 or session.get("status") not in ("idle", "shell"):
+        return None
+    tasks = [{"type": t["type"], "name": clean(t.get("name"), 80)} for t in listed(found.get("tasks"))
+             if isinstance(t.get("type"), str) and t["type"] in UNITS]
+    crons = [{"name": clean(c.get("name"), 80), "recurring": c.get("recurring") is not False,
+              "times": [t for t in c["times"][:FIRES] if number(t) and t < at + 367 * 86400]}
+             for c in listed(found.get("crons")) if isinstance(c.get("times"), list)]
+    return {"at": at, "tasks": tasks, "crons": crons}
+
+
+def listed(value):
+    return [x for x in value[:MANY] if isinstance(x, dict)] if isinstance(value, list) else []
 
 
 def own_zone():

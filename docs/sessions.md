@@ -39,7 +39,8 @@ proxy and launch flags, and a normal exit removes the record. Sessions started w
 
 `agentmeister ps` lists the open sessions with their state (waiting for you, working, idle) and jumps to the chosen
 one's tab in Terminal or iTerm2. If the last turn was cut off by an error or a limit, the state is "error" and the reason
-stands at the end of the line. After a reboot, a macOS update or a crash, `agentmeister restore` reopens the sessions
+stands at the end of the line. A free session that [still waits](notifications.md#when-the-session-still-waits-for-something) for
+background work or its own schedule says so there too. After a reboot, a macOS update or a crash, `agentmeister restore` reopens the sessions
 whose records are left, each in its own window with `--resume`, the same mode, proxy and flags. The list shown before the
 question says which ones aren't strict and which flags loosen their protection.
 

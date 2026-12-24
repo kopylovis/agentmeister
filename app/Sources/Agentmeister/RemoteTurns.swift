@@ -35,7 +35,14 @@ struct RemoteTurns {
             // ждет из-за запроса разрешения: о нем уже есть свой push
             if before == "busy", tab.status == "waiting", !asked.contains(id) { events.append(.status("waiting", tab: tab, reply: reply(id))) }
             if before == "busy", tab.status == "idle" { ended[id] = .some(busySince[id].map { Int(now.timeIntervalSince($0)) }) }
-            if let took = over[id], tab.status == "idle" { events.append(.status("done", tab: tab, reply: reply(id), took: took)) }
+            if let took = over[id], tab.status == "idle" {
+                var event = RemotePushEvent.status("done", tab: tab, reply: reply(id), took: took)
+                if let waits = tab.waits?.text {
+                    event.waits = waits
+                    event.lead = l.t("Ход закончен, ", "Turn finished, ") + waits + ". "
+                }
+                events.append(event)
+            }
         }
         status = Dictionary(tabs.map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a })
         busySince = busySince.filter { status[$0.key] != nil }

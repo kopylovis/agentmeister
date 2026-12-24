@@ -630,6 +630,8 @@ final class RemoteHost {
             if source != nil { out["status"] = true }
             // почему оборвался ход (failed во вкладках)
             if source != nil { out["turnFailed"] = true }
+            // чего сессия ждет после хода (waits во вкладках)
+            if source != nil { out["turnWaits"] = true }
             // уведомления для другого Mac; at: время этого Mac, раньше него пропущенного нет
             out["alerts"] = true
             out["at"] = now().timeIntervalSince1970

@@ -1,7 +1,7 @@
 import Foundation
 
-/// Что остановится вместе с вкладкой: ответ агента, его фоновые агенты, workflow и команды, задания терминала. Вопрос перед
-/// закрытием вкладки и перед выходом называет это по именам.
+/// Что остановится вместе с вкладкой: ответ агента, его фоновые агенты, workflow и команды, расписания, по которым он
+/// проснулся бы сам, задания терминала. Вопрос перед закрытием вкладки и перед выходом называет это по именам.
 struct RunningWork: Equatable {
     /// Идущий workflow: имя и сколько агентов в нем работает.
     struct Flow: Equatable {
@@ -16,8 +16,14 @@ struct RunningWork: Equatable {
     var flows: [Flow] = []
     /// Фоновые команды агента или то, что запущено в терминале.
     var commands: [String] = []
+    /// Остальное, чего сессия ждет в фоне: наблюдения, задачи MCP.
+    var tasks: [SessionSignals.Waits.Task] = []
+    /// Когда сессия проснется сама.
+    var wakeups: [SessionSignals.Waits.Wakeup] = []
 
-    var isEmpty: Bool { !answering && agents.isEmpty && flows.isEmpty && commands.isEmpty }
+    var isEmpty: Bool {
+        !answering && agents.isEmpty && flows.isEmpty && commands.isEmpty && tasks.isEmpty && wakeups.isEmpty
+    }
 
     @MainActor
     init(_ tab: TerminalTab) {
@@ -29,14 +35,25 @@ struct RunningWork: Equatable {
             agents = tab.agents.filter { !$0.finished }.map(\.description)
             flows = tab.flows.filter { $0.state == .running }.map { Flow(id: $0.id, name: $0.name, agents: $0.working) }
             commands = tab.shells.filter { $0.status == nil }.map { $0.description.isEmpty ? $0.command : $0.description }
+            tasks = (tab.waits?.tasks ?? []).filter { !$0.elsewhere }
+            wakeups = tab.waits?.wakeups ?? []
         }
     }
 
-    init(answering: Bool = false, agents: [String] = [], flows: [Flow] = [], commands: [String] = []) {
+    init(answering: Bool = false, agents: [String] = [], flows: [Flow] = [], commands: [String] = [],
+         tasks: [SessionSignals.Waits.Task] = [], wakeups: [SessionSignals.Waits.Wakeup] = []) {
         self.answering = answering
         self.agents = agents
         self.flows = flows
         self.commands = commands
+        self.tasks = tasks
+        self.wakeups = wakeups
+    }
+
+    /// Работа нескольких вкладок вместе.
+    init(all works: [RunningWork]) {
+        self.init(answering: works.contains(where: \.answering), agents: works.flatMap(\.agents), flows: works.flatMap(\.flows),
+                  commands: works.flatMap(\.commands), tasks: works.flatMap(\.tasks), wakeups: works.flatMap(\.wakeups))
     }
 
     /// Предложения для вопроса, например «Агент посреди ответа. Команды: npm run dev.»
@@ -49,6 +66,8 @@ struct RunningWork: Equatable {
                 + Self.names(flows, l) + ".")
         }
         if !commands.isEmpty { out.append(l.t("Запущено: ", "Running: ") + Self.list(commands, l) + ".") }
+        if !tasks.isEmpty { out.append(l.t("Ждет в фоне: ", "Waiting in the background: ") + Self.list(tasks.map { $0.title(l) }, l) + ".") }
+        if !wakeups.isEmpty { out.append(l.t("По расписанию: ", "Scheduled: ") + Self.list(wakeups.map { $0.phrase(l) }, l) + ".") }
         return out.joined(separator: " ")
     }
 
@@ -59,8 +78,17 @@ struct RunningWork: Equatable {
         guard ask(work) else { return false }
         let next = now()
         let named = (work.answering || !next.answering) && Set(next.agents).isSubset(of: work.agents)
-            && Set(next.flows.map(\.id)).isSubset(of: work.flows.map(\.id)) && Set(next.commands).isSubset(of: work.commands)
+            && Set(next.flows.map(\.id)).isSubset(of: work.flows.map(\.id))
+            && Set(next.commands).isSubset(of: work.commands) && Set(next.tasks.map(\.name)).isSubset(of: work.tasks.map(\.name))
+            // время повторяющегося расписания сдвигается, пока вопрос на экране: сверяем только, что это оно
+            && Set(next.wakeups.map(\.name)).isSubset(of: work.wakeups.map(\.name))
         return named || ask(next)
+    }
+
+    /// Что Claude Code делает с расписаниями, когда сессию открывают снова.
+    static func schedulesAfterRestart(_ l: L) -> String {
+        l.t("Повторяющиеся расписания Claude Code обычно возвращает вместе с сессией, разовые могут пропасть.",
+            "Claude Code usually brings recurring schedules back with the session, one-time ones may be lost.")
     }
 
     static func list(_ names: [String], _ l: L, limit: Int = 3) -> String {

@@ -864,7 +864,7 @@ AGENT_NAMES = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity", "ori"
 
 def remote_message(event):
     """Заголовок и текст уведомления о событии другого Mac. None: короткий ход, о таком не уведомляем и здесь."""
-    kind, body = event.get("kind"), plain(event.get("text"))
+    kind, body, waits = event.get("kind"), plain(event.get("text")), session_signals.clean(event.get("waits"), 120)
     agent = AGENT_NAMES.get(event.get("agent"), "Claude")
     if kind == "approval":
         ask = event.get("ask")
@@ -882,6 +882,8 @@ def remote_message(event):
             return tr("Готово", "Done"), body or tr("Ход закончен", "Turn finished")
         if took < after():
             return None
+        if waits:
+            return turn_finished(waits), body or tr("Ход закончен", "Turn finished")
         return tr(f"Готово за {duration(took)}", f"Done in {duration(took)}"), body or tr("Ход закончен", "Turn finished")
     return None
 
@@ -926,6 +928,9 @@ def message_for(payload, st, codex=False, text=plain):
     event = payload.get("hook_event_name")
     if event == "Stop":
         started = st.get("prompt_at")
+        if st.get("waits"):
+            # сессия проснется сама: это еще не "готово", о нем скажем, когда ждать станет нечего
+            return waiting_message(payload, st, text)
         if not started or time.time() - started < after():
             return None
         took = duration(int(time.time() - started))
@@ -982,10 +987,41 @@ def message_for(payload, st, codex=False, text=plain):
         return tr("Нужно разрешение", "Permission needed"), (tool or text(msg))
     if kind in ("elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"):
         return tr("Нужен ответ", "Answer needed"), text(msg) or tr("Claude задаёт вопрос", "Claude has a question")
+    if kind == "idle_prompt" and st.get("waits"):
+        # ход разбудила сама сессия, коротких таких бывает много: человек от них ничего не ждет
+        return None if st.get("own") else (turn_finished(st["waits"]), text(st.get("last") or "") or tr("Ход закончен", "Turn finished"))
     if kind == "idle_prompt":
         return (tr("Ждёт тебя", "Waiting for you"),
                 text(st.get("last") or "") or tr("Claude ждёт ответа", "Claude is waiting for your reply"))
     return None
+
+
+def turn_finished(waits):
+    return tr(f"Ход закончен, {waits}", f"Turn finished, {waits}")
+
+
+def waiting_message(payload, st, text):
+    """Ход закончен, но сессия ждет фоновую работу или своего расписания. Порог тот же, что у готового ответа, только
+    считается этот ход, а не вся цепочка. На одну просьбу человека об ожидании говорим один раз: дальше сессия может
+    просыпаться хоть каждые пять минут."""
+    started = st.get("turn_at")
+    if st.get("told") or not started or time.time() - started < after():
+        return None
+    return turn_finished(st["waits"]), text(payload.get("last_assistant_message")) or tr("Ход закончен", "Turn finished")
+
+
+def remember_waits(st, payload):
+    """Чего сессия ждет после этого хода. Пока ждать есть чего, цепочка ее ходов считается одной работой: "готово" приходит
+    в конце и называет время от запроса человека."""
+    st.pop("waits", None)
+    st.pop("keys", None)
+    try:
+        found = session_signals.waits(payload, time.time())
+        words = session_signals.waiting_for(found) if found else ""
+    except Exception:
+        return
+    if words:
+        st.update(waits=words, keys=[c["key"] for c in found["crons"] if c["key"]])
 
 
 # Запросы, о которых Remote Control сам присылает push в приложение Claude, если в /config включено
@@ -1090,18 +1126,29 @@ def hook(codex=False, agy=False, ori=False, payload=None):
         return 0
     st = load_state(sid)
     if event == "UserPromptSubmit":
-        had = st.get("notified")
-        save_state(sid, {"prompt_at": time.time()})
+        had, now = st.get("notified") or st.get("shown"), time.time()
+        if st.get("waits") and st.get("prompt_at") and session_signals.own_prompt(payload.get("prompt"), st.get("keys") or []):
+            # сессию разбудила ее же работа: ход новый, а просьба человека прежняя, и баннер о ней остается. Запрос или
+            # обрыв прежнего хода телефону уже не нужны
+            kept = ("prompt_at", "waits", "keys", "last", "told") + (() if st.get("ask") else ("phone",))
+            save_state(sid, {**{k: st[k] for k in kept if st.get(k)}, "turn_at": now, "own": True, "shown": bool(had)})
+            return 0
+        save_state(sid, {"prompt_at": now, "turn_at": now})
         if had and os.path.exists(AGENT.bin):
             launch(["remove", "--id", sid])
         prune_states()
         return 0
     if event == "Stop":
-        # ход закончен: запрос, который ждал, пока ты отойдешь от Mac, на телефон уже не нужен
-        dropped = st.pop("phone", None)
+        before = dict(st)
+        if not codex and not agy and not ori:
+            remember_waits(st, payload)
+        # ход закончен: запрос, который ждал, пока ты отойдешь от Mac, на телефон уже не нужен. Сообщение о том, чего ждет
+        # сессия, в силе, пока ждать есть чего
+        if st.pop("ask", None) or not (st.get("waits") and st.get("told")):
+            st.pop("phone", None)
         if not codex and payload.get("last_assistant_message"):
             st["last"] = payload["last_assistant_message"][:FULL_BYTES * 2]
-        if dropped or st.get("last"):
+        if st != before:
             save_state(sid, st)
     # "Ждет тебя" нужно только там, где об этом ходе еще не сказали. Mac и телефон отмечаются отдельно: баннер на Mac не
     # значит, что сообщение дошло до телефона
@@ -1134,6 +1181,9 @@ def hook(codex=False, agy=False, ori=False, payload=None):
     elif (codex or agy or ori) and tty and bundle not in TERMINALS:
         front = front_bundle()
         bundle = front if front in TERMINALS else ""
+    # об ожидании сказано: на эту просьбу человека больше не говорим, даже если фоновая команда разбудит сессию без
+    # события UserPromptSubmit
+    said = {"told": True} if st.get("waits") and (idle or event == "Stop") else {}
     head, body = what
     agent = "Codex" if codex else "Antigravity" if agy else "Ori Code" if ori else "Claude Code"
     cwd = payload.get("cwd") or ""
@@ -1147,7 +1197,7 @@ def hook(codex=False, agy=False, ori=False, payload=None):
                                full=long[1] if long else "")
         job = {"id": secrets.token_hex(8), "agent": "codex" if codex else "agy" if agy else "ori" if ori else "claude",
                "payload": {k: payload.get(k) for k in DELIVERY_KEYS}, "prompt_at": st.get("prompt_at"), "msg": msg._asdict()}
-        if mark(sid, st.get("prompt_at"), phone=job["id"]):
+        if mark(sid, st.get("prompt_at"), phone=job["id"], ask=is_ask(payload), **said):
             start_delivery(job)
     if not on_mac or tty and watching(bundle, tty):
         return 0
@@ -1162,7 +1212,7 @@ def hook(codex=False, agy=False, ori=False, payload=None):
     else:
         result = fallback_post(f"{project}: {head}", title, body)
     if result == "ok":
-        mark(sid, st.get("prompt_at"), notified=True)
+        mark(sid, st.get("prompt_at"), notified=True, **said)
     else:
         log_error(result)
     return 0

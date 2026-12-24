@@ -148,7 +148,8 @@ private struct WaitingRow: View {
     var body: some View {
         let waiting = tab.running && tab.status == "waiting"
         let state = tab.cutOff.map { l.t("ход оборвался: ", "turn cut off: ") + $0.reason(l) }
-            ?? (waiting ? l.t("ждет ответа", "waiting for you") : l.t("закончил", "finished"))
+            ?? (waiting ? l.t("ждет ответа", "waiting for you")
+                : tab.pendingWaits.map { l.t("ход закончен, ", "turn finished, ") + $0.words(l) } ?? l.t("закончил", "finished"))
         VStack(alignment: .leading, spacing: 6) {
             MenuBarRow(status: tab.shownStatus, agent: tab.spec.utility == nil && !tab.spec.terminal ? tab.spec.agent : nil,
                        title: tab.title,

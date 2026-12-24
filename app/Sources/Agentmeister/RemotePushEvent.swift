@@ -18,6 +18,10 @@ struct RemotePushEvent: Equatable {
     var rid: String?
     /// Сколько секунд шел законченный ход. Только для другого Mac: там свой порог «уведомлять о ходе дольше».
     var took: Int?
+    /// Ход закончен, но сессия чего-то ждет ("ждет 1 команду"). Другому Mac: заголовок он пишет сам.
+    var waits: String?
+    /// То же началом текста для телефона: "Ход закончен, ждет 1 команду. ".
+    var lead = ""
     /// Ход оборвался: событие в силе, пока вкладка так и стоит (RemoteHost.inForce). На телефон не уходит.
     var failed = false
 
@@ -26,7 +30,7 @@ struct RemotePushEvent: Equatable {
 
     var json: [String: Any] {
         var out: [String: Any] = ["title": Self.clip(title, 120), "project": Self.clip(project, 60), "agent": agent,
-                                  "text": Self.clip(text, Self.textLimit), "at": Int(at)]
+                                  "text": Self.clip(lead + text, Self.textLimit), "at": Int(at)]
         if let tab { out["tab"] = tab }
         if let ask { out["ask"] = ask }
         // по нему телефон открывает сам запрос и убирает уведомление, когда на него ответили в другом месте
@@ -40,7 +44,9 @@ struct RemotePushEvent: Equatable {
         out["t"] = "alert"
         out["kind"] = kind
         out["at"] = at
+        out["text"] = Self.clip(text, Self.textLimit)
         if let took { out["took"] = took }
+        if let waits { out["waits"] = Self.clip(waits, 120) }
         return out
     }
 

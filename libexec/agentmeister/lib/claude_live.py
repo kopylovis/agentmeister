@@ -30,7 +30,7 @@ OPEN = os.path.join(CACHE, "open")
 OPEN_VOUCHES = os.path.join(restart_job.PROXY_STATE, "open-ok")
 KEEP_DAYS = 30
 STATUS = {"waiting": (("ждет тебя", "waiting"), "33"), "busy": (("работает", "working"), "36"),
-          "idle": (("свободна", "idle"), "2")}
+          "idle": (("свободна", "idle"), "2"), "shell": (("свободна", "idle"), "2")}
 USAGE = """agentmeister ps              открытые сессии Claude Code: статус, проект, название; выбрать и перейти во вкладку
 agentmeister ps -l           только список
 agentmeister restore [-y]    открыть заново сессии, которые были открыты, когда Mac выключился или Claude упал"""
@@ -184,8 +184,10 @@ def row(s):
     label, code = status(s)
     folder = os.path.basename(str(s.get("cwd") or "").rstrip("/")) or "~"
     since, failed = ago(s.get("statusUpdatedAt")), session_signals.failed(s)
+    waits = None if failed else session_signals.pending(s)
+    more = (session_signals.reason(failed), "31") if failed else (session_signals.waiting_for(waits) if waits else "", "2")
     return (f"{paint(label.ljust(10), code)} {folder[:22].ljust(22)} {title(s)[:40].ljust(40)} "
-            f"{paint(since, '2')}" + (" " + paint(session_signals.reason(failed), "31") if failed else ""))
+            f"{paint(since, '2')}" + (" " + paint(*more) if more[0] else ""))
 
 
 def shared_copies(sessions):
