@@ -16,10 +16,16 @@ final class Workspace: ObservableObject {
         startTrackingSubtasks()
     }
 
-    @Published var tabs: [TerminalTab] = [] { didSet { save() } }
+    @Published var tabs: [TerminalTab] = [] {
+        didSet {
+            save()
+            saveAsleep()
+        }
+    }
     @Published var selected: UUID? {
         didSet {
             if let tab = watchedTab, tab.rang { tab.rang = false }
+            for tab in tabs where tab.id == selected || tab.id == oldValue { tab.lastUsed = Date() }
             save()
         }
     }
@@ -120,6 +126,19 @@ final class Workspace: ObservableObject {
 
     /// Что лежит в tabs.json после последней записи.
     private var lastSaved: [SavedTab]?
+    private var lastAsleep: [AsleepTab]?
+
+    /// Спящие вкладки для agentmeister ps: процесса у них нет, и в реестре Claude Code их не видно.
+    func saveAsleep() {
+        guard restored else { return }
+        let list = tabs.compactMap(AsleepTab.init)
+        guard list != lastAsleep else { return }
+        lastAsleep = list
+        AsleepTab.write(list, to: files.asleep)
+    }
+
+    /// Когда последний раз смотрели, кому пора спать.
+    var sleepCheckedAt = Date.distantPast
 
     /// Вкладки, чью сессию еще держит Claude прошлого запуска (reopenWhenFree). Из tabs.json они не выпадают: если
     /// приложение закроют раньше, чем он выйдет, вкладки вернутся в следующий раз.
@@ -147,7 +166,7 @@ final class Workspace: ObservableObject {
             let agent = LaunchSpec.Agent(rawValue: item.agent) ?? .claude
             let sid = item.sessionId.flatMap { Self.resumable($0, agent, listed: []) ? $0 : nil }
             // сессию уже открыли сами
-            if let sid, tabs.contains(where: { $0.sessionId == sid && $0.running }) { return nil }
+            if let sid, tabs.contains(where: { $0.sessionId == sid && $0.open }) { return nil }
             return (item.spec(resume: sid, routes: routes), item.selected, item.id.flatMap(UUID.init(uuidString:)))
         }
         previousTabs = []
@@ -267,12 +286,16 @@ final class Workspace: ObservableObject {
     func finishRestore(_ specs: [TabToRestore], skipped: [TabToRestore] = []) {
         pendingRestore = nil
         keepPrevious(skipped)
-        defer { restored = true; save() }
+        defer {
+            restored = true
+            save()
+            saveAsleep()
+        }
         let live = Set(Backend.readLive().compactMap(\.sessionId))
         var select: UUID?
         var waiting: [TabToRestore] = []
         for item in specs {
-            if let sid = item.spec.resumeId, live.contains(sid), !tabs.contains(where: { $0.sessionId == sid && $0.running }) {
+            if let sid = item.spec.resumeId, live.contains(sid), !tabs.contains(where: { $0.sessionId == sid && $0.open }) {
                 if let i = waiting.firstIndex(where: { $0.spec.resumeId == sid }) {
                     waiting[i].selected = waiting[i].selected || item.selected
                 } else {
@@ -289,9 +312,10 @@ final class Workspace: ObservableObject {
     }
 
     /// Вкладка записи. Сессия, у которой вкладка уже есть, вторую не получает: два агента на одной переписке
-    /// перемешали бы ответы. id второй раз тоже не берем: две вкладки с одним id перепутали бы уведомления.
+    /// перемешали бы ответы. id второй раз тоже не берем: две вкладки с одним id перепутали бы уведомления. Спящая вкладка
+    /// спит дальше: маршрут из записи не заменяет ее собственный.
     private func reopened(_ item: TabToRestore) -> TerminalTab {
-        if let sid = item.spec.resumeId, let tab = tabs.first(where: { $0.sessionId == sid && $0.running }) { return tab }
+        if let sid = item.spec.resumeId, let tab = tabs.first(where: { $0.sessionId == sid && $0.open }) { return tab }
         if let tab = stopped(with: item.spec) {
             tab.reopen(item.spec)
             return tab
@@ -320,7 +344,7 @@ final class Workspace: ObservableObject {
                 let live = Set(Backend.readLive().compactMap(\.sessionId))
                 for item in left where !live.contains(item.spec.resumeId ?? "") {
                     // во вкладке ее мог открыть сам пользователь, пока ждали
-                    guard !self.tabs.contains(where: { $0.sessionId == item.spec.resumeId && $0.running }) else { continue }
+                    guard !self.tabs.contains(where: { $0.sessionId == item.spec.resumeId && $0.open }) else { continue }
                     self.held.removeAll { $0.spec.resumeId == item.spec.resumeId }
                     let tab = self.reopened(item)
                     // выбор переводим, только если пользователь не переключился сам
@@ -365,7 +389,7 @@ final class Workspace: ObservableObject {
             return show(tab)
         }
         // Открыта в другом окне: второй Claude на той же переписке перемешал бы ответы обоих
-        if let sid = spec.resumeId, liveElsewhere.contains(sid) {
+        if let sid = spec.resumeId, liveElsewhere.contains(sid), !tabs.contains(where: { $0.sessionId == sid && $0.releasing }) {
             notice = sid
             return
         }
@@ -425,9 +449,9 @@ final class Workspace: ObservableObject {
 
     /// Открытые сессии: идущие вкладки этого окна и записи реестра Claude Code, которых среди них нет
     /// (iTerm2, второй Agentmeister). Реестр знает и наши вкладки, поэтому вкладка с известной сессией
-    /// считается один раз, а вкладка Codex, которой нет в реестре, тоже считается.
+    /// считается один раз, а вкладка Codex, которой нет в реестре, тоже считается. Спящая вкладка тоже открыта.
     func openSessions() -> (tabs: [TerminalTab], others: [AppState.Live]) {
-        let open = tabs.filter { $0.running && $0.spec.utility == nil }
+        let open = tabs.filter { $0.open && $0.spec.utility == nil }
         let mine = Set(open.compactMap(\.sessionId))
         return (open, LiveSessions.shared.list.filter { $0.sessionId.map { !mine.contains($0) } ?? true })
     }
@@ -700,6 +724,7 @@ final class Workspace: ObservableObject {
                 self.trackCodexThreads()
                 self.trackOri()
                 self.trackSignals()
+                self.sleepIdle()
             }
         }
         t.tolerance = 0.2

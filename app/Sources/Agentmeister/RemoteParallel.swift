@@ -101,8 +101,8 @@ extension Workspace {
         guard let p = Backend.main?.state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
         guard let data: ProjectData = await Backend.json(["app-state", "project", p.path]) else { return .failure(.failed) }
         guard let task = data.parallel?.first(where: { $0.branch == branch }) else { return .failure(.gone) }
-        if let tab = tabs.first(where: { $0.spec.projectPath == task.path && $0.spec.utility == nil && !$0.spec.terminal && $0.running }) {
-            return visibleTab(tab.id.uuidString) == nil ? .failure(.live) : .success(.tab(tab.id.uuidString))
+        if let tab = tabs.first(where: { $0.spec.projectPath == task.path && $0.spec.utility == nil && !$0.spec.terminal && $0.open }) {
+            return visibleTab(tab.id.uuidString) == nil || tab.asleep && !tab.wake() ? .failure(.live) : .success(.tab(tab.id.uuidString))
         }
         if task.running { return .failure(.live) }
         return remoteStart(name: p.name + " · " + branch, path: task.path, agent: agent, prompt: prompt, route: route, model: model).map { .tab($0) }
@@ -113,7 +113,7 @@ extension Workspace {
               let p = state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .noProject }
         guard ParallelFinish.actions.contains(action), ParallelFinish.valid(branch) else { return .badText }
         // agentmeister видит в worktree только Claude Code, а вкладка может быть и с другим агентом
-        if tabs.contains(where: { $0.running && $0.spec.projectName == p.name + " · " + branch }) { return .running }
+        if tabs.contains(where: { $0.open && $0.spec.projectName == p.name + " · " + branch }) { return .running }
         // одна ветка, одно завершение: слияние во время PR сломало бы оба
         if CommandRuns.shared.latest(where: { ParallelFinish.matches($0, path: p.path, branch: branch) })?.phase == .running { return .busy }
         CommandRuns.shared.start(ParallelFinish.args(action, branch: branch, path: p.path, force: force && action == "drop"),

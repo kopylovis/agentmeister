@@ -135,6 +135,31 @@ def proc_argv(pid):
         return None
 
 
+def memory_of(pid, limit=512):
+    """Память процесса и всех его потомков в байтах, то же число, что «Память» в Мониторинге системы. None, если macOS
+    его не отдает: процесс чужой или закрыт песочницей."""
+    try:
+        import ctypes
+        lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+        queue, seen, total = [int(pid)], set(), 0
+        while queue and len(seen) < limit:
+            at = queue.pop()
+            if at in seen:
+                continue
+            seen.add(at)
+            usage = (ctypes.c_uint64 * 12)()  # rusage_info_v0: uuid, потом восемь счетчиков, последний ri_phys_footprint
+            if lib.proc_pid_rusage(at, 0, ctypes.byref(usage)) == 0:
+                total += usage[9]
+            elif at == int(pid):
+                return None
+            found = (ctypes.c_int * limit)()
+            size = lib.proc_listpids(6, at, found, ctypes.sizeof(found))  # PROC_PPID_ONLY
+            queue += [p for p in found[:max(0, size) // ctypes.sizeof(ctypes.c_int)] if p > 0]
+        return total
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
 def argv_of(pid):
     argv = proc_argv(pid)
     if argv:

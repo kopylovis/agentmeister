@@ -577,6 +577,12 @@ extension Workspace {
     /// choose: спросить маршрут в любом режиме, прежний при этом уже выбран.
     func launch(_ spec: LaunchSpec, state: AppState, ui: UIState, choose: Bool = false) {
         if spec.needsOriModel { return askOriModel(project: spec.projectPath, ui: ui) }
+        // спящая вкладка просыпается такой, какой заснула: маршрут у нее уже есть
+        if !choose, spec.firstPrompt.isEmpty, let tab = sleeping(session: spec.resumeId) {
+            show(tab)
+            tab.wake()
+            return
+        }
         guard asksRoute(spec, state: state, choose: choose) else { return open(spec) }
         ui.choosingRoute = choose
         ui.pendingLaunch = spec
@@ -584,6 +590,7 @@ extension Workspace {
     }
 
     private func asksRoute(_ spec: LaunchSpec, state: AppState, choose: Bool = false) -> Bool {
+        if !choose, spec.firstPrompt.isEmpty, sleeping(session: spec.resumeId) != nil { return false }
         let alreadyOpen = spec.resumeId.map { sid in liveElsewhere.contains(sid) || tabs.contains { $0.sessionId == sid && $0.running } } ?? false
         return (choose || state.askRoute(spec.routeTarget) || spec.lostProxy(state)) && !alreadyOpen
     }
@@ -591,7 +598,7 @@ extension Workspace {
     /// launch из окна сессий и статистики: в главном окне может быть открыт лист, и вопрос о маршруте встал бы за ним в
     /// очередь (openSheet). Вкладке без вопроса лист не мешает.
     func launchFromAnotherWindow(_ spec: LaunchSpec, state: AppState, ui: UIState) {
-        guard spec.needsOriModel || asksRoute(spec, state: state) else { return open(spec) }
+        guard spec.needsOriModel || asksRoute(spec, state: state) else { return launch(spec, state: state, ui: ui) }
         Self.openSheet { launch(spec, state: state, ui: ui) }
     }
 

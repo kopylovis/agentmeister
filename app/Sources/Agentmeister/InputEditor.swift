@@ -18,6 +18,8 @@ enum InputEditorWindow {
         return true
     }
 
+    static func isOpen(_ tab: TerminalTab) -> Bool { windows[tab.id] != nil }
+
     /// Поднять уже открытое окно вкладки. false, если его нет.
     static func raise(_ tab: TerminalTab) -> Bool {
         guard let window = windows[tab.id] else { return false }

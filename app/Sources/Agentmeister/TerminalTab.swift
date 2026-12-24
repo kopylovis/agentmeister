@@ -48,6 +48,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         didSet {
             TabMarks.shared.note(oldValue, status)
             if status == "busy", oldValue != "busy" { workedAt = Date() }
+            if status != oldValue { lastUsed = Date() }
             trackTodo(from: oldValue)
         }
     }
@@ -109,6 +110,27 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// Перезапуск уже идет: ждем выхода агента, claude update или команду sessions. Повторный запрос до нового
     /// старта ничего не делает, иначе второй claude update убил бы сессию, которую открыл первый.
     private var restarting = false
+    /// С какого момента вкладка спит (Sleep.swift): процесс агента остановлен, чтобы освободить память, а на экране
+    /// остался его последний вывод. Снимает новый запуск.
+    @Published private(set) var sleeping: Date? {
+        didSet {
+            guard asleep != (oldValue != nil) else { return }
+            // на спящем экране мышь выделяет текст, а щелчок будит, даже если агент просил мышь себе
+            view.allowMouseReporting = !asleep
+            // боковая панель за самой вкладкой не следит
+            Workspace.main?.objectWillChange.send()
+            Workspace.main?.saveAsleep()
+        }
+    }
+    var asleep: Bool { sleeping != nil }
+    /// Агент во вкладке идет или спит: сессия на месте, даже если процесса сейчас нет.
+    var open: Bool { running || asleep }
+    /// Разбудили, и прежний процесс еще отпускает сессию.
+    @Published private(set) var waking = false
+    /// Память процессов вкладки, которую освободил сон, в байтах.
+    private(set) var freed = 0
+    /// Когда вкладкой пользовались: набрали что-то, выбрали ее, агент начал или закончил ход. Отсюда счет до сна.
+    var lastUsed = Date()
     @Published var downloadedImage: URL?
     let view: AppTerminalView
 
@@ -246,6 +268,9 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     func start() {
         restarting = false
         guard !closed else { return }
+        sleeping = nil
+        waking = false
+        lastUsed = Date()
         if !edits.isEmpty {
             edits.forEach { $0(&spec) }
             edits = []
@@ -840,6 +865,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         // команда идет только после выхода агента: иначе Claude Code еще дописывает переписку
         let started = afterStop {
             self.commandFailed = nil
+            self.sleeping = nil
             self.view.feed(text: "\r\n\u{1b}[2m" + note + "\u{1b}[0m\r\n")
             let command = self.runCommand
             Task.detached(priority: .userInitiated) {
@@ -867,6 +893,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// Команда agentmeister и список живых сессий Claude Code. Тесты подставляют свои.
     var runCommand: @Sendable ([String]) -> (ok: Bool, text: String) = { Backend.runForText($0) }
     var liveSessions: @Sendable () -> Set<String> = { Set(Backend.readLive().compactMap(\.sessionId)) }
+    /// Ответил ли агент в сессии хоть раз, см. sleepHold.
+    var answered: (_ session: String, _ codex: Bool) -> Bool = { SessionContext.answered($0, codex: $1) }
 
     /// Сколько ждать, пока Claude Code закончит с сессией после выхода оболочки вкладки.
     nonisolated static let releaseTimeout: Double = 10
@@ -900,6 +928,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         if restarting {
             // агент еще не вышел: повторяем сигнал, а действие остается первым
             if running, pendingAfterExit != nil { view.terminate() }
+            // вкладка засыпала, а с ней хотят работать: slept сразу запустит ее снова
+            if asleep { sleeping = nil }
             return false
         }
         // пока вкладка стояла, ее сессию продолжили в другой (/resume внутри агента): переходим туда. Живую сессию вне
@@ -1004,6 +1034,48 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     func restart() {
         afterStop { self.relaunch() }
     }
+
+    /// Остановить агента и оставить вкладку на месте. Можно ли это сейчас, решает sleepHold (Sleep.swift).
+    func sleep() {
+        guard running, !restarting, !closed else { return }
+        freed = Demo.active ? 642_000_000 : ProcessTree.memory(of: shellPid)
+        afterStop(keepsSession: false) { self.slept() }
+        sleeping = Date()
+    }
+
+    /// Процесс вышел. Пока он выходил, вкладку могли разбудить или сменить ей маршрут.
+    private func slept() {
+        restarting = false
+        if !asleep || !edits.isEmpty { restart() }
+    }
+
+    /// Продолжить сессию спящей вкладки с тем же маршрутом и строгостью. False, если она не просыпается: сессия идет в
+    /// другом месте.
+    @discardableResult
+    func wake() -> Bool {
+        guard asleep, !closed, !waking else { return waking }
+        if restarting {
+            sleeping = nil
+            return true
+        }
+        // сессию тем временем продолжили в iTerm2: второй Claude перемешал бы ответы. Сразу после сна там еще свой же
+        // процесс, который выходит
+        if let sid = sessionId, !releasing, Workspace.main?.liveElsewhere.contains(sid) == true {
+            Workspace.main?.notice = sid
+            return false
+        }
+        // не результат afterStop: у Codex и Ori запуск идет сразу, внутри него, и start уже снял отметку
+        waking = true
+        let started = afterStop { self.relaunch() }
+        if !started { waking = false }
+        return started
+    }
+
+    /// Вкладка только что уснула: в реестре Claude Code еще может стоять ее же процесс.
+    var releasing: Bool { sleeping.map { Date().timeIntervalSince($0) < Self.releaseTimeout } ?? false }
+
+    /// Вкладка перезапускается или ждет обновления.
+    var restartPending: Bool { restarting || pendingRestart != nil }
 
     /// Сессию этой завершившейся вкладки открыли снова: продолжаем ее здесь же, с маршрутом и режимом, которые
     /// выбрали теперь. remoteControl nil: его не выбирали, остается настройка вкладки.

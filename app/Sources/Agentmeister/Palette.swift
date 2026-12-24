@@ -202,6 +202,17 @@ struct PaletteView: View {
                                    detail: claude && TerminalTab.restartUpdates ? "agent-update" : "", shortcut: keys.label(.restart)) {
                 tab.askRestart()
             })
+            if tab.asleep {
+                out.append(PaletteItem(id: "a-wake", group: .thisSession, title: l.t("Разбудить вкладку", "Wake the tab"),
+                                       detail: l.t("продолжить ту же сессию", "resume the same session")) {
+                    tab.wake()
+                })
+            } else if tab.sleepHold == nil {
+                out.append(PaletteItem(id: "a-sleep", group: .thisSession, title: l.t("Усыпить вкладку", "Put the tab to sleep"),
+                                       detail: l.t("освободить память, вкладка останется", "free its memory and keep the tab")) {
+                    tab.askSleep()
+                })
+            }
             if claude && tab.sessionId != nil {
                 out.append(PaletteItem(id: "a-slim", group: .thisSession, title: l.slim,
                                        detail: l.t("убрать старые скриншоты и длинные выводы", "drop old screenshots and long outputs")) {

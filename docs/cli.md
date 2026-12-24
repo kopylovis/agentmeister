@@ -34,7 +34,7 @@ agentmeister ... -x         this session through the proxy
 agentmeister ... -x home    only through the home subscription (agentmeister proxy add)
 agentmeister ... -i         skip Claude Code prompt history
 agentmeister sessions       saved sessions: resume, move, delete, search, slim
-agentmeister ps             running sessions and who is waiting; jump to a tab
+agentmeister ps             running and sleeping sessions, who is waiting, memory; jump to a tab
 agentmeister restore        reopen sessions after a reboot or crash
 agentmeister usage          tokens and active time per project and model
 agentmeister headsup        Claude Code Heads up notes, including ones closed by accident

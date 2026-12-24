@@ -134,6 +134,11 @@ extension SessionSignals.Failure {
 
     func title(_ l: L) -> String { l.t("Ход оборвался: ", "Turn cut off: ") + reason(l) }
 
+    /// Claude Code ждет сброса лимита и продолжит сам. Дальше суток он сброса не ждет.
+    func resumes(now: Date = Date()) -> Bool {
+        kind == .limit && !back && wait == nil && resets.map { $0.timeIntervalSince(now) < 86400 } == true
+    }
+
     /// Что дальше, одной-двумя фразами для баннера.
     func advice(_ l: L, awakeUntil: Date?, now: Date = Date()) -> String {
         let kept = l.t("Переписка на месте.", "The conversation is intact.")
@@ -172,8 +177,9 @@ extension TerminalTab {
         return failure
     }
 
-    /// Состояние для точки и подписей: failed, если ход оборвался.
-    var shownStatus: String? { cutOff == nil ? status : "failed" }
+    /// Состояние для точки и подписей: failed, если ход оборвался, asleep, если вкладка спит. Процесса у спящей нет, и свой
+    /// статус у нее пуст.
+    var shownStatus: String? { asleep ? "asleep" : cutOff == nil ? status : "failed" }
 
     /// Вкладка ждет человека: агент спросил или ход оборвался.
     var needsYou: Bool { running && ["waiting", "failed"].contains(shownStatus) }

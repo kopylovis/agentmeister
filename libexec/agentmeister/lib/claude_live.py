@@ -14,6 +14,7 @@ caffeinate, прокси, строгость и флаги запуска. Sessi
 """
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -28,13 +29,16 @@ import session_signals  # noqa: E402
 
 OPEN = os.path.join(CACHE, "open")
 OPEN_VOUCHES = os.path.join(restart_job.PROXY_STATE, "open-ok")
+# Спящие вкладки приложения (AsleepTab): процесса у них нет, поэтому в реестре Claude Code их не найти.
+ASLEEP = os.path.join(restart_job.PROXY_STATE, "asleep.json")
+UUID_RE = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 KEEP_DAYS = 30
 STATUS = {"waiting": (("ждет тебя", "waiting"), "33"), "busy": (("работает", "working"), "36"),
-          "idle": (("свободна", "idle"), "2"), "shell": (("свободна", "idle"), "2")}
-USAGE = """agentmeister ps              открытые сессии Claude Code: статус, проект, название; выбрать и перейти во вкладку
+          "idle": (("свободна", "idle"), "2"), "shell": (("свободна", "idle"), "2"), "asleep": (("спит", "asleep"), "2")}
+USAGE = """agentmeister ps              открытые сессии Claude Code: статус, проект, название, память; выбрать и перейти во вкладку
 agentmeister ps -l           только список
 agentmeister restore [-y]    открыть заново сессии, которые были открыты, когда Mac выключился или Claude упал"""
-USAGE_EN = """agentmeister ps              open Claude Code sessions: state, project, name; pick one to switch to its tab
+USAGE_EN = """agentmeister ps              open Claude Code sessions: state, project, name, memory; pick one to switch to its tab
 agentmeister ps -l           list only
 agentmeister restore [-y]    reopen sessions that were open when the Mac shut down or Claude crashed"""
 
@@ -156,6 +160,46 @@ def live():
     return sorted(found, key=lambda s: (s.get("status") != "waiting", -(s.get("statusUpdatedAt") or 0)))
 
 
+def app_runs(pid):
+    """Приложение, которое записало спящие вкладки, еще работает. После сбоя файл остается, а pid мог достаться другой
+    программе."""
+    from claude_proc import proc_argv
+    if type(pid) is not int or pid <= 1:
+        return False
+    return os.path.basename((proc_argv(pid) or [""])[0]) == "Agentmeister"
+
+
+def asleep(skip=()):
+    """Спящие вкладки приложения в том же виде, что записи live(). skip: сессии, которые уже идут."""
+    data = restart_job.read_private(ASLEEP) or {}
+    tabs = data.get("tabs")
+    if not isinstance(tabs, list) or not app_runs(data.get("app")):
+        return []
+    out = []
+    for t in tabs:
+        if not isinstance(t, dict):
+            continue
+        tab, sid, since = t.get("tab"), t.get("session"), t.get("since")
+        if not all(isinstance(v, str) and UUID_RE.match(v) for v in (tab, sid)) or sid in skip:
+            continue
+        name, cwd = (shown(v) if isinstance(v, str) else "" for v in (t.get("title"), t.get("cwd")))
+        out.append({"status": "asleep", "sessionId": sid, "tab": tab, "name": name, "cwd": cwd,
+                    "statusUpdatedAt": since * 1000 if isinstance(since, (int, float)) else None})
+    return out
+
+
+def memory(s):
+    """Память сессии для списка: «612 МБ», пусто, если ее не узнать или вкладка спит."""
+    from claude_proc import memory_of
+    size = memory_of(s["pid"]) if s.get("pid") else None
+    if not size:
+        return ""
+    if size >= 1e9:
+        gb = f"{size / 1e9:.1f}"
+        return tr(gb.replace(".", ",") + " ГБ", gb + " GB")
+    return tr(f"{max(1, round(size / 1e6))} МБ", f"{max(1, round(size / 1e6))} MB")
+
+
 def status(s):
     """Подпись состояния на языке интерфейса и цвет."""
     if session_signals.failed(s):
@@ -180,14 +224,20 @@ def title(s):
     return whole(name) or tr("без названия", "untitled")
 
 
-def row(s):
+def rows(sessions):
+    """Строки списка с колонкой памяти. Если памяти не видно ни у одной сессии, колонки нет."""
+    sizes = [memory(s) for s in sessions]
+    return [row(s, size if any(sizes) else None) for s, size in zip(sessions, sizes)]
+
+
+def row(s, size=None):
     label, code = status(s)
     folder = os.path.basename(str(s.get("cwd") or "").rstrip("/")) or "~"
     since, failed = ago(s.get("statusUpdatedAt")), session_signals.failed(s)
     waits = None if failed else session_signals.pending(s)
     more = (session_signals.reason(failed), "31") if failed else (session_signals.waiting_for(waits) if waits else "", "2")
     return (f"{paint(label.ljust(10), code)} {folder[:22].ljust(22)} {title(s)[:40].ljust(40)} "
-            f"{paint(since, '2')}" + (" " + paint(*more) if more[0] else ""))
+            f"{'' if size is None else size.rjust(7) + '  '}{paint(since, '2')}" + (" " + paint(*more) if more[0] else ""))
 
 
 def shared_copies(sessions):
@@ -221,6 +271,8 @@ def tty_of(pid):
 
 def jump(s):
     import notify
+    if s.get("tab"):  # спящая вкладка приложения
+        return notify.focus_app(s["tab"], s["sessionId"]) == 0
     rec = next((r for r in records() if r.get("sid") == s.get("sessionId")), {})
     tty = rec.get("tty") or tty_of(s["pid"])
     bundles = [rec["bundle"]] if rec.get("bundle") else list(notify.TERMINALS)
@@ -232,22 +284,23 @@ def jump(s):
 
 
 def ps_cmd(args):
-    sessions = live()
+    running = live()
+    sessions = running + asleep(skip=[s.get("sessionId") for s in running])
     if not sessions:
         print(tr("Открытых сессий Claude Code нет.", "No open Claude Code sessions."))
         return 0
     if "-l" in args or not (sys.stdin.isatty() and sys.stdout.isatty()):
-        for s in sessions:
-            print(row(s))
-        for root, group in shared_copies(sessions):
+        for line in rows(sessions):
+            print(line)
+        for root, group in shared_copies(running):
             print(f"{WARN} {shared_line(root, group)}")
         return 0
     from menu import pick
     heading = tr(f"Открытые сессии ({len(sessions)})", f"Open sessions ({len(sessions)})")
-    shared = ", ".join(f"{shown(os.path.basename(root))} ({len(group)})" for root, group in shared_copies(sessions))
+    shared = ", ".join(f"{shown(os.path.basename(root))} ({len(group)})" for root, group in shared_copies(running))
     if shared:
         heading += tr(f", в одной папке: {shared}", f", in the same folder: {shared}")
-    at = pick([(str(i), row(s)) for i, s in enumerate(sessions)], title=heading + ":", esc=tr("выход", "quit"))
+    at = pick([(str(i), line) for i, line in enumerate(rows(sessions))], title=heading + ":", esc=tr("выход", "quit"))
     if at is None:
         return 0
     if not jump(sessions[at]):

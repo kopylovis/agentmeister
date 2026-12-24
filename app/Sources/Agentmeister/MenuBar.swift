@@ -504,8 +504,8 @@ private struct MenuBarTabRow: View {
         let saved = backend.state.session(id: tab.sessionId)
         MenuBarRow(status: tab.shownStatus, agent: tab.spec.agent,
                    title: saved?.title.isEmpty == false ? saved!.title : tab.title,
-                   detail: tab.spec.projectName + " · " + (tab.spec.agent != .claude && tab.status == nil ? l.t("открыта", "open")
-                       : tab.cutOff?.reason(l) ?? l.statusTitle(tab.status)),
+                   detail: tab.spec.projectName + " · " + (tab.spec.agent != .claude && tab.shownStatus == nil ? l.t("открыта", "open")
+                       : tab.cutOff?.reason(l) ?? l.statusTitle(tab.shownStatus)),
                    elsewhere: false, help: "", reserve: subtasks > 0 ? 44 : 0, action: action)
             .overlay(alignment: .trailing) {
                 if subtasks > 0 {
@@ -542,9 +542,9 @@ private struct MenuBarSubtaskRow: View {
         let l = L(lang)
         let parts = tab.spec.projectName.components(separatedBy: " · ")
         let branch = parts.count > 1 ? parts.last! : nil
-        let status = tab.running ? l.statusTitle(tab.shownStatus) : l.t("готово", "done")
+        let status = tab.open ? l.statusTitle(tab.shownStatus) : l.t("готово", "done")
         MenuBarSubtask(title: tab.title, detail: [branch, status].compactMap { $0 }.joined(separator: " · "), status: tab.shownStatus,
-                       running: tab.running, last: last, action: action)
+                       running: tab.open, last: last, action: action)
     }
 }
 

@@ -395,7 +395,7 @@ struct SettingsView: View {
             // демо settings-notify-phone снимает каналы на телефон: прокрутить к ним, когда данные загрузились
             .onAppear {
                 // settings-agents так же прокручивает к карточкам агентов
-                let target = ["settings-notify-phone": "phone-channels", "settings-agents": "agent-cards", "settings-terminal-lower": "terminal-groups",
+                let target = ["settings-sleep": "setting-" + l.t("Усыплять вкладки без дела", "Put idle tabs to sleep"), "settings-notify-phone": "phone-channels", "settings-agents": "agent-cards", "settings-terminal-lower": "terminal-groups",
                               "settings-usage-lower": "usage-sessions", "settings-proxy-lower": "proxy-protection", "settings-remote-keys": "relay-keys", "settings-remote-key-new": "relay-keys", "settings-remote-key-issued": "relay-keys", "settings-remote-key-limits": "relay-keys", "settings-remote-details": "relay-keys"][Demo.scene]
                 guard let target else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { scroller.scrollTo(target, anchor: .top) }
@@ -927,6 +927,7 @@ struct GeneralPane: View {
     @AppStorage(AgentUpdates.intervalKey) private var agentUpdatesInterval = 6
     @State private var skippedForgotten = false
     @AppStorage(SubAgentPrefs.keepKey) private var subagentMinutes = 15
+    @AppStorage(SleepPrefs.key) private var sleepHours = 0
     @ObservedObject private var updates = Updates.shared
 
     var l: L { L(settings.state.lang) }
@@ -985,6 +986,13 @@ struct GeneralPane: View {
                             "Agents in tabs keep running and the Dock icon goes away while the window is closed. Window in the menu bar brings it back. Off: closing the window quits the app and every agent.")) {
                 HeaderSwitch(label: l.t("Оставаться в строке меню", "Keep running in the menu bar"), on: keepRunning && showMenuBar) { keepRunning = $0 }
                     .disabled(!showMenuBar)
+            }
+        }
+        GlassSection {
+            SettingsRow(l.t("Усыплять вкладки без дела", "Put idle tabs to sleep"),
+                        l.t("Агент останавливается и освобождает память, вкладка остается с последним экраном. Вкладка с работой, вопросом или текстом в строке ввода не засыпает. Первый запрос после долгого сна заново читает контекст и тратит больше лимита.",
+                            "The agent stops and frees its memory, and the tab keeps its last screen. A tab with work, a question or text in the prompt stays awake. After a long sleep the first request reads the context again and uses more of the limit.")) {
+                SegmentedCapsule(selection: $sleepHours, options: SleepPrefs.hours.map { ($0, SleepPrefs.title($0, l), nil) }, compact: true)
             }
         }
         if updates.available {

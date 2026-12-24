@@ -65,8 +65,8 @@ extension AppState {
 }
 
 extension Workspace {
-    /// Идущая вкладка, начатая с этой задачи.
-    func tab(with todo: TodoLink) -> TerminalTab? { tabs.first { $0.running && $0.spec.todo == todo } }
+    /// Идущая или спящая вкладка, начатая с этой задачи.
+    func tab(with todo: TodoLink) -> TerminalTab? { tabs.first { $0.open && $0.spec.todo == todo } }
 
     /// Во вкладке агент, и текст встанет в его строку ввода. Ждущий ответа не подходит: текст ушел бы в его вопрос.
     func takesPrompt(_ tab: TerminalTab) -> Bool {
@@ -306,7 +306,7 @@ private struct TodoProgress: View {
     let show: () -> Void
 
     var body: some View {
-        if tab.running {
+        if tab.open {
             if here {
                 face(l.t("в работе в этой вкладке", "in progress in this tab")).foregroundStyle(Ink.teal)
             } else {

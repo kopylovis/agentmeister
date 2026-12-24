@@ -308,20 +308,20 @@ struct TabChip: View {
         } else if tab.pendingWaits?.wakeups.isEmpty == false {
             // о фоновой работе говорит само кольцо, а расписания в нем нет
             WaitsClock(size: 8)
-        } else if tab.running && tab.idle {
-            SessionDot(status: "idle", size: 6)
+        } else if tab.asleep || tab.running && tab.idle {
+            SessionDot(status: tab.shownStatus, size: 6)
         }
     }
 
     /// Полное имя сессии, если в вкладку оно не влезло, под ним проект и маршрут.
-    private var tooltip: String {
+    private var tooltip: [String] {
         var lines = [tab.title, tab.spec.projectName]
         if let cut = tab.cutOff { lines.append(cut.title(l)) }
         if let waits = tab.pendingWaits { lines.append(l.t("Ход закончен, ", "Turn finished, ") + waits.words(l)) }
         if tab.spec.utility == nil || tab.spec.terminal || tab.spec.proxied {
             lines.append(tab.spec.routeLabel(l, proxy: backend.state.proxy))
         }
-        return lines.joined(separator: "\n")
+        return lines
     }
 
     var body: some View {
@@ -332,6 +332,8 @@ struct TabChip: View {
         let live = live(children)
         let ring = batch.segments(live)
         Button {
+            // первый щелчок показывает последний экран спящей вкладки, второй будит
+            if selected { tab.wake() }
             workspace.selected = tab.id
             tab.rang = false
         } label: {
@@ -407,6 +409,8 @@ struct TabChip: View {
                         SessionDot(status: tab.shownStatus)
                     } else if tab.rang && !selected {
                         Image(systemName: "bell.fill").font(.system(size: 9)).foregroundStyle(Ink.amber)
+                    } else if tab.asleep {
+                        SessionDot(status: "asleep", size: 9)
                     } else if !tab.running {
                         Image(systemName: "stop.circle").font(.system(size: 11)).foregroundStyle(Ink.faint)
                     } else if tab.pendingWaits != nil {
@@ -451,7 +455,7 @@ struct TabChip: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hover = inside } }
-        .help(tooltip)
+        .modifier(TabHelp(tab: tab, lines: tooltip, hover: hover, l: l))
         .contextMenu { TabMenu(tab: tab) }
         .onChange(of: live, initial: true) { _, now in batch.update(now) }
         .onReceive(Publishers.MergeMany(children.map(\.objectWillChange))) { _ in childTick &+= 1 }
@@ -510,12 +514,14 @@ struct SubtaskChip: View {
 
     var body: some View {
         Button {
+            // как у вкладки полосы: первый щелчок показывает последний экран, второй будит
+            if selected { tab.wake() }
             workspace.selected = tab.id
             tab.rang = false
         } label: {
             HStack(spacing: 6) {
                 Group {
-                    if !tab.running {
+                    if !tab.open {
                         Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.teal)
                     } else {
                         SessionDot(status: tab.shownStatus, size: 7)
@@ -542,7 +548,7 @@ struct SubtaskChip: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help(tab.title + (branch.map { "\n" + $0 } ?? ""))
+        .modifier(TabHelp(tab: tab, lines: [tab.title] + [branch].compactMap(\.self), hover: hover, l: l))
         .contextMenu { TabMenu(tab: tab) }
     }
 }
@@ -559,6 +565,7 @@ struct TabMenu: View {
     var body: some View {
         let claude = tab.spec.utility == nil && tab.spec.agent == .claude
         Button(l.restart) { tab.askRestart() }
+        SleepMenuItem(tab: tab, l: l)
         if claude && tab.sessionId != nil {
             Button(l.slim) { tab.askSlim() }
             Button(l.rename + "…") { ui.renaming = tab }

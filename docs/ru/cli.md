@@ -36,7 +36,7 @@ agentmeister ... -x         эта сессия через proxy
 agentmeister ... -x home    только через подписку home (agentmeister proxy add)
 agentmeister ... -i         без истории запросов Claude Code
 agentmeister sessions       сохраненные сессии: продолжить, перенести, удалить, поиск, сжатие
-agentmeister ps             запущенные сессии и кто ждет ответа; перейти во вкладку
+agentmeister ps             запущенные и спящие сессии, кто ждет ответа, память; перейти во вкладку
 agentmeister restore        вернуть сессии после перезагрузки или сбоя
 agentmeister usage          токены и активное время по проектам и моделям
 agentmeister headsup        заметки Heads up от Claude Code, и случайно закрытые

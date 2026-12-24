@@ -31,6 +31,7 @@ enum SettingsIndex {
         .init(section: .general, ru: "Папки с проектами", en: "Project folders", words: "projects-dir Developer каталог"),
         .init(section: .general, ru: "Показывать в строке меню", en: "Show in menu bar", words: "значок menubar icon"),
         .init(section: .general, ru: "Оставаться в строке меню после закрытия окна", en: "Keep running in the menu bar when the window closes", words: "фон background dock"),
+        .init(section: .general, ru: "Усыплять вкладки без дела", en: "Put idle tabs to sleep", words: "сон память memory sleep idle ram"),
         .init(section: .general, ru: "Проверять обновления", en: "Check for updates", words: "sparkle версия version"),
         .init(section: .general, ru: "Скачивать и ставить при выходе", en: "Download and install on quit", words: "автообновление auto update"),
         .init(section: .general, ru: "Обновлять agentmeister и promptsill в Homebrew", en: "Upgrade agentmeister and promptsill in Homebrew", words: "brew cli"),

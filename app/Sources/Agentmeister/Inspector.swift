@@ -187,8 +187,14 @@ struct TabInspector: View {
                 .lineLimit(3)
                 .textSelection(.enabled)
             HStack(spacing: 6) {
-                GlowDot(color: tab.running ? Ink.tealDot : Ink.amberDot, size: 6)
-                if tab.running {
+                if tab.asleep {
+                    SessionDot(status: "asleep", size: 8)
+                } else {
+                    GlowDot(color: tab.running ? Ink.tealDot : Ink.amberDot, size: 6)
+                }
+                if let sleep = tab.sleepText(l, short: true) {
+                    Text(sleep).foregroundStyle(Ink.muted).help(tab.sleepText(l) ?? "")
+                } else if tab.running {
                     TimelineView(.periodic(from: .now, by: 30)) { context in
                         Text(l.t("Работает ", "Running ") + l.duration(context.date.timeIntervalSince(tab.startedAt)))
                     }
@@ -260,7 +266,7 @@ struct TabInspector: View {
         var tiles: [ActionTile] = [
             ActionTile(icon: "arrow.clockwise", title: l.t("Перезапуск", "Restart"),
                        hint: l.t("та же сессия, с того же места", "same session, picks up where it stopped"),
-                       highlighted: !tab.running,
+                       highlighted: !tab.open,
                        toggle: claude ? $withUpdate : nil, toggleTitle: l.t("сначала обновить", "update first")) {
                 tab.askRestart()
             }

@@ -234,7 +234,7 @@ struct WorktreesSection: View {
         let inner = (store.list(path)?.worktrees ?? []).filter { $0.path != tree.path && tree.holds($0.path) }
         return workspace.tabs.filter { tab in
             let works = workspace.folder(of: tab), folder = copies.roots[works] ?? works
-            return tab.running && tree.holds(folder) && !(tree.main && inner.contains { $0.holds(folder) })
+            return tab.open && tree.holds(folder) && !(tree.main && inner.contains { $0.holds(folder) })
         }
     }
 

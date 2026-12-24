@@ -168,6 +168,19 @@ enum ProcessTree {
         return pids.prefix(Int(bytes) / MemoryLayout<pid_t>.stride).filter { $0 > 0 }
     }
 
+    /// Память процесса и всех его потомков в байтах: то же число, что «Память» в Мониторинге системы. Процессы других
+    /// пользователей macOS не отдает, они не считаются.
+    nonisolated static func memory(of root: pid_t) -> Int {
+        guard root > 1 else { return 0 }
+        return ([root] + descendants(of: root)).reduce(0) { sum, pid in
+            var info = rusage_info_v2()
+            let done = withUnsafeMutablePointer(to: &info) { pointer in
+                pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }
+            }
+            return done == 0 ? sum + Int(clamping: info.ri_phys_footprint) : sum
+        }
+    }
+
     /// Пути файлов, открытых процессом: PROC_PIDLISTFDS, затем PROC_PIDFDVNODEPATHINFO по каждому vnode.
     nonisolated static func openFiles(of pid: pid_t) -> [String] {
         let estimate = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)

@@ -342,7 +342,7 @@ struct SidebarRail: View {
     /// Сколько сессий проекта открыто и в каком они состоянии (SessionDot.summary).
     private func state(_ p: AppState.Project) -> (count: Int, status: String?) {
         let (tabs, others) = workspace.openSessions(in: p, state: backend.state)
-        return (tabs.count + others.count, SessionDot.summary(tabs.map(\.shownStatus) + others.map(\.status)))
+        return (tabs.count + others.count, Workspace.summary(tabs, others))
     }
 
     /// Две буквы проекта: "Ag" для agentmeister, "OI" для orbit-ios.
