@@ -651,6 +651,17 @@ The path of a request on the Mac
    file, but then the phone sees something other than what the hook expects, and the answer doesn't count. It can't write an answer itself.
 5. When the hook has left (answered in the terminal, in Telegram, or time ran out), the request file disappears and the Mac sends `approval-gone`.
 
+The Mac window has a third answer, "yes, and don't ask again". The request file then also has
+`offer {rules, destinations}`, the rules Claude Code itself suggested (`permission_suggestions`), written as in its
+settings (`Bash(swift build *)`), and where they can go, `session` or `localSettings`. The hook leaves `offer` out if
+`warning` isn't empty, if `cut` is set, if the text has invisible characters, for questions and plans, and for Codex.
+With this answer the app also writes `hash3`,
+`SHA-256("agentmeister-approval/3" \0 the same fields as in the second hash \0 destination \0 rule \0 rule …)`. The hook
+compares it with the ones it counted for its own rules and gives Claude Code its own copy of the rule in
+`updatedPermissions`. An answer with a `hash3` that doesn't match doesn't count at all, not even as a plain yes. An
+older app ignores `offer`, and an older hook never writes it, so both keep the plain yes and no. The phone doesn't get
+`offer`, and its `approval` is always a plain `allow` or `deny`.
+
 For a question (`AskUserQuestion`) `text` is the JSON of the questions, and the Mac also sends them parsed in `questions`
 (`question`, `header`, `options[].label/description`, `multiSelect`). The phone answers with `allow` and `answers`, which map
 a question to an option's label or the user's own text, with several options separated by commas. The hook gives Claude Code

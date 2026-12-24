@@ -18,6 +18,35 @@ struct RemoteApproval: Equatable {
     var at: Double
     /// Вкладка этой сессии, если она открыта в приложении.
     var tab: String?
+    /// Правила, которые можно записать вместе с "да". Только для окна Mac: на телефон (json) они не идут.
+    var offer: Offer?
+
+    /// Что предложил записать сам Claude Code (libexec/agentmeister/lib/allow_rules.py). Правила готовыми строками, как в
+    /// settings.json: их показывают целиком и ими же подписывают ответ.
+    struct Offer: Equatable {
+        enum Destination: String { case session, project = "localSettings" }
+        var rules: [String]
+        var destinations: [Destination]
+
+        /// Непонятное предложение отбрасывается, а запрос остается с простыми "да" и "нет". Пределы те же, что в
+        /// allow_rules.RULES_MAX и RULE_MAX.
+        static func parse(_ raw: Any?) -> Offer? {
+            guard let o = raw as? [String: Any], let rules = o["rules"] as? [String], (1...5).contains(rules.count),
+                  rules.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 300 && $0.unicodeScalars.allSatisfy(visible) }),
+                  let places = o["destinations"] as? [String] else { return nil }
+            let destinations = [Destination.session, .project].filter { places.contains($0.rawValue) }
+            return destinations.isEmpty ? nil : Offer(rules: rules, destinations: destinations)
+        }
+
+        /// Невидимые знаки, переносы и смена направления письма показали бы не то правило.
+        private static func visible(_ c: Unicode.Scalar) -> Bool {
+            switch c.properties.generalCategory {
+            case .control, .format, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator: false
+            case .spaceSeparator: c == " "
+            default: true
+            }
+        }
+    }
 
     var hash: String { Self.digest(rid: rid, sid: sid, tool: tool, text: text, note: note, warning: warning, project: project) }
     /// Хеш v2: еще cut, title и agent. Хук новее сверяет его (hash2), хук старее берет hash.
@@ -37,6 +66,14 @@ struct RemoteApproval: Equatable {
                         cut: Bool, title: String, agent: String) -> String {
         let joined = ["agentmeister-approval/2", rid, sid, tool, text, note, warning, project, cut ? "1" : "0", title, agent]
             .joined(separator: "\0")
+        return SHA256.hash(data: Data(joined.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Хеш v3, ответ "да, и больше не спрашивать": к показанному добавлены место и правила. Тот же счет, что
+    /// remote_approve.digest3.
+    func hash3(_ offer: Offer, _ destination: Offer.Destination) -> String {
+        let joined = (["agentmeister-approval/3", rid, sid, tool, text, note, warning, project, cut ? "1" : "0", title, agent,
+                       destination.rawValue] + offer.rules).joined(separator: "\0")
         return SHA256.hash(data: Data(joined.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -73,8 +110,11 @@ struct RemoteApproval: Equatable {
         }
         guard tool.utf8.count <= 100, text.utf8.count <= 16_000, let note = s("note", 2000), let warning = s("warning", 1000),
               let project = s("project", 200), let title = s("title", 300), let agent = s("agent", 100) else { return nil }
-        return RemoteApproval(rid: rid, sid: sid, tool: tool, text: text, note: note, cut: o["cut"] as? Bool ?? false,
-                              warning: warning, project: project, title: title, agent: agent, at: at)
+        var a = RemoteApproval(rid: rid, sid: sid, tool: tool, text: text, note: note, cut: o["cut"] as? Bool ?? false,
+                               warning: warning, project: project, title: title, agent: agent, at: at)
+        // хук и сам не прикладывает правило к такому запросу, но файл мог переписать агент
+        if !hostRun, a.kind == "permission", !a.cut, warning.isEmpty { a.offer = Offer.parse(o["offer"]) }
+        return a
     }
 }
 
@@ -112,7 +152,16 @@ final class RemoteApprovals: RemoteApprovalSource {
     private var lastState: (on: Bool, phones: Int, push: Int, at: Date)?
 
     func remoteApprovals() -> [RemoteApproval] {
-        // сцена waiting-list: у вкладки Codex запрос разрешения
+        // сцена waiting-rule: Claude Code предложил правило, waiting-list: у вкладки Codex простой запрос разрешения
+        if Demo.active, Demo.scene.hasPrefix("waiting-rule"), let tab = Workspace.main?.tabs.first(where: { $0.status == "waiting" }) {
+            let long = Demo.scene == "waiting-rule-narrow"
+            return [RemoteApproval(rid: "demo", sid: "demo", tool: "Bash",
+                                   text: "npm run test -- theme --coverage" + (long ? " && npm run build:storybook -- --output-dir /tmp/atlas-storybook" : ""),
+                                   note: "", cut: false, warning: "", project: tab.spec.projectName, title: tab.title, agent: "", at: 0,
+                                   tab: tab.id.uuidString,
+                                   offer: .init(rules: ["Bash(npm run test *)"] + (long ? ["Bash(npm run build:storybook -- --output-dir /tmp/atlas-storybook)"] : []),
+                                                destinations: [.session, .project]))]
+        }
         if Demo.active, Demo.scene == "waiting-list", let tab = Workspace.main?.tabs.first(where: { $0.spec.agent == .codex }) {
             return [RemoteApproval(rid: "demo", sid: "demo", tool: "Bash", text: "xcodebuild test -scheme Orbit -only-testing:OrbitSnapshotTests", note: "",
                                    cut: false, warning: "", project: tab.spec.projectName, title: tab.title, agent: "codex", at: 0, tab: tab.id.uuidString)]
@@ -163,11 +212,22 @@ final class RemoteApprovals: RemoteApprovalSource {
 
     func remoteAnswer(_ rid: String, allow: Bool, answers: [String: String]? = nil, message: String? = nil) -> Bool {
         guard let a = pinned[rid] else { return false }
+        return record(a, allow: allow, answers: answers, message: message)
+    }
+
+    /// "Да, и больше не спрашивать" из окна Mac. Правило записывает сам Claude Code, хук отдает ему то, что предложил он же.
+    func allow(_ rid: String, adding destination: RemoteApproval.Offer.Destination) -> Bool {
+        guard let a = pinned[rid], let offer = a.offer, offer.destinations.contains(destination) else { return false }
+        return record(a, allow: true, hash3: a.hash3(offer, destination))
+    }
+
+    private func record(_ a: RemoteApproval, allow: Bool, answers: [String: String]? = nil, message: String? = nil, hash3: String? = nil) -> Bool {
         var obj: [String: Any] = ["decision": allow ? "allow" : "deny", "hash": a.hash, "hash2": a.hash2]
+        if let hash3 { obj["hash3"] = hash3 }
         if let answers, a.kind == "question" { obj["answers"] = answers.mapValues { String($0.prefix(2000)) } }
         if let message, !message.isEmpty { obj["message"] = String(message.prefix(2000)) }
         guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return false }
-        return write(data, name: rid + ".json")
+        return write(data, name: a.rid + ".json")
     }
 
     /// Хук спрашивает телефон, только если мост включен и телефон есть. Переписывается раз в 10 секунд: старый файл
