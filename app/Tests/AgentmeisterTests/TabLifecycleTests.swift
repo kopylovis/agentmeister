@@ -82,6 +82,34 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
     #expect(workspace.watchedTab === tab && !tab.rang)
 }
 
+/// Клик по уведомлению и «Продолжить»: нужная вкладка уже выбрана, но поверх нее открыт экран проекта.
+@MainActor
+@Test func showingTheSelectedTabClosesTheScreenOverIt() {
+    _ = NSApplication.shared
+    let workspace = Workspace(), ui = UIState()
+    workspace.ui = ui
+    let tab = TerminalTab(spec: spec())
+    defer { workspace.tabs.forEach { $0.terminate() } }
+    tab.sessionId = "sid"
+    tab.rang = true
+    workspace.tabs = [tab]
+    workspace.selected = tab.id
+    ui.projectScreen = "/tmp"
+    workspace.show(tab)
+    #expect(workspace.visibleTab === tab && !tab.rang)
+    var resumed = spec()
+    resumed.resumeId = "sid"
+    ui.sessionPreview = "other"
+    workspace.open(resumed)
+    #expect(workspace.visibleTab === tab && workspace.tabs.count == 1)
+    // вкладка, которую попросил агент, экран не трогает
+    ui.projectScreen = "/tmp"
+    workspace.open(spec(), select: false)
+    #expect(ui.projectScreen == "/tmp" && workspace.tabs.count == 2 && workspace.current === tab)
+    workspace.open(spec())
+    #expect(workspace.visibleTab === workspace.tabs.last)
+}
+
 @Test func tabShellReturnsTheExitCodeOfTheAgent() throws {
     for (job, code) in [("", 7), ("/usr/bin/true", 7), ("", 0)] {
         let task = Process()

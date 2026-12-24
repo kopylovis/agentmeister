@@ -83,10 +83,9 @@ extension Workspace {
     /// Текст в строку ввода вкладки, как вставка из буфера: отправляет его человек. Уже стоящий второй раз не встает.
     /// Окно и вкладка выходят вперед. false: сейчас вставлять некуда, почему, видно на самой вкладке.
     @discardableResult
-    func paste(_ text: String, into tab: TerminalTab, ui: UIState) -> Bool {
+    func paste(_ text: String, into tab: TerminalTab) -> Bool {
         guard tab.running, let text = RemoteInput.clean(text) else { return false }
-        ui.projectScreen = nil
-        selected = tab.id
+        show(tab)
         Workspace.bringMainWindowForward()
         tab.view.window?.makeFirstResponder(tab.view)
         let screen = tab.view.terminalContentSnapshot(region: .viewport)
@@ -112,8 +111,8 @@ extension Workspace {
         }
     }
 
-    func insert(_ todo: TodoLink, into tab: TerminalTab, ui: UIState) {
-        if paste(todo.text, into: tab, ui: ui) { link(todo, to: tab) }
+    func insert(_ todo: TodoLink, into tab: TerminalTab) {
+        if paste(todo.text, into: tab) { link(todo, to: tab) }
     }
 
     func link(_ todo: TodoLink?, to tab: TerminalTab) {
@@ -211,7 +210,7 @@ struct BacklogRow: View {
                     .strikethrough(item.done)
                     .foregroundStyle(item.done ? Ink.faint : Ink.text)
                     .fixedSize(horizontal: false, vertical: true)
-                if let tab { TodoProgress(tab: tab, here: workspace.selected == tab.id && !ui.screenOpen, l: l) { show(tab) } }
+                if let tab { TodoProgress(tab: tab, here: workspace.selected == tab.id && !ui.screenOpen, l: l) { workspace.show(tab) } }
             }
             Spacer(minLength: 0)
             if numbered, let n = item.n {
@@ -233,7 +232,7 @@ struct BacklogRow: View {
         .contextMenu {
             if !item.done {
                 if let tab {
-                    Button(l.t("К вкладке", "Go to tab")) { show(tab) }
+                    Button(l.t("К вкладке", "Go to tab")) { workspace.show(tab) }
                     Button(l.t("Снять «в работе»", "Clear \"in progress\"")) { workspace.link(nil, to: tab) }
                     Divider()
                 }
@@ -255,11 +254,6 @@ struct BacklogRow: View {
             .frame(height: 18)
             Rectangle()
         }
-    }
-
-    private func show(_ tab: TerminalTab) {
-        ui.projectScreen = nil
-        workspace.selected = tab.id
     }
 
     private var startMenu: some View {
@@ -292,7 +286,7 @@ struct BacklogRow: View {
         Button(target == nil || target === workspace.current
                ? l.t("Вставить в текущую вкладку", "Insert into the current tab")
                : l.t("Вставить во вкладку «\(short(target))»", "Insert into the tab \"\(short(target))\"")) {
-            if let target { workspace.insert(link, into: target, ui: ui) }
+            if let target { workspace.insert(link, into: target) }
         }
         .disabled(target == nil)
     }

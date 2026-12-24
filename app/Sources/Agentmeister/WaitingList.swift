@@ -14,14 +14,6 @@ extension Workspace {
         let after = Set(tabs[(i + 1)...].map(\.id))
         return list.first { after.contains($0.id) } ?? list.first { $0.id != selected }
     }
-
-    /// Открыть вкладку, которая ждет: звонок на ней гаснет.
-    func attend(_ tab: TerminalTab, ui: UIState) {
-        ui.projectScreen = nil
-        ui.sessionPreview = nil
-        selected = tab.id
-        tab.rang = false
-    }
 }
 
 /// Кнопка в заголовке окна "Ждут 2": кто ждет ответа или уже закончил, на этом Mac и на других. Пока никто не ждет,
@@ -86,7 +78,7 @@ private struct WaitingList: View {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(tabs) { tab in
                     WaitingRow(tab: tab, ask: asks.first { $0.tab == tab.id.uuidString && $0.kind == "permission" }, l: l) {
-                        workspace.attend(tab, ui: ui)
+                        workspace.show(tab)
                         close()
                     }
                 }

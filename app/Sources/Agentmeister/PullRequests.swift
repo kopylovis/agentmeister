@@ -220,7 +220,7 @@ extension TerminalTab {
     /// и вставка попала бы в него, или строка ввода сейчас у редактора (перевод, ⌘E), и вставка пропала бы.
     func offer(_ text: String, workspace: Workspace) -> Bool {
         guard takesPrompts, status != "waiting", !inputBusy else { return false }
-        workspace.selected = id
+        workspace.show(self)
         Workspace.bringMainWindowForward()
         view.window?.makeFirstResponder(view)
         view.pasteText(PullRequests.pasted(text, bracketed: view.terminalInputStateSnapshot()?.bracketedPasteMode == true))
@@ -265,7 +265,6 @@ struct PullRequestChip: View {
 /// Проверки PR: упавшие сверху, каждую можно открыть на GitHub, а упавшую отдать агенту.
 struct PullRequestPopover: View {
     @EnvironmentObject var workspace: Workspace
-    @EnvironmentObject var ui: UIState
     let pull: PullRequest
     let path: String
     /// Ветка, про которую спрашивали, nil для списка проекта.
@@ -381,7 +380,6 @@ struct PullRequestPopover: View {
                       "The agent is waiting for an answer to its question. Answer it first, then hand over the check.")
             return
         }
-        ui.projectScreen = nil
         close()
     }
 

@@ -188,9 +188,7 @@ struct PaletteView: View {
                                    title: saved?.title.isEmpty == false ? saved!.title : tab.title,
                                    detail: tab.spec.projectName + " · " + l.t("открыта", "open"),
                                    shortcut: place < 9 ? "⌘\(place + 1)" : "") {
-                // onChange(of: selected) не сработает, если вкладка уже выбрана, а экран проекта должен закрыться
-                ui.projectScreen = nil
-                workspace.selected = tab.id
+                workspace.show(tab)
             })
         }
         let open = Set(workspace.tabs.compactMap(\.sessionId))
@@ -240,7 +238,7 @@ struct PaletteView: View {
         if let waiting = workspace.nextWaiting() {
             out.append(PaletteItem(id: "a-waiting", group: .thisSession, title: l.t("К вкладке, которая ждет", "Jump to the waiting tab"),
                                    detail: waiting.title, shortcut: keys.label(.waitingTab)) {
-                workspace.attend(waiting, ui: ui)
+                workspace.show(waiting)
             })
         }
         if let tab {

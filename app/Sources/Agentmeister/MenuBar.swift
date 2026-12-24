@@ -369,10 +369,7 @@ struct MenuBarPanel: View {
     }
 
     private func focus(_ tab: TerminalTab) {
-        RemoteMacMode.shared.leave()
-        workspace.selected = tab.id
-        tab.rang = false
-        ui.projectScreen = nil
+        workspace.show(tab)
         showMain()
     }
 
