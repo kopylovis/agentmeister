@@ -60,30 +60,6 @@ enum TextFormat {
         return out
     }
 
-    /// Конец JSON-блока, который начинается скобкой в `start`: позиция после парной скобки.
-    private static func jsonEnd(_ text: NSString, from start: Int) -> Int? {
-        var depth = 0
-        var inString = false, escape = false
-        var i = start
-        while i < text.length {
-            let u = text.character(at: i)
-            i += 1
-            if inString {
-                if escape { escape = false } else if u == 0x5C { escape = true } else if u == 0x22 { inString = false }
-                continue
-            }
-            switch u {
-            case 0x22: inString = true
-            case 0x7B, 0x5B: depth += 1
-            case 0x7D, 0x5D:
-                depth -= 1
-                if depth == 0 { return i }
-            default: break
-            }
-        }
-        return nil
-    }
-
     // MARK: XML
 
     /// XML с отступами. Кусок с несколькими элементами подряд (два <activity> из манифеста) тоже: он форматируется
@@ -127,42 +103,8 @@ enum TextFormat {
 
     /// Блок JSON или XML, который начинается на строке курсора или выше и доходит до курсора.
     static func block(_ text: String, around caret: Int, kind: Kind) -> NSRange? {
-        let ns = text as NSString
-        guard ns.length > 0 else { return nil }
-        let caret = min(max(caret, 0), ns.length)
-        var line = ns.lineRange(for: NSRange(location: min(caret, ns.length - 1), length: 0))
-        for _ in 0..<2000 {
-            let opener = ns.rangeOfCharacter(from: CharacterSet(charactersIn: kind == .json ? "{[" : "<"), range: line)
-            if opener.location != NSNotFound, opener.location <= caret, let end = end(ns, from: opener.location, kind: kind),
-               end >= caret {
-                return NSRange(location: opener.location, length: end - opener.location)
-            }
-            guard line.location > 0 else { break }
-            line = ns.lineRange(for: NSRange(location: line.location - 1, length: 0))
-        }
-        return nil
-    }
-
-    private static func end(_ ns: NSString, from start: Int, kind: Kind) -> Int? {
-        switch kind {
-        case .json:
-            guard let end = jsonEnd(ns, from: start),
-                  json(ns.substring(with: NSRange(location: start, length: end - start)), pretty: false) != nil else { return nil }
-            return end
-        case .xml:
-            // первая строка, на конце которой кусок становится целым XML
-            var line = ns.lineRange(for: NSRange(location: start, length: 0))
-            for _ in 0..<500 {
-                var end = NSMaxRange(line)
-                while end > start, let scalar = UnicodeScalar(ns.character(at: end - 1)),
-                      CharacterSet.whitespacesAndNewlines.contains(scalar) { end -= 1 }
-                if end > start, ns.character(at: end - 1) == 0x3E,
-                   xml(ns.substring(with: NSRange(location: start, length: end - start))) != nil { return end }
-                guard NSMaxRange(line) < ns.length else { break }
-                line = ns.lineRange(for: NSRange(location: NSMaxRange(line), length: 0))
-            }
-            return nil
-        }
+        var finder = BlockFinder(text)
+        return finder.block(around: caret, kind: kind)
     }
 
     // MARK: Блок кода
@@ -198,5 +140,175 @@ enum TextFormat {
         var end = NSMaxRange(last)
         if end > first.location, ns.character(at: end - 1) == 0x0A { end -= 1 }
         return NSRange(location: first.location, length: end - first.location)
+    }
+}
+
+/// Ищет блоки JSON и XML в одном тексте. XMLDocument и JSONSerialization зовутся, только когда скобки или теги сошлись:
+/// раньше целым XML пробовали назвать каждую строку до 500-й, и страница HTML, где <meta> и <br> не закрыты, разбиралась
+/// десятки секунд. На весь текст отпущено steps знаков: дальше блоков не ищем, вставка могла быть любой.
+struct BlockFinder {
+    private let ns: NSString
+    private let units: [UInt16]
+    private(set) var steps: Int
+
+    init(_ text: String, steps: Int = 3_000_000) {
+        ns = text as NSString
+        units = Array(text.utf16)
+        self.steps = steps
+    }
+
+    /// Блок, который начинается на строке курсора или выше и доходит до курсора.
+    mutating func block(around caret: Int, kind: TextFormat.Kind) -> NSRange? {
+        guard ns.length > 0 else { return nil }
+        let caret = min(max(caret, 0), ns.length)
+        let openers = CharacterSet(charactersIn: kind == .json ? "{[" : "<")
+        var line = ns.lineRange(for: NSRange(location: min(caret, ns.length - 1), length: 0))
+        for _ in 0..<2000 where steps > 0 {
+            let opener = ns.rangeOfCharacter(from: openers, range: line)
+            if opener.location != NSNotFound, opener.location <= caret, let end = end(from: opener.location, kind: kind), end >= caret {
+                return NSRange(location: opener.location, length: end - opener.location)
+            }
+            guard line.location > 0 else { break }
+            line = ns.lineRange(for: NSRange(location: line.location - 1, length: 0))
+        }
+        return nil
+    }
+
+    /// Где кончается блок, который начинается ровно в start. Nil, если это не JSON или XML.
+    mutating func end(from start: Int, kind: TextFormat.Kind) -> Int? {
+        kind == .json ? jsonEnd(from: start) : xmlEnd(from: start)
+    }
+
+    private func text(_ start: Int, _ end: Int) -> String { ns.substring(with: NSRange(location: start, length: end - start)) }
+
+    /// Разбор стоит дороже просмотра, и в счет идет дороже.
+    private mutating func spend(_ start: Int, _ end: Int, parsed: Bool = false) { steps -= (end - start) * (parsed ? 8 : 1) }
+
+    /// До парной скобки, и между ними должен быть JSON.
+    private mutating func jsonEnd(from start: Int) -> Int? {
+        var i = start, depth = 0
+        var inString = false, escape = false
+        defer { spend(start, i) }
+        let stop = min(units.count, start + max(steps, 0))
+        while i < stop {
+            let u = units[i]
+            i += 1
+            if inString {
+                if escape { escape = false } else if u == 0x5C { escape = true } else if u == 0x22 { inString = false }
+                continue
+            }
+            switch u {
+            case 0x22: inString = true
+            case 0x7B, 0x5B: depth += 1
+            case 0x7D, 0x5D:
+                depth -= 1
+                guard depth == 0 else { continue }
+                spend(start, i, parsed: true)
+                return TextFormat.json(text(start, i), pretty: false) == nil ? nil : i
+            default: break
+            }
+        }
+        return nil
+    }
+
+    /// Первая строка, на конце которой все открытые теги закрыты и кусок становится целым XML. Закрылся не тот тег или у
+    /// атрибута нет кавычек: дальше целым XML он уже не станет.
+    private mutating func xmlEnd(from start: Int) -> Int? {
+        var i = start
+        var open: [ArraySlice<UInt16>] = []
+        // закрылся ли хоть один элемент: до него кусок может быть одним заголовком <?xml …?>
+        var complete = false
+        // конец последней разметки или последний знак >
+        var last = -1
+        defer { spend(start, i) }
+        let stop = min(units.count, start + max(steps, 0))
+
+        func skip(to end: [UInt16], from: Int) -> Int? {
+            var j = from
+            while j + end.count <= stop {
+                if units[j] == end[0], units[j..<j + end.count].elementsEqual(end) { return j + end.count }
+                j += 1
+            }
+            // конца нет до самого низа: этот просмотр тоже идет в счет, иначе <!-- на каждой строке искали бы без предела
+            i = stop
+            return nil
+        }
+        func starts(_ text: StaticString, at j: Int) -> Bool {
+            j + text.utf8CodeUnitCount <= stop && text.withUTF8Buffer { bytes in
+                bytes.indices.allSatisfy { units[j + $0] == UInt16(bytes[$0]) }
+            }
+        }
+        func space(_ u: UInt16) -> Bool { u == 0x20 || u == 0x09 || u == 0x0A || u == 0x0D }
+
+        while i <= stop {
+            // конец строки или текста: все закрыто, и строка кончается знаком >
+            if i == stop || units[i] == 0x0A {
+                if i == stop, stop < units.count { return nil }
+                if open.isEmpty, last > 0 {
+                    spend(start, last, parsed: true)
+                    if TextFormat.xml(text(start, last)) != nil { return last }
+                    if complete || steps <= 0 { return nil }
+                    last = -1
+                }
+                i += 1
+                continue
+            }
+            let u = units[i]
+            if u != 0x3C {
+                if u == 0x3E { last = i + 1 } else if !space(u) { last = -1 }
+                i += 1
+                continue
+            }
+            if starts("<!--", at: i) {
+                guard let end = skip(to: [0x2D, 0x2D, 0x3E], from: i + 4) else { return nil }
+                i = end
+            } else if starts("<![CDATA[", at: i) {
+                guard let end = skip(to: [0x5D, 0x5D, 0x3E], from: i + 9) else { return nil }
+                i = end
+            } else if starts("<?", at: i) {
+                guard let end = skip(to: [0x3F, 0x3E], from: i + 2) else { return nil }
+                i = end
+            } else if starts("<!", at: i) {
+                // <!DOCTYPE …>, внутри бывают свои объявления в [ ]
+                var depth = 0
+                i += 2
+                while i < stop, depth > 0 || units[i] != 0x3E {
+                    if units[i] == 0x5B { depth += 1 } else if units[i] == 0x5D { depth -= 1 }
+                    i += 1
+                }
+                guard i < stop else { return nil }
+                i += 1
+            } else {
+                let closing = starts("</", at: i)
+                i += closing ? 2 : 1
+                let from = i
+                while i < stop, !space(units[i]), units[i] != 0x2F, units[i] != 0x3E, units[i] != 0x3C { i += 1 }
+                let name = units[from..<i]
+                guard !name.isEmpty, i < stop else { return nil }
+                if closing {
+                    while i < stop, space(units[i]) { i += 1 }
+                    guard i < stop, units[i] == 0x3E, let top = open.popLast(), top == name else { return nil }
+                    complete = complete || open.isEmpty
+                } else {
+                    var empty = false
+                    while i < stop, units[i] != 0x3E {
+                        let c = units[i]
+                        guard c != 0x3C else { return nil }
+                        empty = c == 0x2F
+                        i += 1
+                        guard c == 0x3D else { continue }
+                        while i < stop, space(units[i]) { i += 1 }
+                        guard i < stop, units[i] == 0x22 || units[i] == 0x27 else { return nil }
+                        guard let end = skip(to: [units[i]], from: i + 1) else { return nil }
+                        i = end
+                    }
+                    guard i < stop else { return nil }
+                    if !empty { open.append(name) } else { complete = complete || open.isEmpty }
+                }
+                i += 1
+            }
+            last = i
+        }
+        return nil
     }
 }

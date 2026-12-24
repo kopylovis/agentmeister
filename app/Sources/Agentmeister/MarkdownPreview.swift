@@ -5,6 +5,8 @@ import SwiftUI
 struct MarkdownPreview: View {
     let text: String
     let l: L
+    /// Разобранный текст. Nil, пока первый разбор не закончился.
+    @State private var parsed: [Block]?
 
     struct Block: Equatable {
         enum Kind: Equatable {
@@ -16,17 +18,18 @@ struct MarkdownPreview: View {
         var content: AttributedString
     }
 
-    /// Больше этого превью не строим: разбор после каждой буквы на огромной вставке стал бы заметен.
+    /// Больше этого превью не строим: оно отставало бы от набора.
     static let limit = 100_000
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+            // лениво: тысяча строк JSON это тысяча блоков, и все сразу они рисовались бы пару секунд
+            LazyVStack(alignment: .leading, spacing: 10) {
                 if text.utf16.count > Self.limit {
                     Text(l.t("Текст слишком длинный для превью", "The text is too long for a preview"))
                         .font(.system(size: 12)).foregroundStyle(Ink.muted)
                 } else {
-                    ForEach(Array(Self.blocks(text).enumerated()), id: \.offset) { view($0.element) }
+                    ForEach(Array((parsed ?? []).enumerated()), id: \.offset) { view($0.element) }
                 }
             }
             .padding(16)
@@ -35,6 +38,19 @@ struct MarkdownPreview: View {
         }
         .background(Color(nsColor: .textBackgroundColor))
         .foregroundStyle(Ink.text)
+        // во время набора ждем паузы, прежний вид остается
+        .task(id: text) {
+            guard text.utf16.count <= Self.limit else { return }
+            if parsed != nil { try? await Task.sleep(for: .milliseconds(150)) }
+            if let blocks = await Parser.shared.blocks(text), !Task.isCancelled { parsed = blocks }
+        }
+    }
+
+    /// Разбор не на главном потоке: на нем стоят терминалы и ответы телефону. И по одному: пока идет долгий, набранное за
+    /// это время ждет, а устаревшее не разбирается вовсе.
+    private actor Parser {
+        static let shared = Parser()
+        func blocks(_ text: String) -> [Block]? { Task.isCancelled ? nil : MarkdownPreview.blocks(text) }
     }
 
     @ViewBuilder private func view(_ block: Block) -> some View {
@@ -70,7 +86,7 @@ struct MarkdownPreview: View {
 
     /// Блоки текста по разметке AttributedString: подряд идущие куски одного абзаца, заголовка или пункта собираются
     /// в один блок.
-    static func blocks(_ text: String) -> [Block] {
+    nonisolated static func blocks(_ text: String) -> [Block] {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
         guard let parsed = try? AttributedString(markdown: fencingData(text), options: options) else {
@@ -100,8 +116,9 @@ struct MarkdownPreview: View {
 
     /// JSON и XML, вставленные без ```, Markdown склеил бы в абзац: такие блоки превью оборачивает в ``` само.
     /// Блок начинается строкой с { [ или < и кончается там, где его находит TextFormat.
-    static func fencingData(_ text: String) -> String {
+    nonisolated static func fencingData(_ text: String) -> String {
         let ns = text as NSString
+        var finder = BlockFinder(text)
         var out = ""
         var index = 0
         var inFence = false
@@ -114,12 +131,13 @@ struct MarkdownPreview: View {
             let start = line.location + lead
             if !inFence, let first = trimmed.first, "{[<".contains(first) {
                 let kind: TextFormat.Kind = first == "<" ? .xml : .json
-                if let block = TextFormat.block(text, around: start, kind: kind), block.location == start {
+                // за блоком на строке что-то есть, как в «[1] смотри доку»: это обычный текст. Дальше идем с новой строки,
+                // иначе та же строка нашлась бы снова, и так без конца
+                if finder.steps > 0, let end = finder.end(from: start, kind: kind), let next = Self.nextLine(ns, after: end) {
                     if !out.isEmpty, !out.hasSuffix("\n") { out += "\n" }
-                    out += "```" + (kind == .json ? "json" : "xml") + "\n" + ns.substring(with: block) + "\n```\n"
-                    index = NSMaxRange(block)
-                    // остаток строки после блока, обычно только перевод строки
-                    if index < ns.length, ns.character(at: index) == 0x0A { index += 1 }
+                    out += "```" + (kind == .json ? "json" : "xml") + "\n"
+                        + ns.substring(with: NSRange(location: start, length: end - start)) + "\n```\n"
+                    index = next
                     continue
                 }
             }
@@ -129,8 +147,16 @@ struct MarkdownPreview: View {
         return out
     }
 
+    /// Начало строки после той, где кончился блок. Nil, если до конца строки осталось что-то кроме пробелов.
+    nonisolated private static func nextLine(_ ns: NSString, after end: Int) -> Int? {
+        guard end < ns.length else { return end }
+        let next = NSMaxRange(ns.lineRange(for: NSRange(location: end, length: 0)))
+        let rest = ns.substring(with: NSRange(location: end, length: next - end))
+        return rest.allSatisfy(\.isWhitespace) ? next : nil
+    }
+
     /// Код с цветами подсветки поля: ключи, строки, значения, теги.
-    static func highlighted(_ code: String) -> AttributedString {
+    nonisolated static func highlighted(_ code: String) -> AttributedString {
         var out = AttributedString(code)
         for (range, kind) in InputHighlight.tokens(in: code) {
             guard let r = Range(range, in: out) else { continue }
@@ -140,7 +166,7 @@ struct MarkdownPreview: View {
     }
 
     /// Вид блока по разметке. Компоненты идут изнутри наружу: у пункта списка следующий компонент это его список.
-    private static func kind(_ intent: PresentationIntent?) -> Block.Kind {
+    nonisolated private static func kind(_ intent: PresentationIntent?) -> Block.Kind {
         guard let components = intent?.components else { return .paragraph }
         let lists = components.filter {
             switch $0.kind {
