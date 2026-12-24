@@ -967,6 +967,14 @@ struct GeneralPane: View {
                 } label: { Label(l.t("Открыть мастер", "Open setup"), systemImage: "wand.and.stars") }
                     .buttonStyle(PillStyle(small: true))
             }
+            Divider()
+            SettingsRow(l.t("История изменений", "Version history"),
+                        l.t("Что появилось в каждой версии. Свежий список берется с GitHub, без сети виден тот, что в приложении.",
+                            "What each version brought. The latest list comes from GitHub, offline you see the one in the app.")) {
+                Button { ui.showNews(history: true) { openWindow(id: "main") } } label: { Label(l.t("Открыть историю", "Open history"), systemImage: "clock.arrow.circlepath") }
+                    .buttonStyle(PillStyle(small: true))
+                    .disabled(WhatsNew.all.isEmpty)
+            }
         }
         GlassSection {
             SettingsHeading(l.t("Папки с проектами", "Project folders"))

@@ -14,6 +14,19 @@ final class UIState: ObservableObject {
     @Published var showOnboarding = false
     /// Что нового после обновления. Пока не пусто, лист открыт, а все остальные листы окна ждут своей очереди.
     @Published var news = WhatsNew.atLaunch()
+    /// Тот же лист, но сразу с историей всех версий.
+    @Published var newsHistory = Demo.active && Demo.scene == "whats-new-all"
+
+    /// Открыть «Что нового» или историю поверх главного окна. Открытый лист закрылся бы вместе с тем, что в нем набрали.
+    /// openMain нужен там, где главное окно может быть закрыто: в «О программе» и в настройках.
+    func showNews(history: Bool, openMain: @escaping () -> Void = {}) {
+        Workspace.openSheet {
+            openMain()
+            Workspace.bringMainWindowForward()
+            self.newsHistory = history
+            self.news = Array(WhatsNew.all.prefix(1))
+        }
+    }
 
     /// Лист ждет, пока открыто «Что нового»: второй лист поверх первого SwiftUI не показывает.
     func afterNews(_ shown: Binding<Bool>) -> Binding<Bool> {
