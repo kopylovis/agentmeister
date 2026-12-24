@@ -92,15 +92,20 @@ struct TabInspector: View {
                 }
 
                 if let h = backend.state.hostRun {
+                    let own = !backend.state.hostCommands(in: tab.spec.projectPath).isEmpty
                     InspectorSection(title: "host-run", open: open("hostrun")) {
                         Spacer(minLength: 4)
                         GlowDot(color: h.running ? Ink.tealDot : Ink.amberDot, size: 6)
                     } content: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(h.running ? l.t("Исполнитель работает", "The runner is running") : l.t("Исполнитель не запущен", "The runner isn't running"))
-                                .foregroundStyle(h.running ? Ink.teal : Ink.amber)
+                            HostRunRows(path: tab.spec.projectPath)
+                            if !own || !h.running {
+                                Text(h.running ? l.t("Исполнитель работает", "The runner is running") : l.t("Исполнитель не запущен", "The runner isn't running"))
+                                    .foregroundStyle(h.running ? Ink.teal : Ink.amber)
+                            }
                             HStack(spacing: 4) {
-                                Text(l.commands(h.commands) + l.t(" в белом списке.", " in the allowlist."))
+                                Text(own ? l.t("Всего в белом списке: \(h.commands).", "\(h.commands) in the allowlist in total.")
+                                     : l.commands(h.commands) + l.t(" в белом списке.", " in the allowlist."))
                                     .foregroundStyle(Ink.muted)
                                 SettingsLink {
                                     Text(l.t("Открыть", "Open")).foregroundStyle(Ink.link)
@@ -116,8 +121,9 @@ struct TabInspector: View {
             .font(.system(size: 12))
         }
         .scrollIndicators(.never)
-        // демо inspector-scroll: панель прокручена до середины, секции видны и под шапкой, и под нижней полосой
-        .defaultScrollAnchor(Demo.active && Demo.scene == "inspector-scroll" ? .center : .top)
+        // демо inspector-scroll: панель прокручена до середины, секции видны и под шапкой, и под нижней полосой. В host-run
+        // до конца, где эта секция
+        .defaultScrollAnchor(!Demo.active ? .top : Demo.scene == "inspector-scroll" ? .center : Demo.scene == "host-run" ? .bottom : .top)
         // шапка стоит на месте, секции уходят под нее размытыми, как строки под шапкой проектов слева
         .safeAreaBar(edge: .top, spacing: 0) {
             header(title: saved?.title.isEmpty == false ? saved!.title : tab.title,

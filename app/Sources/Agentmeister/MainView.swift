@@ -67,6 +67,8 @@ struct MainView: View {
                 if scene == "remote-mac-rail" { ui.sidebarCollapsed = true }
             case "palette":
                 ui.showPalette = true
+            case let scene where scene.hasPrefix("host-run"):
+                HostRuns.shared.demo(scene, workspace: workspace, ui: ui)
             case let scene where scene.hasPrefix("backlog-"):
                 await Backlog.shared.demo(scene, workspace: workspace, ui: ui, state: backend.state)
             case "sign-in":
@@ -228,10 +230,11 @@ struct MainView: View {
         // поверх открытого листа SwiftUI второй не показывает, и проверка по расписанию думала бы, что он открыт
         .sheet(isPresented: Binding(get: { agentUpdates.showing && ui.news.isEmpty && workspace.pendingRestore == nil && !ui.showOnboarding
                                         && !ui.showNewSession && !ui.showParallel && !ui.showNewTab && !ui.showBrowser
-                                        && !ui.showPalette && ui.renaming == nil && ui.signingIn == nil && !remoteMac.sheetOpen },
+                                        && !ui.showPalette && ui.renaming == nil && ui.hostRunOutput == nil && ui.signingIn == nil && !remoteMac.sheetOpen },
                                     set: { if !$0 { agentUpdates.showing = false } })) {
             AgentUpdatesSheet()
         }
+        .sheet(item: ui.afterNews($ui.hostRunOutput)) { HostRunSheet(name: $0.name) }
         .sheet(item: ui.afterNews($ui.renaming)) { tab in
             RenameSheet(tab: tab)
         }

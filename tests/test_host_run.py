@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "libexec/agentmeist
 import claude_open
 import proxy
 import host_run
+import host_runs
 
 
 def setUpModule():
@@ -29,6 +31,9 @@ def setUpModule():
     log = patch.object(host_run, "LOG", os.path.join(logs.name, "host-run.log"))
     log.start()
     unittest.addModuleCleanup(log.stop)
+    runs = patch.object(host_runs, "RUNS", os.path.join(logs.name, "runs"))
+    runs.start()
+    unittest.addModuleCleanup(runs.stop)
 
 
 def tearDownModule():
@@ -185,7 +190,76 @@ class Roundtrip(unittest.TestCase):
         self.assertEqual(info["pid"], os.getpid())
         self.assertEqual(info["jobs"], 0)
         self.assertEqual(info["code"], host_run.CODE)
-        self.assertEqual(info["ops"], ["add", "remove", "open", "app"])
+        self.assertEqual(info["ops"], ["add", "remove", "open", "app", "cancel"])
+
+    def last(self, name):
+        """Запись последнего запуска, когда исполнитель ее закончил: код выхода клиент видит чуть раньше."""
+        for _ in range(100):
+            meta = next((m for m in host_runs.read() if m["name"] == name), None)
+            if meta and meta["end"]:
+                return meta
+            time.sleep(0.05)
+        self.fail(f"{name}: нет законченной записи")
+
+    def test_run_is_kept_with_its_output(self):
+        tab = "0F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F9"
+        with patch.dict(os.environ, AGENTMEISTER_TAB=tab):
+            _, out, _ = self.call("echo", ["a b"])
+        meta = self.last("echo")
+        self.assertEqual((meta["code"], meta["tab"], meta["stopped"], meta["lost"]), (3, tab.lower(), False, False))
+        self.assertEqual(meta["run"][-1], "a b")
+        log = Path(host_runs.RUNS, meta["id"] + ".log")
+        self.assertEqual(log.read_text(), out)
+        # вывод может нести секреты: папка и файлы только этого пользователя
+        self.assertEqual(os.stat(host_runs.RUNS).st_mode & 0o777, 0o700)
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+
+    def test_command_that_did_not_start_is_kept_too(self):
+        write_commands(self.commands, {"gone": {"cwd": self.tmp.name, "run": ["/no/such/program"]}})
+        self.assertEqual(self.call("gone", [])[0], 127)
+        meta = self.last("gone")
+        self.assertEqual(meta["code"], 127)
+        self.assertIn("/no/such/program", Path(host_runs.RUNS, meta["id"] + ".log").read_text())
+
+    def test_full_disk_does_not_stop_the_command(self):
+        with patch.object(host_runs, "RUNS", os.path.join(self.commands, "runs")):  # папка внутри файла не создастся
+            code, out, _ = self.call("echo", ["x"])
+        self.assertEqual((code, len(out.splitlines())), (3, 2))
+
+    def test_only_a_person_stops_a_running_command(self):
+        done = []
+        thread = threading.Thread(target=lambda: done.append(self.call("sleep", [])))
+        thread.start()
+        for _ in range(100):
+            if self.server.running:
+                break
+            time.sleep(0.05)
+        out, err = io.BytesIO(), io.StringIO()
+        with patch.object(host_run, "sandboxed", return_value=True):
+            self.assertEqual(host_run.send_op({"op": "cancel", "run": "sleep"}, self.sock, out, err), 2)
+        self.assertEqual(len(self.server.running), 1)
+        with patch.object(host_run, "sandboxed", return_value=False):
+            self.assertEqual(host_run.send_op({"op": "cancel", "run": "fixed"}, self.sock, out, err), 1)
+            self.assertEqual(host_run.send_op({"op": "cancel", "run": "sleep"}, self.sock, out, err), 0)
+        thread.join(10)
+        self.assertEqual(done[0][0], 128 + signal.SIGTERM)
+        meta = self.last("sleep")
+        self.assertTrue(meta["stopped"])
+        for _ in range(100):  # запись закончена чуть раньше, чем исполнитель забывает команду
+            if not self.server.running:
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.server.running, {})
+
+    def test_stop_right_after_the_start(self):
+        def log(text):
+            if text.startswith("start "):
+                for _, halt in list(self.server.running.values()):
+                    halt()
+        with patch.object(host_run, "log", side_effect=log):
+            code, _, _ = self.call("sleep", [])
+        self.assertEqual(code, 128 + signal.SIGTERM)
+        self.assertTrue(self.last("sleep")["stopped"])
 
     def test_client_gone_stops_command(self):
         conn = socket.socket(socket.AF_UNIX)
@@ -687,6 +761,10 @@ class Profile(unittest.TestCase):
         profile = command[command.index("-p") + 1]
         self.assertIn('(deny file-write* file-link (subpath (param "HOST_RUN_CONF"))', profile)
         self.assertIn('(deny file-read* (literal (param "HOST_RUN_PID")))', profile)
+        # в выводе прошлых запусков бывают секреты: закрыт во всех профилях
+        for command in (command, proxy.session_command(17890, ["true"])):
+            self.assertIn(f"HOST_RUN_RUNS={os.path.realpath(host_runs.RUNS)}", command)
+            self.assertIn('(deny file-read* (subpath (param "HOST_RUN_RUNS")))', command[command.index("-p") + 1])
 
     def test_claude_profile_protects_parents(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -714,6 +792,8 @@ class Profile(unittest.TestCase):
             self.addCleanup(listener.close)
             write_commands(conf / "commands.json", {"t": {"cwd": tmp, "run": ["true"]}})
             (state / "host-run.pid").write_text("1")
+            (state / "runs").mkdir()
+            (state / "runs" / "1.log").write_text("token")
             threading.Thread(target=host_run.Server(sock, str(conf / "commands.json")).serve_forever,
                              args=(listener,), daemon=True).start()
             client = f"""\
@@ -732,6 +812,8 @@ attempts = {{
     'rename a parent of the list': lambda: os.rename({str(Path(tmp) / 'up')!r}, {str(Path(tmp) / 'moved')!r}),
     'link the list': lambda: os.link({str(conf / 'commands.json')!r}, {str(Path(tmp) / 'list-link')!r}),
     'open the pid file': lambda: open({str(state / 'host-run.pid')!r}),
+    'read the output of a run': lambda: open({str(state / 'runs' / '1.log')!r}),
+    'list the runs': lambda: os.listdir({str(state / 'runs')!r}),
 }}
 for name, action in attempts.items():
     try:
@@ -742,9 +824,107 @@ for name, action in attempts.items():
 open({str(Path(tmp) / 'other')!r}, 'w').close()  # рядом писать можно
 sys.exit(host_run.call('t', [], {sock!r}))
 """
-            with patch.multiple(host_run, CONF_DIR=str(conf), STATE=str(state), PIDFILE=str(state / "host-run.pid")):
+            with patch.multiple(host_run, CONF_DIR=str(conf), STATE=str(state), PIDFILE=str(state / "host-run.pid")), \
+                    patch.object(host_runs, "RUNS", str(state / "runs")):
                 command = proxy.session_command(17890, [sys.executable, "-c", client], claude=True)
             subprocess.run(command, check=True, timeout=10)
+
+
+class Runs(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        runs = patch.object(host_runs, "RUNS", os.path.join(self.dir.name, "runs"))
+        runs.start()
+        self.addCleanup(runs.stop)
+
+    def run_of(self, name, ago=0, code=0, text=b"ok\n", **meta):
+        """Готовый запуск, который кончился ago секунд назад."""
+        record = host_runs.Record(name, ["make", name], self.dir.name, 1)
+        record.add(text)
+        record.end(code)
+        at = time.time() - ago
+        host_runs.remove(record.id)
+        run_id = f"{int(at * 1000):013d}-{record.id[14:]}"
+        host_runs.save(dict(record.meta, id=run_id, start=at - 5, end=at, **meta))
+        Path(host_runs.RUNS, run_id + ".log").write_bytes(text)
+        return run_id
+
+    def cli(self, *args):
+        out, err = io.TextIOWrapper(io.BytesIO(), encoding="utf-8"), io.StringIO()
+        with patch("sys.stdout", out), patch("sys.stderr", err), patch.object(host_run, "load", return_value={}):
+            code = host_run.main(["log", *args])
+        out.flush()
+        return code, out.buffer.getvalue().decode(), err.getvalue()
+
+    def test_old_and_extra_runs_go_away(self):
+        old = self.run_of("build", ago=host_runs.KEEP_SECONDS + 60)
+        many = [self.run_of("test", ago=100 - i) for i in range(host_runs.KEEP_PER_COMMAND + 2)]
+        going = host_runs.Record("build", ["make"], self.dir.name, 1)
+        Path(host_runs.RUNS, "notes.txt").touch()
+        lonely = f"{int((time.time() - 7200) * 1000):013d}-00000000"
+        Path(host_runs.RUNS, lonely + ".log").touch()
+        host_runs.sweep()
+        self.assertEqual({m["id"] for m in host_runs.read()}, {going.id, *many[2:]})
+        self.assertEqual(sorted(os.listdir(host_runs.RUNS)),
+                         sorted([f"{i}{end}" for i in [going.id, *many[2:]] for end in (".json", ".log")] + ["notes.txt"]))
+        self.assertNotIn(old + ".log", os.listdir(host_runs.RUNS))
+        going.end(0)
+
+    def test_long_output_keeps_its_end(self):
+        with patch.object(host_runs, "KEEP_BYTES", 1000):
+            record = host_runs.Record("build", ["make"], self.dir.name, 1)
+            for i in range(1000):
+                record.add(f"line {i}\n".encode())
+            record.end(0)
+        text = Path(host_runs.RUNS, record.id + ".log").read_text()
+        self.assertLessEqual(len(text), 1000)
+        self.assertRegex(text, r"\Aline \d+\n")
+        self.assertTrue(text.endswith("line 999\n"))
+        self.assertTrue(host_runs.read()[0]["cut"])
+
+    def test_run_of_a_dead_runner_is_not_going(self):
+        record = host_runs.Record("build", ["make"], self.dir.name, 1)
+        self.assertTrue(host_runs.running(host_runs.read()[0]))
+        host_runs.save(dict(record.meta, runner=99999999))
+        self.assertFalse(host_runs.running(host_runs.read()[0]))
+        host_runs.save(record.meta)
+        host_runs.adopt()  # новый исполнитель: за чужой запуск он не отвечает
+        meta = host_runs.read()[0]
+        self.assertTrue(meta["lost"] and meta["end"])
+        self.assertIn("прервана", self.cli()[1])
+
+    def test_log_lists_runs_and_prints_the_last_one(self):
+        self.assertEqual(self.cli()[0], 0)
+        self.run_of("build", ago=60, text=b"old\n")
+        self.run_of("build", ago=30, code=65, text=b"new\n", session=True)
+        self.run_of("deploy", ago=10)
+        code, out, _ = self.cli()
+        self.assertEqual(code, 0)
+        rows = out.splitlines()
+        self.assertEqual([row.split()[1] for row in rows[:3]], ["deploy", "build", "build"])
+        self.assertIn("код 65", rows[1])
+        self.assertIn("из сессии", rows[1])
+        code, out, err = self.cli("build")
+        # вывод отдельно от заголовка: его отдают в grep и в файл
+        self.assertEqual((code, out), (0, "new\n"))
+        self.assertIn("make build", err)
+        self.assertEqual(self.cli("nope")[:2], (1, ""))
+
+    def test_session_cannot_see_the_log(self):
+        with patch.object(host_runs.os, "listdir", side_effect=PermissionError(1, "Operation not permitted")):
+            code, out, err = self.cli()
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("секреты", err)
+
+    def test_older_list_with_its_own_log_command_still_runs_it(self):
+        rule = {"log": {"cwd": self.dir.name, "run": ["true"], "args": False}}
+        with patch.object(host_run, "load", return_value=rule), patch.object(host_run, "call", return_value=0) as call:
+            self.assertEqual(host_run.main(["log"]), 0)
+        call.assert_called_once_with("log", [])
+        with self.assertRaises(host_run.RuleError):
+            host_run.plan_change({"op": "add", "command": {"name": "log", "cwd": self.dir.name, "run": ["true"]}},
+                                 os.path.join(self.dir.name, "commands.json"))
 
 
 class ServeForever(unittest.TestCase):

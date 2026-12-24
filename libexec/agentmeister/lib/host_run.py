@@ -37,6 +37,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mnrhlib import BAD, HOME, OK, WARN, add_log, drop_proxy_locale, drop_proxy_tz, paint, tilde, tr  # noqa: E402
 
 from mnrhlib import CACHE_HOME, CONFIG_HOME, STATE_HOME, app_dir  # noqa: E402
+import host_runs  # noqa: E402
 CONF_DIR = os.path.join(app_dir(CONFIG_HOME), "host-run")
 COMMANDS = os.path.join(CONF_DIR, "commands.json")
 STATE = os.path.join(app_dir(STATE_HOME), "host-run")
@@ -63,7 +64,9 @@ APP_ANSWER_MAX = 180  # дольше ответа приложения не жд
 RESERVED = ("list", "status", "serve", "stop", "help", "-h", "--help", "add", "remove", "open")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 EDITS = ("add", "remove")
-OPS = (*EDITS, "open", "app")
+OPS = (*EDITS, "open", "app", "cancel")
+# слова, занятые позже имен в чужих списках: новую команду так не назвать, а старая работает как раньше
+TAKEN = (*RESERVED, "log")
 # Переменные proxy сессии: команда из списка ходит в сеть напрямую, как в обычном терминале.
 PROXY_VARS = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy",
               "no_proxy", "MNRH_PROXY", "MNRH_PROXY_SUB", "MNRH_PROXY_DNS", "PROMPTSILL_PROXY_LABEL", "PROMPTSILL_PROXY_DETAIL", "PROMPTSILL_PROXY_URL", "PROMPTSILL_PROXY_FILE",
@@ -87,7 +90,7 @@ def code_hash():
     версии. Перезапуск делает только лаунчер новой сессии, работающий исполнитель окно не пересобирает."""
     h = hashlib.sha256()
     here = os.path.dirname(os.path.abspath(__file__))
-    for path in [os.path.join(here, n) for n in ("host_run.py", "claude_open.py", "launch_policy.py",
+    for path in [os.path.join(here, n) for n in ("host_run.py", "host_runs.py", "claude_open.py", "launch_policy.py",
                                                       "restart_job.py", "mnrhlib.py")] + [CONFIRM_SRC]:
         try:
             with open(path, "rb") as f:
@@ -244,16 +247,18 @@ def sandbox_profile_lines():
     """Для профиля сессии: список и сокет исполнителя менять нельзя, подключаться к сокету можно. Жесткая
     ссылка на файл из этих папок писала бы в него же, поэтому их тоже нельзя. pid-файл исполнитель держит
     под flock, а flock берется и на файле, открытом только для чтения, так что сессия его даже не читает.
+    Вывод прошлых запусков (host_runs) сессия тоже не читает: в нем бывают секреты чужих команд.
     Папки над ними нельзя переименовать, удалить или заменить ссылкой, иначе исполнитель прочитал бы чужой список."""
     up = " ".join(f'(literal (param "HOST_RUN_UP{i}"))' for i in range(len(protected_parents())))
     return ['(deny file-write* file-link (subpath (param "HOST_RUN_CONF")) (subpath (param "HOST_RUN_STATE")))',
             '(deny file-read* (literal (param "HOST_RUN_PID")))',
+            '(deny file-read* (subpath (param "HOST_RUN_RUNS")))',
             f"(deny file-write* {up})"]
 
 
 def sandbox_params():
     params = ["-D", f"HOST_RUN_CONF={os.path.realpath(CONF_DIR)}", "-D", f"HOST_RUN_STATE={os.path.realpath(STATE)}",
-              "-D", f"HOST_RUN_PID={os.path.realpath(PIDFILE)}"]
+              "-D", f"HOST_RUN_PID={os.path.realpath(PIDFILE)}", "-D", f"HOST_RUN_RUNS={os.path.realpath(host_runs.RUNS)}"]
     for i, parent in enumerate(protected_parents()):
         params += ["-D", f"HOST_RUN_UP{i}={parent}"]
     return params
@@ -325,8 +330,8 @@ def plan_change(request, path):
     if op not in EDITS or not isinstance(entry, dict):
         raise RuleError(tr("плохой запрос", "bad request"))
     name = entry.get("name")
-    if not isinstance(name, str) or not NAME.fullmatch(name) or name in RESERVED:
-        reserved = ", ".join(n for n in RESERVED if n[0] != "-")
+    if not isinstance(name, str) or not NAME.fullmatch(name) or name in TAKEN and (op == "add" or name in RESERVED):
+        reserved = ", ".join(n for n in TAKEN if n[0] != "-")
         raise RuleError(tr(f"имя {name!r} не подходит: латиница, цифры, точка, дефис и _, до 64 знаков, не {reserved}",
                            f"bad name {name!r}: Latin letters, digits, dot, hyphen and _, up to 64 characters, "
                            f"not {reserved}"))
@@ -731,6 +736,7 @@ class Server:
         self.sock_path = sock_path
         self.commands = commands or COMMANDS
         self.jobs = 0
+        self.running = {}  # id запуска -> (имя, остановить)
         self.lock = threading.Lock()
         self.edit = threading.Lock()  # одно окно и одна правка списка за раз
 
@@ -763,6 +769,9 @@ class Server:
             if request.get("op") in EDITS:
                 self.change(conn, request)
                 return
+            if request.get("op") == "cancel":
+                self.cancel(conn, request)
+                return
             try:
                 name, args = request.get("name"), request.get("args") or []
                 if not isinstance(name, str) or not isinstance(args, list):
@@ -772,7 +781,7 @@ class Server:
                 send_frame(conn, b"e", str(e).encode())
                 send_frame(conn, b"x", b"2")
                 return
-            self.run(conn, name, argv, cwd)
+            self.run(conn, name, argv, cwd, request.get("tab"))
 
     def change(self, conn, request):
         removing = request.get("op") == "remove"
@@ -865,20 +874,51 @@ class Server:
         except OSError:
             pass
 
-    def run(self, conn, name, argv, cwd):
+    def cancel(self, conn, request):
+        """Остановить идущую команду, кто бы ее ни запустил: просит человек из окна или обычного терминала. Сессия из
+        песочницы чужую команду не остановит, а свою прерывает Ctrl+C."""
+        if sandboxed(peer_pid(conn)):
+            send_frame(conn, b"e", tr("из сессии через proxy можно остановить только свою команду, через Ctrl+C",
+                                      "a proxied session can stop only its own command, with Ctrl+C").encode())
+            send_frame(conn, b"x", b"2")
+            return
+        which = request.get("run")
+        with self.lock:
+            found = [job for run_id, job in self.running.items() if which in (run_id, job[0])]
+        if not found:
+            send_frame(conn, b"e", tr(f"{which} сейчас не идет", f"{which} isn't running").encode())
+            send_frame(conn, b"x", b"1")
+            return
+        for name, halt in found:
+            log(f"stop {name}: asked")
+            threading.Thread(target=halt, daemon=True).start()
+            send_frame(conn, b"o", tr(f"{name} остановлена\n", f"{name} stopped\n").encode())
+        send_frame(conn, b"x", b"0")
+
+    def run(self, conn, name, argv, cwd, tab=None):
+        session = sandboxed(peer_pid(conn))
+
+        def record(pid):
+            return host_runs.Record(name, argv, cwd, pid, tab, session)
+
+        host_runs.sweep()
         try:
             child = subprocess.Popen(argv, cwd=cwd, env=command_env(), stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as e:
-            send_frame(conn, b"e", tr(f"не запустил {argv[0]}: {e}", f"couldn't start {argv[0]}: {e}").encode())
+            text = tr(f"не запустил {argv[0]}: {e}", f"couldn't start {argv[0]}: {e}").encode()
+            kept = record(0)
+            kept.add(text + b"\n")
+            kept.end(127)
+            send_frame(conn, b"e", text)
             send_frame(conn, b"x", b"127")
             return
-        with self.lock:
-            self.jobs += 1
-        log(f"start {name} pid {child.pid}: {' '.join(argv)}")
-
+        kept = record(child.pid)
+        stopped = threading.Event()
+        code = None
         def stop_child():
             if child.poll() is None:
+                stopped.set()
                 try:
                     os.killpg(child.pid, signal.SIGTERM)
                 except OSError:
@@ -890,6 +930,11 @@ class Server:
                         os.killpg(child.pid, signal.SIGKILL)
                     except OSError:
                         pass
+
+        with self.lock:
+            self.jobs += 1
+            self.running[kept.id] = (name, stop_child)
+        log(f"start {name} pid {child.pid}: {' '.join(argv)}")
 
         def watch_client():
             # Клиент больше ничего не пишет: EOF значит, что его прервали, и команду надо остановить.
@@ -918,6 +963,7 @@ class Server:
                 chunk = os.read(child.stdout.fileno(), 65536)
                 if not chunk:
                     break
+                kept.add(chunk)
                 if alive:
                     try:
                         send_frame(conn, b"o", chunk)
@@ -926,6 +972,7 @@ class Server:
                         stop_child()
             code = child.wait()
             code = code if code >= 0 else 128 - code
+            kept.end(code, stopped.is_set())
             log(f"end {name} pid {child.pid}: exit {code}")
             if alive:
                 send_frame(conn, b"x", str(code).encode())
@@ -934,8 +981,11 @@ class Server:
         finally:
             # закрыть трубу сразу нельзя: оставшийся процесс упал бы на следующей строке вывода
             threading.Thread(target=drain, args=(child.stdout,), daemon=True).start()
+            if code is None:
+                kept.end(None, stopped.is_set())
             with self.lock:
                 self.jobs -= 1
+                self.running.pop(kept.id, None)
 
     def serve_forever(self, listener):
         while True:
@@ -1038,6 +1088,8 @@ def serve():
     SERVING = True
     pin_confirm()
     log(f"serve {version()} pid {os.getpid()}")
+    host_runs.adopt()
+    threading.Thread(target=host_runs.keep_sweeping, daemon=True).start()
     listener = listen(SOCK)
     mine = os.stat(SOCK).st_ino
     try:
@@ -1111,7 +1163,10 @@ def not_running():
 
 
 def call(name, args, path=SOCK, out=None, err=None):
-    return exchange({"name": name, "args": args}, path, out, err)
+    request = {"name": name, "args": args}
+    if os.environ.get("AGENTMEISTER_TAB"):
+        request["tab"] = os.environ["AGENTMEISTER_TAB"]  # окно покажет, какая вкладка запустила команду
+    return exchange(request, path, out, err)
 
 
 def exchange(request, path=SOCK, out=None, err=None):
@@ -1222,7 +1277,7 @@ def parse_remove(argv):
 
 
 def send_op(request, path=SOCK, out=None, err=None):
-    """Отправить add, remove или open. Старый исполнитель их не знает, его надо перезапустить: тогда 125."""
+    """Отправить add, remove, open или cancel. Старый исполнитель их не знает, его надо перезапустить: тогда 125."""
     err = err or sys.stderr
     info = ping(path)
     if info is None:
@@ -1289,7 +1344,9 @@ def status():
     return show_list()
 
 
-def stop():
+def stop(argv=()):
+    if argv:
+        return send_op({"op": "cancel", "run": argv[0]})
     info = ping()
     if not info:
         print(f"{OK} " + tr("исполнитель не запущен", "the runner isn't running"))
@@ -1308,12 +1365,16 @@ agentmeister host-run open <проект> [флаги agentmeister open] -- [а�
                                             новая сессия во вкладке iTerm2, через proxy
 agentmeister host-run list                  команды из списка
 agentmeister host-run status                работает ли исполнитель
+agentmeister host-run log [имя]             последние запуски или вывод последнего запуска команды
 agentmeister host-run serve                 запустить исполнитель (в обычном терминале)
-agentmeister host-run stop                  остановить исполнитель
+agentmeister host-run stop [имя]            остановить исполнитель, а с именем только эту команду
 
 Сессия через proxy работает в песочнице macOS. Команда из списка выполняется вне ее, как в обычном
 терминале, и ходит в сеть напрямую. Вывод и код выхода возвращаются в сессию, Ctrl+C останавливает
 команду. Список лежит в {tilde(COMMANDS)}, из песочницы писать в него нельзя.
+
+Вывод последних запусков хранится три дня, по пять на команду, у каждого до мегабайта с конца. В нем бывают
+секреты, поэтому log и stop <имя> работают в обычном терминале и в окне Agentmeister, а из сессии через proxy нет.
 
 add и remove меняют список через исполнитель. Он показывает на маке окно с именем, папкой и командой,
 и запись меняется, только если нажать "Разрешить" мышью или трекпадом. Клавиатурой, из сессии или
@@ -1342,12 +1403,16 @@ agentmeister host-run open <project> [agentmeister open flags] -- [claude argume
                                             new session in an iTerm2 tab, through the proxy
 agentmeister host-run list                  commands in the list
 agentmeister host-run status                whether the runner is up
+agentmeister host-run log [name]            recent runs, or the output of the command's last run
 agentmeister host-run serve                 start the runner (in a regular terminal)
-agentmeister host-run stop                  stop the runner
+agentmeister host-run stop [name]           stop the runner, or with a name only that command
 
 A proxied session runs in a macOS sandbox. A command from the list runs outside it, as in a regular
 terminal, with direct network access. Output and the exit code come back to the session, Ctrl+C stops
 the command. The list is {tilde(COMMANDS)}, the sandbox can't write to it.
+
+The output of recent runs is kept for three days, five runs per command, up to the last megabyte of each. It may hold
+secrets, so log and stop <name> work in a regular terminal and in the Agentmeister window, not in a proxied session.
 
 add and remove change the list through the runner. It shows a window on the Mac with the name, folder and
 command, and the entry changes only if you click "Allow" with a mouse or trackpad. The keyboard, the session
@@ -1384,6 +1449,14 @@ def with_session_proxy(argv):
     return argv[:cut] + [f"--proxy={sub}"] + argv[cut:]
 
 
+def own_log():
+    """В списке, который завели до host-run log, могла быть своя команда log: она и запускается."""
+    try:
+        return "log" in load()
+    except RuleError:
+        return False
+
+
 def main(argv):
     cmd = argv[0] if argv else "status"
     if cmd in ("-h", "--help", "help"):
@@ -1396,7 +1469,9 @@ def main(argv):
     if cmd == "serve":
         return serve()
     if cmd == "stop":
-        return stop()
+        return stop(argv[1:])
+    if cmd == "log" and not own_log():
+        return host_runs.command_log(argv[1:])
     if cmd == "open":
         if not argv[1:] or argv[1] in ("-h", "--help"):
             print(open_usage())

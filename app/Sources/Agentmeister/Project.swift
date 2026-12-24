@@ -144,6 +144,7 @@ struct ProjectDetails: View {
         if let data = info.data(path) {
             BacklogSection(path: path, todos: data.todos ?? [])
             ProjectPulls(path: path, l: l)
+            HostRunSection(path: path)
             parallel(data)
                 // список копий меняется вместе с задачами: начали новую, влили или выбросили
                 .task(id: data.parallel) { await WorktreeStore.shared.reload(path, opening: true) }

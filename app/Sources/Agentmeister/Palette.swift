@@ -277,6 +277,15 @@ struct PaletteView: View {
         out.append(slash("t-shot", l.t("Снимок окна", "Window screenshot"), "Simulator, Chrome, …", "/shot ", key: keys.label(.shot)))
         out.append(slash("t-release", l.t("Заметки к релизу", "Release notes"),
                          l.t("\"Что нового\" для fastlane", "\"What's new\" for fastlane"), "/release-notes"))
+        // только открывает лист: саму команду вне песочницы запускает клик в нем, а не Enter по привычке
+        if let path = ui.projectScreen ?? workspace.current?.spec.projectPath {
+            for command in backend.state.hostCommands(in: path) {
+                out.append(PaletteItem(id: "h-\(command.name)", group: .tools, title: command.name,
+                                       detail: "host-run · " + l.t("запуск и вывод", "run and output") + " · " + command.line) {
+                    afterClose { ui.hostRunOutput = HostRunTarget(name: command.name) }
+                })
+            }
+        }
         out.append(PaletteItem(id: "t-usage", group: .tools, title: l.t("Статистика", "Usage"),
                                detail: l.t("расход, токены и время", "spending, tokens and time"), shortcut: keys.label(.usage), remember: true) {
             UsageOpener.open(openSettings)
@@ -365,10 +374,11 @@ struct PaletteView: View {
             return copy
         }
         let usedIds = Set(used.map(\.id))
-        var sessions = 0
+        var sessions = 0, commands = 0
         let rest = all.filter { item in
             if usedIds.contains(item.id) || item.group == .projects || item.group == .app { return false }
             if item.id.hasPrefix("s-") { sessions += 1; return sessions <= 5 }
+            if item.id.hasPrefix("h-") { commands += 1; return commands <= 3 }
             return true
         }
         return used + rest

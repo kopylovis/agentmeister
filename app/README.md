@@ -167,8 +167,8 @@ shell runs in the same strict sandbox as Codex. Its only network is mihomo, and 
 directly, it is an ordinary login shell.
 
 The project screen opens with a click on a project in the sidebar or with an `agentmeister://project?path=` link. It has
-a field for a new session, the list of sessions, actions and tools, the backlog, parallel tasks and commits. The home
-folder is in the list of projects too.
+a field for a new session, the list of sessions, actions and tools, the backlog, host-run commands, parallel tasks and
+commits. The home folder is in the list of projects too.
 
 ## Subtasks
 

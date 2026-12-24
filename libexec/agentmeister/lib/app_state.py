@@ -531,18 +531,23 @@ def retention_days():
 
 
 def host_run_summary():
-    """Работает ли исполнитель host-run и сколько команд в белом списке, для строки внизу боковой панели."""
+    """Работает ли исполнитель host-run и какие команды в белом списке: строка внизу боковой панели и раздел host-run
+    в панели проекта. commands число: его читают и старые версии приложения."""
     import host_run as hr
     try:
         running = bool(hr.ping())
     except Exception:
         running = False
     try:
-        count = len(hr.load())
+        rules = hr.load()
     except Exception:
-        count = 0
+        rules = {}
+    if not running:
+        import host_runs
+        host_runs.sweep()  # старый вывод убирает исполнитель, а пока его нет, он лежал бы дольше трех дней
     # только что запущен сессией и еще не слушает: приложение пишет "запускается", а не "не запущен"
-    return {"running": running, "starting": not running and hr.starting(), "commands": count, "log": hr.LOG}
+    return {"running": running, "starting": not running and hr.starting(), "commands": len(rules), "log": hr.LOG,
+            "list": [{"name": name, "cwd": r["cwd"], "run": r["run"], "args": r["args"]} for name, r in sorted(rules.items())]}
 
 
 def notify_sound_name():

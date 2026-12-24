@@ -278,6 +278,25 @@ class SettingsAndDoctor(unittest.TestCase):
         self.assertIn("boom", rows[1]["text"])
         self.assertEqual(rows[2]["fix"], ["lid", "release"])
 
+    def test_host_run_commands_come_with_their_folders(self):
+        import host_run
+        import host_runs
+        rules = {"build": {"cwd": "/x/app", "run": ["make"], "args": False}, "a": {"cwd": "/x", "run": ["ls"], "args": True}}
+        with patch.object(host_run, "ping", return_value={"pid": 1}), patch.object(host_run, "load", return_value=rules):
+            out = app_state.host_run_summary()
+        # исполнителя нет: старый вывод убирает окно, иначе он лежал бы, пока исполнитель не запустят
+        with tempfile.TemporaryDirectory() as tmp, patch.object(host_runs, "RUNS", tmp), \
+                patch.object(host_run, "ping", return_value=None), patch.object(host_run, "load", return_value={}):
+            old = f"{int((time.time() - host_runs.KEEP_SECONDS - 60) * 1000):013d}-00000000"
+            host_runs.save({"id": old, "name": "build", "start": time.time() - host_runs.KEEP_SECONDS - 60, "end": None, "runner": 99999999})
+            open(os.path.join(tmp, old + ".log"), "w").close()
+            self.assertFalse(app_state.host_run_summary()["running"])
+            self.assertEqual(os.listdir(tmp), [])
+        # commands остается числом: приложение постарше ждет его
+        self.assertEqual((out["running"], out["commands"]), (True, 2))
+        self.assertEqual(out["list"], [{"name": "a", "cwd": "/x", "run": ["ls"], "args": True},
+                                       {"name": "build", "cwd": "/x/app", "run": ["make"], "args": False}])
+
     def test_settings_report_a_broken_part_and_keep_the_rest(self):
         import claude_guard
         import host_run

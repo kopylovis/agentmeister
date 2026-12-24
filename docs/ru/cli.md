@@ -58,7 +58,7 @@ agentmeister lid            не засыпать с закрытой крышк
 
 # Прокси для сессий
 agentmeister proxy          состояние; setup, add, list, test, update, restart, remove, run
-agentmeister host-run <имя>  команда из белого списка вне песочницы proxy
+agentmeister host-run <имя>  команда из белого списка вне песочницы proxy; log [имя] покажет запуски, stop <имя> остановит
 agentmeister browse [адрес]  браузер Agentmeister через proxy, --via <подписка>, --chrome (browse -h)
 
 # Телефон

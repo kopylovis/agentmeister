@@ -198,7 +198,7 @@ enum OriStatus {
         return .broken
     }
 
-    private static func connect(_ socketPath: String, timeout: Int) -> Int32? {
+    static func connect(_ socketPath: String, timeout: Int) -> Int32? {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(socketPath.utf8)

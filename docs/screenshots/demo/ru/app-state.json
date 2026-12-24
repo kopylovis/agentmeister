@@ -180,7 +180,53 @@
  "hostRun": {
   "running": true,
   "commands": 4,
-  "log": "/Users/demo/.local/state/mnrh/host-run/host-run.log"
+  "log": "/Users/demo/.local/state/mnrh/host-run/host-run.log",
+  "list": [
+   {
+    "name": "ledger-api-deploy",
+    "cwd": "/Users/demo/Developer/ledger-api",
+    "run": [
+     "fly",
+     "deploy",
+     "--config",
+     "fly.toml"
+    ],
+    "args": false
+   },
+   {
+    "name": "ledger-api-e2e",
+    "cwd": "/Users/demo/Developer/ledger-api",
+    "run": [
+     "npm",
+     "run",
+     "test:e2e"
+    ],
+    "args": false
+   },
+   {
+    "name": "ledger-api-image",
+    "cwd": "/Users/demo/Developer/ledger-api",
+    "run": [
+     "docker",
+     "build",
+     "-t",
+     "ledger-api",
+     "."
+    ],
+    "args": false
+   },
+   {
+    "name": "orbit-ios-build",
+    "cwd": "/Users/demo/Developer/orbit-ios",
+    "run": [
+     "xcodebuild",
+     "-scheme",
+     "Orbit",
+     "build"
+    ],
+    "args": false
+   }
+  ]
  },
  "signedIn": {
   "claude": true,

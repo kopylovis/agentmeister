@@ -300,6 +300,21 @@ normal terminal, with a direct network. Its output and exit code come back to th
 The list guards against accidental direct traffic, not against edits to the project itself. The command runs whatever
 Fastfile or script is in the folder.
 
+### Running a command yourself
+
+The right panel and the project screen list the commands whose folder is in this project, with the result of the last run.
+The play button runs a command without arguments and starts the runner first if needed. A click on the row opens the
+output, also of a command an agent has started, and there you can stop it. "Give the end of the log to the agent" pastes
+the last lines into the prompt of the tab that ran the command or of another agent of this project, and you send them
+yourself. ⌘K finds the commands too and opens the same sheet. Only a click in this window runs a command: not a phone,
+not a link and not a request from a session.
+
+`agentmeister host-run log` prints the recent runs in a regular terminal, `log <name>` the output of the last one, and
+`stop <name>` stops a running command.
+
+The runner keeps the output for three days in `~/.local/state/agentmeister/host-run/runs`, five runs per command and up to
+the last megabyte of each. The output may hold secrets, so a proxied session can't read this folder.
+
 ### Changing the list from a session
 
 A proxied session can't write the list, but it can ask for a change.
