@@ -245,7 +245,7 @@ def build(out):
     state = {
         "version": "1.23.0", "lang": LANG, "langSetting": LANG, "projectsDir": D, "projectsDirs": [D],
         "sessionDefaults": {"mode": "caffeinate", "remoteControl": True, "restartUpdate": True, "askModel": "sonnet", "compactHintK": 200},
-        "review": True, "generatedAt": NOW, "errors": {},
+        "review": True, "claudeContext": True, "generatedAt": NOW, "errors": {},
         "projects": [{"name": n, "path": f"{D}/{n}"} for n in ("atlas-web", "infra", "ledger-api", "orbit-ios")],
         "sessions": [
             session(1, "ledger-api", t("Retry with backoff for payment webhooks", "Повторы с паузой для платежных вебхуков"), "webhook-retries", 120, 2_400_000, running=True),
@@ -476,13 +476,23 @@ def build(out):
          "home": f"{D}/orbit-ios", "last": NOW - 5 * 86400, "count": 1, "size": 7_200_000,
          "hits": [hit(4, "user", 5 * 86400, t("the timeline provider gets a 5 s timeout, keep the request short",
                                               "у timeline provider таймаут 5 с, запрос должен быть коротким"))]}]}
+    shown = state["sessions"][1]
+    read = {"id": shown["id"], "title": shown["title"], "home": shown["cwd"], "total": 4, "first": NOW - 5 * 3600, "last": shown["mtime"],
+            "error": None, "messages": [
+                {"at": 1, "role": "user", "time": NOW - 5 * 3600, "text": t("Reject a repeated POST /transfers with the same key",
+                                                                         "Отклоняй повторный POST /transfers с тем же ключом")},
+                {"at": 2, "role": "assistant", "time": NOW - 5 * 3600 + 90, "text": t("The key is stored with the transfer. A repeat with the same body gets the first answer, a different body gets 409.",
+                                                                                     "Ключ хранится вместе с переводом. Повтор с тем же телом получает первый ответ, с другим телом 409.")},
+                {"at": 3, "role": "user", "time": NOW - 4 * 3600, "text": t("Delete keys older than a day", "Удаляй ключи старше суток")},
+                {"at": 4, "role": "assistant", "time": shown["mtime"], "text": t("An hourly job removes them. All 23 tests pass.",
+                                                                                "Их убирает задача раз в час. Все 23 теста проходят.")}]}
     usage, traffic, limits = usage_demo()
     for name, data in (("app-state.json", state), ("host-runs.json", host_runs()), ("app-state-settings.json", settings), ("tabs.json", tabs),
                        ("tabs-busy.json", busy),
                        ("app-state-search.json", search), ("app-state-usage.json", usage),
                        ("app-state-traffic.json", traffic), ("app-state-claude-limits.json", limits),
                        ("app-state-project.json", project), ("pr.json", pulls), ("app-state-headsup.json", headsup),
-                       ("app-state-doctor.json", doctor), ("app-state-skills.json", skills), ("sessions-clean.json", clean),
+                       ("app-state-doctor.json", doctor), ("app-state-skills.json", skills), ("sessions-clean.json", clean), ("app-state-read.json", read),
                        ("parallel-list.json", trees)):
         with open(os.path.join(out, name), "w") as f:
             json.dump(data, f, indent=1, ensure_ascii=False)

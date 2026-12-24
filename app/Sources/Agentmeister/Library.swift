@@ -304,6 +304,9 @@ struct SessionDetail: View {
             if case let (preview, id)? = shown {
                 PreviewView(preview: preview, sessionId: id, size: backend.state.session(id: id)?.size,
                             onMoveToClaude: { moveToClaude(id) },
+                            // папка сессии неизвестна: Codex открылся бы в домашней
+                            onMoveToCodex: ClaudeTransfer.offered(id, state: backend.state) && preview.home?.isEmpty == false
+                                ? { moveToCodex(id) } : nil,
                             onResume: { resume(awake: $0) }, onDelete: { confirmDelete = true },
                             onRename: { renaming = true }, onMove: move, onSlim: slim,
                             full: full, loadingFull: loadingFull, onReadAll: { readAll() })
@@ -377,6 +380,23 @@ struct SessionDetail: View {
               shown?.id == id else { return }
         workspace.launchFromAnotherWindow(spec, state: state, ui: ui)
         onOpened()
+    }
+
+    /// Новая вкладка Codex в проекте этой сессии с ее выжимкой.
+    private func moveToCodex(_ id: String) {
+        guard case let (preview, shownId)? = shown, shownId == id else { return }
+        let home = preview.home ?? ""
+        let project = backend.state.project(containing: home)
+        let state = backend.state
+        let destination = LaunchSpec(projectName: project?.name ?? (home as NSString).lastPathComponent,
+                                     projectPath: project?.path ?? home, agent: .codex, direct: state.routeDirect(.codex),
+                                     subscription: state.defaultSubscription(.codex))
+        let transfer: ClaudeTransfer = state.askRoute(.codex) ? .chooseRoute : .library
+        transfer.ask(destination, session: id, title: preview.title ?? l.untitled, state: state,
+                     still: { shown?.id == id && ClaudeTransfer.offered(id, state: state) }) { spec in
+            workspace.launchFromAnotherWindow(spec, state: state, ui: ui)
+            onOpened()
+        }
     }
 
     private func delete() {
@@ -495,6 +515,8 @@ struct PreviewView: View {
     let sessionId: String
     let size: Int?
     let onMoveToClaude: () -> Void
+    /// Nil: передать эту сессию в Codex нельзя.
+    var onMoveToCodex: (() -> Void)?
     let onResume: (Bool) -> Void
     let onDelete: () -> Void
     let onRename: () -> Void
@@ -596,6 +618,9 @@ struct PreviewView: View {
                     .disabled(live)
                 CapsuleButton(title: l.slim, action: onSlim)
                     .disabled(live)
+                if let onMoveToCodex {
+                    CapsuleButton(title: l.moveToCodex, action: onMoveToCodex).help(l.moveToCodexHint)
+                }
                 CapsuleButton(title: l.t("Удалить", "Delete"), destructive: true, action: onDelete)
                     .disabled(live)
                 CapsuleButton(title: l.t("Скопировать id", "Copy id")) {

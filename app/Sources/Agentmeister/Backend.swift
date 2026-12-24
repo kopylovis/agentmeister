@@ -528,6 +528,8 @@ struct AppState: Decodable, Equatable {
     }
     /// Есть ли у CLI команда review. Старый CLI принял бы это слово за имя проекта, поэтому без пометки кнопки нет.
     var review: Bool?
+    /// Умеет ли CLI claude-context: без этого Codex не получил бы выжимку, и «Продолжить в Codex» нет.
+    var claudeContext: Bool?
     /// Сколько дней Claude Code хранит переписки.
     var retentionDays: Int?
     /// Модель и усилие из настроек агентов, "opus high" и "gpt-5.5 high". Nil, если не выбраны.
@@ -913,7 +915,7 @@ final class Backend: ObservableObject {
         return result.ok
     }
 
-    private func refused(_ text: String) {
+    func refused(_ text: String) {
         let l = L(state.lang), alert = NSAlert()
         alert.messageText = l.t("Не получилось", "That didn't work")
         // в ошибке важен конец вывода

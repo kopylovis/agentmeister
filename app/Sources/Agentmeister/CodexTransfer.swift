@@ -51,23 +51,25 @@ enum CodexTransfer {
             source = l.t("Claude Code использует свой маршрут по умолчанию.", "Claude Code will use its default route.")
         }
         if spec.direct { return source + "\n" + l.directWarning }
-        let proxy = state.proxy
-        let label = spec.routeLabel(l, proxy: proxy)
-        let route: String
-        if spec.subscription != nil {
-            route = l.t("Только через \(label).", "Only via \(label).")
-        } else if let subs = proxy?.subscriptions, subs.count == 1, proxy?.blocked != true {
-            let name = [subs[0].name, proxy?.exit].compactMap { $0 }.joined(separator: " ")
-            route = l.t("Через proxy \(name).", "Via proxy \(name).")
-        } else if proxy?.current != nil || proxy?.blocked == true || proxy?.exit != nil {
-            route = l.t("Каскад подписок (сейчас \(label)).", "Proxy cascade (currently \(label)).")
-        } else {
-            route = l.t("Через proxy с автоматическим выбором подписки.", "Via proxy with automatic subscription selection.")
-        }
         let strict = spec.strictSandbox
             ? l.t("Строгий режим Claude включён.", "Claude strict mode is on.")
             : l.t("Строгий режим Claude выключен. Например, SSH может идти напрямую.",
                   "Claude strict mode is off. SSH can connect directly.")
-        return [source, route, strict].joined(separator: "\n")
+        return [source, Self.route(spec, state), strict].joined(separator: "\n")
+    }
+
+    /// Через что пойдет вкладка с proxy: одной строкой для вопроса.
+    static func route(_ spec: LaunchSpec, _ state: AppState) -> String {
+        let l = L(state.lang), proxy = state.proxy
+        let label = spec.routeLabel(l, proxy: proxy)
+        if spec.subscription != nil { return l.t("Только через \(label).", "Only via \(label).") }
+        if let subs = proxy?.subscriptions, subs.count == 1, proxy?.blocked != true {
+            let name = [subs[0].name, proxy?.exit].compactMap { $0 }.joined(separator: " ")
+            return l.t("Через proxy \(name).", "Via proxy \(name).")
+        }
+        if proxy?.current != nil || proxy?.blocked == true || proxy?.exit != nil {
+            return l.t("Каскад подписок (сейчас \(label)).", "Proxy cascade (currently \(label)).")
+        }
+        return l.t("Через proxy с автоматическим выбором подписки.", "Via proxy with automatic subscription selection.")
     }
 }

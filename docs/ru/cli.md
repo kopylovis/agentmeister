@@ -74,6 +74,7 @@ agentmeister review         второй агент проверит незак�
 agentmeister release-notes  материал для "Что нового" к релизу
 agentmeister shot [прил.]   снимок окна приложения
 agentmeister codex-context  читать сессии, инструкции и память Codex (codex-context -h)
+agentmeister claude-context  сессии Claude Code и выжимка одной для другого агента (claude-context -h)
 
 # Установка
 agentmeister setup          команды, хуки, MCP-сервер, хук zsh, promptsill; --path проверит новый терминал

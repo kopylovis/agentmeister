@@ -1,0 +1,35 @@
+{
+ "id": "0c1d2e3f-4a5b-4c6d-8e7f-000000000002",
+ "title": "Idempotency keys on POST /transfers",
+ "home": "/Users/demo/Developer/ledger-api",
+ "total": 4,
+ "first": 1798061545.0365372,
+ "last": 1798068745.0365372,
+ "error": null,
+ "messages": [
+  {
+   "at": 1,
+   "role": "user",
+   "time": 1798061545.0365372,
+   "text": "Reject a repeated POST /transfers with the same key"
+  },
+  {
+   "at": 2,
+   "role": "assistant",
+   "time": 1798061635.0365372,
+   "text": "The key is stored with the transfer. A repeat with the same body gets the first answer, a different body gets 409."
+  },
+  {
+   "at": 3,
+   "role": "user",
+   "time": 1798065145.0365372,
+   "text": "Delete keys older than a day"
+  },
+  {
+   "at": 4,
+   "role": "assistant",
+   "time": 1798068745.0365372,
+   "text": "An hourly job removes them. All 23 tests pass."
+  }
+ ]
+}
