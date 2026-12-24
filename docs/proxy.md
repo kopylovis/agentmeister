@@ -345,7 +345,7 @@ symlinks. If `~/.config` is a symlink, set `XDG_CONFIG_HOME` to the real folder.
 The sandbox limits the network and protects agentmeister's own control files. Those include the mihomo config and
 subscription in `~/.config/agentmeister/proxy/` and mihomo's control socket, because through the socket mihomo would
 load any config. The session also can't change anything in `~/.local/state/agentmeister/proxy/` (the records of
-running sessions, mihomo's pid, the watcher's log) or hard-link files out of these folders, and it can't even open the
+running sessions, the app's saved tabs and their routes, mihomo's pid, the watcher's log) or hard-link files out of these folders, and it can't even open the
 lock there. The session launcher records the session under its own pid before the sandbox starts. The one folder open to
 the session there is that of its own launch in `launches/`: it signs its restart requests and its record for
 `agentmeister restore` in it.

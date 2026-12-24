@@ -253,12 +253,12 @@ struct MainView: View {
             // заметки Heads up берет команда agentmeister, ей состояние окна не нужно
             HeadsUpStore.shared.start()
             guard Demo.active, backend.ready else { return }
-            workspace.restore(live: [], projects: backend.state.projects, sessions: backend.state.sessions)
+            workspace.restore(live: [], state: backend.state)
             showDemoScene()
         }
         .onChange(of: backend.ready) {
             guard backend.ready else { return }
-            workspace.restore(live: LiveSessions.shared.list, projects: backend.state.projects, sessions: backend.state.sessions)
+            workspace.restore(live: LiveSessions.shared.list, state: backend.state)
             if Demo.active {
                 showDemoScene()
                 return

@@ -429,6 +429,9 @@ struct AppState: Decodable, Equatable {
         return proxy.routes?[target.rawValue] ?? commonRoute
     }
 
+    /// Настроен ли proxy, по его конфигу на диске: для случая, когда app-state не ответил. Папка закрыта песочнице на запись.
+    static var proxyOnDisk: Bool { FileManager.default.fileExists(atPath: AppDirs.config + "/proxy/config.yaml") }
+
     /// Новая вкладка цели идет напрямую.
     func routeDirect(_ target: RouteTarget) -> Bool { route(for: target) == "direct" }
 

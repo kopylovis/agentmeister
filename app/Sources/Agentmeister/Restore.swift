@@ -127,6 +127,41 @@ struct PreviousTabsRow: View {
     }
 }
 
+/// Файлы вкладок между запусками. Они лежат рядом с маршрутами сессий (SessionRoutes), в папке, закрытой на запись
+/// сессиям в песочнице: иначе сессия дописала бы себе вкладку напрямую, и приложение открыло бы ее при запуске.
+struct TabFiles {
+    let folder: URL
+    /// Папка прежних версий, открытая на запись всем. Читается один раз, при переезде. Файлы в ней остаются как были:
+    /// если вернуться на прежнюю версию, она откроет вкладки, с которыми обновились.
+    var old: URL?
+
+    static var standard: TabFiles {
+        TabFiles(folder: URL(fileURLWithPath: AppDirs.state + "/proxy"),
+                 old: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Agentmeister"))
+    }
+
+    var current: URL { Self.current(folder) }
+    var previous: URL { Self.previous(folder) }
+    private static func current(_ folder: URL) -> URL { folder.appendingPathComponent("tabs.json") }
+    private static func previous(_ folder: URL) -> URL { folder.appendingPathComponent("tabs-previous.json") }
+
+    /// Вкладки прошлого запуска, набор, который не стали открывать, и когда вкладки записаны.
+    /// moved: что оставить от записи из старой папки. Файл в новой появляется сразу, даже пустой, поэтому подложенное в
+    /// старую потом уже не прочитается.
+    @MainActor
+    func load(moved: (Workspace.SavedTab) -> Workspace.SavedTab) -> (tabs: [Workspace.SavedTab], previous: [Workspace.SavedTab], at: Date?) {
+        func written(_ url: URL) -> Date? { (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date }
+        if FileManager.default.fileExists(atPath: current.path) {
+            return (Workspace.SavedTab.read(current), Workspace.SavedTab.read(previous), written(current))
+        }
+        guard let old else { return ([], [], nil) }
+        let tabs = Workspace.SavedTab.read(Self.current(old)).map(moved), skipped = Workspace.SavedTab.read(Self.previous(old)).map(moved)
+        if !skipped.isEmpty { Workspace.SavedTab.write(skipped, to: previous) }
+        Workspace.SavedTab.write(tabs, to: current)
+        return (tabs, skipped, written(Self.current(old)))
+    }
+}
+
 extension Workspace.SavedTab {
     init(_ spec: LaunchSpec, sessionId: String?, selected: Bool, id: UUID?) {
         self.init(projectName: spec.projectName, projectPath: spec.projectPath, agent: spec.agent.rawValue, direct: spec.direct,
@@ -135,8 +170,27 @@ extension Workspace.SavedTab {
                   strict: spec.strict ? true : nil, terminal: spec.terminal ? true : nil)
     }
 
-    /// Запуск этой вкладки. Маршрут сессии берется из закрытой записи (SessionRoutes), если она есть: tabs.json лежит
-    /// там, куда сессия в песочнице может писать, и «напрямую» в нем могла поставить она сама.
+    /// Запись из старой папки, куда могла писать и сессия в песочнице. «Напрямую» из нее не берем: маршрут либо из
+    /// закрытой записи о сессии, либо по умолчанию из настроек. Без настроенного proxy другого маршрута и нет.
+    /// Состояние могло не прийти (proxy nil): есть ли proxy, тогда видно по диску, а маршрут и строгость берем строже.
+    @MainActor
+    func moved(state: AppState, routes: SessionRoutes, proxyOnDisk: Bool = AppState.proxyOnDisk) -> Self {
+        var out = self
+        if terminal != true, let saved = sessionId.flatMap({ routes[$0] }) {
+            (out.direct, out.subscription, out.strict) = (saved.direct, saved.subscription, saved.strict ? true : nil)
+            return out
+        }
+        guard state.proxy?.configured ?? proxyOnDisk else { return out }
+        if state.proxy == nil || state.proxy?.strict == true { out.strict = true }
+        guard direct else { return out }
+        let target = terminal == true ? .terminal : RouteTarget(LaunchSpec.Agent(rawValue: agent) ?? .claude)
+        out.direct = state.proxy != nil && state.routeDirect(target)
+        out.subscription = out.direct ? nil : state.defaultSubscription(target)
+        return out
+    }
+
+    /// Запуск этой вкладки. Маршрут сессии берется из записи о ней (SessionRoutes), если она есть: последней сессию могла
+    /// вести другая вкладка или прежняя версия приложения.
     @MainActor
     func spec(resume: String?, routes: SessionRoutes) -> LaunchSpec {
         if terminal == true { return .terminal(name: projectName, path: projectPath, direct: direct, subscription: subscription) }
@@ -160,7 +214,9 @@ extension Workspace.SavedTab {
     }
 
     static func write(_ tabs: [Self], to url: URL) {
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(tabs) { try? data.write(to: url, options: .atomic) }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard let data = try? JSONEncoder().encode(tabs), (try? data.write(to: url, options: .atomic)) != nil else { return }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }
