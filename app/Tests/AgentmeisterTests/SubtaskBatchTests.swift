@@ -54,6 +54,16 @@ private func item(_ id: String, _ running: Bool) -> SubtaskBatch.Item { .init(id
     #expect(batch.segments(live).count == SubtaskBatch.limit)
 }
 
+/// У workflow агентов больше, чем сегментов: идущие, начатые давно, на кольце остаются.
+@Test func subtaskBatchKeepsRunningOnTheRing() {
+    var batch = SubtaskBatch()
+    batch.update((0..<12).map { item("a\($0)", true) })
+    let now = (0..<12).map { item("a\($0)", $0 < 2) }
+    #expect(batch.segments(now) == [.running, .running] + Array(repeating: .done, count: 6))
+    let progress = batch.progress(now)
+    #expect(progress.done == 10 && progress.total == 12)
+}
+
 @Test func subtaskBatchMarksFailedCommands() {
     var batch = SubtaskBatch()
     batch.update([item("a", true), item("b", true)])

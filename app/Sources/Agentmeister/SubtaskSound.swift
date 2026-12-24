@@ -15,9 +15,9 @@ enum SubtaskSound {
     private static var lastPlayed = Date.distantPast
 
     /// Закончилась ли подзадача, которую прошлый опрос застал идущей. Остановленные из приложения или убитые
-    /// команды не считаются: их остановили руками.
+    /// команды не считаются: их остановили руками. Workflow звучит один раз, когда закончился весь, а не с каждым агентом.
     nonisolated static func ended(oldAgents: [SubAgent], newAgents: [SubAgent], oldShells: [BackgroundShell],
-                                  newShells: [BackgroundShell], now: Date = Date()) -> Bool {
+                                  newShells: [BackgroundShell], oldFlows: [SubFlow] = [], newFlows: [SubFlow] = [], now: Date = Date()) -> Bool {
         // агент без метки окончания через 10 минут тишины тоже считается законченным, но это брошенный, а не готовый
         let agentDone = newAgents.contains { a in
             a.finished && !a.stopped && now.timeIntervalSince(a.modified) < 10 * 60 && oldAgents.contains { $0.id == a.id && !$0.finished }
@@ -26,7 +26,10 @@ enum SubtaskSound {
             guard let status = s.status, status != "killed", !BackgroundShells.stoppedFromApp(s.id) else { return false }
             return oldShells.contains { $0.id == s.id && $0.status == nil }
         }
-        return agentDone || shellDone
+        let flowDone = newFlows.contains { f in
+            (f.state == .done || f.state == .failed) && oldFlows.contains { $0.id == f.id && $0.state == .running }
+        }
+        return agentDone || shellDone || flowDone
     }
 
     /// force из настроек: прослушать звук, даже если он выключен.

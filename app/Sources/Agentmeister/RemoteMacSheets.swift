@@ -586,8 +586,8 @@ struct RemoteMacSheets: ViewModifier {
                 Button(l.closeTab, role: .destructive) { mode.perform { try await $0.close(tab.id) } }
                 Button(l.cancel, role: .cancel) {}
             } message: { tab in
-                Text(l.t("Агент \"\(tab.title)\" на том Mac завершится. Сессия сохранится, ее можно продолжить.",
-                         "The agent \"\(tab.title)\" on that Mac will exit. The session is saved and can be resumed."))
+                Text(tab.stops(l) + l.t("Агент \"\(tab.title)\" на том Mac завершится. Сессия сохранится, ее можно продолжить.",
+                                        "The agent \"\(tab.title)\" on that Mac will exit. The session is saved and can be resumed."))
             }
             .confirmationDialog(l.t("Передать контекст Codex в Claude Code?", "Share Codex context with Claude Code?"),
                                 isPresented: Binding(get: { mode.moving != nil }, set: { if !$0 { mode.moving = nil } }),

@@ -88,7 +88,16 @@ extension RemoteSubtasks {
         agents = objects(o["agents"]).compactMap { a in
             guard let id = a["id"] as? String else { return nil }
             return Agent(id: id, text: a["text"] as? String ?? "", type: a["type"] as? String ?? "",
-                         done: a["done"] as? Bool ?? false, at: int(a["at"]) ?? 0, stopped: a["stopped"] as? Bool ?? false)
+                         done: a["done"] as? Bool ?? false, at: int(a["at"]) ?? 0, stopped: a["stopped"] as? Bool ?? false,
+                         flow: filled(a["flow"]), phase: filled(a["phase"]))
+        }
+        flows = objects(o["flows"]).compactMap { f in
+            guard let id = filled(f["id"]) else { return nil }
+            // состояние из будущей версии считается идущим, как и в приложениях телефона
+            let state = SubFlow.State(rawValue: f["state"] as? String ?? "") ?? .running
+            let total = max(0, int(f["total"]) ?? 0)
+            return Flow(id: id, name: f["name"] as? String ?? id, done: min(total, max(0, int(f["done"]) ?? 0)), total: total,
+                        at: int(f["at"]) ?? 0, state: state)
         }
         shells = objects(o["shells"]).compactMap { s in
             guard let id = s["id"] as? String else { return nil }
@@ -270,7 +279,8 @@ extension RemoteSubtaskDetail {
                   state: o["stopped"] as? Bool == true ? "failed" : kind == "agent" ? (o["done"] as? Bool == true ? "ok" : "running") : o["state"] as? String ?? "running",
                   code: int(o["code"]), type: filled(o["type"]), prompt: filled(o["prompt"]), report: filled(o["report"]),
                   calls: max(0, int(o["calls"]) ?? 0), tokens: max(0, int(o["tokens"]) ?? 0), seconds: int(o["seconds"]).map { max(0, $0) },
-                  model: filled(o["model"]), command: filled(o["command"]), output: o["output"] as? String)
+                  model: filled(o["model"]), command: filled(o["command"]), output: o["output"] as? String,
+                  flow: filled(o["flow"]))
     }
 }
 

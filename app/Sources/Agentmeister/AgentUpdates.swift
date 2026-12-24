@@ -288,7 +288,7 @@ struct AgentUpdatesSheet: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if case .done = state {
-                let idle = open.filter { $0.status == "idle" }
+                let idle = open.filter(\.free)
                 if !idle.isEmpty {
                     PillButton(title: l.t("Перезапустить \(idle.count)", "Restart \(idle.count)"), small: true) {
                         TerminalTab.askRestart(idle)

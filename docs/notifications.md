@@ -20,6 +20,8 @@ there's no notification. Clicking it opens the right tab in Terminal and iTerm2 
 window in Android Studio, VS Code and others. A new notification from the same session replaces the old one, and after
 your next prompt it's removed from Notification Center.
 
+If an agent of a workflow asks for permission, the text names it: "Agent build:api from api-review asks to allow Bash: …".
+
 `agentmeister notify test` sends a test notification, and `notify off` and `on` turn them off and on.
 
 The desktop app also notifies you when the [CI checks](claude-code.md#pull-requests-and-ci-checks) of the open tab's pull
@@ -28,7 +30,7 @@ request fail or all pass, once per commit and through the same phone channels.
 ### Sounds
 
 `notify sound off` mutes the Prompt chime. The desktop app also plays a shorter, higher and quieter chime when a
-session's background agent or background command finishes. It's a separate switch in Settings › Notifications ›
+session's background agent, background command or a whole workflow finishes. It's a separate switch in Settings › Notifications ›
 Subtask sound.
 
 ### The Notify app

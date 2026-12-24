@@ -237,6 +237,87 @@ class QuestionNotPermission(unittest.TestCase):
         agent("new", ("Bash", {"command": "git push"}), 1)
         self.assertEqual(self.bare(path), ("Permission needed", "Bash: git push"))
 
+    def free(self):
+        """Главный агент запустил workflow и закончил ход."""
+        path = self.rich_transcript("Workflow", {"script": "x"})
+        with open(path, "a") as f:
+            f.write(json.dumps({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "started"}]}}) + "\n")
+        return path
+
+    def workflow(self, transcript, run, name, agents):
+        """Папка workflow рядом с перепиской. agents: {id: (метка, вызов или None, сколько секунд молчит)}."""
+        root = transcript[: -len(".jsonl")]
+        folder, scripts = os.path.join(root, "subagents", "workflows", run), os.path.join(root, "workflows", "scripts")
+        if not os.path.isdir(root):
+            self.addCleanup(shutil.rmtree, root)
+        os.makedirs(folder)
+        os.makedirs(scripts, exist_ok=True)
+        open(os.path.join(scripts, f"{name}-{run}.js"), "w").close()
+        for agent, (label, call, age) in agents.items():
+            path = os.path.join(folder, f"agent-{agent}.jsonl")
+            with open(path[: -len(".jsonl")] + ".meta.json", "w") as f:
+                json.dump({"agentType": "workflow-subagent", "description": label, "workflowPhase": "Build"}, f)
+            with open(path, "w") as f:
+                part = {"type": "tool_use", "id": agent, "name": call[0], "input": call[1]} if call else {"type": "text", "text": "hi"}
+                f.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [part]}}) + "\n")
+            os.utime(path, (time.time() - age, time.time() - age))
+        return folder
+
+    def test_workflow_agent_is_named(self):
+        # workflow идет в фоне: в главной переписке ожидающего вызова нет
+        path = self.free()
+        self.workflow(path, "wf_1a2b-3c", "api-review", {"a1": ("read:schema", None, 0)})
+        self.workflow(path, "wf_4d5e-6f", "webhook-fixes", {
+            "b1": ("build:retry", ("Bash", {"command": "git push"}), 2), "b2": ("build:docs", ("Bash", {"command": "make docs"}), 40)})
+        pin_lang(self, "ru")
+        self.assertEqual(self.bare(path), ("Нужно разрешение", "Агент build:retry из webhook-fixes просит разрешить Bash: git push"))
+        pin_lang(self, "en")
+        self.assertEqual(self.bare(path), ("Permission needed", "Agent build:retry from webhook-fixes asks to allow Bash: git push"))
+        self.assertEqual(self.bare(path, full=True)[1],
+                         "Agent `build:retry` from `webhook-fixes` asks to allow:\n\n**Bash**\n```\ngit push\n```")
+        # хук назвал агента сам: догадываться по времени незачем
+        payload = {"hook_event_name": "Notification", "notification_type": "permission_prompt",
+                   "message": "Claude needs your permission to use Bash", "transcript_path": path, "agent_id": "b2"}
+        self.assertEqual(notify.message_for(payload, {})[1], "Agent build:docs from webhook-fixes asks to allow Bash: make docs")
+
+    def test_main_agent_asks_before_the_workflow(self):
+        pin_lang(self, "en")
+        path = self.rich_transcript("Bash", {"command": "make release"})
+        folder = self.workflow(path, "wf_1a2b-3c", "api-review", {"a1": ("read:schema", ("Bash", {"command": "ls"}), 0)})
+        self.assertEqual(self.bare(path)[1], "Bash: make release")
+        # главный давно ждет свою команду, а агент workflow только что записал вызов: спрашивает он
+        os.utime(path, (time.time() - 600, time.time() - 600))
+        self.assertEqual(self.bare(path)[1], "Agent read:schema from api-review asks to allow Bash: ls")
+        # молчат оба: у агента просто идет долгая команда
+        os.utime(os.path.join(folder, "agent-a1.jsonl"), (time.time() - 300, time.time() - 300))
+        self.assertEqual(self.bare(path)[1], "Bash: make release")
+
+    def test_workflow_names_are_untrusted(self):
+        pin_lang(self, "en")
+        path = self.free()
+        folder = self.workflow(path, "wf_1a2b-3c", "n" * 90, {"a1": ("x\n\x1b[31m" + "y" * 500, ("Bash", {"command": "git push"}), 0)})
+        body = self.bare(path)[1]
+        self.assertTrue(body.endswith(" asks to allow Bash: git push") and len(body) < 120 and "\x1b" not in body, body)
+        # за ссылкой внутри папки сессии может лежать чужая переписка
+        real = os.path.join(path[: -len(".jsonl")], "elsewhere")
+        os.rename(folder, real)
+        os.symlink(real, folder)
+        self.assertEqual(self.bare(path), ("Permission needed", "Claude needs your permission"))
+
+    def test_request_of_a_workflow_agent_is_still_open(self):
+        path = self.free()
+        folder = self.workflow(path, "wf_1a2b-3c", "api-review", {"a1": ("read:schema", ("Bash", {"command": "ls"}), 3600)})
+        # запрос с телефона ждет ответа, пока у агента висит этот вызов: раньше его считали уже отвеченным
+        self.assertTrue(notify.unanswered(path, "Bash", "a1"))
+        # на вызов главного агента ответили на Mac. То, что в это время у агента workflow идет своя команда, его не касается
+        self.assertFalse(notify.unanswered(path, "Bash"))
+        self.assertFalse(notify.unanswered(path, "Edit", "a1"))
+        with open(os.path.join(folder, "agent-a1.jsonl"), "a") as f:
+            f.write(json.dumps({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "a1", "content": "ok"}]}}) + "\n")
+        self.assertFalse(notify.unanswered(path, "Bash", "a1"))
+
     def batch(self, *calls, answered=()):
         """Пачка вызовов одного сообщения, как ее пишет Claude Code: каждый вызов своей строкой с тем же id."""
         tmp = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False)

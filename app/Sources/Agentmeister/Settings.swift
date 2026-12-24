@@ -1058,8 +1058,8 @@ struct GeneralPane: View {
                 Divider()
             }
             SettingsRow(l.t("Субагенты в списке", "Subagents in the list"),
-                        l.t("Сколько минут субагент виден в панели сессии после последней записи.",
-                            "How many minutes a subagent stays in the session panel after its last write.")) {
+                        l.t("Сколько минут субагент или workflow виден в ряду подзадач после последней записи.",
+                            "How many minutes a subagent or a workflow stays in the subtask row after its last write.")) {
                 HStack(spacing: 6) {
                     NumberField(value: subagentMinutes) { subagentMinutes = max(1, min($0, 240)) }
                     Text(l.t("мин", "min")).foregroundStyle(Ink.muted).fixedSize()

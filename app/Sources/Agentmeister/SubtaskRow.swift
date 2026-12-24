@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Ряд подзадач под полосой вкладок: параллельные задачи выбранного агента в своих worktree, его фоновые агенты
-/// и фоновые команды. В прокручиваемой ленте только то, что идет, и параллельные задачи. Закончившиеся агенты
-/// и команды свернуты в два цветных счетчика у кнопки "+ задача": готовые и остановленные или упавшие. Клик по
+/// Ряд подзадач под полосой вкладок: параллельные задачи выбранного агента в своих worktree, его workflow, фоновые
+/// агенты и фоновые команды. В прокручиваемой ленте только то, что идет, и параллельные задачи. Закончившиеся workflow,
+/// агенты и команды свернуты в два цветных счетчика у кнопки "+ задача": готовые и остановленные или упавшие. Клик по
 /// счетчику открывает их список, где строка открывает вывод, а крестик убирает ее из ряда. Подпись и
 /// "+ задача" стоят на месте, края ленты уходят в прозрачность, когда за ними что-то есть.
 struct SubtaskRow: View {
@@ -14,10 +14,14 @@ struct SubtaskRow: View {
 
     @State private var position = ScrollPosition(edge: .leading)
     @State private var scroll = Scroll()
-    @State private var list: Closed.Kind? = Demo.scene == "subtasks-list" && Demo.active ? .bad : nil
+    @State private var list: Closed.Kind? = Demo.active ? Demo.scene == "subtasks-list" ? .bad : Demo.scene == "subtasks-flow-closed" ? .ok : nil : nil
     @State private var shellSheet: BackgroundShell? = Demo.scene == "subtasks-shell" && Demo.active
         ? Demo.shells().first { $0.id == "demo-s7" } : nil
     @State private var agentSheet: SubAgent?
+    /// Идущий workflow, чей список открыт под чипом.
+    @State private var flowOpen: String?
+    /// Закончившийся workflow, открытый внутри списка за счетчиком.
+    @State private var flowInside: String? = Demo.scene == "subtasks-flow-closed" && Demo.active ? Demo.flows().first { $0.state == .done }?.id : nil
 
     private struct Scroll: Equatable {
         var offset: CGFloat = 0
@@ -30,19 +34,22 @@ struct SubtaskRow: View {
     var l: L { L(backend.state.lang) }
 
     private var runningAgents: [SubAgent] { root.agents.filter { !$0.finished } }
+    private var runningFlows: [SubFlow] { root.flows.filter { $0.state == .running } }
     private var runningShells: [BackgroundShell] { root.shells.filter { $0.status == nil } }
 
     private var closed: [Closed] {
         let agents = root.agents.filter(\.finished).map { Closed(agent: $0, l: l) }
         let shells = root.shells.filter { $0.status != nil }.map { Closed(shell: $0, l: l) }
-        return (agents + shells).sorted { $0.at > $1.at }
+        let flows = root.flows.filter { $0.state != .running }.map { Closed(flow: $0, l: l) }
+        return (agents + shells + flows).sorted { $0.at > $1.at }
     }
 
     var body: some View {
         let closed = closed
         let ok = closed.filter { $0.kind == .ok }
         let bad = closed.filter { $0.kind == .bad }
-        let running = subtasks.filter(\.running).count + runningAgents.count + runningShells.count
+        // workflow сам не считается, считаются его агенты
+        let running = subtasks.filter(\.running).count + root.allAgents.count { !$0.finished } + runningShells.count
         HStack(spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.turn.down.right").font(.system(size: 10, weight: .medium))
@@ -78,7 +85,17 @@ struct SubtaskRow: View {
             .padding(.trailing, 10)
         }
         .sheet(item: $shellSheet) { shell in ShellSheet(shell: shell, l: l) { remove(shell: shell.id) } }
-        .sheet(item: $agentSheet) { agent in SubAgentSheet(agent: agent, l: l) }
+        .sheet(item: $agentSheet) { agent in SubAgentSheet(agent: agent, l: l) { root.allAgents.first { $0.id == agent.id } } }
+        // чип ушел вместе с открытым списком: продолженный workflow или возврат на вкладку не должны открыть его сами
+        .onChange(of: runningFlows.map(\.id)) { _, now in
+            if let id = flowOpen, !now.contains(id) { flowOpen = nil }
+        }
+        // снимок: чип должен встать на место раньше, чем под ним откроется список
+        .task {
+            guard Demo.active, Demo.scene == "subtasks-flow-list" else { return }
+            try? await Task.sleep(for: .seconds(2))
+            flowOpen = runningFlows.first?.id
+        }
         // ссылки из отчетов идут через подписку вкладки, как из ее терминала
         .environment(\.textOrigin, root.spec.textOrigin)
     }
@@ -88,6 +105,11 @@ struct SubtaskRow: View {
             HStack(spacing: 4) {
                 ForEach(subtasks) { tab in
                     SubtaskChip(tab: tab, selected: tab.id == workspace.selected)
+                }
+                ForEach(runningFlows) { flow in
+                    FlowChip(flow: FlowCard(flow, l: l), l: l, open: $flowOpen) {
+                        FlowList(card: { FlowCard(flow, l: l) }, l: l) { show(agent: $0) }
+                    }
                 }
                 ForEach(runningAgents) { agent in
                     SubAgentChip(agent: agent, l: l) { remove(agent: agent.id) }
@@ -146,25 +168,51 @@ struct SubtaskRow: View {
 
     private func counter(_ kind: Closed.Kind, _ items: [Closed]) -> some View {
         let shown = Binding(get: { list == kind }, set: { if !$0 && list == kind { list = nil } })
-        return Button { list = list == kind ? nil : kind } label: {
+        return Button {
+            flowInside = nil
+            list = list == kind ? nil : kind
+        } label: {
             count(items.count, fg: kind == .ok ? Ink.teal : Ink.red, bg: kind == .ok ? Ink.tealChip : Ink.redChip)
         }
         .buttonStyle(.plain)
         .help(kind == .ok ? l.t("Закончились, клик показывает список", "Finished, click for the list")
                           : l.t("Остановлены или упали, клик показывает список", "Stopped or failed, click for the list"))
         .popover(isPresented: shown, arrowEdge: .bottom) {
-            ClosedList(kind: kind, items: items, l: l) { item in
-                list = nil
-                if let shell = item.shell { shellSheet = shell } else { agentSheet = item.agent }
-            } remove: { item in
-                if item.shell != nil { remove(shell: item.id) } else { remove(agent: item.id) }
-            } removeAll: {
-                list = nil
-                for item in items {
-                    if item.shell != nil { remove(shell: item.id) } else { remove(agent: item.id) }
+            if let flow = items.first(where: { $0.flow != nil && $0.id == flowInside })?.flow {
+                FlowList(card: { FlowCard(flow, l: l) }, l: l, back: { flowInside = nil }) { show(agent: $0) }
+            } else {
+                ClosedList(kind: kind, items: items, l: l) { item in
+                    if item.flow != nil {
+                        flowInside = item.id
+                        return
+                    }
+                    list = nil
+                    if let shell = item.shell { shellSheet = shell } else { agentSheet = item.agent }
+                } remove: { item in
+                    remove(item)
+                } removeAll: {
+                    list = nil
+                    items.forEach(remove)
                 }
             }
         }
+    }
+
+    /// Переписка агента workflow. Поповер закрывается первым: лист поверх него не открылся бы.
+    private func show(agent id: String) {
+        guard let agent = root.allAgents.first(where: { $0.id == id }) else { return }
+        flowOpen = nil
+        list = nil
+        agentSheet = agent
+    }
+
+    private func remove(_ item: Closed) {
+        if item.shell != nil { remove(shell: item.id) } else if item.flow != nil { remove(flow: item.id) } else { remove(agent: item.id) }
+    }
+
+    private func remove(flow id: String) {
+        SubAgents.hide(id)
+        root.flows.removeAll { $0.id == id }
     }
 
     private func remove(shell id: String) {
@@ -178,7 +226,7 @@ struct SubtaskRow: View {
     }
 }
 
-/// Закончившийся фоновый агент или команда для списка за счетчиком.
+/// Закончившийся фоновый агент, workflow или команда для списка за счетчиком.
 struct Closed: Identifiable {
     enum Kind { case ok, bad }
     let id: String
@@ -188,6 +236,16 @@ struct Closed: Identifiable {
     let at: Date
     var shell: BackgroundShell?
     var agent: SubAgent?
+    var flow: SubFlow?
+
+    init(flow: SubFlow, l: L) {
+        id = flow.id
+        title = flow.name
+        kind = flow.state == .done ? .ok : .bad
+        outcome = flow.state == .done ? l.ago(flow.at.timeIntervalSince1970) : FlowCard.outcome(flow.state, l)
+        at = flow.at
+        self.flow = flow
+    }
 
     init(agent: SubAgent, l: L) {
         id = agent.id
@@ -259,7 +317,7 @@ private struct ClosedRow: View {
             Button(action: open) {
                 HStack(spacing: 8) {
                     Circle().fill(item.kind == .ok ? Ink.teal : Ink.red).frame(width: 7, height: 7)
-                    Image(systemName: item.shell != nil ? "terminal" : "sparkles")
+                    Image(systemName: item.shell != nil ? "terminal" : item.flow != nil ? "square.stack.3d.up" : "sparkles")
                         .font(.system(size: 10))
                         .foregroundStyle(Ink.faint)
                     Text(item.title).lineLimit(1).truncationMode(.tail).foregroundStyle(Ink.text2)
@@ -270,6 +328,7 @@ private struct ClosedRow: View {
             }
             .buttonStyle(.plain)
             .help(item.shell != nil ? l.t("Показать вывод команды", "Show the command's output")
+                                    : item.flow != nil ? l.t("Показать агентов workflow", "Show the workflow's agents")
                                     : l.t("Показать переписку агента", "Show the agent's transcript"))
             Button(action: remove) {
                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 18, height: 18)

@@ -643,6 +643,8 @@ final class RemoteHost {
             if source != nil { out["screenHash"] = true }
             // прочитанные заметки (notes-read)
             if source != nil { out["notesRead"] = true }
+            // агенты workflow в subtasks
+            if source != nil { out["flows"] = true }
             // остановка подзадач (subtask-stop)
             if source != nil { out["subtaskStop"] = true }
             // экран проекта с диффом (project, changes, diff)

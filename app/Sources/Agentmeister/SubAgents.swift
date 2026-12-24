@@ -14,9 +14,15 @@ struct SubAgent: Identifiable, Equatable {
     let type: String
     let file: String
     let modified: Date
-    let finished: Bool
+    var finished: Bool
     /// Остановили, а не закончил сам.
     var stopped = false
+    /// Упал или его пропустили. Известно только про агентов workflow.
+    var failed = false
+    /// Запуск workflow, который начал этого агента (SubFlow.id), и его фаза там.
+    var flow: String?
+    var phase: String?
+    var started: Date?
 }
 
 enum SubAgents {
@@ -31,7 +37,13 @@ enum SubAgents {
         lock.unlock()
     }
 
-    private static func isHidden(_ id: String) -> Bool {
+    static func show(_ id: String) {
+        lock.lock()
+        hidden.remove(id)
+        lock.unlock()
+    }
+
+    static func isHidden(_ id: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         return hidden.contains(id)
@@ -40,8 +52,11 @@ enum SubAgents {
     /// Агенты сессии, которые идут сейчас или закончили за последние 15 минут, новые первыми.
     /// stopped: каких агентов и когда остановили (BackgroundShells.stoppedAgents).
     static func list(_ sessionId: String, stopped: [String: Date] = [:]) -> [SubAgent] {
-        guard let path = SessionContext.file(sessionId) else { return [] }
-        let dir = (String(path.dropLast(6)) as NSString).appendingPathComponent("subagents")
+        SessionContext.file(sessionId).map { list(folder: String($0.dropLast(6)), stopped: stopped) } ?? []
+    }
+
+    static func list(folder: String, stopped: [String: Date] = [:]) -> [SubAgent] {
+        let dir = (folder as NSString).appendingPathComponent("subagents")
         let fm = FileManager.default
         let now = Date()
         var out: [SubAgent] = []
@@ -51,8 +66,7 @@ enum SubAgents {
                   now.timeIntervalSince(modified) < Double(SubAgentPrefs.keepMinutes) * 60 else { continue }
             let id = String(name.dropFirst(6).dropLast(6))
             guard !isHidden(id) else { continue }
-            let meta = (fm.contents(atPath: (dir as NSString).appendingPathComponent("agent-\(id).meta.json"))
-                .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
+            let meta = SessionFiles.object((dir as NSString).appendingPathComponent("agent-\(id).meta.json")) ?? [:]
             // без метки окончания агент считается идущим, только пока пишет: брошенный упавшей сессией не висит
             let finished = meta["finished"] as? Bool == true || now.timeIntervalSince(modified) > 10 * 60
             // остановленному метку не ставят. Если ему потом написали, он снова пишет: идет
@@ -61,7 +75,17 @@ enum SubAgents {
                                 type: (meta["agentType"] as? String) ?? "agent", file: file, modified: modified,
                                 finished: finished || halted, stopped: halted))
         }
-        return Array(out.sorted { $0.modified > $1.modified }.prefix(8))
+        return fit(out.sorted { $0.modified > $1.modified }) { !$0.finished }
+    }
+
+    /// Не больше limit подзадач, но идущие остаются все: их считает кольцо и называет вопрос перед закрытием.
+    static func fit<T>(_ all: [T], limit: Int = 8, running: (T) -> Bool) -> [T] {
+        var room = max(0, limit - all.count(where: running))
+        return all.filter { item in
+            if running(item) { return true }
+            room -= 1
+            return room >= 0
+        }
     }
 
     /// Последняя запись агента может лечь в файл чуть позже сообщения об остановке.
@@ -98,7 +122,7 @@ enum SubAgents {
     /// и время начала тогда берутся из головы файла.
     static func transcript(_ file: String, limit: Int = 400) -> Transcript {
         var out = Transcript()
-        guard let handle = FileHandle(forReadingAtPath: file) else { return out }
+        guard let handle = SessionFiles.open(file) else { return out }
         defer { try? handle.close() }
         let tail: UInt64 = 2 << 20
         let size = (try? handle.seekToEnd()) ?? 0
@@ -245,9 +269,12 @@ struct SubAgentChip: View {
 struct SubAgentSheet: View {
     let agent: SubAgent
     let l: L
+    /// Этот же агент сейчас. У агента workflow нет своей метки окончания: о нем знает журнал, который читает опрос вкладки.
+    var live: () -> SubAgent? = { nil }
     @Environment(\.dismiss) private var dismiss
     @State private var log: SubAgents.Transcript?
     @State private var finished = false
+    @State private var agentNow: SubAgent?
     @State private var now = Date()
     @State private var open: Set<Int> = []
     @State private var fullPrompt = false
@@ -303,12 +330,11 @@ struct SubAgentSheet: View {
             let meta = (dir as NSString).appendingPathComponent("agent-\(agent.id).meta.json")
             while !Task.isCancelled {
                 let (fresh, done) = await Task.detached(priority: .userInitiated) {
-                    let done = (FileManager.default.contents(atPath: meta)
-                        .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["finished"] as? Bool == true
-                    return (SubAgents.transcript(file), done)
+                    (SubAgents.transcript(file), SessionFiles.object(meta)?["finished"] as? Bool == true)
                 }.value
                 if log != fresh { log = fresh }
-                finished = done || agent.finished || log?.entries.last?.kind == .report
+                finished = done || agent.finished || live()?.finished == true || log?.entries.last?.kind == .report
+                agentNow = live() ?? agent
                 now = Date()
                 // закончил: переписка больше не растет, перечитывать до 2 МБ каждые 2 секунды незачем
                 if finished { return }
@@ -328,7 +354,10 @@ struct SubAgentSheet: View {
         parts.append(l.t("\(log.calls) \(ru(log.calls, "вызов", "вызова", "вызовов"))", "\(log.calls) tool \(log.calls == 1 ? "call" : "calls")"))
         if let model = log.model { parts.append(model) }
         return HStack(spacing: 6) {
-            if finished {
+            if finished, let agentNow, agentNow.stopped || agentNow.failed {
+                Circle().fill(Ink.red).frame(width: 7, height: 7)
+                Text(agentNow.stopped ? l.t("Остановлен", "Stopped") : l.t("Не закончил", "Didn't finish")).foregroundStyle(Ink.red)
+            } else if finished {
                 Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.teal)
                 Text(l.t("Готово", "Done")).foregroundStyle(Ink.teal)
             } else {

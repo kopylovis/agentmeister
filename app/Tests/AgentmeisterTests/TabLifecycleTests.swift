@@ -237,6 +237,8 @@ private final class KeySheet: NSWindow {
     #expect(PendingRestart.hold(running: true, busy: true, status: "busy", promptEmpty: true) == .answering)
     #expect(PendingRestart.hold(running: true, busy: false, status: "waiting", promptEmpty: false) == .question)
     #expect(PendingRestart.hold(running: true, busy: false, status: "idle", promptEmpty: false) == .draft)
+    // главный агент свободен, но workflow еще идет
+    #expect(PendingRestart.hold(running: true, busy: false, status: "idle", workflow: true, promptEmpty: true) == .workflow)
     #expect(PendingRestart.hold(running: true, busy: false, status: "idle", promptEmpty: true) == nil)
     #expect(PendingRestart.hold(running: false, busy: false, status: nil, promptEmpty: false) == nil)
 }

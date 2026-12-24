@@ -10,8 +10,9 @@ struct PendingRestart: Equatable {
         case ready
     }
 
-    /// Почему вкладку пока не перезапустить: ответ прервался бы, вопрос пропал бы, набранный текст стерся бы.
-    enum Hold: Equatable { case answering, question, draft }
+    /// Почему вкладку пока не перезапустить: ответ прервался бы, вопрос пропал бы, workflow остановился бы, набранный
+    /// текст стерся бы.
+    enum Hold: Equatable { case answering, question, workflow, draft }
 
     let at = Date()
     var phase: Phase = .downloading
@@ -19,10 +20,11 @@ struct PendingRestart: Equatable {
     /// Обновление поставила в очередь эта вкладка: отменяя перезапуск, она останавливает и его.
     var owns = false
 
-    static func hold(running: Bool, busy: Bool, status: String?, promptEmpty: Bool) -> Hold? {
+    static func hold(running: Bool, busy: Bool, status: String?, workflow: Bool = false, promptEmpty: Bool) -> Hold? {
         guard running else { return nil }
         if busy { return .answering }
         if status == "waiting" { return .question }
+        if workflow { return .workflow }
         return promptEmpty ? nil : .draft
     }
 }
@@ -39,6 +41,9 @@ extension TerminalTab {
         runner.wait(.claude, id: id) { [weak self] state in self?.updateFinished(state, runner: runner) }
         runner.enqueue(.claude, route: BrowserRoute.updates(Backend.main?.state.proxy, tab: own))
     }
+
+    /// Перезапуск ничего не прервет: главный агент свободен, и workflow не идет.
+    var free: Bool { status == "idle" && !flowing }
 
     /// Перезапустить, как только агент свободен. Занятая вкладка ждет с тем же баннером, что после обновления.
     func restartOnceFree() {
@@ -98,7 +103,7 @@ extension TerminalTab {
     private var restartHold: PendingRestart.Hold? {
         // черновик узнаем по строке ввода Claude Code, у других агентов она выглядит иначе
         let empty = spec.agent != .claude || view.terminalContentSnapshot(region: .history(maximumScrollbackRows: -1)).map(Self.promptEmpty) ?? true
-        return PendingRestart.hold(running: running, busy: AppDelegate.isBusy(self), status: status, promptEmpty: empty)
+        return PendingRestart.hold(running: running, busy: AppDelegate.isBusy(self), status: status, workflow: flowing, promptEmpty: empty)
     }
 
     /// Новая версия не встала. Сессия работает на прежней, ее номер показываем в баннере.

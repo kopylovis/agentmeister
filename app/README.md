@@ -172,10 +172,10 @@ commits. The home folder is in the list of projects too.
 
 ## Subtasks
 
-The subtask row under the tab bar shows the session's background agents (the Agent tool), its background commands and
-the parallel tasks started from this tab. The strip has only running agents and commands plus parallel tasks, and the
-label has the number running in yellow. It scrolls with arrows and fades at an edge that has more chips behind it, while
-"+ task" stays in place.
+The subtask row under the tab bar shows the session's background agents (the Agent tool), its workflows (the Workflow
+tool), its background commands and the parallel tasks started from this tab. The strip has only what is running plus
+parallel tasks, and the label has the number running in yellow: agents, those of workflows included, commands and tasks.
+It scrolls with arrows and fades at an edge that has more chips behind it, while "+ task" stays in place.
 
 Finished ones fold into two counters next to "+ task", teal for done and red for stopped or failed. A click on a counter
 opens their list, a row there opens the output, and the cross removes it from the row. Otherwise it goes away by itself
@@ -185,7 +185,16 @@ A click on a chip opens the agent's conversation (the task, calls with results, 
 output of a command. A running command can be stopped in that sheet. The agent gets the usual notification that it failed,
 and the end of the output has a line saying that the user stopped it and it shouldn't be restarted.
 
-The demo scenes `subtasks` and `subtasks-list` show the row with made-up agents and commands.
+A workflow is one chip with its name and how many of its agents are done: `1 of 5`. The second number counts the agents
+started so far, because nobody knows how many the script will start. A click opens the list: how long the workflow has been
+running, the agents by phase, and each agent's conversation. A finished workflow is one entry behind a counter, with the
+same list inside. Its agents can't be stopped one by one. While a workflow is running the tab counts as busy: closing,
+restarting, moving to another route and quitting name it in the question, and a restart after an update waits until it
+ends.
+
+The demo scenes `subtasks` and `subtasks-list` show the row with made-up agents and commands, `subtasks-flows`,
+`subtasks-flow-list`, `subtasks-flow-closed` and `subtasks-flow-narrow` with workflows, `remote-mac-flows` and
+`remote-mac-flow-narrow` the same in the window of another Mac.
 
 ## Working in a tab
 

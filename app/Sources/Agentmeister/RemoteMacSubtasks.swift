@@ -17,13 +17,15 @@ struct RemoteSubtaskDetail: Equatable {
     /// Команда и хвост ее вывода.
     var command: String?
     var output: String?
+    /// Агент workflow: остановить его отдельно нельзя.
+    var flow: String?
 
     var running: Bool { state == "running" }
 }
 
-/// Подзадача в ряду под вкладками: одна форма для агентов и команд.
+/// Подзадача в ряду под вкладками: одна форма для агентов, команд и закончившихся workflow.
 struct RemoteSubtask: Identifiable, Equatable {
-    enum Kind: String { case agent, shell }
+    enum Kind: String { case agent, shell, flow }
     var kind: Kind
     var id: String
     var text: String
@@ -31,10 +33,16 @@ struct RemoteSubtask: Identifiable, Equatable {
     var state: String
     var code: Int?
     var at: Int
+    /// Чем закончился workflow, его список агентов открывается из строки.
+    var outcome: SubFlow.State?
 
+    /// Агенты workflow сюда не входят: они в его списке. Если о самом workflow тот Mac не сказал, агент показан как обычный.
     static func all(_ s: RemoteSubtasks?) -> [RemoteSubtask] {
         guard let s else { return [] }
-        return s.agents.map { .init(kind: .agent, id: $0.id, text: $0.text, state: $0.stopped ? "failed" : $0.done ? "ok" : "running", at: $0.at) }
+        let flows = Set(s.flows.map(\.id))
+        return s.flows.filter { $0.state != .running }
+            .map { .init(kind: .flow, id: $0.id, text: $0.name, state: $0.state == .done ? "ok" : "failed", at: $0.at, outcome: $0.state) }
+            + s.agents.filter { $0.flow.map(flows.contains) != true }.map { .init(kind: .agent, id: $0.id, text: $0.text, state: $0.stopped ? "failed" : $0.done ? "ok" : "running", at: $0.at) }
             + s.shells.map { .init(kind: .shell, id: $0.id, text: $0.text.isEmpty ? $0.command : $0.text, state: $0.state, code: $0.code, at: $0.at) }
     }
 }
@@ -48,11 +56,15 @@ struct RemoteSubtaskRow: View {
     let l: L
     @State private var opened: RemoteSubtask? = Demo.scene == "remote-mac-subtask" && Demo.active ? .init(kind: .agent, id: "1", text: "", state: "ok", at: 0) : nil
     @State private var list: String?
+    /// Идущий workflow, чей список открыт под чипом, и закончившийся, открытый внутри списка за счетчиком.
+    @State private var flowOpen: String?
+    @State private var flowInside: String?
 
     var body: some View {
         let items = RemoteSubtask.all(subtasks)
         let running = items.filter { $0.state == "running" }
-        let count = running.count + subtasks.tabs.filter { $0.running && $0.status != "idle" }.count
+        let inFlows = subtasks.flows.filter { $0.state == .running }.reduce(0) { $0 + $1.total - $1.done }
+        let count = running.count + inFlows + subtasks.tabs.filter { $0.running && $0.status != "idle" }.count
         HStack(spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.turn.down.right").font(.system(size: 10, weight: .medium))
@@ -64,6 +76,11 @@ struct RemoteSubtaskRow: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
                     ForEach(subtasks.tabs, id: \.id) { t in tabChip(t) }
+                    ForEach(subtasks.flows.filter { $0.state == .running }, id: \.id) { flow in
+                        FlowChip(flow: FlowCard(flow, agents: subtasks.agents, l: l), l: l, open: $flowOpen) {
+                            FlowList(card: { FlowCard(flow, agents: subtasks.agents, l: l) }, l: l) { show(agent: $0) }
+                        }
+                    }
                     ForEach(running) { item in
                         itemChip(item)
                     }
@@ -75,6 +92,21 @@ struct RemoteSubtaskRow: View {
         .padding(.trailing, 10)
         .frame(height: 26)
         .sheet(item: $opened) { RemoteSubtaskSheet(session: session, tab: tab.id, item: $0, l: l) }
+        .onChange(of: subtasks.flows.filter { $0.state == .running }.map(\.id)) { _, now in
+            if let id = flowOpen, !now.contains(id) { flowOpen = nil }
+        }
+        .task {
+            guard Demo.active, Demo.scene == "remote-mac-flows" else { return }
+            try? await Task.sleep(for: .seconds(2))
+            flowOpen = subtasks.flows.first { $0.state == .running }?.id
+        }
+    }
+
+    private func show(agent id: String) {
+        guard let agent = subtasks.agents.first(where: { $0.id == id }) else { return }
+        flowOpen = nil
+        list = nil
+        opened = .init(kind: .agent, id: id, text: agent.text, state: agent.stopped ? "failed" : agent.done ? "ok" : "running", at: agent.at)
     }
 
     private func itemChip(_ item: RemoteSubtask) -> some View {
@@ -130,34 +162,45 @@ struct RemoteSubtaskRow: View {
         let ok = state == "ok"
         let title = ok ? l.t("Закончились", "Finished") : l.t("Остановлены или упали", "Stopped or failed")
         if !items.isEmpty {
-            Button { list = list == state ? nil : state } label: {
+            Button {
+                flowInside = nil
+                list = list == state ? nil : state
+            } label: {
                 badge(items.count, ok ? Ink.teal : Ink.red, ok ? Ink.tealChip : Ink.redChip)
             }
             .buttonStyle(.plain)
             .help(title)
             .accessibilityLabel(title + ": \(items.count)")
             .popover(isPresented: Binding(get: { list == state }, set: { if !$0, list == state { list = nil } }), arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 11)).foregroundStyle(Ink.faint).padding(.horizontal, 10).padding(.vertical, 4)
-                    ForEach(items) { item in closedRow(item, ok: ok) }
+                if let flow = subtasks.flows.first(where: { $0.id == flowInside }), items.contains(where: { $0.kind == .flow && $0.id == flow.id }) {
+                    FlowList(card: { FlowCard(flow, agents: subtasks.agents, l: l) }, l: l, back: { flowInside = nil }) { show(agent: $0) }
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).font(.system(size: 11)).foregroundStyle(Ink.faint).padding(.horizontal, 10).padding(.vertical, 4)
+                        ForEach(items) { item in closedRow(item, ok: ok) }
+                    }
+                    .padding(8)
+                    .frame(width: 400)
                 }
-                .padding(8)
-                .frame(width: 400)
             }
         }
     }
 
     private func closedRow(_ item: RemoteSubtask, ok: Bool) -> some View {
         Button {
+            if item.kind == .flow {
+                flowInside = item.id
+                return
+            }
             list = nil
             opened = item
         } label: {
             HStack(spacing: 8) {
                 Circle().fill(ok ? Ink.teal : Ink.red).frame(width: 7, height: 7)
-                Image(systemName: item.kind == .shell ? "terminal" : "sparkles").font(.system(size: 10)).foregroundStyle(Ink.faint)
+                Image(systemName: item.kind == .shell ? "terminal" : item.kind == .flow ? "square.stack.3d.up" : "sparkles").font(.system(size: 10)).foregroundStyle(Ink.faint)
                 Text(item.text).lineLimit(1).foregroundStyle(Ink.text2)
                 Spacer(minLength: 8)
-                Text(ok ? l.ago(Double(item.at)) : item.code.map { l.t("код \($0)", "exit \($0)") } ?? l.t("остановлена", "stopped"))
+                Text(ok ? l.ago(Double(item.at)) : item.outcome.map { FlowCard.outcome($0, l) } ?? item.code.map { l.t("код \($0)", "exit \($0)") } ?? l.t("остановлена", "stopped"))
                     .font(.system(size: 11)).foregroundStyle(ok ? Ink.faint : Ink.red)
             }
             .font(.system(size: 12))
@@ -200,7 +243,7 @@ struct RemoteSubtaskSheet: View {
                     if let detail { stats(detail) }
                 }
                 Spacer()
-                if let detail, detail.running, session.hello.canStopSubtasks { stopButton }
+                if let detail, detail.running, detail.flow == nil, session.hello.canStopSubtasks { stopButton }
             }
             .padding(14)
             if let error = error ?? stopError {

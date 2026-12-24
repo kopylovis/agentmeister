@@ -36,6 +36,14 @@ struct RemoteTab: Equatable {
     /// Пачку и ее задержку после конца телефон собирает сам по тем же правилам.
     var ring: [RingItem] = []
 
+    /// Сколько фоновых агентов и команд остановится вместе с сессией. Параллельные задачи живут в своих вкладках и идут дальше.
+    var stopping: Int { ring.count { $0.state == "running" && ($0.id.hasPrefix("agent-") || $0.id.hasPrefix("shell-")) } }
+
+    /// То же предложением для вопроса, с пробелом в конце, или пусто. Агент при этом может быть свободен: он ждет workflow.
+    func stops(_ l: L) -> String {
+        stopping > 0 ? l.t("Фоновые агенты и команды остановятся: \(stopping). ", "Background agents and commands will stop: \(stopping). ") : ""
+    }
+
     /// Список вкладок для сообщения `tabs`, который влезает в одно сообщение Noise ([limit] байт JSON). Много
     /// вкладок с длинным кольцом подзадач и длинными названиями туда не влезали: ответ получал too-big, а событие
     /// рвало канал. Сначала короче кольцо, потом названия и проекты, в крайнем случае вкладки с конца не уходят.
@@ -49,7 +57,7 @@ struct RemoteTab: Equatable {
         for (ring, text) in [(8, 200), (0, 80), (0, 32)] {
             list = tabs.map { tab in
                 var t = tab
-                t.ring = Array(t.ring.prefix(ring))
+                t.ring = fit(t.ring, ring)
                 t.title = cut(t.title, text)
                 t.project = cut(t.project, text)
                 return t.json
@@ -66,6 +74,11 @@ struct RemoteTab: Equatable {
     struct RingItem: Equatable {
         var id: String
         var state: String
+    }
+
+    /// Кольцо не длиннее limit. Лишними считаются законченные: у workflow агентов бывают десятки, и идущие могли бы не войти.
+    static func fit(_ ring: [RingItem], _ limit: Int) -> [RingItem] {
+        Array(SubAgents.fit(ring, limit: limit) { $0.state == "running" }.prefix(limit))
     }
 
     var json: [String: Any] {
@@ -1161,10 +1174,10 @@ extension Workspace: RemoteTabSource {
             let s = t.spec
             // как ряд подзадач под вкладкой на Mac: агенты и команды сессии и вкладки параллельных задач
             let children = visible.filter { $0.spec.parent == t.id && $0.running && ["busy", "waiting"].contains($0.status ?? "") }.count
-            let working = t.agents.filter { !$0.finished }.count + t.shells.filter { $0.status == nil }.count + children
+            let working = t.allAgents.filter { !$0.finished }.count + t.shells.filter { $0.status == nil }.count + children
             // те же подзадачи и в том же порядке, что кольцо вкладки на Mac (live в TabChip)
             let ring = visible.filter { $0.spec.parent == t.id }.map { RemoteTab.RingItem(id: $0.id.uuidString, state: $0.running && $0.status != "idle" ? "running" : "done") }
-                + t.agents.map { RemoteTab.RingItem(id: "agent-" + $0.id, state: $0.finished ? "done" : "running") }
+                + t.allAgents.map { RemoteTab.RingItem(id: "agent-" + $0.id, state: !$0.finished ? "running" : $0.failed ? "failed" : "done") }
                 + t.shells.map { RemoteTab.RingItem(id: "shell-" + $0.id, state: $0.status == nil ? "running" : $0.failed ? "failed" : "done") }
             let readOnly = s.terminal || s.utility != nil
             let status: String
@@ -1185,7 +1198,7 @@ extension Workspace: RemoteTabSource {
                              icon: RemoteIcons.id(forProject: s.projectPath),
                              parent: s.parent.map { $0.uuidString }, cascade: s.proxied && s.subscription == nil,
                              awake: s.awake, canStrict: s.proxied && s.agent == .claude && !s.terminal && s.utility == nil,
-                             working: working, ring: Array(ring.prefix(40)))
+                             working: working, ring: RemoteTab.fit(ring, 40))
         }
     }
 
@@ -1322,7 +1335,7 @@ extension Workspace: RemoteTabSource {
             (id: c.id.uuidString, title: c.title, project: c.spec.projectName, running: c.running,
              status: !c.running ? "exited" : (c.status.flatMap { ["waiting", "busy", "idle"].contains($0) ? $0 : nil } ?? "unknown"))
         }
-        let subs = RemoteSubtasks.of(children: children, agents: t.agents, shells: t.shells)
+        let subs = RemoteSubtasks.of(children: children, agents: t.agents, flows: t.flows, shells: t.shells)
         if !subs.isEmpty { screen.subtasks = subs }
         return screen
     }
@@ -1388,7 +1401,7 @@ extension Workspace: RemoteTabSource {
         guard let t = visibleTab(id) else { return .failure(.noTab) }
         switch kind {
         case "agent":
-            guard let agent = t.agents.first(where: { $0.id == item }) else { return .failure(.gone) }
+            guard let agent = t.allAgents.first(where: { $0.id == item }) else { return .failure(.gone) }
             return .success(RemoteSubtasks.agentDetail(agent, transcript: SubAgents.transcript(agent.file)))
         case "shell":
             guard let shell = t.shells.first(where: { $0.id == item }) else { return .failure(.gone) }
@@ -1411,7 +1424,9 @@ extension Workspace: RemoteTabSource {
             await trackSubtasks()?.value
             return stopped ? .success(false) : .failure(.gone)
         case "agent":
-            guard let agent = t.agents.first(where: { $0.id == item }), !agent.finished else { return .failure(.gone) }
+            guard let agent = t.allAgents.first(where: { $0.id == item }), !agent.finished else { return .failure(.gone) }
+            // агент workflow не задача сессии, и TaskStop его не знает: просьба ушла бы главному агенту впустую
+            if agent.flow != nil { return .failure(.readOnly) }
             // сессия занята, просьба стоит в ее очереди: второе нажатие не пишет ее еще раз
             if let asked = agentStopsAsked[item], Date().timeIntervalSince(asked) < 120 { return .success(true) }
             if t.status == "waiting" { return .failure(.waiting) }

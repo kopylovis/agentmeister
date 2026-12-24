@@ -294,7 +294,7 @@ struct TabChip: View {
     /// команды сессии. Дочерняя вкладка идет, пока процесс жив и агент в ней не свободен.
     private func live(_ children: [TerminalTab]) -> [SubtaskBatch.Item] {
         children.map { .init(id: $0.id.uuidString, running: $0.running && $0.status != "idle") }
-            + tab.agents.map { .init(id: "agent-" + $0.id, running: !$0.finished) }
+            + tab.allAgents.map { .init(id: "agent-" + $0.id, running: !$0.finished, failed: $0.failed) }
             + tab.shells.map { .init(id: "shell-" + $0.id, running: $0.status == nil, failed: $0.failed) }
     }
 
@@ -390,14 +390,14 @@ struct TabChip: View {
                 // место под кольцо есть всегда: когда оно появляется вокруг точки, название не сдвигается
                 ZStack {
                     if !ring.isEmpty {
-                        let done = ring.filter { $0 != .running }.count
+                        let (done, total) = batch.progress(live)
                         ZStack {
                             SubtaskRing(segments: ring, scheme: scheme)
                             ringCenter
                         }
-                        .help(l.t("Подзадачи агента: готово \(done) из \(ring.count)", "Agent's subtasks: \(done) of \(ring.count) done"))
+                        .help(l.t("Подзадачи агента: готово \(done) из \(total)", "Agent's subtasks: \(done) of \(total) done"))
                         .accessibilityElement()
-                        .accessibilityLabel(l.t("подзадачи, готово \(done) из \(ring.count)", "subtasks, \(done) of \(ring.count) done"))
+                        .accessibilityLabel(l.t("подзадачи, готово \(done) из \(total)", "subtasks, \(done) of \(total) done"))
                     } else if tab.running && (tab.status == "waiting" || tab.status == "busy") {
                         SessionDot(status: tab.status)
                     } else if tab.rang && !selected {
@@ -463,7 +463,7 @@ struct SubtaskRowHost: View {
     let subtasks: [TerminalTab]
 
     var body: some View {
-        if !subtasks.isEmpty || !root.agents.isEmpty || !root.shells.isEmpty { SubtaskRow(root: root, subtasks: subtasks) }
+        if !subtasks.isEmpty || !root.agents.isEmpty || !root.flows.isEmpty || !root.shells.isEmpty { SubtaskRow(root: root, subtasks: subtasks) }
     }
 }
 
@@ -477,6 +477,7 @@ struct DemoSubtasks: View {
         Color.clear.task(id: root.sessionId) {
             guard Demo.subtasks else { return }
             root.agents = selected ? Demo.subAgents() : []
+            root.flows = selected ? Demo.flows() : []
             root.shells = selected ? Demo.shells() : []
         }
     }

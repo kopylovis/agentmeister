@@ -964,6 +964,11 @@ private func wire(_ o: [String: Any]) throws -> [String: Any] {
                              agents: [.init(id: "2", text: "a", type: "Explore", done: false, at: 7)],
                              shells: [.init(id: "3", text: "s", command: "make", state: "failed", code: 2, at: 8)])
     #expect(RemoteSubtasks(wire: try wire(sub.json)) == sub)
+    // без workflow их списка в ответе нет, как у старых версий
+    #expect(sub.json["flows"] == nil)
+    let flows = RemoteSubtasks(agents: [.init(id: "2", text: "build:x", type: "review", done: false, at: 7, flow: "wf_1", phase: "Build")],
+                               flows: [.init(id: "wf_1", name: "review", done: 3, total: 9, at: 5, state: .running)])
+    #expect(RemoteSubtasks(wire: try wire(flows.json)) == flows)
 }
 
 @Test func remoteMacSurvivesMalformedScreens() throws {

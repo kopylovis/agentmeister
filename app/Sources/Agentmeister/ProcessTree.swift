@@ -198,6 +198,14 @@ enum ProcessTree {
         return size > 0 ? String(decoding: buffer.prefix(Int(size)), as: UTF8.self) : nil
     }
 
+    /// Когда процесс начался. nil: его уже нет.
+    nonisolated static func started(_ pid: pid_t) -> Date? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1e6)
+    }
+
     /// argv процесса из KERN_PROCARGS2: argc, путь программы, нули выравнивания, затем argc строк.
     /// Первым элементом идет путь программы, чтобы узнать codex и тогда, когда argv[0] у него node.
     nonisolated static func arguments(of pid: pid_t) -> [String]? {

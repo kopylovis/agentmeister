@@ -458,7 +458,7 @@ def session_title(payload):
 def still_asked(payload):
     try:
         import notify
-        return notify.unanswered(payload.get("transcript_path"), str(payload.get("tool_name")))
+        return notify.unanswered(payload.get("transcript_path"), str(payload.get("tool_name")), notify.agent_id(payload))
     except Exception:
         return True
 

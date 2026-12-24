@@ -15,6 +15,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     @Published var header = HeaderFacts()
     /// Фоновые агенты внутри сессии вкладки, идущие и недавно законченные. Обновляет ряд подзадач.
     @Published var agents: [SubAgent] = []
+    /// Workflow сессии со своими агентами, идущие и недавно закончившиеся.
+    @Published var flows: [SubFlow] = []
     /// Фоновые команды сессии (Bash в фоне), идущие и недавно законченные. Тоже в ряду подзадач.
     @Published var shells: [BackgroundShell] = []
     /// Закрепленный запрос над терминалом и список запросов (Prompts.swift). Отдельный объект: он меняется с каждой
@@ -52,6 +54,14 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     @Published var todoTurn = TodoTurn.none
     /// Агент свободен. Claude Code пишет shell вместо idle, если ход кончился, а фоновая команда еще идет.
     var idle: Bool { status == "idle" || status == "shell" }
+    /// Обычные фоновые агенты и агенты workflow вместе: для кольца, телефона и счета.
+    var allAgents: [SubAgent] { agents + flows.flatMap(\.agents) }
+    /// Идет workflow. Главный агент при этом свободен, но перезапуск остановил бы часы работы.
+    var flowing: Bool { running && flows.contains { $0.state == .running } }
+    /// Процесс Claude Code этой вкладки по его реестру (Workspace.sync).
+    var agentPid: pid_t?
+    /// С какого момента идет процесс сессии: /restart меняет его, а оболочка вкладки остается.
+    var sessionSince: Date { running ? agentPid.flatMap(ProcessTree.started) ?? startedAt : .distantFuture }
     /// Сессия сейчас подключена к Remote Control: в реестре Claude Code у нее есть bridgeSessionId.
     /// spec.remoteControl это настройка запуска, а это то, что идет на самом деле.
     @Published var remoteConnected = false
