@@ -128,8 +128,6 @@ struct PreviousTabsRow: View {
 }
 
 extension Workspace.SavedTab {
-    @MainActor static var previousURL: URL { Workspace.savedTabsURL.deletingLastPathComponent().appendingPathComponent("tabs-previous.json") }
-
     init(_ spec: LaunchSpec, sessionId: String?, selected: Bool, id: UUID?) {
         self.init(projectName: spec.projectName, projectPath: spec.projectPath, agent: spec.agent.rawValue, direct: spec.direct,
                   subscription: spec.subscription, sessionId: sessionId, selected: selected, awake: spec.awake,
@@ -140,7 +138,7 @@ extension Workspace.SavedTab {
     /// Запуск этой вкладки. Маршрут сессии берется из закрытой записи (SessionRoutes), если она есть: tabs.json лежит
     /// там, куда сессия в песочнице может писать, и «напрямую» в нем могла поставить она сама.
     @MainActor
-    func spec(resume: String?, routes: SessionRoutes? = nil) -> LaunchSpec {
+    func spec(resume: String?, routes: SessionRoutes) -> LaunchSpec {
         if terminal == true { return .terminal(name: projectName, path: projectPath, direct: direct, subscription: subscription) }
         var spec = LaunchSpec(projectName: projectName, projectPath: projectPath, agent: LaunchSpec.Agent(rawValue: agent) ?? .claude,
                               direct: direct, subscription: subscription)
@@ -149,7 +147,7 @@ extension Workspace.SavedTab {
         spec.strict = strict ?? false
         spec.parent = parent.flatMap(UUID.init(uuidString:))
         spec.resumeId = resume
-        if let resume, let saved = (routes ?? .shared)[resume] {
+        if let resume, let saved = routes[resume] {
             spec.direct = saved.direct
             spec.subscription = saved.subscription
             spec.strict = saved.strict
