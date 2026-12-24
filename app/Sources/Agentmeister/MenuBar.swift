@@ -410,9 +410,11 @@ struct MenuBarPanel: View {
         VStack(spacing: 8) {
             Button {
                 showMain()
-                if mode.active { return mode.askNewSession() }
-                ui.newSessionProject = workspace.projectInFront
-                ui.showNewSession = true
+                Workspace.openSheet {
+                    if mode.active { return mode.askNewSession() }
+                    ui.newSessionProject = workspace.projectInFront
+                    ui.showNewSession = true
+                }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
@@ -444,7 +446,7 @@ struct MenuBarPanel: View {
                 if mode.active {
                     MenuBarFooterButton(icon: "globe", title: l.t("Браузер", "Browser")) {
                         showMain()
-                        mode.askBrowser()
+                        Workspace.openSheet { mode.askBrowser() }
                     }
                     .disabled(mode.disabled(.browser))
                     .opacity(mode.disabled(.browser) ? 0.5 : 1)

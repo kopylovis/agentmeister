@@ -356,7 +356,7 @@ struct SessionDetail: View {
         var spec = LaunchSpec.resume(id, cwd: home, project: project ?? AppState.Project(name: name, path: path), agent: agent,
                                      state: backend.state)
         spec.awake = awake
-        workspace.launch(spec, state: backend.state, ui: ui)
+        workspace.launchFromAnotherWindow(spec, state: backend.state, ui: ui)
         onOpened()
     }
 
@@ -372,7 +372,7 @@ struct SessionDetail: View {
         let transfer: CodexTransfer = state.askRoute(.claude) ? .chooseRoute : .library
         guard let spec = transfer.confirmed(destination, sessionID: id, state: state),
               shown?.id == id else { return }
-        workspace.launch(spec, state: state, ui: ui)
+        workspace.launchFromAnotherWindow(spec, state: state, ui: ui)
         onOpened()
     }
 

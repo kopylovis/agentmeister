@@ -478,7 +478,7 @@ private struct UsageSessions: View {
         guard project != nil || !home.isEmpty else { return }
         let spec = LaunchSpec.resume(h.id, cwd: home, project: project ?? AppState.Project(name: (home as NSString).lastPathComponent, path: home),
                                      agent: agent, state: backend.state)
-        workspace.launch(spec, state: backend.state, ui: ui)
+        workspace.launchFromAnotherWindow(spec, state: backend.state, ui: ui)
         openWindow(id: "main")
     }
 }
