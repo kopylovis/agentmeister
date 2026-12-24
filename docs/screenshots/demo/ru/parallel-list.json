@@ -1,0 +1,150 @@
+{
+ "root": "/Users/demo/Developer/ledger-api",
+ "worktrees": [
+  {
+   "path": "/Users/demo/Developer/ledger-api",
+   "branch": "webhook-retries",
+   "head": "4f1c2a9e",
+   "main": true,
+   "task": false,
+   "base": "main",
+   "unmerged": 2,
+   "lost": 0,
+   "dirty": 3,
+   "changed": 1798065400.2779279,
+   "sessions": [],
+   "keep": false,
+   "locked": null,
+   "missing": false,
+   "offline": false,
+   "submodules": false,
+   "nested": 0,
+   "bare": false,
+   "size": 1900000000,
+   "build": [
+    {
+     "path": "node_modules",
+     "size": 1400000000
+    },
+    {
+     "path": "dist",
+     "size": 60000000
+    }
+   ]
+  },
+  {
+   "path": "/Users/demo/Developer/ledger-api/.worktrees/rate-limit-headers",
+   "branch": "rate-limit-headers",
+   "head": "4f1c2a9e",
+   "main": false,
+   "task": true,
+   "base": "main",
+   "unmerged": 2,
+   "lost": 0,
+   "dirty": 0,
+   "changed": 1798064620.2779279,
+   "sessions": [
+    "Отдавать Retry-After при 429"
+   ],
+   "keep": false,
+   "locked": null,
+   "missing": false,
+   "offline": false,
+   "submodules": false,
+   "nested": 0,
+   "bare": false,
+   "size": 1500000000,
+   "build": [
+    {
+     "path": "node_modules",
+     "size": 1400000000
+    }
+   ]
+  },
+  {
+   "path": "/Users/demo/Developer/ledger-api/.claude/worktrees/csv-export",
+   "branch": "worktree-csv-export",
+   "head": "4f1c2a9e",
+   "main": false,
+   "task": false,
+   "base": "main",
+   "unmerged": 0,
+   "lost": 0,
+   "dirty": 0,
+   "changed": 1797287920.2779279,
+   "sessions": [],
+   "keep": false,
+   "locked": null,
+   "missing": false,
+   "offline": false,
+   "submodules": false,
+   "nested": 0,
+   "bare": false,
+   "size": 1600000000,
+   "build": [
+    {
+     "path": "node_modules",
+     "size": 1400000000
+    },
+    {
+     "path": "dist",
+     "size": 80000000
+    }
+   ]
+  },
+  {
+   "path": "/Users/demo/.codex/worktrees/7c1e/ledger-api",
+   "branch": "codex/fix-ledger-locks",
+   "head": "4f1c2a9e",
+   "main": false,
+   "task": false,
+   "base": "main",
+   "unmerged": 1,
+   "lost": 0,
+   "dirty": 5,
+   "changed": 1797719920.2779279,
+   "sessions": [],
+   "keep": false,
+   "locked": null,
+   "missing": false,
+   "offline": false,
+   "submodules": false,
+   "nested": 0,
+   "bare": false,
+   "size": 210000000,
+   "build": [
+    {
+     "path": "dist",
+     "size": 60000000
+    }
+   ]
+  },
+  {
+   "path": "/Users/demo/Developer/ledger-api-build",
+   "branch": null,
+   "head": "4f1c2a9e",
+   "main": false,
+   "task": false,
+   "base": "main",
+   "unmerged": 0,
+   "lost": 0,
+   "dirty": 0,
+   "changed": 1798043920.2779279,
+   "sessions": [],
+   "keep": true,
+   "locked": null,
+   "missing": false,
+   "offline": false,
+   "submodules": false,
+   "nested": 0,
+   "bare": false,
+   "size": 1700000000,
+   "build": [
+    {
+     "path": "node_modules",
+     "size": 1400000000
+    }
+   ]
+  }
+ ]
+}

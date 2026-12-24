@@ -13,6 +13,7 @@ import mnrhlib  # noqa: E402
 import proxy  # noqa: E402
 import telegram  # noqa: E402
 import telegram_approve  # noqa: E402
+import worktrees  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -104,6 +105,17 @@ class Switches(Base):
             self.assertEqual(proxy.remove(), 0)
         self.assertEqual(mnrhlib.read_switches(), {"guard_skip": "destructive"})
         self.assertTrue(claude_guard.enabled())
+
+    def test_removing_the_proxy_keeps_the_marks_of_working_copies(self):
+        folder = os.path.dirname(self.file)
+        with patch.object(worktrees, "KEEP", os.path.join(folder, "worktrees-keep.json")):
+            worktrees.mark("/work/app-build", True)
+            with patch.object(proxy, "in_session", return_value=False), patch.object(proxy, "locked"), \
+                    patch.object(proxy, "session_holders", return_value=[]), patch.object(proxy, "stop"), \
+                    patch.object(proxy, "configured", return_value=False), \
+                    patch.object(proxy, "CONF_DIR", folder), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(proxy.remove(), 0)
+            self.assertEqual(worktrees.kept(), ["/work/app-build"])
 
 
 class TelegramKeys(Base):

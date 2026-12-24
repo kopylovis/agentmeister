@@ -355,6 +355,20 @@ def build(out):
         pr(39, "api: 429 with Retry-After for bursts", "rate-limit-headers", "running",
            [("unit tests (node 24)", "CI", "pending"), ("lint", "CI", "pass"), ("typecheck", "CI", "pass")]),
         pr(36, "docs: how reconciliation works", "docs-reconciliation", "passed", [("lint", "CI", "pass")], draft=True)]}
+    # parallel list --all --json: копии проекта, сделанные по-разному
+    def tree(path, branch, size, ago, builds=(), dirty=0, unmerged=0, **more):
+        return {"path": path, "branch": branch, "head": "4f1c2a9e", "main": False, "task": False, "base": "main", "unmerged": unmerged,
+                "lost": 0, "dirty": dirty, "changed": NOW - ago, "sessions": [], "keep": False, "locked": None, "missing": False,
+                "offline": False, "submodules": False, "nested": 0, "bare": False, "size": size,
+                "build": [{"path": p, "size": n} for p, n in builds], **more}
+    trees = {"root": D + "/ledger-api", "worktrees": [
+        tree(D + "/ledger-api", "webhook-retries", 1_900_000_000, 120, [("node_modules", 1_400_000_000), ("dist", 60_000_000)], 3, 2, main=True),
+        tree(D + "/ledger-api/.worktrees/rate-limit-headers", "rate-limit-headers", 1_500_000_000, 900, [("node_modules", 1_400_000_000)], 0, 2,
+             task=True, sessions=[t("Return Retry-After on 429", "Отдавать Retry-After при 429")]),
+        tree(D + "/ledger-api/.claude/worktrees/csv-export", "worktree-csv-export", 1_600_000_000, 9 * 86400,
+             [("node_modules", 1_400_000_000), ("dist", 80_000_000)]),
+        tree(H + "/.codex/worktrees/7c1e/ledger-api", "codex/fix-ledger-locks", 210_000_000, 4 * 86400, [("dist", 60_000_000)], 5, 1),
+        tree(D + "/ledger-api-build", None, 1_700_000_000, 6 * 3600, [("node_modules", 1_400_000_000)], keep=True)]}
     notes = [(NOW - 8 * 60, "ledger-api", "Heads up", 1,
               t("The new retry test waits for real seconds between tries, so the suite gets slower with every retry case.",
                 "Новый тест повторов ждет настоящие секунды между попытками, и с каждым таким случаем набор тестов идет дольше.")),
@@ -461,7 +475,8 @@ def build(out):
                        ("app-state-search.json", search), ("app-state-usage.json", usage),
                        ("app-state-traffic.json", traffic), ("app-state-claude-limits.json", limits),
                        ("app-state-project.json", project), ("pr.json", pulls), ("app-state-headsup.json", headsup),
-                       ("app-state-doctor.json", doctor), ("app-state-skills.json", skills), ("sessions-clean.json", clean)):
+                       ("app-state-doctor.json", doctor), ("app-state-skills.json", skills), ("sessions-clean.json", clean),
+                       ("parallel-list.json", trees)):
         with open(os.path.join(out, name), "w") as f:
             json.dump(data, f, indent=1, ensure_ascii=False)
     folder = os.path.join(out, "diffs")

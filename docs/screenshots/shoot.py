@@ -24,7 +24,7 @@ SCENES = {"main": ("main", 7), "subtasks": ("main", 8), "new-session": ("sheet",
           "command-running": ("settings", 10), "command-done": ("settings", 10), "command-failed": ("settings", 10),
           "proxy-change": ("settings", 10), "proxy-add": ("settings", 10), "proxy-edit": ("settings", 10),
           "sessions-clean": ("settings", 10), "agent-updates": ("sheet", 8), "agent-updates-progress": ("sheet", 8), "headsup-session": ("main", 9), "headsup-detail": ("main", 9),
-          "telegram-token": ("settings", 10), "telegram-wait": ("settings", 10), "telegram-shared": ("settings", 10), "busy-folder": ("main", 8), "busy-folder-narrow": ("main", 8)}
+          "telegram-token": ("settings", 10), "telegram-wait": ("settings", 10), "telegram-shared": ("settings", 10), "busy-folder": ("main", 8), "busy-folder-narrow": ("main", 8), "worktrees": ("main", 9), "worktrees-narrow": ("main", 9)}
 # сцены, которые показывает README
 README_SCENES = ["subtasks", "palette", "new-session", "project", "headsup-session", "settings", "browser-start",
                  "settings-usage", "settings-remote", "settings-agents", "remote-mac"]

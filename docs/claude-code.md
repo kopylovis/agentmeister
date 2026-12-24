@@ -127,6 +127,31 @@ If CI fails, the PR and the worktree stay, and the failing checks are listed. Fi
 `parallel pr` again. `--no-merge` only pushes and opens the PR. In Claude Code the same is `parallel_finish` with
 `action: "pr"`.
 
+### Every working copy of the project
+
+Copies of a project come from different places: `/parallel`, `claude --worktree`, subagents, Codex, your own
+`git worktree add`. Each one takes space, and its branch can't be checked out in another folder. The project's screen
+lists them all under **Working copies**, with the size, the last change, uncommitted files, whether the branch is merged
+and which session is open there. In a terminal:
+
+```
+agentmeister parallel list --all              every working copy, --json for programs
+agentmeister parallel remove <branch or path> remove one copy
+agentmeister parallel clean <branch or path>  delete its build files
+agentmeister parallel keep <branch or path>   mark it "don't touch", --off clears the mark
+```
+
+Copies are removed one at a time. The question names the uncommitted files and the commits that no branch has, because
+they go with the folder. A branch stays, with its commits. Only a `/parallel` branch that is already merged is deleted
+together with its copy. Outside a terminal, a copy with something to lose needs `--force`.
+
+The main folder can't be removed. Neither can a copy with an open session, one that git keeps locked, or one with another
+copy inside. A "don't touch" mark blocks `remove`, `clean`, `merge`, `drop` and `pr`, and a proxied session can't clear
+it.
+
+`clean` deletes only folders with a well-known build name, such as `node_modules`, `build` or `.gradle`, and only when git
+ignores them. `.env` and other ignored files stay.
+
 ## Pull requests and CI checks
 
 When the branch of the open tab has an open pull request, `PR 41` appears next to the branch in the window header, with a

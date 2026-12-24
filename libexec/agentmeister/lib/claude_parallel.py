@@ -261,24 +261,35 @@ def pick(branch, project=None, cwd=None):
     return root, match[0], None
 
 
+def attempt(root, *args):
+    """-> (получилось, что сказал git). Без хуков: уборка идет и вне песочницы, а .git/hooks пишет агент из нее."""
+    r = subprocess.run([*GIT, "-c", "core.hooksPath=/dev/null", "-C", root, *args], capture_output=True, text=True)
+    return r.returncode == 0, " ".join(out_of(r, 300).split())
+
+
+def remove_folder(root, path):
+    """Удалить папку worktree со всем, что в ней. Ответ: почему не вышло, пусто, если вышло."""
+    ok, why = attempt(root, "worktree", "remove", "--force", path)
+    return "" if ok else why
+
+
 def forget_task(root, e, merged_into=None):
     """Убрать worktree, ветку и записи о задаче. Ответ: что осталось и почему, пусто, если убрано все. Записи уходят
     вместе с веткой: у оставшейся задачи должны быть и описание, и исходная ветка.
     merged_into: ветка, в которой уже должны быть все коммиты задачи. git branch -d тут не помощник: у ветки,
-    отправленной на GitHub, он сверяет коммиты с GitHub, а не с тем, куда ее влили."""
-    def attempt(*args):
-        r = subprocess.run([*GIT, "-C", root, *args], capture_output=True, text=True)
-        return r.returncode == 0, " ".join(out_of(r, 300).split())
-
+    отправленной на GitHub, он сверяет коммиты с GitHub, а не с тем, куда ее влили. Перенесенные туда через rebase
+    считаются по содержанию, как в списке копий."""
+    import worktrees
     name, left = e["branch"], []
-    ok, why = attempt("worktree", "remove", "--force", e["path"])
-    if not ok:
+    why = remove_folder(root, e["path"])
+    if why:
         left.append(tr(f"папка {tilde(e['path'])} осталась: {why}", f"the folder {tilde(e['path'])} is still there: {why}"))
-    if merged_into and not attempt("merge-base", "--is-ancestor", f"refs/heads/{name}", f"refs/heads/{merged_into}")[0]:
+    if merged_into and not attempt(root, "merge-base", "--is-ancestor", f"refs/heads/{name}", f"refs/heads/{merged_into}")[0] \
+            and worktrees.unmerged(worktrees.quiet_env(root), root, f"refs/heads/{name}", merged_into) != 0:
         left.append(tr(f"ветка {name} осталась: в ней есть коммиты, которых нет в {merged_into}",
                        f"the branch {name} is still there: it has commits that aren't in {merged_into}"))
         return left
-    ok, why = attempt("branch", "-D", name)
+    ok, why = attempt(root, "branch", "-D", name)
     if not ok:
         left.append(tr(f"ветка {name} осталась: {why}", f"the branch {name} is still there: {why}"))
         return left
@@ -297,6 +308,9 @@ def finish(branch, action, project=None, cwd=None, force=False):
     if e["running"]:
         return tr(f"В {tilde(e['path'])} ещё работает Claude — сначала закрой его.",
                   f"Claude is still running in {tilde(e['path'])}. Close it first."), True
+    import worktrees
+    if worktrees.marked(e["path"]):
+        return worktrees.marked(e["path"]), True
     if action == "drop" and not force and (e["dirty"] != 0 or e["ahead"] != "0"):
         ahead, dirty = counted(e["ahead"]), counted(e["dirty"])
         return tr(f"В {e['branch']} есть работа: незакоммичено файлов {dirty}, коммитов не влито в {e['base']}: "
@@ -439,6 +453,9 @@ def pr(branch, project=None, cwd=None, merge=True, log=None):
     if e["running"]:
         return tr(f"В {tilde(path)} ещё работает Claude — сначала закрой его.",
                   f"Claude is still running in {tilde(path)}. Close it first."), True
+    import worktrees
+    if merge and worktrees.marked(path):
+        return worktrees.marked(path), True
     if e["dirty"] != 0:
         return tr(f"В worktree незакоммичено файлов: {counted(e['dirty'])}. Сначала закоммить их там.",
                   f"Uncommitted files in the worktree: {counted(e['dirty'])}. Commit them there first."), True
@@ -506,6 +523,8 @@ def pr(branch, project=None, cwd=None, merge=True, log=None):
     keep = []
     if running_in(path):
         keep.append(tr("там снова работает Claude", "Claude is running there again"))
+    if worktrees.marked(path):
+        keep.append(tr("папка отмечена «не трогать»", "the folder is marked \"don't touch\""))
     dirty = uncommitted(path)
     if dirty != 0:
         keep.append(tr(f"незакоммичено файлов: {counted(dirty)}", f"uncommitted files: {counted(dirty)}"))
@@ -615,6 +634,16 @@ def main():
                  "                         only the branch and worktree, JSON answer: this is how the Agentmeister app opens a tab"))
         print(tr("agentmeister parallel list           параллельные задачи этого проекта",
                  "agentmeister parallel list            parallel tasks of this project"))
+        print(tr("agentmeister parallel list --all     все рабочие копии проекта, чьи бы они ни были: размер, незакоммиченное, сессии",
+                 "agentmeister parallel list --all      every working copy of the project, whoever made it: size, uncommitted, sessions"))
+        print(tr("agentmeister parallel remove <ветка или путь>",
+                 "agentmeister parallel remove <branch or path>"))
+        print(tr("                         убрать одну рабочую копию: сначала скажет, что пропадет; с открытой сессией откажется",
+                 "                         remove one working copy: says first what would be lost, refuses while a session is open"))
+        print(tr("agentmeister parallel clean <ветка или путь>   удалить в копии файлы сборки, которых нет в git",
+                 "agentmeister parallel clean <branch or path>   delete the copy's build files that git doesn't keep"))
+        print(tr("agentmeister parallel keep <ветка или путь> [--off]   отметить копию «не трогать» или снять отметку",
+                 "agentmeister parallel keep <branch or path> [--off]   mark a copy \"don't touch\" or clear the mark"))
         print(tr("agentmeister parallel merge <ветка>  влить в исходную ветку (без пуша) и убрать worktree",
                  "agentmeister parallel merge <branch>  merge into the source branch (no push) and remove the worktree"))
         print(tr("agentmeister parallel drop <ветка> [--force]", "agentmeister parallel drop <branch> [--force]"))
@@ -629,27 +658,48 @@ def main():
                  f"Worktrees live in {wt}/<project>/. In Claude Code: /parallel."))
         return 0 if args else 2
     opts = {}
-    rest = []
+    rest, words = [], []  # words: задача целиком. Ключи рабочих копий в ней обычные слова, "--json" из нее не пропадет
     i = 0
     while i < len(args):
+        copies = rest[:1] in (["list"], ["remove"], ["clean"], ["keep"])
         if args[i] in ("-p", "-b", "--permission-mode", "--fork-sid") and i + 1 < len(args):
             opts[args[i]] = args[i + 1]
             i += 2
             continue
         if args[i] in ("-n", "-k", "--no-rc", "--no-merge", "--fork", "--force", "--prepare"):
             opts[args[i]] = True
+        elif copies and args[i] == "--seen" and i + 1 < len(args):
+            opts[args[i]] = args[i + 1]
+            words += args[i:i + 2]
+            i += 1
         else:
-            rest.append(args[i])
+            words.append(args[i])
+            if copies and args[i] in ("--all", "--json", "--sizes", "--off", "-y"):
+                opts[args[i]] = True
+            else:
+                rest.append(args[i])
         i += 1
     if opts.get("--prepare"):
-        job, err = prepare(" ".join(rest), opts.get("-p"), opts.get("-b"), sid=opts.get("--fork-sid"))
+        job, err = prepare(" ".join(words), opts.get("-p"), opts.get("-b"), sid=opts.get("--fork-sid"))
         if job:
             import claude_open
             if claude_open.trusted(job["root"]):
                 claude_open.trust(job["path"])  # корень проекта доверенный, значит и его worktree
         print(json.dumps(job or {"error": err}, ensure_ascii=False))
         return 0  # ошибка внутри JSON: приложение читает ее и показывает как есть
-    if rest[:1] == ["list"]:
+    if rest[:1] == ["list"] and opts.get("--all"):
+        import worktrees
+        text, bad = worktrees.show(opts.get("-p"), as_json=bool(opts.get("--json")), sizes=bool(opts.get("--sizes")))
+    elif rest[:1] in (["remove"], ["clean"], ["keep"]) and len(rest) == 2:
+        import worktrees
+        if rest[0] == "remove":
+            text, bad = worktrees.remove(rest[1], opts.get("-p"), force=bool(opts.get("--force")), yes=bool(opts.get("-y")),
+                                         seen=worktrees.seen_counts(opts.get("--seen")))
+        elif rest[0] == "clean":
+            text, bad = worktrees.clean(rest[1], opts.get("-p"), yes=bool(opts.get("-y")))
+        else:
+            text, bad = worktrees.keep(rest[1], opts.get("-p"), on=not opts.get("--off"))
+    elif rest[:1] == ["list"]:
         text, bad = listing(opts.get("-p"))
     elif rest[:1] in (["merge"], ["drop"]) and len(rest) == 2:
         text, bad = finish(rest[1], rest[0], opts.get("-p"), force=bool(opts.get("--force")))
@@ -657,7 +707,7 @@ def main():
         text, bad = pr(rest[1], opts.get("-p"), merge=not opts.get("--no-merge"), log=lambda t: print(t, flush=True))
     else:
         from mnrhlib import CM
-        text, bad = start(" ".join(rest), opts.get("-p"), opts.get("-b"), "normal" if opts.get("-n") else "caffeinate" if opts.get("-k") else None,
+        text, bad = start(" ".join(words), opts.get("-p"), opts.get("-b"), "normal" if opts.get("-n") else "caffeinate" if opts.get("-k") else None,
                           cm=CM, permission=opts.get("--permission-mode"), rc=False if opts.get("--no-rc") else None,
                           fork=bool(opts.get("--fork")))
     print(text)
