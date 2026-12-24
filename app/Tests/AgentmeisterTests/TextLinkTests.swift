@@ -28,3 +28,27 @@ import Testing
         #expect(q.text.contains(url.absoluteString) && q.title.contains("Terminal") && q.destructive)
     }
 }
+
+/// Ссылка из отчета идет туда же, куда ссылка из терминала той же вкладки, а не через каскад этого Mac.
+@Test func aLinkFromAReportTakesTheRouteOfItsTab() throws {
+    let proxy = try JSONDecoder().decode(AppState.Proxy.self, from: Data(#"""
+    {"configured": true, "port": 17890, "subscriptions": [{"name": "work", "port": 17891}]}
+    """#.utf8))
+    #expect(TextOrigin.here.port(proxy) == (true, nil))
+    #expect(TextOrigin.tab(subscription: nil).port(proxy) == (true, 17890))
+    #expect(TextOrigin.tab(subscription: "work").port(proxy) == (true, 17891))
+    #expect(TextOrigin.tab(subscription: "gone").port(proxy).open == false)
+    #expect(LaunchSpec(projectName: "p", projectPath: "/tmp", subscription: "work").textOrigin == .tab(subscription: "work"))
+    #expect(LaunchSpec(projectName: "p", projectPath: "/tmp", direct: true).textOrigin == .here)
+
+    let mac = RemoteMac(name: "Mac mini", relay: "https://relay.example", mailbox: "one", macKey: "k", token: "t", phoneId: "p",
+                        pairedAt: 1, key: .init(kind: "enclave", data: "d"))
+    var tab = RemoteTab(id: "a", title: "t", project: "p", agent: "claude", status: "idle", direct: false, strict: false, readOnly: false)
+    tab.subscription = "work"
+    #expect(tab.origin(mac) == .mac(mac, via: "work"))
+    tab.cascade = true
+    #expect(tab.origin(mac) == .mac(mac, via: ""))
+    // файл из текста того Mac лежит там: здесь по такому пути может быть другой
+    #expect(!tab.origin(mac).isHere && TextOrigin.tab(subscription: nil).isHere)
+    #expect(TextLink(URL(string: "file:///tmp/a.md")!, here: false, exists: { _ in true }) == TextLink.none)
+}

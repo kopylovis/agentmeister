@@ -5,6 +5,7 @@ import SwiftUI
 struct MarkdownPreview: View {
     let text: String
     let l: L
+    @Environment(\.textOrigin) private var origin
     /// Разобранный текст. Nil, пока первый разбор не закончился.
     @State private var parsed: [Block]?
 
@@ -36,7 +37,7 @@ struct MarkdownPreview: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .textSelection(.enabled)
             // во вставке ссылка бывает из чужого текста
-            .environment(\.openURL, TextLink.action)
+            .environment(\.openURL, origin.action)
         }
         .background(Color(nsColor: .textBackgroundColor))
         .foregroundStyle(Ink.text)

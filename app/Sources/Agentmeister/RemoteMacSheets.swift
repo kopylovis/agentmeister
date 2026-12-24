@@ -618,6 +618,8 @@ struct RemoteMacSheets: ViewModifier {
                    isPresented: Binding(get: { mode.failure != nil && ui.news.isEmpty }, set: { if !$0 { mode.failure = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(mode.failure.map { RemoteMacText.refusal($0, l) } ?? "") }
+            // текст в окне и листах с того Mac: ссылки открывает его proxy, вкладка потом уточняет свою подписку
+            .environment(\.textOrigin, mode.session.map { .mac($0.mac, via: "") } ?? .here)
     }
 
     private var restartText: String {

@@ -17,7 +17,8 @@ enum TextLink: Equatable {
     /// Адрес длиннее в вопросе не прочитать.
     static let maxLength = 1000
 
-    init(_ url: URL, exists: (String) -> Bool = FileManager.default.fileExists(atPath:)) {
+    /// here: текст с этого Mac. Файл из текста другого Mac лежит там, а здесь по тому же пути может быть чужой.
+    init(_ url: URL, here: Bool = true, exists: (String) -> Bool = FileManager.default.fileExists(atPath:)) {
         guard let scheme = url.scheme?.lowercased() else { self = .none; return }
         switch scheme {
         case "http", "https": self = .web(url)
@@ -25,7 +26,7 @@ enum TextLink: Equatable {
             // file://сервер/папка это чужой диск, а не файл этого Mac
             let local = url.host.map { $0.isEmpty || $0.lowercased() == "localhost" } ?? true
             let file = URL(fileURLWithPath: url.path)
-            self = local && !url.path.isEmpty && exists(file.path) ? .reveal(file) : .none
+            self = here && local && !url.path.isEmpty && exists(file.path) ? .reveal(file) : .none
         default:
             // в вопросе должен быть виден весь адрес
             let shown = url.absoluteString.unicodeScalars
@@ -41,15 +42,6 @@ enum TextLink: Equatable {
                  button: l.t("Открыть", "Open"), destructive: true)
     }
 
-    /// Для текста, который рисует не MarkdownText: .environment(\.openURL, TextLink.action). Без этого SwiftUI отдает
-    /// адрес системе как есть.
-    @MainActor static var action: OpenURLAction {
-        OpenURLAction { url in
-            TextLink(url).open { LinkOpener.open($0, place: BrowserSettings.linkPlace, window: NSApp.keyWindow) }
-            return .handled
-        }
-    }
-
     @MainActor func open(web: (URL) -> Void) {
         switch self {
         case .web(let url): web(url)
@@ -63,4 +55,61 @@ enum TextLink: Equatable {
         case .none: NSSound.beep()
         }
     }
+}
+
+/// Откуда текст: через какой выход открывать страницы из него. Его ставит вид, который показывает чужой текст, поэтому
+/// ссылка из отчета идет тем же путем, что ссылка из терминала той же вкладки. Значение, а не замыкание: замыкания
+/// SwiftUI не сравнивает и перерисовывал бы текст при каждом обновлении окна.
+enum TextOrigin: Equatable {
+    /// Этот Mac без вкладки: превью сессии. Каскад.
+    case here
+    /// Своя вкладка через proxy и ее подписка, nil каскад.
+    case tab(subscription: String?)
+    /// Другой Mac. via подписка того Mac, "" каскад.
+    case mac(RemoteMac, via: String)
+
+    var isHere: Bool { if case .mac = self { false } else { true } }
+
+    /// Порт для страницы на этом Mac: nil у каскада по умолчанию. Подписки вкладки больше нет, и страница не
+    /// открывается: через другую ее пускать нельзя.
+    func port(_ proxy: AppState.Proxy?) -> (open: Bool, port: Int?) {
+        guard case .tab(let subscription) = self, let proxy else { return (true, nil) }
+        let port = proxy.port(for: subscription)
+        return (port != nil, port)
+    }
+
+    /// Для вида с таким текстом: .environment(\.openURL, origin.action). Без этого SwiftUI отдает адрес системе как есть.
+    @MainActor var action: OpenURLAction {
+        OpenURLAction { url in
+            open(url)
+            return .handled
+        }
+    }
+
+    @MainActor func open(_ url: URL) {
+        TextLink(url, here: isHere).open { page in
+            switch self {
+            case .mac(let mac, let via):
+                if RemoteLinks.web(page.absoluteString) != nil { ProxyBrowser.shared.open(page, via: via, mac: mac) }
+            case .here:
+                LinkOpener.open(page, place: BrowserSettings.linkPlace, window: NSApp.keyWindow)
+            case .tab(let subscription):
+                let exit = port(Backend.main?.state.proxy)
+                guard exit.open else { return NSSound.beep() }
+                LinkOpener.open(page, place: BrowserSettings.linkPlace, window: NSApp.keyWindow, port: exit.port, via: subscription)
+            }
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var textOrigin = TextOrigin.here
+}
+
+extension LaunchSpec {
+    var textOrigin: TextOrigin { proxied ? .tab(subscription: subscription) : .here }
+}
+
+extension RemoteTab {
+    func origin(_ mac: RemoteMac) -> TextOrigin { .mac(mac, via: browserVia) }
 }

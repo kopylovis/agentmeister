@@ -79,6 +79,8 @@ struct SubtaskRow: View {
         }
         .sheet(item: $shellSheet) { shell in ShellSheet(shell: shell, l: l) { remove(shell: shell.id) } }
         .sheet(item: $agentSheet) { agent in SubAgentSheet(agent: agent, l: l) }
+        // ссылки из отчетов идут через подписку вкладки, как из ее терминала
+        .environment(\.textOrigin, root.spec.textOrigin)
     }
 
     private var lane: some View {
