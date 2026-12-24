@@ -2399,23 +2399,26 @@ private final class EchoWeb: RemoteWebSource {
     #expect(events.count == 3 && events.last == .closed)
 }
 
-/// mihomo, который на CONNECT отвечает согласием, а на запрос страницей.
+/// mihomo, который на CONNECT отвечает согласием, а на запрос страницей. Адрес /slow молчит: переход туда успевают остановить.
 @MainActor
 private final class PageWeb: RemoteWebSource {
     final class Stream: RemoteWebStream {
         var onData: (Data) -> Void = { _ in }
         var got = ""
-        let page: String, moves: [String: String]
-        init(_ page: String, _ moves: [String: String]) { (self.page, self.moves) = (page, moves) }
+        let page: String
+        /// Перенаправления на миг ответа: WebKit держит соединение открытым и шлет в него запрос позже.
+        let moves: () -> [String: String]
+        init(_ page: String, _ moves: @escaping () -> [String: String]) { (self.page, self.moves) = (page, moves) }
         func pause(_ on: Bool) {}
         func send(_ data: Data, sent: @escaping @MainActor () -> Void) {
             sent()
             got += String(decoding: data, as: UTF8.self)
             guard got.hasSuffix("\r\n\r\n") else { return }
             if got.hasPrefix("CONNECT"), !got.contains("GET ") { return onData(Data("HTTP/1.1 200 OK\r\n\r\n".utf8)) }
-            if let to = got.components(separatedBy: "GET ").last?.split(separator: " ").first.flatMap({ moves[String($0)] }) {
+            if let to = got.components(separatedBy: "GET ").last?.split(separator: " ").first.flatMap({ moves()[String($0)] }) {
                 return onData(Data("HTTP/1.1 302 Found\r\nLocation: \(to)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
             }
+            if got.contains("GET /slow ") { return }
             let page = self.page
             onData(Data("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n\(page)".utf8))
         }
@@ -2428,7 +2431,7 @@ private final class PageWeb: RemoteWebSource {
     func asked(_ host: String) -> Bool { streams.contains { $0.got.hasPrefix("CONNECT \(host):") } }
     func webRoute(via: String?) -> Result<RemoteWebRoute, RemoteRefusal> { .success(RemoteWebRoute(port: 1, zone: "Asia/Almaty", language: nil, exit: "KZ")) }
     func connect(port: Int, onData: @escaping (Data) -> Void, onClose: @escaping () -> Void) -> RemoteWebStream {
-        let s = Stream(page, moves)
+        let s = Stream(page) { [weak self] in self?.moves ?? [:] }
         s.onData = onData
         streams.append(s)
         return s
