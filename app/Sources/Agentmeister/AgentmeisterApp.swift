@@ -491,7 +491,7 @@ struct AppCommands: Commands {
                 .shortcut(.sidebar)
             Button(l.inspector) { if !mode.run(.inspector) { ui.showInspector.toggle() } }
                 .shortcut(.inspector)
-                .disabled(mode.disabled(.inspector))
+                .disabled(mode.disabled(.inspector) || ui.inspectorRoom != .fits)
         }
         CommandGroup(replacing: .help) {
             Button(l.t("Что нового", "What's New")) {

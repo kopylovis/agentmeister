@@ -2,6 +2,39 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Какие карточки помещаются в окно такой ширины. Сначала прячется панель сессии, потом проекты сворачиваются в рельсу.
+struct CardsFit: Equatable {
+    /// Есть ли место панели сессии, а если нет, что для нее сделать.
+    enum Room {
+        case fits, collapseProjects, widen
+
+        /// Подсказка на кнопке панели, пока та не помещается.
+        func hint(_ l: L) -> String? {
+            switch self {
+            case .fits: nil
+            case .collapseProjects: l.t("Панель сессии не помещается: расширь окно или сверни проекты",
+                                        "The session panel doesn't fit: widen the window or collapse the projects")
+            case .widen: l.t("Панель сессии не помещается: расширь окно", "The session panel doesn't fit: widen the window")
+            }
+        }
+    }
+
+    let room: Room
+    let inspector: Bool
+    let sidebar: Bool
+
+    init(width: Double, sidebarWidth: Double, inspectorWidth: Double, wantSidebar: Bool, wantInspector: Bool) {
+        typealias Cards = CardsLayout<EmptyView>
+        let full = width - Cards.gap * 2
+        let main = Cards.mainMin + Cards.gap
+        let withRail = full >= Cards.railWidth + main + Cards.gap + inspectorWidth
+        let withProjects = full >= sidebarWidth + main + Cards.gap + inspectorWidth
+        room = (wantSidebar ? withProjects : withRail) ? .fits : wantSidebar && withRail ? .collapseProjects : .widen
+        inspector = wantInspector && room == .fits
+        sidebar = wantSidebar && full >= sidebarWidth + main
+    }
+}
+
 /// Раскладка главного окна по макету: три стеклянные карточки с зазором 8. Слева проекты (сворачиваются в рельсу),
 /// посередине шапка, вкладки и терминал, справа панель сессии (прячется). Ширины тянутся мышью и запоминаются.
 /// В узком окне сначала прячется панель сессии, потом проекты сворачиваются в рельсу.
@@ -24,14 +57,9 @@ struct CardsLayout<Main: View>: View {
 
     var body: some View {
         GeometryReader { geo in
-            let full = geo.size.width - Self.gap * 2
-            // сколько помещается: сначала уходит панель сессии, потом проекты в рельсу
-            let wantInspector = ui.showInspector
-            let wantSidebar = !ui.sidebarCollapsed
-            let fitsAll = full >= sidebarWidth + Self.mainMin + inspectorWidth + Self.gap * 2
-            let fitsSidebar = full >= sidebarWidth + Self.mainMin + Self.gap
-            let showInspector = wantInspector && (fitsAll || (!wantSidebar && full >= Self.railWidth + Self.mainMin + inspectorWidth + Self.gap * 2))
-            let showSidebar = wantSidebar && (showInspector ? fitsAll : fitsSidebar)
+            let fit = CardsFit(width: geo.size.width, sidebarWidth: sidebarWidth, inspectorWidth: inspectorWidth,
+                               wantSidebar: !ui.sidebarCollapsed, wantInspector: ui.showInspector)
+            let (showSidebar, showInspector) = (fit.sidebar, fit.inspector)
             HStack(spacing: 0) {
                 // обе панели живут все время, переключается только видимость: при пересоздании панели размытие
                 // под ее барами пропадало. Прозрачность меняется сразу, анимируется только ширина карточки.
@@ -81,6 +109,7 @@ struct CardsLayout<Main: View>: View {
             .padding(Self.gap)
             .animation(.snappy(duration: 0.25), value: showSidebar)
             .animation(.snappy(duration: 0.25), value: showInspector)
+            .onChange(of: fit.room, initial: true) { if ui.inspectorRoom != fit.room { ui.inspectorRoom = fit.room } }
         }
     }
 }
@@ -219,7 +248,11 @@ struct MainHeader: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.hoverCapsule())
-                .shortcutHelp(l.t("Показать или скрыть панель сессии", "Show or hide the session panel"), .inspector)
+                // места под панель нет: раньше кнопка молча меняла настройку, и панель выскакивала, когда окно растянут
+                .disabled(ui.inspectorRoom != .fits)
+                .opacity(ui.inspectorRoom == .fits ? 1 : 0.35)
+                .shortcutHelp(ui.inspectorRoom.hint(l) ?? l.t("Показать или скрыть панель сессии", "Show or hide the session panel"), .inspector)
+                .accessibilityHint(ui.inspectorRoom.hint(l) ?? "")
                 .accessibilityLabel(l.t("Показать или скрыть панель сессии", "Show or hide the session panel"))
             }
             .padding(3)
