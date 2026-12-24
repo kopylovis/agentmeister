@@ -45,6 +45,13 @@ final class RemoteBridge: ObservableObject {
 
     func hidden(_ id: UUID) -> Bool { hiddenTabs.contains(id.uuidString) }
 
+    /// Скрыта ли переписка. Ничего не записывает, поэтому можно спрашивать и из body.
+    func hidden(session: String) -> Bool {
+        var next = hiding
+        next.sync(Self.openTabs)
+        return next.sessions[session] != nil
+    }
+
     func setHidden(_ id: UUID, _ on: Bool) {
         var next = hiding
         next.set(id.uuidString, on, open: Self.openTabs)

@@ -105,6 +105,8 @@ struct L {
         t("После подтверждения Claude получит контекст Codex и откроется в той же папке с тем же маршрутом.",
           "After confirmation, Claude will receive the Codex context and use the same folder and network route.")
     }
+    var moveToCodex: String { t("Продолжить в Codex…", "Continue in Codex…") }
+    var moveToCodexHint: String { t("выжимка разговора уйдет в OpenAI", "a digest of the conversation goes to OpenAI") }
     var slim: String { t("Сжать", "Slim") }
     var rename: String { t("Переименовать", "Rename") }
     var forget: String { t("Забыть", "Forget") }

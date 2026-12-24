@@ -72,6 +72,7 @@ agentmeister review         a second agent reviews the uncommitted changes; --ag
 agentmeister release-notes  material for "What's new" in a release
 agentmeister shot [app]     screenshot of an app window
 agentmeister codex-context  read Codex sessions, instructions and memory (codex-context -h)
+agentmeister claude-context  list Claude Code sessions, digest of one for another agent (claude-context -h)
 
 # Install
 agentmeister setup          commands, hooks, MCP server, zsh hook, promptsill; --path checks a new terminal

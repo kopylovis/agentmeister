@@ -598,6 +598,12 @@ struct TabMenu: View {
             }
             .disabled(tab.sessionId == nil)
         }
+        if workspace.movesToCodex(tab, state: backend.state) {
+            Button { workspace.moveToCodex(tab, state: backend.state) } label: {
+                Text(l.moveToCodex)
+                Text(l.moveToCodexHint)
+            }
+        }
         if let sid = tab.sessionId {
             Button(l.t("Скопировать id сессии", "Copy session id")) {
                 NSPasteboard.general.clearContents()

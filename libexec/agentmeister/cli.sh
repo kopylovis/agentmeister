@@ -109,6 +109,7 @@ Session proxy
 
 Project tools (Claude also calls them on its own)
   agentmeister codex-context       read Codex sessions, instructions and memory (codex-context -h)
+  agentmeister claude-context      digest of a Claude Code session to continue it in Codex (claude-context -h)
   agentmeister brief               where we left off: git, last session, backlog (/where)
   agentmeister todo                project backlog across sessions; start <N> opens a session (/todo, todo -h)
   agentmeister parallel "<…>"      task in its own branch and worktree, in a second window (/parallel)
@@ -192,6 +193,7 @@ EOF
 
 Инструменты проекта (Claude зовет их и сам)
   agentmeister codex-context       читать сессии, инструкции и память Codex (codex-context -h)
+  agentmeister claude-context      выжимка сессии Claude Code, чтобы продолжить ее в Codex (claude-context -h)
   agentmeister brief               где мы остановились: git, прошлая сессия, бэклог (/where)
   agentmeister todo                бэклог проекта между сессиями; start <N> начнет задачу (/todo, todo -h)
   agentmeister parallel "<…>"      задача в своей ветке и worktree, во втором окне (/parallel)
@@ -296,6 +298,7 @@ case "${1:-}" in
   usage) shift; exec /usr/bin/python3 "$(dirname "$MENU")/claude_usage.py" "$@" ;;
   headsup) shift; exec /usr/bin/python3 "$LIB/headsup.py" "$@" ;;
   codex-context) shift; exec /usr/bin/python3 "$LIB/codex_context.py" "$@" ;;
+  claude-context) shift; exec /usr/bin/python3 "$LIB/claude_context.py" "$@" ;;
   brief) exec /usr/bin/python3 "$(dirname "$MENU")/claude_brief.py" "$@" ;;
   ps) shift; exec /usr/bin/python3 "$(dirname "$MENU")/claude_live.py" ps "$@" ;;
   app-state) shift; exec /usr/bin/python3 "$LIB/app_state.py" "$@" ;;

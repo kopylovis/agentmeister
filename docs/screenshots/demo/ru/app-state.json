@@ -15,6 +15,7 @@
  },
  "generatedAt": 1797981918.155357,
  "errors": {},
+ "claudeContext": true,
  "projects": [
   {
    "name": "atlas-web",

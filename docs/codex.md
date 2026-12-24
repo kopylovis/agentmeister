@@ -98,6 +98,23 @@ instructions and selected Markdown notes in Codex memory. Imported text becomes 
 From a shell, use `agentmeister codex-context sessions`, then `agentmeister codex-context read <UUID>`. Use
 `instructions` for project rules, `memories` to list notes, and `memory <name>` to read one.
 
+## Claude Code conversations in Codex
+
+**Continue in Codex…** is in the tab menu of a Claude Code tab and in the session library when Codex is installed. It
+always asks first, because the conversation goes to another provider, OpenAI. The question shows the route and the working
+folder. From a tab, Codex inherits both. From the library it uses its own default route, and with **Ask every time** on you
+choose the route in the next window. The Claude Code session stays as it was.
+
+Codex opens in a new tab with a digest as its first request, not with the whole session: the last summary (from `/compact`),
+the plan, the list of changed files and the last messages, up to 16,000 characters. Tool output and Claude's reasoning are
+left out. The digest is not saved to a file. Codex compares it with the working copy, says what is left and waits for you.
+
+There is no such item for a session without an answer, a session started with `-i` (Claude Code doesn't save it), and a tab
+or conversation you hid from the phone.
+
+From a shell, `agentmeister claude-context sessions` lists the Claude Code sessions of the current folder and
+`agentmeister claude-context read <UUID>` prints the digest. These commands don't know what is hidden from the phone.
+
 ## Antigravity
 
 `agentmeister --harness agy setup` adds the humanize, translate, guard and notify hooks to

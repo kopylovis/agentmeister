@@ -72,6 +72,14 @@ struct MainView: View {
                 for tab in Set([workspace.current, workspace.tabs.last { $0.spec.agent == .claude && !$0.spec.terminal }].compactMap(\.self)) {
                     tab.sleep()
                 }
+            case "to-codex":
+                // окном, а не диалогом: диалог остановил бы сцену, и снимок его не нашел бы
+                if let tab = workspace.current {
+                    let panel = QuestionPanel(ClaudeTransfer.tab.question(ClaudeTransfer.destination(tab.spec),
+                                                                          title: TerminalTab.splitTitle(tab.title).name, state: backend.state))
+                    panel.level = .normal
+                    panel.show()
+                }
             case "palette":
                 ui.showPalette = true
             case let scene where scene.hasPrefix("host-run"):
