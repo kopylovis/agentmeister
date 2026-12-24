@@ -39,7 +39,8 @@ agentmeister setup
 The sidebar lists the projects from your folders with their saved sessions, and ⌘K finds any session, action or tool.
 When sessions wait for an answer, the header says how many, and ⌘J goes from one to the next.
 The panel on the right shows the tab's route, git changes and the backlog. From there you can restart the agent in the
-same session, slim the session down or start with an empty context.
+same session, slim the session down or start with an empty context. Notes you leave on the lines of a diff go into the
+agent's input as one prompt.
 
 <table>
   <tr>

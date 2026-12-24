@@ -513,6 +513,34 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         view.pasteText(note.offerText)
     }
 
+    /// Почему текст сейчас не вставить в строку ввода.
+    enum InsertIssue: Equatable {
+        case closed, waiting, notReady
+
+        func text(_ l: L) -> String {
+            switch self {
+            case .closed: l.t("Агент в этой вкладке уже вышел", "The agent in this tab has exited")
+            case .waiting: l.t("Агент ждет ответа на вопрос. Ответь ему и отправь замечания снова",
+                               "The agent is waiting for an answer. Answer it, then send the notes again")
+            case .notReady: l.t("Агент еще не принимает ввод. Подожди и отправь снова", "The agent isn't taking input yet. Wait a moment and send again")
+            }
+        }
+    }
+
+    /// Вставить в строку ввода текст в несколько строк, не отправляя: как вставку из буфера (bracketed paste). Без нее
+    /// каждый перевод строки стал бы Enter, поэтому пока агент ее не включил, не вставляем ничего. Вкладка выходит вперед.
+    func insertText(_ text: String, workspace: Workspace, ui: UIState) -> InsertIssue? {
+        guard running, !closed else { return .closed }
+        guard status != "waiting" else { return .waiting }
+        guard view.terminalInputStateSnapshot()?.bracketedPasteMode == true else { return .notReady }
+        RemoteMacMode.shared.leave()
+        workspace.attend(self, ui: ui)
+        Workspace.bringMainWindowForward()
+        view.window?.makeFirstResponder(view)
+        view.pasteText(text)
+        return nil
+    }
+
     // MARK: Перевод строки ввода (⌘⇧T)
 
     /// Идет перевод строки ввода. Claude Code на это время уходит в редактор и стирает экран, поэтому внутри

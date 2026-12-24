@@ -43,6 +43,8 @@ enum GitChanges {
         // список обновляется каждые 5 секунд, и git не должен при этом брать index.lock у агента
         var env = ProcessInfo.processInfo.environment
         env["GIT_OPTIONAL_LOCKS"] = "0"
+        // имена файлов буквально: "[id].ts" для git еще и маска, в его дифф попал бы и "i.ts"
+        env["GIT_LITERAL_PATHSPECS"] = "1"
         let config = [("core.fsmonitor", "false")] + filters.flatMap { name in
             [("filter.\(name).clean", ""), ("filter.\(name).smudge", ""), ("filter.\(name).process", ""), ("filter.\(name).required", "false")]
         }
@@ -160,8 +162,9 @@ enum GitChanges {
 
     /// Дифф одного файла против HEAD. Новый файл показывается целиком как добавленный.
     static func diff(_ change: GitChange, root: String) -> String {
+        if Demo.active { return Demo.diff(change.path) }
         // "\r\n" в Swift один знак: без замены файл с такими переводами строк не делился бы на строки
-        text(change, root: root).replacingOccurrences(of: "\r\n", with: "\n")
+        return text(change, root: root).replacingOccurrences(of: "\r\n", with: "\n")
     }
 
     private static func text(_ change: GitChange, root: String) -> String {

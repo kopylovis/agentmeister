@@ -1,0 +1,25 @@
+@@ -0,0 +1,24 @@
++# Webhook retries
++
++A webhook goes out again when the partner answers 5xx or
++doesn't answer in time. 4xx means the request is wrong,
++and it isn't repeated.
++
++## Pauses
++
++The first retry waits half a second, then the pause
++doubles up to a minute. There are five attempts.
++
++## After the last attempt
++
++The webhook is parked. The `drain` job tries parked
++webhooks once an hour.
++
++## Idempotency
++
++Every attempt carries the same key, so a partner that
++checks it never books a payment twice.
++
++## Partners
++
++Timeouts and signatures are in `deliver.ts`.

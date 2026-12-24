@@ -276,6 +276,8 @@ struct AgentmeisterApp: App {
                 .environmentObject(backend)
                 .environment(\.appLang, backend.state.lang)
                 .environmentObject(SettingsState.shared)
+                .environmentObject(workspace)
+                .environmentObject(ui)
         }
         .defaultSize(width: 1060, height: 680)
         // привязка только для чтения: MenuBarExtra сам пишет в isInserted при каждом обновлении сцены, запись

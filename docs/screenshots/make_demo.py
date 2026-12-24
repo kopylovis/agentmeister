@@ -440,6 +440,11 @@ def build(out):
                        ("app-state-doctor.json", doctor), ("app-state-skills.json", skills), ("sessions-clean.json", clean)):
         with open(os.path.join(out, name), "w") as f:
             json.dump(data, f, indent=1, ensure_ascii=False)
+    folder = os.path.join(out, "diffs")
+    os.makedirs(folder, exist_ok=True)
+    for path, text in diffs().items():
+        with open(os.path.join(folder, path.replace("/", "-") + ".diff"), "w") as f:
+            f.write(text)
     for theme in PALETTES:
         use(theme)
         for name, text in screens().items():
@@ -449,6 +454,157 @@ def build(out):
                 # у агента курсор стоит в поле ввода, а не под строкой состояния: прячем курсор терминала
                 f.write(text if name.startswith("terminal") else text + E + "?25l")
 
+
+
+def hunk(start, section, body):
+    """Кусок диффа: числа в заголовке считаются по строкам. start это первая строка в старом и новом файле."""
+    lines = body.strip("\n").split("\n")
+    lines = [line or " " for line in lines]
+    old, new = (sum(line[0] in signs for line in lines) for signs in (" -", " +"))
+    return f"@@ -{start[0]},{old} +{start[1]},{new} @@ {section}".rstrip() + "\n" + "\n".join(lines) + "\n"
+
+
+def diffs():
+    """Диффы для сцен changes. Числа строк те же, что в списке файлов (Demo.changes)."""
+    retry = hunk((1, 1), "", """
+ import { deliver } from "./deliver";
+ import { log } from "../log";
++import { backoff } from "../lib/backoff";
+ import type { Webhook } from "./types";
+
+-const DELAYS = [1000, 5000, 30000];
+-
+-function sleep(ms: number) {
+-  return new Promise((resolve) => setTimeout(resolve, ms));
+-}
++const POLICY = { attempts: 5, base: 500, max: 60_000 };
+
+ /** Sends a webhook until the partner answers 2xx. */
+ export async function retry(hook: Webhook) {
+-  let attempt = 0;
+-  while (true) {
+-    try {
+-      const res = await deliver(hook);
+-      if (res.status < 300) {
+-        return res;
+-      }
+-      if (res.status === 429) {
+-        await sleep(60_000);
+-        continue;
+-      }
+-      if (res.status < 500) {
+-        throw new Error(`rejected: ${res.status}`);
+-      }
+-    } catch (e) {
+-      log.warn("webhook failed", e);
+-    }
+-    if (attempt >= DELAYS.length) {
+-      log.error("webhook dropped", hook.id);
+-      return null;
+-    }
+-    await sleep(DELAYS[attempt]);
+-    attempt += 1;
+-  }
++  return backoff(() => deliver(hook), {
++    ...POLICY,
++    retryable: (e) => e.status >= 500 || e.timeout,
++  });
+ }
+""") + hunk((58, 34), "export async function drain(queue: Queue)", """
+   for (const hook of queue.pending()) {
+-    const res = await retry(hook);
+-    if (res === null) {
++    if (!(await retry(hook))) {
+       queue.park(hook);
+     }
+   }
+""")
+    rows = "".join(f"""
++  {name}: {{
++    timeout: {timeout},
++    signature: "{sign}",
++    idempotent: {flag},
++  }},""" for name, timeout, sign, flag in [
+        ("acme", 5000, "hmac-sha256", "true"), ("borealis", 8000, "hmac-sha256", "true"), ("cargo", 5000, "ed25519", "true"),
+        ("delta", 12000, "hmac-sha256", "false"), ("everest", 5000, "ed25519", "true"), ("foxtrot", 5000, "hmac-sha256", "true"),
+        ("granite", 9000, "hmac-sha512", "true"), ("harbor", 5000, "ed25519", "false"), ("indigo", 7000, "hmac-sha256", "true"),
+        ("juniper", 5000, "hmac-sha256", "true"), ("kestrel", 5000, "ed25519", "true"), ("lumen", 15000, "hmac-sha512", "false"),
+        ("meridian", 5000, "hmac-sha256", "true"), ("nimbus", 6000, "ed25519", "true"), ("orchid", 5000, "hmac-sha256", "true"),
+        ("pioneer", 5000, "hmac-sha256", "true"), ("quartz", 8000, "ed25519", "true"), ("ripple", 5000, "hmac-sha256", "true")])
+    deliver = hunk((3, 3), "", """
+ import type { Webhook } from "./types";
+
++/** What each partner accepts. */
++const PARTNERS: Record<string, Partner> = {""" + rows + """
++};
++
+ export async function deliver(hook: Webhook) {
+-  const res = await fetch(hook.url, { method: "POST", body: hook.body });
++  const partner = PARTNERS[hook.partner];
++  return fetch(hook.url, {
++    method: "POST",
++    body: hook.body,
++    signal: AbortSignal.timeout(partner.timeout),
++  });
+-  return res;
+ }
+""")
+    doc = t("""# Webhook retries
+
+A webhook goes out again when the partner answers 5xx or
+doesn't answer in time. 4xx means the request is wrong,
+and it isn't repeated.
+
+## Pauses
+
+The first retry waits half a second, then the pause
+doubles up to a minute. There are five attempts.
+
+## After the last attempt
+
+The webhook is parked. The `drain` job tries parked
+webhooks once an hour.
+
+## Idempotency
+
+Every attempt carries the same key, so a partner that
+checks it never books a payment twice.
+
+## Partners
+
+Timeouts and signatures are in `deliver.ts`.
+""", """# Повторы вебхуков
+
+Вебхук уходит еще раз, если партнер ответил 5xx или не
+ответил вовремя. 4xx значит, что ошибка в самом запросе,
+и его не повторяем.
+
+## Паузы
+
+Первый повтор ждет полсекунды, дальше пауза удваивается
+до минуты. Попыток пять.
+
+## После последней попытки
+
+Вебхук откладывается. Задача `drain` пробует отложенные
+раз в час.
+
+## Идемпотентность
+
+У каждой попытки один ключ, поэтому партнер, который его
+проверяет, не проведет платеж дважды.
+
+## Партнеры
+
+Таймауты и подписи лежат в `deliver.ts`.
+""")
+    found = {"src/webhooks/retry.ts": retry, "src/webhooks/deliver.ts": deliver,
+             "docs/retries.md": hunk((0, 1), "", "\n".join("+" + line for line in doc.strip("\n").split("\n")))}
+    for path, want in (("src/webhooks/retry.ts", (7, 31)), ("src/webhooks/deliver.ts", (100, 2)), ("docs/retries.md", (24, 0))):
+        lines = found[path].split("\n")
+        got = tuple(sum(line.startswith(sign) for line in lines) for sign in "+-")
+        assert got == want, f"{path}: {got}, а в Demo.changes {want}"
+    return found
 
 
 def usage_demo():

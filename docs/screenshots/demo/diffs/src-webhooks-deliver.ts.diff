@@ -1,0 +1,107 @@
+@@ -3,6 +3,104 @@
+ import type { Webhook } from "./types";
+ 
++/** What each partner accepts. */
++const PARTNERS: Record<string, Partner> = {
++  acme: {
++    timeout: 5000,
++    signature: "hmac-sha256",
++    idempotent: true,
++  },
++  borealis: {
++    timeout: 8000,
++    signature: "hmac-sha256",
++    idempotent: true,
++  },
++  cargo: {
++    timeout: 5000,
++    signature: "ed25519",
++    idempotent: true,
++  },
++  delta: {
++    timeout: 12000,
++    signature: "hmac-sha256",
++    idempotent: false,
++  },
++  everest: {
++    timeout: 5000,
++    signature: "ed25519",
++    idempotent: true,
++  },
++  foxtrot: {
++    timeout: 5000,
++    signature: "hmac-sha256",
++    idempotent: true,
++  },
++  granite: {
++    timeout: 9000,
++    signature: "hmac-sha512",
++    idempotent: true,
++  },
++  harbor: {
++    timeout: 5000,
++    signature: "ed25519",
++    idempotent: false,
++  },
++  indigo: {
++    timeout: 7000,
++    signature: "hmac-sha256",
++    idempotent: true,
++  },
++  juniper: {
++    timeout: 5000,
++    signature: "hmac-sha256",
++    idempotent: true,
++  },
++  kestrel: {
++    timeout: 5000,
++    signature: "ed25519",
++    idempotent: true,
++  },
++  lumen: {
++    timeout: 15000,
++    signature: "hmac-sha512",
++    idempotent: false,
++  },
++  meridian: {
++    timeout: 5000,
++    signature: "hmac-sha256",
++    idempotent: true,
++  },
++  nimbus: {
++    timeout: 6000,
++    signature: "ed25519",
++    idempotent: true,
++  },
++  orchid: {
++    timeout: 5000,
++    signature: "hmac-sha256",
++    idempotent: true,
++  },
++  pioneer: {
++    timeout: 5000,
++    signature: "hmac-sha256",
++    idempotent: true,
++  },
++  quartz: {
++    timeout: 8000,
++    signature: "ed25519",
++    idempotent: true,
++  },
++  ripple: {
++    timeout: 5000,
++    signature: "hmac-sha256",
++    idempotent: true,
++  },
++};
++
+ export async function deliver(hook: Webhook) {
+-  const res = await fetch(hook.url, { method: "POST", body: hook.body });
++  const partner = PARTNERS[hook.partner];
++  return fetch(hook.url, {
++    method: "POST",
++    body: hook.body,
++    signal: AbortSignal.timeout(partner.timeout),
++  });
+-  return res;
+ }

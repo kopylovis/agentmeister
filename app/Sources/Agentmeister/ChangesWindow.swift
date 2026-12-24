@@ -115,6 +115,15 @@ struct ChangesWindow: View {
     @State private var shownLate: Set<String> = []
     /// git не дал снимок: папка не репозиторий. Пустой список тогда не "чистая рабочая копия".
     @State private var notGit = false
+    @ObservedObject private var store = DiffNoteStore.shared
+    /// Замечание, у которого открыто поле.
+    @State private var editing: DiffNote?
+    /// Справа узко: кнопки файла в меню.
+    @State private var narrow = false
+    /// В открытом поле уже есть текст.
+    @State private var typing = false
+    /// Убранные последним нажатием: их еще можно вернуть.
+    @State private var removed: [DiffNote] = []
 
     var l: L { L(lang) }
     private var files: [GitChange] { snapshot?.files ?? [] }
@@ -139,7 +148,7 @@ struct ChangesWindow: View {
                 }
             }
         } detail: {
-            detail
+            detail.onGeometryChange(for: Bool.self) { $0.size.width < 520 } action: { narrow = $0 }
         }
         .navigationTitle(l.t("Изменения", "Changes") + " · " + (root as NSString).lastPathComponent)
         .toolbar {
@@ -147,17 +156,22 @@ struct ChangesWindow: View {
                 Button { step(-1) } label: { Image(systemName: "chevron.up") }
                     .help(l.t("Предыдущий файл", "Previous file"))
                     .keyboardShortcut(.upArrow, modifiers: [.option])
-                    .disabled(files.isEmpty)
+                    // в поле замечания ⌥↑ и ⌥↓ двигают курсор
+                    .disabled(files.isEmpty || editing != nil)
                 Button { step(1) } label: { Image(systemName: "chevron.down") }
                     .help(l.t("Следующий файл", "Next file"))
                     .keyboardShortcut(.downArrow, modifiers: [.option])
-                    .disabled(files.isEmpty)
+                    .disabled(files.isEmpty || editing != nil)
             }
         }
         .background {
-            // Esc закрывает окно, как ⌘W
-            Button("") { dismissWindow() }.keyboardShortcut(.cancelAction).hidden()
+            // Esc закрывает окно, как ⌘W, а с открытым полем замечания само поле
+            Button("") { if editing == nil { dismissWindow() } else { cancelNote() } }.keyboardShortcut(.cancelAction).hidden()
         }
+        .onAppear {
+            if editing == nil, let draft = store.draft(root) { (editing, typing) = (draft, true) }
+        }
+        .onDisappear { store.save() }
         .onChange(of: selection) { if let selection { scrollTarget = selection } }
         .onChange(of: focus.request) { take() }
         .task(id: "\(root)|\(appearsActive)") {
@@ -175,6 +189,10 @@ struct ChangesWindow: View {
     private var detail: some View {
         if snapshot == nil {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if files.isEmpty, !strays.isEmpty {
+            // изменения закоммитили, а замечания остались неотправленными
+            ScrollView { strayNotes.padding(12) }
+                .safeAreaInset(edge: .bottom, spacing: 0) { bar }
         } else if files.isEmpty, notGit {
             ContentUnavailableView(l.t("Это не репозиторий git", "Not a git repository"), systemImage: "questionmark.folder",
                                    description: Text(l.t("Изменения видны в папке под git. Если это репозиторий, git не ответил.",
@@ -186,6 +204,7 @@ struct ChangesWindow: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12, pinnedViews: [.sectionHeaders]) {
+                        if !strays.isEmpty { strayNotes }
                         ForEach(files) { file in
                             Section {
                                 if !viewed.contains(file.path) {
@@ -199,13 +218,108 @@ struct ChangesWindow: View {
                     }
                     .padding(12)
                 }
-                .onChange(of: scrollTarget) {
+                // initial: файл выбрали до того, как пришел первый снимок
+                .onChange(of: scrollTarget, initial: true) { was, _ in
                     guard let target = scrollTarget else { return }
-                    withAnimation(.snappy) { proxy.scrollTo(target, anchor: .top) }
+                    if was == target { proxy.scrollTo(target, anchor: .top) } else { withAnimation(.snappy) { proxy.scrollTo(target, anchor: .top) } }
                     scrollTarget = nil
                 }
             }
             .background(Color(nsColor: .textBackgroundColor).opacity(0.35))
+            .safeAreaInset(edge: .bottom, spacing: 0) { bar }
+        }
+    }
+
+    // MARK: Замечания
+
+    private var notes: [DiffNote] { store.list(root) }
+
+    /// Замечания к файлам, которых в изменениях больше нет. Открытое поле тоже: файл могли закоммитить, пока в нем пишут.
+    private var strays: [DiffNote] {
+        let paths = Set(files.map(\.path)), notes = notes
+        let open = editing.flatMap { note in notes.contains { $0.id == note.id } ? nil : note }
+        return (notes + [open].compactMap(\.self)).filter { !paths.contains($0.file) }
+    }
+
+    private var strayNotes: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionCaption(text: l.t("Этих файлов в изменениях больше нет", "These files are no longer in the changes"))
+            ForEach(strays) { note in
+                if editing?.id == note.id {
+                    DiffNoteEditor(note: note, actions: actions, l: l).id(note.id)
+                } else {
+                    DiffNoteCard(note: note, lost: true, showsFile: true, actions: actions, l: l)
+                }
+            }
+        }
+    }
+
+    private var bar: some View {
+        // новое замечание с набранным текстом тоже отправят, хотя его еще не сохранили
+        let open = editing.map { note in typing && !notes.contains { $0.id == note.id } } == true ? 1 : 0
+        return ChangesBar(root: root, waiting: { ready() }, count: notes.count { !$0.sent } + open, total: notes.count + open,
+                          removable: !removed.isEmpty,
+                          sent: { store.markSent(Set($0.map(\.id)), in: root) },
+                          restore: { store.add(removed, to: root); removed = [] },
+                          clear: {
+                              removed = notes
+                              store.remove(Set(notes.map(\.id)), from: root)
+                              close()
+                          }, l: l)
+    }
+
+    private var actions: DiffNoteActions {
+        DiffNoteActions(open: { note in
+            saveOpen()
+            removed = []
+            (editing, typing) = (note, !note.text.isEmpty)
+        }, typed: { note in
+            store.keepDraft(note, in: root)
+            if typing == note.text.isEmpty { typing.toggle() }
+        }, draft: { note in
+            store.draft(root).flatMap { $0.id == note.id ? $0.text : nil }
+        }, save: { save($0) }, cancel: { cancelNote() }, remove: { note in
+            removed = notes.filter { $0.id == note.id }
+            store.remove([note.id], from: root)
+        })
+    }
+
+    private func close() {
+        editing = nil
+        store.keepDraft(nil, in: root)
+    }
+
+    private func save(_ note: DiffNote) {
+        var note = note
+        note.sent = false
+        store.put(note, in: root)
+        close()
+    }
+
+    /// Открывают другое поле или отправляют: набранное в этом сохраняется, а не пропадает.
+    private func saveOpen() {
+        if let note = store.draft(root), note.id == editing?.id { save(note) } else { close() }
+    }
+
+    /// Замечания, которые уйдут агенту: в порядке файлов и строк, с номерами из нынешнего диффа.
+    private func ready() -> [DiffNote] {
+        saveOpen()
+        let order = Dictionary(files.enumerated().map { ($0.element.path, $0.offset) }, uniquingKeysWith: { a, _ in a })
+        return notes.filter { !$0.sent }.map { DiffNotes.current($0, in: diffs[$0.file]) }
+            .sorted { (order[$0.file] ?? .max, $0.file, $0.new ?? $0.old ?? 0) < (order[$1.file] ?? .max, $1.file, $1.new ?? $1.old ?? 0) }
+    }
+
+    /// Отмена поля. Набранное выбрасывается только после вопроса.
+    private func cancelNote() {
+        guard let editing else { return }
+        // сравниваем с сохраненным: у поля, открытого из черновика, в editing уже сам черновик
+        let saved = notes.first { $0.id == editing.id }?.text ?? ""
+        guard let draft = store.draft(root), draft.id == editing.id, draft.text != saved else { return close() }
+        Question.later {
+            guard self.editing?.id == editing.id else { return }
+            if Question(title: l.t("Выбросить набранное?", "Discard what you typed?"),
+                        text: l.t("Текст замечания не сохранен.", "The note isn't saved."),
+                        button: l.t("Выбросить", "Discard"), destructive: true).ask() { close() }
         }
     }
 
@@ -225,6 +339,7 @@ struct ChangesWindow: View {
                 }
             }
             Spacer(minLength: 4)
+            noteCount(file)
             if seen {
                 Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.teal)
             } else {
@@ -233,6 +348,22 @@ struct ChangesWindow: View {
         }
         .opacity(seen ? 0.6 : 1)
         .help(file.path)
+    }
+
+    /// Сколько у файла замечаний: в списке слева и в шапке свернутого.
+    @ViewBuilder
+    private func noteCount(_ file: GitChange) -> some View {
+        let count = notes.reduce(0) { $0 + ($1.file == file.path ? 1 : 0) }
+        if count > 0 {
+            HStack(spacing: 3) {
+                Image(systemName: "text.bubble").font(.system(size: 10))
+                Text("\(count)").font(.system(size: 11)).monospacedDigit()
+            }
+            .foregroundStyle(Ink.link)
+            .fixedSize()
+            .accessibilityElement()
+            .accessibilityLabel(l.count(count, "замечание", "замечания", "замечаний", "note", "notes"))
+        }
     }
 
     @ViewBuilder
@@ -261,23 +392,35 @@ struct ChangesWindow: View {
                     .frame(width: 18, height: 18)
             }
             .buttonStyle(.hoverCircle())
-            Text(file.letter).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(file.color)
+            Text(file.letter).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(file.color).fixedSize()
             Text(file.path).font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.head)
                 .textSelection(.enabled)
-            counts(file)
+                .layoutPriority(1)
+            counts(file).fixedSize()
+            if seen { noteCount(file) }
             Spacer(minLength: 8)
             Toggle(l.t("Просмотрено", "Viewed"), isOn: Binding(get: { seen }, set: { if $0 { viewed.insert(file.path) } else { viewed.remove(file.path) } }))
                 .toggleStyle(.checkbox)
                 .font(.system(size: 11))
+                .fixedSize()
             if file.letter != "D" {
-                if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) {
-                    Button(l.t("Сохранить копию…", "Save a Copy…")) { saveCopy(of: url, type: type) }
-                        .buttonStyle(PillStyle(small: true))
+                let image = UTType(filenameExtension: url.pathExtension).flatMap { $0.conforms(to: .image) ? $0 : nil }
+                if !narrow {
+                    if let image {
+                        Button(l.t("Сохранить копию…", "Save a Copy…")) { saveCopy(of: url, type: image) }
+                            .buttonStyle(PillStyle(small: true)).fixedSize()
+                    }
+                    Button(l.t("Открыть", "Open")) { NSWorkspace.shared.open(url) }
+                        .buttonStyle(PillStyle(small: true)).fixedSize()
+                } else {
+                    // рядом с именем файла кнопкам не хватает места: они уходят в меню
+                    Menu {
+                        Button(l.t("Открыть", "Open")) { NSWorkspace.shared.open(url) }
+                        if let image { Button(l.t("Сохранить копию…", "Save a Copy…")) { saveCopy(of: url, type: image) } }
+                    } label: { Image(systemName: "ellipsis") }
+                        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(ChipStyle(iconOnly: true)).fixedSize()
+                        .accessibilityLabel(l.t("Еще", "More"))
                 }
-                Button(l.t("Открыть", "Open")) {
-                    NSWorkspace.shared.open(url)
-                }
-                .buttonStyle(PillStyle(small: true))
             }
         }
         .padding(.horizontal, 10)
@@ -307,12 +450,9 @@ struct ChangesWindow: View {
             if lines.isEmpty {
                 Text(l.t("Изменений в тексте нет", "No text changes")).font(.system(size: 12)).foregroundStyle(Ink.muted).padding(12)
             } else {
-                // ленивый: у большого файла до 4000 строк, и каждая с AttributedString и выделением текста
-                LazyVStack(spacing: 0) {
-                    ForEach(lines.prefix(Self.diffLimit)) { line in DiffRow(line: line) }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Ink.hairline))
+                DiffFileView(file: file.path, lines: lines.count > Self.diffLimit ? Array(lines.prefix(Self.diffLimit)) : lines,
+                             notes: notes.filter { $0.file == file.path },
+                             editing: editing?.file == file.path ? editing : nil, actions: actions, l: l)
                 if lines.count > Self.diffLimit {
                     Text(l.t("Показаны первые \(Self.diffLimit) строк из \(lines.count). Весь дифф: git diff -- \(file.path)",
                              "Showing the first \(Self.diffLimit) of \(lines.count) lines. The whole diff: git diff -- \(file.path)"))
@@ -367,7 +507,8 @@ struct ChangesWindow: View {
             return
         }
         if notGit { notGit = false }
-        let files = Self.toRead(now.files, late: shownLate)
+        // дифф файла с замечаниями нужен сразу: по нему видно, где их строки теперь
+        let files = Self.toRead(now.files, late: shownLate.union(notes.map(\.file)))
         let known = diffKeys, previous = diffs
         // git diff только у файлов, которые изменились с прошлого раза, остальные берем готовыми
         let (parsed, keys) = await Task.detached(priority: .utility) {
@@ -390,6 +531,7 @@ struct ChangesWindow: View {
             diffs = parsed
             diffKeys = keys
         }
+        store.dropSettled(root, files: Set(now.files.map(\.path)), diffs: diffs)
     }
 }
 
@@ -397,6 +539,22 @@ struct ChangesWindow: View {
 /// чуть темнее, измененная середина строки ярче.
 struct DiffRow: View {
     let line: DiffLine
+    /// Строка под открытым полем замечания или под протяжкой.
+    var picked = false
+    /// К строке есть замечание.
+    var noted = false
+    /// Клик и протяжка по номерам. nil: замечание здесь не оставить (окно другого Mac).
+    var pick: Pick?
+    @State private var hover = false
+
+    struct Pick {
+        /// Система координат диффа файла: по высоте в ней находится строка под мышью.
+        let space: String
+        let hint: String
+        /// Высота под мышью, nil: мышь еще на месте нажатия.
+        let moved: @MainActor (CGFloat?) -> Void
+        let done: @MainActor (CGFloat?) -> Void
+    }
 
     var body: some View {
         switch line.kind {
@@ -427,11 +585,49 @@ struct DiffRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, 12)
+                    .textSelection(.enabled)
             }
             .font(.system(size: 12, design: .monospaced))
-            .background(fill)
-            .textSelection(.enabled)
+            .padding(.vertical, 1.5)
+            // подложка номеров на всю высоту: длинная строка переносится, а номер у нее один
+            .background(alignment: .leading) { if line.kind != .context { tint.opacity(0.08).frame(width: Self.gutter) } }
+            .background(picked ? Ink.modeOnBg : fill)
+            .overlay(alignment: .leading) {
+                if picked || noted { Rectangle().fill(picked ? Ink.modeOnBorder : Ink.link).frame(width: 2) }
+            }
+            .overlay(alignment: .leading) { if let pick { pickArea(pick) } }
         }
+    }
+
+    /// Обе колонки номеров.
+    private static let gutter: CGFloat = 104
+
+    /// Клик по номерам открывает поле замечания, протяжка берет несколько строк.
+    private func pickArea(_ pick: Pick) -> some View {
+        Color.clear
+            .frame(width: Self.gutter)
+            .overlay(alignment: .topLeading) {
+                if hover {
+                    Image(systemName: "plus").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 15, height: 15)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.accentColor))
+                        .padding(.leading, 6).padding(.top, 1.5)
+                }
+            }
+            .contentShape(Rectangle())
+            .onHover { hover = $0 }
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(pick.space))
+                .onChanged { pick.moved(Self.height($0)) }
+                .onEnded { pick.done(Self.height($0)) })
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("\(pick.hint) \(line.new ?? line.old ?? 0)")
+            .accessibilityAction { pick.done(nil) }
+    }
+
+    /// Дрожь руки при клике соседнюю строку не берет.
+    private static func height(_ value: DragGesture.Value) -> CGFloat? {
+        abs(value.translation.height) < 4 ? nil : value.location.y
     }
 
     private var sign: String { line.kind == .add ? "+" : line.kind == .del ? "−" : " " }
@@ -443,8 +639,6 @@ struct DiffRow: View {
             .foregroundStyle(Ink.faint)
             .frame(width: 46, alignment: .trailing)
             .padding(.trailing, 6)
-            .padding(.vertical, 1.5)
-            .background(line.kind == .context ? Color.clear : tint.opacity(0.08))
     }
 
     private var content: AttributedString {

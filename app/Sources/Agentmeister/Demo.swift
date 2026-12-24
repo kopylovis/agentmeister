@@ -130,6 +130,26 @@ enum Demo {
         ])
     }
 
+    /// Дифф файла из changes(at:), написанный в make_demo.py.
+    static func diff(_ path: String) -> String {
+        file("diffs/" + path.replacingOccurrences(of: "/", with: "-") + ".diff").flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? ""
+    }
+
+    /// Замечания к диффу для сцен changes: одно ждет отправки, одно отправлено, и поле открыто для третьего.
+    @MainActor static func fillChanges(_ root: String, store: DiffNoteStore, l: L) {
+        let path = "src/webhooks/retry.ts", lines = DiffParser.parse(diff(path))
+        func note(_ from: String, _ to: String, _ text: String) -> DiffNote? {
+            guard let a = lines.firstIndex(where: { $0.text.contains(from) }), let b = lines.firstIndex(where: { $0.text.contains(to) }),
+                  let range = DiffNotes.range(from: a, to: b, in: lines) else { return nil }
+            return DiffNotes.note(range, in: lines, file: path, text: text)
+        }
+        var sent = note("import { log }", "import { log }", l.t("log здесь больше не нужен", "log isn't needed here anymore"))
+        sent?.sent = true
+        store.add([sent, note("const POLICY", "const POLICY", l.t("Вынеси числа в конфиг: на стенде паузы другие", "Move the numbers to the config: staging uses other delays"))]
+            .compactMap(\.self), to: root)
+        store.keepDraft(note("import { backoff", "import type", l.t("p-retry уже есть в зависимостях, свой backoff не нужен", "p-retry is already a dependency, our own backoff isn't needed")), in: root)
+    }
+
     /// Сцена subtasks (и subtasks-list с открытым списком закончившихся): у выбранной вкладки фоновые агенты
     /// и команды, идущие и закончившиеся, чтобы проверить ряд подзадач без настоящей сессии.
     static var subtasks: Bool { active && scene.hasPrefix("subtasks") }
