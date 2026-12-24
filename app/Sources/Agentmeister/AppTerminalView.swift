@@ -101,7 +101,7 @@ final class AppTerminalView: LocalProcessTerminalView {
                 }
                 switch TerminalPrefs.bell {
                 case "sound": NSSound.beep()
-                case "tab": self?.tab?.rang = true
+                case "tab": self?.tab?.markCompletion()
                 default: break
                 }
             }

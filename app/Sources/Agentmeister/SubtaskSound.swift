@@ -43,7 +43,7 @@ enum SubtaskSound {
 /// Звук вопроса: агент ждет решения. Claude Code показал выбор (вопрос AskUserQuestion, разрешение, план), Codex
 /// задал вопрос или просит одобрения. Интонация вопроса, две ноты вверх с подъемом в конце
 /// (share/agentmeister/notify/Agentmeister-Question.wav, его собирает tools/question_sound.py). Звучит, только если
-/// на вкладку сейчас не смотрят: другая вкладка, окно не в фокусе или приложение в фоне.
+/// на вкладку сейчас не смотрят: другая вкладка, поверх экран проекта, окно не в фокусе или приложение в фоне.
 @MainActor
 enum QuestionSound {
     static let key = "notify.questionSound"
@@ -56,7 +56,7 @@ enum QuestionSound {
 
     /// Агент вкладки ждет решения.
     static func asked(by tab: TerminalTab) {
-        let watching = NSApp.isActive && Workspace.main?.selected == tab.id && tab.view.window?.isKeyWindow == true
+        let watching = NSApp.isActive && Workspace.main?.watchedTab === tab && tab.view.window?.isKeyWindow == true
         if !watching { play() }
     }
 

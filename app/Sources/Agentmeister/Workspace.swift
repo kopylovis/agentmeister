@@ -19,7 +19,7 @@ final class Workspace: ObservableObject {
     @Published var tabs: [TerminalTab] = [] { didSet { save() } }
     @Published var selected: UUID? {
         didSet {
-            if current?.rang == true { current?.rang = false }
+            if let tab = watchedTab, tab.rang { tab.rang = false }
             save()
         }
     }
@@ -28,6 +28,28 @@ final class Workspace: ObservableObject {
     var restoredTabs: Bool { restored }
 
     var current: TerminalTab? { tabs.first { $0.id == selected } }
+
+    /// Экран проекта и превью сессии открываются поверх вкладок, знает о них UIState. Связывает их AppRoot.
+    weak var ui: UIState?
+
+    /// Вкладка перед глазами. Nil, когда выбранную (current) закрыл экран проекта или превью сессии либо окно управляет
+    /// другим Mac. Что относится к вкладке, на которую смотрят (панель справа, действия меню и палитры), спрашивает ее, а
+    /// не current.
+    var visibleTab: TerminalTab? { visibleTab(remote: RemoteMacMode.shared.active) }
+
+    func visibleTab(remote: Bool) -> TerminalTab? { remote || ui?.screenOpen == true ? nil : current }
+
+    /// Она же, если и само окно на экране: по ней решают, говорить ли о вкладке (уведомления, звонок, звук вопроса). Вид
+    /// окна спрашивает visibleTab: свернутое окно вернется тем же, каким было.
+    var watchedTab: TerminalTab? { windowShown ? visibleTab : nil }
+
+    /// Главное окно на экране: не закрыто, не свернуто в Dock и не скрыто. Следит за ним AppDelegate.
+    var windowShown = true {
+        didSet {
+            // прозвенела, пока окна не было: теперь ее видно
+            if let tab = watchedTab, tab.rang { tab.rang = false }
+        }
+    }
 
     // MARK: Вкладки между запусками
 
@@ -766,13 +788,10 @@ final class Workspace: ObservableObject {
     /// Обмен с редактором editor/agentmeister при переводе строки ввода: edit-<вкладка>.json, .status.json и .cancel.
     static let translateDir = (appDir as NSString).appendingPathComponent("translate")
 
-    /// Вкладка перед глазами. Окно управляет другим Mac: ни одна, и о своих агентах хук уведомит как обычно.
-    func frontTab(remote: Bool) -> String { remote ? "" : current?.id.uuidString.lowercased() ?? "" }
-
-    /// Записать, какая вкладка выбрана и активно ли окно. Хук уведомлений не шлет уведомление о вкладке,
-    /// на которую ты и так смотришь.
+    /// Записать, какая вкладка перед глазами и активно ли окно. Хук уведомлений не шлет уведомление о вкладке,
+    /// на которую ты и так смотришь. Не видно ни одной: он уведомит обо всех.
     func writeFront(active: Bool) {
-        let front: [String: Any] = ["tab": frontTab(remote: RemoteMacMode.shared.active), "active": active,
+        let front: [String: Any] = ["tab": watchedTab?.id.uuidString.lowercased() ?? "", "active": active,
                                     "at": Date().timeIntervalSince1970]
         try? FileManager.default.createDirectory(atPath: Self.appDir, withIntermediateDirectories: true)
         if let data = try? JSONSerialization.data(withJSONObject: front) {

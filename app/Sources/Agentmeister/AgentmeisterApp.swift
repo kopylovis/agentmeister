@@ -25,13 +25,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // кнопки заголовка. Проверка дешевая, окон несколько
         updateObserver = NotificationCenter.default.addObserver(forName: NSApplication.didUpdateNotification, object: nil,
                                                                 queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.guardCloseButtons() }
+            MainActor.assumeIsolated {
+                self?.guardCloseButtons()
+                Self.noteMainWindow()
+            }
         }
         terminalKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: AppTerminalView.handleTerminalKey)
         // последнее окно закрыли, а приложение остается в строке меню: значок в Dock убирается
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil,
                                                                queue: .main) { _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { Self.hideFromDockIfNoWindows() } }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    // окно закрыл код, а не щелчок: события, после которого пришел бы didUpdate, не будет
+                    Self.noteMainWindow()
+                    Self.hideFromDockIfNoWindows()
+                }
+            }
         }
         // демо для скриншотов не трогает систему: ни горячей клавиши, ни команды в PATH, ни обновлений
         if Demo.active { return }
@@ -85,6 +94,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Главное окно: id сцены "main", в демо заголовок "Agentmeister Demo".
     private static func isMain(_ window: NSWindow) -> Bool {
         window.isVisible && (window.identifier?.rawValue.hasPrefix("main") == true || ["Agentmeister", "Agentmeister Demo"].contains(window.title))
+    }
+
+    /// Главное окно закрыли, свернули или вернули. Без него вкладок никто не видит, и уведомлять надо обо всех, даже если
+    /// само приложение впереди, например с окном настроек.
+    @MainActor private static func noteMainWindow() {
+        let shown = NSApp.windows.contains(where: isMain)
+        guard let workspace = Workspace.main, workspace.windowShown != shown else { return }
+        workspace.windowShown = shown
+        workspace.writeFront(active: NSApp.isActive)
     }
 
     /// Вкладки, где что-то еще идет, и что именно.
@@ -219,6 +237,7 @@ final class AppRoot: ObservableObject {
     private var languageWatch: AnyCancellable?
 
     init() {
+        workspace.ui = ui
         workspace.startTicking(backend)
         languageWatch = backend.$state.map(\.lang).removeDuplicates().dropFirst().sink { [weak self] _ in
             self?.objectWillChange.send()

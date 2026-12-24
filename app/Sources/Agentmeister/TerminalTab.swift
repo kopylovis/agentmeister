@@ -52,13 +52,14 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     @Published var remoteConnected = false
     /// Ссылка на эту сессию в Remote Control (claude.ai/code), пока она подключена. Для QR-кода на телефон.
     @Published var remoteURL: URL?
-    /// В терминале прозвенел звонок, пока вкладка не была выбрана. Сбрасывается при выборе.
+    /// Вкладка закончила или прозвенела, пока ее не было видно. Сбрасывается, когда ее показали.
     @Published var rang = false
     private var completionToken: Int32 = -1
 
-    /// Агент закончил, пока вкладка в фоне: звонок на вкладке, если в настройках звонок подсвечивает вкладку.
+    /// Агент закончил или в терминале прозвенел звонок: если вкладки не видно, она подсвечивается (когда так выбрано в
+    /// настройках звонка).
     func markCompletion() {
-        if (Workspace.main?.selected != id || RemoteMacMode.shared.active) && TerminalPrefs.bell == "tab" { rang = true }
+        if Workspace.main?.watchedTab !== self && TerminalPrefs.bell == "tab" { rang = true }
         // у Codex статуса нет, о конце хода говорит только это событие
         if status == nil, let todo = spec.todo {
             todoTurn = .ended
