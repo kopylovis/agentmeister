@@ -254,6 +254,22 @@ extension RemoteMacMode {
                      .init(id: "2", text: l.t("Проверить лимиты провайдера", "Check the provider's limits"), type: "general-purpose", done: true, at: 1_765_500_000)],
             shells: [.init(id: "3", text: "npm run test -- --watch webhooks", command: "npm run test -- --watch webhooks", state: "running", code: nil, at: 1_765_500_500),
                      .init(id: "4", text: "npm run lint", command: "npm run lint", state: "failed", code: 1, at: 1_765_500_400)])
+        if Demo.scene.hasPrefix("remote-mac-flow") {
+            let now = Int(Date().timeIntervalSince1970)
+            func agent(_ label: String, _ phase: String, _ flow: String, _ name: String, done: Bool = false, ago: Int = 0) -> RemoteSubtasks.Agent {
+                .init(id: flow + label, text: label, type: name, done: done, at: now - ago * 60, flow: flow, phase: phase)
+            }
+            s.subtasks = RemoteSubtasks(
+                agents: [agent("build:retry", "Build", "wf_demo-1", "webhook-fixes"), agent("build:ledger", "Build", "wf_demo-1", "webhook-fixes", ago: 1),
+                         agent("build:docs", "Build", "wf_demo-1", "webhook-fixes", ago: 3), agent("build:limits", "Build", "wf_demo-1", "webhook-fixes", done: true, ago: 14),
+                         agent("check:limits", "Check", "wf_demo-1", "webhook-fixes"),
+                         agent("read:handlers", "Read", "wf_demo-2", "api-review"), agent("read:schema", "Read", "wf_demo-2", "api-review", ago: 2),
+                         agent("scan:logs", "Scan", "wf_demo-3", "flaky-tests", done: true, ago: 21), agent("fix:clock", "Fix", "wf_demo-3", "flaky-tests", done: true, ago: 9)],
+                flows: [.init(id: "wf_demo-1", name: "webhook-fixes", done: 1, total: 5, at: now - 55 * 60, state: .running),
+                        .init(id: "wf_demo-2", name: "api-review", done: 0, total: 2, at: now - 34 * 60, state: .running),
+                        .init(id: "wf_demo-3", name: "flaky-tests", done: 2, total: 2, at: now - 9 * 60, state: .done)],
+                shells: [.init(id: "3", text: "npm run test -- --watch webhooks", command: "npm run test -- --watch webhooks", state: "running", code: nil, at: now)])
+        }
         if queued {
             let more = ["", "❯ " + l.t("Потом прогони весь набор тестов", "Then run the whole test suite"), "  ⎿  Queued · ctrl+x ctrl+s to send now"]
             s.lines += more

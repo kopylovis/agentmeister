@@ -1,15 +1,23 @@
 import Foundation
 
-/// Что остановится вместе с вкладкой: ответ агента, его фоновые агенты и команды, задания терминала. Вопрос перед
+/// Что остановится вместе с вкладкой: ответ агента, его фоновые агенты, workflow и команды, задания терминала. Вопрос перед
 /// закрытием вкладки и перед выходом называет это по именам.
 struct RunningWork: Equatable {
+    /// Идущий workflow: имя и сколько агентов в нем работает.
+    struct Flow: Equatable {
+        var id: String
+        var name: String
+        var agents: Int
+    }
+
     /// Агент может быть посреди ответа (AppDelegate.isBusy).
     var answering = false
     var agents: [String] = []
+    var flows: [Flow] = []
     /// Фоновые команды агента или то, что запущено в терминале.
     var commands: [String] = []
 
-    var isEmpty: Bool { !answering && agents.isEmpty && commands.isEmpty }
+    var isEmpty: Bool { !answering && agents.isEmpty && flows.isEmpty && commands.isEmpty }
 
     @MainActor
     init(_ tab: TerminalTab) {
@@ -19,13 +27,15 @@ struct RunningWork: Equatable {
         } else {
             answering = AppDelegate.isBusy(tab)
             agents = tab.agents.filter { !$0.finished }.map(\.description)
+            flows = tab.flows.filter { $0.state == .running }.map { Flow(id: $0.id, name: $0.name, agents: $0.working) }
             commands = tab.shells.filter { $0.status == nil }.map { $0.description.isEmpty ? $0.command : $0.description }
         }
     }
 
-    init(answering: Bool = false, agents: [String] = [], commands: [String] = []) {
+    init(answering: Bool = false, agents: [String] = [], flows: [Flow] = [], commands: [String] = []) {
         self.answering = answering
         self.agents = agents
+        self.flows = flows
         self.commands = commands
     }
 
@@ -34,6 +44,10 @@ struct RunningWork: Equatable {
         var out: [String] = []
         if answering { out.append(l.t("Агент может быть посреди ответа.", "The agent may be mid-answer.")) }
         if !agents.isEmpty { out.append(l.t("Фоновые агенты: ", "Background agents: ") + Self.list(agents, l) + ".") }
+        if !flows.isEmpty {
+            out.append((flows.count == 1 ? l.t("Остановится workflow: ", "This workflow stops: ") : l.t("Остановятся workflow: ", "These workflows stop: "))
+                + Self.names(flows, l) + ".")
+        }
         if !commands.isEmpty { out.append(l.t("Запущено: ", "Running: ") + Self.list(commands, l) + ".") }
         return out.joined(separator: " ")
     }
@@ -45,7 +59,7 @@ struct RunningWork: Equatable {
         guard ask(work) else { return false }
         let next = now()
         let named = (work.answering || !next.answering) && Set(next.agents).isSubset(of: work.agents)
-            && Set(next.commands).isSubset(of: work.commands)
+            && Set(next.flows.map(\.id)).isSubset(of: work.flows.map(\.id)) && Set(next.commands).isSubset(of: work.commands)
         return named || ask(next)
     }
 
@@ -53,6 +67,17 @@ struct RunningWork: Equatable {
         let shown = names.prefix(limit).map(Self.short).joined(separator: ", ")
         let more = names.count - min(limit, names.count)
         return more > 0 ? shown + l.t(" и еще \(more)", " and \(more) more") : shown
+    }
+
+    /// fix-review-wave-2 (работают 4 агента), features-wave-3 (работают 3 агента)
+    static func names(_ flows: [Flow], _ l: L) -> String {
+        let shown = flows.prefix(3).map { flow in
+            guard flow.agents > 0 else { return short(flow.name) }
+            let one = flow.agents % 10 == 1 && flow.agents % 100 != 11
+            return short(flow.name) + " (" + l.t(one ? "работает " : "работают ", "")
+                + l.count(flow.agents, "агент", "агента", "агентов", "agent", "agents") + l.t("", " working") + ")"
+        }.joined(separator: ", ")
+        return flows.count > 3 ? shown + l.t(" и еще \(flows.count - 3)", " and \(flows.count - 3) more") : shown
     }
 
     static func short(_ text: String) -> String {

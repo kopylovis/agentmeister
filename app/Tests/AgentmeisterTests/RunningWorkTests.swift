@@ -54,4 +54,24 @@ struct RunningWorkTests {
         #expect(RunningWork().isEmpty && RunningWork().text(l).isEmpty && !work.isEmpty)
         #expect(RunningWork.short(String(repeating: "x", count: 60)).count == 48)
     }
+
+    /// Главный агент свободен, пока идет workflow, и вкладка закрывалась без вопроса вместе с десятком его агентов.
+    @Test func questionNamesRunningWorkflows() {
+        let ru = L("ru"), en = L("en")
+        let review = RunningWork.Flow(id: "wf_1", name: "webhook-fixes", agents: 4), build = RunningWork.Flow(id: "wf_2", name: "api-review", agents: 3)
+        let work = RunningWork(flows: [review, build], commands: ["npm run dev"])
+        #expect(!work.isEmpty)
+        #expect(work.text(ru) == "Остановятся workflow: webhook-fixes (работают 4 агента), api-review (работают 3 агента). Запущено: npm run dev.")
+        #expect(work.text(en) == "These workflows stop: webhook-fixes (4 agents working), api-review (3 agents working). Running: npm run dev.")
+        func one(_ n: Int, _ l: L) -> String { RunningWork(flows: [.init(id: "w", name: "a", agents: n)]).text(l) }
+        #expect(one(1, ru) == "Остановится workflow: a (работает 1 агент)." && one(21, ru).contains("(работает 21 агент)"))
+        #expect(one(11, ru).contains("(работают 11 агентов)") && one(0, ru) == "Остановится workflow: a.")
+        #expect(one(1, en) == "This workflow stops: a (1 agent working).")
+        // пока вопрос был на экране, начался еще один: спрашиваем снова. Другое число агентов в том же workflow не новость
+        var asked = 0
+        #expect(RunningWork.agreed(to: RunningWork(flows: [review]), now: { RunningWork(flows: [review, build]) }) { _ in asked += 1; return true } && asked == 2)
+        asked = 0
+        let later = RunningWork(flows: [.init(id: "wf_1", name: "webhook-fixes", agents: 5)])
+        #expect(RunningWork.agreed(to: RunningWork(flows: [review]), now: { later }) { _ in asked += 1; return true } && asked == 1)
+    }
 }

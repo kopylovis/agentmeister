@@ -218,6 +218,13 @@ struct TabAlert: View {
             let why: String
             switch pending.hold {
             case .question: why = l.t("Агент ждет ответа. Вкладка перезапустится после него.", "The agent is waiting for an answer. The tab restarts after it.")
+            case .workflow:
+                let flows = RunningWork(tab).flows, names = RunningWork.names(flows, l)
+                why = flows.count > 1
+                    ? l.t("Идут workflow: \(names). Вкладка перезапустится, когда они закончатся, а «Перезапустить сейчас» их остановит.",
+                          "Workflows are running: \(names). The tab restarts when they end, and “Restart now” stops them.")
+                    : l.t("Идет workflow: \(names). Вкладка перезапустится, когда он закончится, а «Перезапустить сейчас» его остановит.",
+                          "A workflow is running: \(names). The tab restarts when it ends, and “Restart now” stops it.")
             case .draft: why = l.t("В строке ввода есть текст, перезапуск его сотрет.", "The prompt has text in it, and a restart would erase it.")
             case .answering, nil: why = l.t("Вкладка перезапустится, когда агент закончит ответ.", "The tab restarts when the agent finishes its answer.")
             }

@@ -96,7 +96,7 @@ enum BackgroundShells {
             if let done = shell.finishedAt { return now.timeIntervalSince(done) < 15 * 60 }
             return now.timeIntervalSince(shell.started) < keep
         }
-        return Array(shown.sorted { $0.started > $1.started }.prefix(8))
+        return SubAgents.fit(shown.sorted { $0.started > $1.started }) { $0.status == nil }
     }
 
     /// Фоновые агенты сессии, которых остановили (TaskStop): Claude Code не ставит им метку окончания, об остановке

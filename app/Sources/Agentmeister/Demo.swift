@@ -172,15 +172,44 @@ enum Demo {
     }
 
     /// Сцена subtasks (и subtasks-list с открытым списком закончившихся): у выбранной вкладки фоновые агенты
-    /// и команды, идущие и закончившиеся, чтобы проверить ряд подзадач без настоящей сессии.
+    /// и команды, идущие и закончившиеся, чтобы проверить ряд подзадач без настоящей сессии. Сцены subtasks-flows,
+    /// subtasks-flow-list, subtasks-flow-closed и subtasks-flow-narrow показывают workflow.
     static var subtasks: Bool { active && scene.hasPrefix("subtasks") }
 
     static func subAgents() -> [SubAgent] {
         let now = Date()
+        if showsFlows { return [] }
         return [
             SubAgent(id: "demo-a1", description: "Audit the webhook retry policy", type: "Explore", file: "", modified: now, finished: false),
             SubAgent(id: "demo-a2", description: "Find callers of the old ledger API", type: "Explore", file: "",
                      modified: now.addingTimeInterval(-240), finished: true),
+        ]
+    }
+
+    static var showsFlows: Bool { active && scene.hasPrefix("subtasks-flow") }
+
+    static func flows() -> [SubFlow] {
+        guard showsFlows else { return [] }
+        let now = Date()
+        /// ran и ago в минутах: сколько работал и сколько назад закончил, nil у идущего.
+        func agent(_ flow: String, _ name: String, _ label: String, _ phase: String, ran: Double, ago: Double?) -> SubAgent {
+            let end = now.addingTimeInterval(-(ago ?? 0) * 60)
+            return SubAgent(id: flow + label, description: label, type: name, file: "", modified: end, finished: ago != nil,
+                            flow: flow, phase: phase, started: end.addingTimeInterval(-ran * 60))
+        }
+        func flow(_ id: String, _ name: String, _ state: SubFlow.State, ran: Double, ago: Double, _ agents: [(label: String, phase: String, ran: Double, ago: Double?)]) -> SubFlow {
+            let end = now.addingTimeInterval(-ago * 60)
+            return SubFlow(id: id, name: name, state: state, started: end.addingTimeInterval(-ran * 60), at: end,
+                           agents: agents.map { agent(id, name, $0.label, $0.phase, ran: $0.ran, ago: $0.ago) })
+        }
+        return [
+            flow("wf_demo-1", "webhook-fixes", .running, ran: 55, ago: 0, [
+                ("build:retry", "Build", 55, nil), ("build:ledger", "Build", 55, nil), ("build:docs", "Build", 55, nil),
+                ("build:limits", "Build", 41, 14), ("check:limits", "Check", 14, nil)]),
+            flow("wf_demo-2", "api-review", .running, ran: 34, ago: 0, [
+                ("read:handlers", "Read", 34, nil), ("read:schema", "Read", 34, nil), ("read:tests", "Read", 34, nil)]),
+            flow("wf_demo-3", "flaky-tests", .done, ran: 26, ago: 4, [
+                ("scan:logs", "Scan", 9, 21), ("fix:clock", "Fix", 12, 9), ("fix:queue", "Fix", 17, 4)]),
         ]
     }
 
@@ -191,6 +220,10 @@ enum Demo {
             BackgroundShell(id: id, description: text, command: text, output: id == "demo-s7" ? file("terminal.txt") : nil,
                             started: now.addingTimeInterval(-ago - 600),
                             status: status, exitCode: code, finishedAt: status == nil ? nil : now.addingTimeInterval(-ago))
+        }
+        if showsFlows {
+            return [shell("demo-s1", "Merge PR 460 when its new CI is green", nil, nil, 0),
+                    shell("demo-s8", "Merge PR 462 when its CI is green", "completed", 0, 120)]
         }
         return [
             shell("demo-s1", "Merge PR 460 when its new CI is green", nil, nil, 0),

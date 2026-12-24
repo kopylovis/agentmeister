@@ -919,7 +919,8 @@ final class FakeApprovals: RemoteApprovalSource {
     let notes = try #require(try ask(["t": "notes", "id": 13])["items"] as? [[String: Any]])
     #expect(notes.first?["headline"] as? String == "Фикс по догадке" && notes.first?["tab"] as? String == "a")
     #expect(notes.first?["read"] as? Bool == false)
-    #expect(try ask(["t": "hello", "id": 40])["notesRead"] as? Bool == true)
+    let abilities = try ask(["t": "hello", "id": 40])
+    #expect(abilities["notesRead"] as? Bool == true && abilities["flows"] as? Bool == true)
     #expect(try ask(["t": "notes-read", "id": 41])["error"] as? String == "bad-request")
     // ответ, а следом список заметок с новой отметкой и изменившиеся вкладки: их получат все устройства
     let before = rig.frames.count

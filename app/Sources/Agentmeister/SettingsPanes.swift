@@ -794,8 +794,8 @@ struct NotifyPane: View {
                     }
                 }
                 row(l.t("Звук конца подзадачи", "Subtask sound"),
-                    l.t("Короткий сигнал, когда у сессии заканчивается фоновый агент или команда в фоне. Выше и тише Prompt.",
-                        "A short chime when a session's background agent or background command finishes. Higher and quieter than Prompt.")) {
+                    l.t("Короткий сигнал, когда у сессии заканчивается фоновый агент, команда в фоне или весь workflow. Выше и тише Prompt.",
+                        "A short chime when a session's background agent, background command or a whole workflow finishes. Higher and quieter than Prompt.")) {
                     HStack(spacing: 8) {
                         Button { SubtaskSound.play(force: true) } label: { Image(systemName: "speaker.wave.2") }
                             .buttonStyle(.borderless)

@@ -582,6 +582,7 @@ final class Workspace: ObservableObject {
                 .flatMap { tab.spec.utility == nil || isDescendant($0.pid ?? 0, of: root) ? $0 : nil }
                 ?? live.first { record in record.pid.map { isDescendant($0, of: root) } ?? false }
             if let match {
+                tab.agentPid = match.pid
                 if tab.sessionId != match.sessionId {
                     tab.sessionId = match.sessionId
                     save()
@@ -713,21 +714,23 @@ final class Workspace: ObservableObject {
     }
 
     /// Сначала команды: вместе с ними из переписки читается, каких агентов остановили.
-    nonisolated static func subtasks(of session: String) -> ([SubAgent], [BackgroundShell]) {
+    nonisolated static func subtasks(of session: String, since: Date) -> SessionSubtasks {
         let shells = BackgroundShells.list(session)
-        return (SubAgents.list(session, stopped: BackgroundShells.stoppedAgents(session)), shells)
+        return SessionSubtasks(agents: SubAgents.list(session, stopped: BackgroundShells.stoppedAgents(session)),
+                               flows: SubFlows.list(session, since: since), shells: shells)
     }
 
     /// Один опрос: прочитать переписки сессий вне главного потока и разложить найденное по вкладкам.
     @discardableResult
-    func trackSubtasks(_ list: @escaping @Sendable (String) -> ([SubAgent], [BackgroundShell]) = Workspace.subtasks(of:)) -> Task<Void, Never>? {
-        var asks: [(id: UUID, sid: String)] = []
+    func trackSubtasks(_ list: @escaping @Sendable (String, Date) -> SessionSubtasks = Workspace.subtasks(of:since:)) -> Task<Void, Never>? {
+        var asks: [(id: UUID, sid: String, since: Date)] = []
         // и вкладки подзадач: кольца у них нет, но вопрос перед закрытием называет, что в них идет (RunningWork)
         for tab in tabs {
             if let sid = tab.sessionId, tab.spec.agent == .claude, tab.spec.utility == nil {
-                asks.append((tab.id, sid))
+                asks.append((tab.id, sid, tab.sessionSince))
             } else {
                 if !tab.agents.isEmpty { tab.agents = [] }
+                if !tab.flows.isEmpty { tab.flows = [] }
                 if !tab.shells.isEmpty { tab.shells = [] }
             }
         }
@@ -735,19 +738,21 @@ final class Workspace: ObservableObject {
         subtaskPolling = true
         let sessions = asks
         return Task {
-            let found = await Task.detached(priority: .utility) { sessions.map { list($0.sid) } }.value
+            let found = await Task.detached(priority: .utility) { sessions.map { list($0.sid, $0.since) } }.value
             subtaskPolling = false
-            for (ask, (agents, shells)) in zip(sessions, found) {
+            for (ask, now) in zip(sessions, found) {
                 // пока читали, вкладку закрыли или она перешла на другую сессию
                 guard let tab = tabs.first(where: { $0.id == ask.id }), tab.sessionId == ask.sid else { continue }
                 // первый опрос сессии сравнивать не с чем: то, что закончилось до него, не звучит
-                if SubtaskSound.ended(oldAgents: tab.agents, newAgents: agents, oldShells: tab.shells, newShells: shells) {
+                if SubtaskSound.ended(oldAgents: tab.agents, newAgents: now.agents, oldShells: tab.shells, newShells: now.shells,
+                                      oldFlows: tab.flows, newFlows: now.flows) {
                     // пока главный агент работает, его вкладка не закончила: звонок будет, когда закончит он
                     if tab.idle { tab.markCompletion() }
                     SubtaskSound.play()
                 }
-                if tab.agents != agents { tab.agents = agents }
-                if tab.shells != shells { tab.shells = shells }
+                if tab.agents != now.agents { tab.agents = now.agents }
+                if tab.flows != now.flows { tab.flows = now.flows }
+                if tab.shells != now.shells { tab.shells = now.shells }
             }
         }
     }

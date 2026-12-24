@@ -73,8 +73,12 @@ extension Question {
         }
         // с обновлением вкладка сама ждет, пока агент освободится (PendingRestart), без него он останавливается сразу
         if update {
-            lines.append(l.t("Сначала обновится Claude Code, вкладка перезапустится, когда агент освободится.",
-                             "Claude Code updates first, and the tab restarts once the agent is free."))
+            let flows = RunningWork(tab).flows
+            lines.append(flows.isEmpty
+                ? l.t("Сначала обновится Claude Code, вкладка перезапустится, когда агент освободится.",
+                      "Claude Code updates first, and the tab restarts once the agent is free.")
+                : l.t("Сначала обновится Claude Code, вкладка перезапустится, когда агент освободится и \(flows.count > 1 ? "закончатся" : "закончится") workflow: \(RunningWork.names(flows, l)).",
+                      "Claude Code updates first, and the tab restarts once the agent is free and \(flows.count > 1 ? "these workflows are" : "this workflow is") done: \(RunningWork.names(flows, l))."))
         }
         if !work.isEmpty { lines.append(work.text(l) + " " + l.t("Все это остановится.", "All of it stops.")) }
         lines.append(spec.runsCommand ? l.t("Команда запустится заново.", "The command runs again.")
@@ -92,8 +96,8 @@ extension Question {
         return Question(title: l.t("Перезапустить вкладки: \(tabs.count)?", "Restart \(tabs.count) tab(s)?"),
                         text: RunningWork.list(tabs.map(\.title), l) + ".\n\n"
                             + (work.isEmpty ? "" : l.t("Остановится:", "This stops:") + "\n" + AppDelegate.describe(work, l) + "\n\n")
-                            + l.t("Сессии продолжатся с того же места. Если агент занят, вкладка перезапустится, когда он освободится.",
-                                  "The sessions pick up where they left off. If an agent is busy, its tab restarts once it is free."),
+                            + l.t("Сессии продолжатся с того же места. Если агент занят или в сессии идет workflow, вкладка перезапустится, когда они закончат.",
+                                  "The sessions pick up where they left off. If an agent is busy or a workflow is running, that tab restarts once they are done."),
                         button: l.t("Перезапустить", "Restart"))
     }
 
@@ -102,6 +106,7 @@ extension Question {
         Question(title: tab.strict ? l.t("Снять строгий режим «\(tab.title)»?", "Turn strict mode off for “\(tab.title)”?")
                                           : l.t("Включить строгий режим «\(tab.title)»?", "Turn strict mode on for “\(tab.title)”?"),
                         text: (tab.status == "busy" ? l.t("Агент посреди ответа и остановится. ", "The agent is mid-answer and will stop. ") : "")
+                            + tab.stops(l)
                             + l.t("Сессия продолжится с того же места.", "The session picks up where it left off."),
                         button: l.t("Перезапустить", "Restart"))
     }
@@ -111,14 +116,14 @@ extension TerminalTab {
     /// Задать вопрос. Тесты подставляют свой ответ.
     static var confirm: (Question) -> Bool = { $0.ask() }
 
-    /// Перезапуск с обновлением останавливает не посреди ответа, а когда агент освободится (PendingRestart).
+    /// Перезапуск с обновлением останавливает не посреди ответа, а когда агент освободится и закончатся workflow (PendingRestart).
     func waitsForAgent(_ change: RestartChange) -> Bool {
         change == .restart && Self.restartUpdates && spec.agent == .claude && spec.utility == nil
     }
 
     private func stops(by change: RestartChange) -> RunningWork {
         var work = RunningWork(self)
-        if waitsForAgent(change) { work.answering = false }
+        if waitsForAgent(change) { (work.answering, work.flows) = (false, []) }
         return work
     }
 
@@ -139,7 +144,7 @@ extension TerminalTab {
     func askRestart() { ask(.restart) { self.restartPreferred() } }
 
     /// Перезапустить вкладки, где агент был свободен. Список собран, когда рисовался лист, и с тех пор кто-то из них мог
-    /// начать работать: такая вкладка ждет, пока агент освободится, поэтому об ответе вопрос не говорит.
+    /// начать работать: такая вкладка ждет, пока агент освободится, поэтому об ответе и о workflow вопрос не говорит.
     static func askRestart(_ tabs: [TerminalTab]) {
         Question.later {
             let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")

@@ -37,6 +37,21 @@ private func shell(_ id: String, _ status: String?) -> BackgroundShell {
     #expect(!SubtaskSound.ended(oldAgents: [], newAgents: [], oldShells: [shell("s", nil)], newShells: [shell("s", "killed")], now: now))
 }
 
+/// Workflow звучит, когда закончился целиком: с каждым из десятков его агентов звук стал бы помехой.
+@Test func subtaskSoundOncePerWorkflow() {
+    func flow(_ state: SubFlow.State, _ done: Bool) -> [SubFlow] {
+        var a = agent("a", done)
+        a.flow = "wf_1"
+        return [SubFlow(id: "wf_1", name: "review", state: state, started: now, at: now, agents: [a])]
+    }
+    func ended(_ old: [SubFlow], _ new: [SubFlow]) -> Bool {
+        SubtaskSound.ended(oldAgents: [], newAgents: [], oldShells: [], newShells: [], oldFlows: old, newFlows: new, now: now)
+    }
+    #expect(!ended(flow(.running, false), flow(.running, true)))
+    #expect(ended(flow(.running, true), flow(.done, true)) && ended(flow(.running, false), flow(.failed, true)))
+    #expect(!ended(flow(.running, false), flow(.stopped, true)) && !ended([], flow(.done, true)))
+}
+
 /// Подзадачи читаются без окна: телефон и другой Mac видят, что команда закончилась, даже если полосы вкладок на
 /// экране нет.
 @MainActor
@@ -51,7 +66,7 @@ private func shell(_ id: String, _ status: String?) -> BackgroundShell {
     // соседний тест мог спросить то же окно в этот момент, и тогда опрос пропускается: ждем своей очереди
     func poll(_ shell: BackgroundShell) async throws -> Task<Void, Never>? {
         for _ in 0..<500 {
-            if let task = workspace.trackSubtasks({ _ in ([], [shell]) }) { return task }
+            if let task = workspace.trackSubtasks({ _, _ in SessionSubtasks(shells: [shell]) }) { return task }
             try await Task.sleep(for: .milliseconds(10))
         }
         return nil
@@ -70,7 +85,7 @@ private func shell(_ id: String, _ status: String?) -> BackgroundShell {
     #expect(tab.shells == [killed])
     // сессии больше нет: и подзадач тоже
     tab.sessionId = nil
-    #expect(workspace.trackSubtasks { _ in ([], [running]) } == nil && tab.shells.isEmpty)
+    #expect(workspace.trackSubtasks { _, _ in SessionSubtasks(shells: [running]) } == nil && tab.shells.isEmpty)
 }
 
 /// Вкладка подзадачи закрывалась без вопроса, хотя в ней шел сервер: фоновые команды читались только у корневых вкладок.
@@ -87,7 +102,7 @@ private func shell(_ id: String, _ status: String?) -> BackgroundShell {
     #expect(RunningWork(child).isEmpty)
     // опрос пропускается, если то же окно спросил соседний тест
     for _ in 0..<100 where child.shells.isEmpty {
-        await workspace.trackSubtasks { _ in ([], [server]) }?.value
+        await workspace.trackSubtasks { _, _ in SessionSubtasks(shells: [server]) }?.value
         if child.shells.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
     }
     #expect(RunningWork(child) == RunningWork(commands: ["npm run dev"]) && RunningWork(parent).isEmpty)

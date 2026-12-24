@@ -6,6 +6,7 @@ import re
 import secrets
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -663,6 +664,12 @@ def pending_calls(transcript, tail=262144):
 SUBAGENT_TOOLS = ("Agent", "Task")
 
 
+def agent_id(payload):
+    """Id агента, от которого пришел хук, или пусто: главный агент и Claude Code, который его не передает."""
+    agent = payload.get("agent_id")
+    return agent if isinstance(agent, str) else ""
+
+
 def subagent_files(transcript):
     """Переписки субагентов, свежие первыми. Claude Code пишет их рядом с главной, в <сессия>/subagents/."""
     if not isinstance(transcript, str) or not transcript.endswith(".jsonl"):
@@ -676,6 +683,50 @@ def subagent_files(transcript):
     return files[:8]
 
 
+RUN_RE = re.compile(r"wf_[A-Za-z0-9_-]{1,61}")
+
+
+def workflow_files(transcript, agent="", limit=24):
+    """Переписки агентов workflow, свежие первыми, с agent только этого агента. Они лежат глубже обычных, в
+    <сессия>/subagents/workflows/wf_<id>/. Папку пишет сессия, поэтому по ссылкам в ней не ходим."""
+    if not isinstance(transcript, str) or not transcript.endswith(".jsonl"):
+        return []
+    root, found = transcript[: -len(".jsonl")], []
+
+    def inside(path):
+        with contextlib.suppress(OSError), os.scandir(path) as rows:
+            return [(e.stat(follow_symlinks=False).st_mtime, e) for e in rows if not e.is_symlink()]
+        return []
+
+    steps = [root, os.path.join(root, "subagents"), os.path.join(root, "subagents", "workflows")]
+    if any(os.path.islink(p) for p in steps):
+        return []
+    runs = [(at, e) for at, e in inside(steps[-1]) if RUN_RE.fullmatch(e.name) and e.is_dir(follow_symlinks=False)]
+    for _, run in sorted(runs, key=lambda r: r[0], reverse=True)[:32]:
+        found += [(at, e.path) for at, e in inside(run.path)
+                  if e.name.startswith("agent-") and e.name.endswith(".jsonl") and e.is_file(follow_symlinks=False)
+                  and agent in ("", e.name[len("agent-"):-len(".jsonl")])]
+    return [path for _, path in sorted(found, reverse=True)[:limit]]
+
+
+def workflow_agent(path):
+    """(метка агента, имя workflow) по файлу его переписки. Имя лежит в названии скрипта: scripts/<имя>-<запуск>.js."""
+    folder, file = os.path.split(path)
+    run, name, label = os.path.basename(folder), "", ""
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        meta = os.path.join(folder, file[: -len(".jsonl")] + ".meta.json")
+        if stat.S_ISREG(os.lstat(meta).st_mode):
+            with open(meta, encoding="utf-8", errors="replace") as f:
+                label = json.loads(f.read(65536)).get("description")
+    with contextlib.suppress(OSError):
+        scripts = os.path.join(folder, "..", "..", "..", "workflows", "scripts")
+        name = next((n[: -len(f"-{run}.js")] for n in os.listdir(os.path.normpath(scripts)) if n.endswith(f"-{run}.js")), "")
+
+    def short(text):
+        return oneline("".join(c if c.isprintable() else " " for c in text[:400]), 32) if isinstance(text, str) else ""
+    return short(label) or short(file[len("agent-"):-len(".jsonl")]), short(name) or "workflow"
+
+
 def subagent_calls(transcript, tool=""):
     """Ожидающие вызовы в переписке субагента, с tool только этого инструмента. Субагентов может работать несколько:
     разрешения ждет тот, чья переписка менялась последней, ведь его вызов записан только что."""
@@ -686,10 +737,33 @@ def subagent_calls(transcript, tool=""):
     return []
 
 
-def asked_calls(transcript, tool=""):
-    """Вызовы, о которых может быть запрос разрешения: первым тот, о котором Claude Code спрашивает сейчас, за ним
-    остальные такие же. tool: инструмент из текста уведомления, пусто, если Claude Code его не назвал. Если очередь дошла
-    до вызова субагента, разрешение просит инструмент внутри него."""
+def quiet(path, seconds=60):
+    try:
+        return time.time() - os.path.getmtime(path) > seconds
+    except OSError:
+        return True
+
+
+def asked_calls(transcript, tool="", agent=""):
+    """(вызовы, переписка агента workflow или None). Вызовы, о которых может быть запрос разрешения: первым тот, о котором
+    Claude Code спрашивает сейчас, за ним остальные такие же. tool: инструмент из текста уведомления, пусто, если Claude Code
+    его не назвал. agent: id агента, если хук его передал.
+    Workflow идет в фоне, и в главной переписке его вызова нет. Если там кто-то ждет ответа, разрешение просит агент
+    workflow, только когда главная давно молчит, а он только что записал свой вызов."""
+    files = workflow_files(transcript, agent)
+    own = [] if agent and files else own_calls(transcript, tool)
+    if not own or quiet(transcript):
+        for path in files:
+            if own and quiet(path):
+                break
+            calls = [c for c in pending_calls(path) if tool in ("", c[0])]
+            if calls:
+                return calls, path
+    return own, None
+
+
+def own_calls(transcript, tool=""):
+    """Вызовы главного агента. Если очередь дошла до вызова субагента, разрешение просит инструмент внутри него."""
     calls = pending_calls(transcript)
     for i, (name, _) in enumerate(calls):
         if name in SUBAGENT_TOOLS:
@@ -701,11 +775,15 @@ def asked_calls(transcript, tool=""):
     return []
 
 
-def unanswered(transcript, tool):
-    """Есть ли еще вызов этого инструмента без ответа, в главной переписке или у субагента. Без переписки считаем, что есть."""
+def unanswered(transcript, tool, agent=""):
+    """Есть ли еще вызов этого инструмента без ответа, в главной переписке или у субагента. Без переписки считаем, что есть.
+    agent: id агента, если хук его передал: запрос агента workflow ищется только в его переписке. Нет id значит, что просит
+    главный агент, и в workflow смотреть незачем: там почти всегда кто-то ждет свою команду, и отвеченный запрос
+    казался бы открытым."""
     if not isinstance(transcript, str) or not os.path.isfile(transcript):
         return True
-    return any(name == tool for path in [transcript, *subagent_files(transcript)] for name, _ in pending_calls(path))
+    files = (agent and workflow_files(transcript, agent)) or [transcript, *subagent_files(transcript)]
+    return any(name == tool for path in files for name, _ in pending_calls(path))
 
 
 def describe_call(name, inp, full=False):
@@ -855,7 +933,7 @@ def message_for(payload, st, codex=False, text=plain):
         full = text is full_text
         # Claude Code бывает пишет просто "Claude needs your permission", без инструмента: тогда он берется из
         # ожидающего вызова в переписке
-        calls = asked_calls(transcript, tool)
+        calls, source = asked_calls(transcript, tool, agent_id(payload))
         tool = tool or (calls[0][0] if calls else "")
         # вопрос и план Claude Code тоже проводит через запрос разрешения на инструмент, но это не разрешение
         # в ленту Tossling и ntfy (text=full_text) уходят все вопросы с вариантами и сам план, в баннер коротко
@@ -870,6 +948,14 @@ def message_for(payload, st, codex=False, text=plain):
             said = describe_call(*calls[0], full=full)
             more = tr(" (показано не целиком)", " (shown in part)") if "•••" in said else ""
             more += tr(f" (и еще {len(calls) - 1})", f" (+{len(calls) - 1} more)") if len(calls) > 1 else ""
+            if source:
+                # фоновый агент: кто просит, по самой команде не понять
+                label, flow = workflow_agent(source)
+                if full:
+                    label, flow = (f"`{t.replace('`', chr(39))}`" for t in (label, flow))
+                    said = tr(f"Агент {label} из {flow} просит разрешить:", f"Agent {label} from {flow} asks to allow:") + "\n\n" + said
+                else:
+                    said = tr(f"Агент {label} из {flow} просит разрешить ", f"Agent {label} from {flow} asks to allow ") + said
             if full:
                 return tr("Нужно разрешение", "Permission needed"), text(said + ("\n\n" + more.strip() if more else ""))
             return tr("Нужно разрешение", "Permission needed"), oneline(said, 180 - len(more)) + more

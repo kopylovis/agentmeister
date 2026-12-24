@@ -43,12 +43,20 @@ struct SubtaskBatch: Equatable {
         self.hideAt = nil
     }
 
-    /// Сегменты по порядку запуска. Пропавшая из списка подзадача считается законченной.
+    /// Сегменты по порядку запуска. Пропавшая из списка подзадача считается законченной. Если места на всех нет, идущие
+    /// важнее законченных: у workflow агентов бывают десятки.
     func segments(_ live: [Item]) -> [Segment] {
-        ids.suffix(Self.limit).map { id in
-            guard let item = live.first(where: { $0.id == id }) else { return .done }
-            return item.running ? .running : item.failed ? .failed : .done
-        }
+        SubAgents.fit(states(live).reversed(), limit: Self.limit) { $0 == .running }.prefix(Self.limit).reversed()
+    }
+
+    /// Сколько закончилось из всей пачки, а не только из поместившихся на кольцо.
+    func progress(_ live: [Item]) -> (done: Int, total: Int) {
+        (states(live).count { $0 != .running }, ids.count)
+    }
+
+    private func states(_ live: [Item]) -> [Segment] {
+        let known = Dictionary(live.map { ($0.id, $0) }) { first, _ in first }
+        return ids.map { id in known[id].map { $0.running ? .running : $0.failed ? .failed : .done } ?? .done }
     }
 }
 

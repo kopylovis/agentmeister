@@ -187,7 +187,9 @@ them you can check that Mac for an Agentmeister update and install the downloade
 ### Subtasks and changes
 
 The row under the tabs shows the agent's subtasks. Click a background agent for its task and report, or a command for
-its output. Click a project to see its uncommitted changes with the diff of every file, parallel tasks, backlog and
+its output. A workflow is one chip, and a click opens its agents by phase. They can be watched but not stopped one by one.
+An older Agentmeister on the other Mac doesn't send workflows, and an older phone app shows their agents in the common
+list. Click a project to see its uncommitted changes with the diff of every file, parallel tasks, backlog and
 recent commits. The Changes chip of a tab shows the diff of the folder that tab works in.
 
 Parallel tasks can be started there, opened in a tab and finished through a PR, by a local merge or by dropping them.
