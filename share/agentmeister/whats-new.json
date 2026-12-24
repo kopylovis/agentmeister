@@ -1,5 +1,180 @@
 [
  {
+  "version": "1.87.0",
+  "groups": [
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Сессии",
+     "en": "Sessions"
+    },
+    "items": [
+     {
+      "ru": "Теперь вкладка говорит, почему оборвался ход: лимит, вход или ошибка сервера, и предлагает повторить. Для этого один раз запусти agentmeister setup.",
+      "en": "Now a tab says why a turn was cut off, a limit, a sign-in or a server error, and offers to retry. Run agentmeister setup once for this."
+     },
+     {
+      "ru": "Теперь видно, чего еще ждет сессия и когда она проснется сама. «Готово» приходит, когда ждать больше нечего.",
+      "en": "Now you can see what a session still waits for and when it wakes up by itself. “Done” comes when there is nothing left to wait for."
+     },
+     {
+      "ru": "Теперь workflow стоит в ряду подзадач одним чипом со счетом, а щелчок открывает его агентов по этапам.",
+      "en": "Now a workflow is one chip with a count in the subtask row, and a click opens its agents by phase."
+     },
+     {
+      "ru": "Теперь вкладку можно усыпить, чтобы освободить память. В Настройки › Основные можно включить сон после 2 или 8 часов без дела.",
+      "en": "Now a tab can sleep to free its memory. Settings › General can put tabs to sleep after 2 or 8 idle hours."
+     },
+     {
+      "ru": "Теперь разговор из Claude Code можно продолжить в Codex: он получит выжимку, а сама сессия останется.",
+      "en": "Now a Claude Code conversation can continue in Codex: it gets a digest, and the session itself stays."
+     },
+     {
+      "ru": "Теперь вопросы перед закрытием, сжатием и выходом называют workflow и расписания, которые остановятся.",
+      "en": "Now the questions before closing, compacting and quitting name the workflows and schedules that will stop."
+     },
+     {
+      "ru": "Теперь сессия открывается только в одной вкладке, а вкладка со старой сессией возвращается с ней, а не пустой.",
+      "en": "Now a session opens in one tab only, and a tab with an old session comes back with it, not empty."
+     },
+     {
+      "ru": "Теперь сессия, продолженная из терминала, спрашивает про сеть и остается в строгом режиме.",
+      "en": "Now a session resumed from the terminal asks about the network and stays in strict mode."
+     }
+    ]
+   },
+   {
+    "icon": "folder",
+    "title": {
+     "ru": "Код и проекты",
+     "en": "Code and projects"
+    },
+    "items": [
+     {
+      "ru": "Теперь замечание можно оставить прямо у строк в окне изменений, и агент получит их все сразу.",
+      "en": "Now you can leave notes on the lines in the changes window, and the agent gets them all at once."
+     },
+     {
+      "ru": "Теперь изменения может проверить второй агент, Claude Code или Codex. Его замечания встают под строки.",
+      "en": "Now a second agent, Claude Code or Codex, can review the changes. Its notes appear under the lines."
+     },
+     {
+      "ru": "Теперь рядом с веткой видны ее PR и проверки CI, а упавшую можно отдать агенту.",
+      "en": "Now the branch shows its pull request and CI checks, and a failed check can go to the agent."
+     },
+     {
+      "ru": "Теперь экран проекта показывает все рабочие копии и их размер. Лишние убираются по одной, нужные можно отметить «Не трогать».",
+      "en": "Now the project screen lists every working copy with its size. Remove the ones you don't need one by one, or mark a copy “Don't touch”."
+     },
+     {
+      "ru": "Теперь заголовок и окно новой сессии предупреждают, что в этой папке уже работает другой агент.",
+      "en": "Now the header and the new session sheet warn that another agent already works in the folder."
+     },
+     {
+      "ru": "Теперь задачу из списка можно начать в новой вкладке, в отдельной рабочей копии или вставить в текущий запрос.",
+      "en": "Now a backlog task can start in a new tab, in its own working copy or in the current prompt."
+     },
+     {
+      "ru": "Теперь разрешенные команды host-run запускаются прямо из окна, и там же виден их вывод.",
+      "en": "Now allowed host-run commands run right from the window, which also shows their output."
+     }
+    ]
+   },
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно и уведомления",
+     "en": "Window and notifications"
+    },
+    "items": [
+     {
+      "ru": "Теперь у запроса в списке ждущих есть «Больше не спрашивать»: до конца сессии или всегда в этом проекте.",
+      "en": "Now a request in the waiting list has “Don't ask again”: for this session or always in this project."
+     },
+     {
+      "ru": "Теперь уведомления приходят и от вкладки, которую закрывает экран проекта или свернутое окно. Щелчок показывает саму вкладку.",
+      "en": "Now a tab under a project screen or in a minimized window still notifies you, and a click shows that tab."
+     },
+     {
+      "ru": "Теперь запрос доходит до телефона, даже если отойти сразу после него, а зависший канал не задерживает остальные.",
+      "en": "Now a request reaches your phone even if you leave right after it came, and a channel that hangs doesn't hold up the others."
+     },
+     {
+      "ru": "Теперь выход из приложения спрашивает, прежде чем выбросить текст из окна ⌘E, а большая вставка туда не подвешивает приложение.",
+      "en": "Now quitting asks before throwing away text from the ⌘E window, and a large paste there doesn't freeze the app."
+     }
+    ]
+   },
+   {
+    "icon": "shield",
+    "title": {
+     "ru": "Защита",
+     "en": "Protection"
+    },
+    "items": [
+     {
+      "ru": "Теперь guard не спрашивает о поиске по слову и о .env из примера, зато замечает имена заглавными буквами.",
+      "en": "Now guard doesn't ask about searching for a word or creating .env from an example, and it notices names in capitals."
+     },
+     {
+      "ru": "Теперь сессия за proxy не может менять скиллы и промпты Codex, сохраненные вкладки и чат Telegram, куда идут запросы.",
+      "en": "Now a session behind the proxy can't change Codex skills and prompts, saved tabs or the Telegram chat that gets the requests."
+     },
+     {
+      "ru": "Теперь запрос предупреждает, если команда выходит из песочницы Claude Code или в нем что-то скрыто.",
+      "en": "Now a request warns you when a command leaves Claude Code's sandbox or when something in it is hidden."
+     },
+     {
+      "ru": "Теперь приложение скачивает агентов через proxy, если он настроен.",
+      "en": "Now the app downloads agents through the proxy when one is set up."
+     }
+    ]
+   },
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь телефон показывает агентов workflow и говорит, что остановится вместе с вкладкой. Обнови и приложение на телефоне.",
+      "en": "Now the phone shows workflow agents and says what stops with a tab. Update the phone app too."
+     },
+     {
+      "ru": "Теперь запрос на другой Mac не теряется при обрыве связи, а недописанный ждет твоего возвращения.",
+      "en": "Now a prompt for another Mac isn't lost when the connection drops, and an unfinished one waits for you to come back."
+     },
+     {
+      "ru": "Теперь ссылки из сессий другого Mac открываются через него.",
+      "en": "Now links from another Mac's sessions open through that Mac."
+     }
+    ]
+   },
+   {
+    "icon": "gearshape",
+    "title": {
+     "ru": "Настройка",
+     "en": "Setup"
+    },
+    "items": [
+     {
+      "ru": "Теперь первый запуск принимает ссылки vless://, файл подписки и профиль клиента.",
+      "en": "Now first-run setup takes vless:// links, subscription files and client profiles."
+     },
+     {
+      "ru": "Теперь «Исправить» в диагностике запускает команду, которая чинит именно эту строку.",
+      "en": "Now Fix in Diagnostics runs the command that repairs that very row."
+     },
+     {
+      "ru": "Теперь agentmeister можно убрать из любого агента: Настройки › Агенты › «Убрать».",
+      "en": "Now you can take agentmeister out of any agent: Settings › Agents › Remove."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.86.1",
   "groups": [
    {
