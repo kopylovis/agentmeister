@@ -46,6 +46,21 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
     // ждет только открытая: идти некуда
     tabs[4].status = nil
     #expect(workspace.nextWaiting() == nil)
+    // но под экраном проекта ее не видно: к ней и ведет
+    let ui = UIState()
+    workspace.ui = ui
+    ui.projectScreen = "/tmp"
+    #expect(workspace.nextWaiting() === tabs[1])
+    // ждет и другая: сначала та, что под экраном, потом по кругу
+    tabs[4].status = "waiting"
+    for expected in [1, 4, 1] {
+        let next = workspace.nextWaiting()
+        #expect(next === tabs[expected])
+        if let next { workspace.show(next) }
+    }
+    // окно закрыли: ведет к выбранной, она откроется вместе с окном
+    workspace.windowShown = false
+    #expect(workspace.nextWaiting() === tabs[1])
 }
 
 /// Экран проекта или превью сессии закрыли выбранную вкладку: на нее не смотрят, и об ее агенте надо сказать.
