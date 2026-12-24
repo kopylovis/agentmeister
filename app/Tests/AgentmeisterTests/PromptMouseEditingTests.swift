@@ -258,7 +258,8 @@ private func redrawn(_ above: String, input: String) -> String {
     try codex.drag(from: (8, 1), to: (12, 1), release: (12, 1))
     #expect(codex.view.getSelection() == "beta")
     codex.view.feed(text: redrawn("answer text\r\nmore\r\nand more", input: "alpha beta gamma"))
-    try await wait()
+    // подсветку возвращает обработчик из той же очереди, что делят все тесты
+    for _ in 0..<50 where codex.view.getSelection() != "beta" { try await wait(0.1) }
     #expect(codex.view.getSelection() == "beta")
     // поле сдвинулось и снова, а подсветка вернуться еще не успела
     codex.view.feed(text: redrawn("answer text\r\nmore\r\nand more\r\nlast", input: "alpha beta gamma"))
