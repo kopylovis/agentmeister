@@ -1,5 +1,41 @@
 [
  {
+  "version": "1.88.0",
+  "date": "2026-12-24",
+  "groups": [
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь в меню «Справка» есть история изменений: все версии с 1.60.0, с датами и поиском.",
+      "en": "Now the Help menu has the version history: every version since 1.60.0, with dates and search."
+     },
+     {
+      "ru": "Теперь в истории видны и версии новее установленной, если они уже вышли.",
+      "en": "Now the history also shows versions newer than the installed one, once they are out."
+     }
+    ]
+   },
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь список изменений есть и в телефоне: Настройки › Приложение › «Что нового». Нужны Android 79 или iPhone 34.",
+      "en": "Now the phone lists its changes too: Settings › Application › What's new. Needs Android 79 or iPhone 34."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.87.0",
   "date": "2026-12-24",
   "groups": [
