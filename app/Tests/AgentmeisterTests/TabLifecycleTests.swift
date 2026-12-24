@@ -218,6 +218,22 @@ private func wait(_ done: () -> Bool) async throws {
     #expect(tab.running && tab.commandFailed?.kind == .slim && tab.spec.resumeId == "sid" && tab.spec.firstPrompt.isEmpty)
 }
 
+/// Системе не хватило процессов или терминалов: вкладка не считается идущей, и ⌘R пробует снова.
+@MainActor
+@Test func tabWhoseProcessWasNotCreatedCanBeRestarted() {
+    _ = NSApplication.shared
+    let tab = TerminalTab(spec: spec())
+    defer { tab.terminate() }
+    var ended = 0
+    tab.onExit = { ended += 1 }
+    // перезапуск ждет выхода процесса, а вместо выхода приходит неудача
+    tab.restart()
+    (tab.view.processDelegate as? TerminalTab)?.processFailedToStart(source: tab.view, error: .forkFailed(EAGAIN))
+    #expect(!tab.running && tab.exitCode == nil && ended == 1)
+    tab.restart()
+    #expect(tab.running)
+}
+
 /// Согласие на смену маршрута в первые секунды после ⌘R пропадало: вкладка поднималась с прежним.
 @MainActor
 @Test func routeAgreedDuringARestartIsTaken() async throws {
