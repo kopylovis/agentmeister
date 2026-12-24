@@ -287,7 +287,7 @@ struct NewSessionSheet: View {
             }
             return
         }
-        workspace.open(spec)
+        workspace.open(spec, remoteControl: mode == .resume && agent == .claude ? remoteControl : nil)
         // продолжение идет без запроса: набранное осталось неиспользованным
         opened = mode == .new
         dismiss()

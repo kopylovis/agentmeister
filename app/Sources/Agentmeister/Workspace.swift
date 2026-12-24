@@ -76,8 +76,10 @@ final class Workspace: ObservableObject {
 
     func save() {
         guard restored else { return }
+        // завершившаяся вкладка не перебивает маршрут той же сессии, которая идет в другой
+        let running = Set(tabs.filter(\.running).compactMap(\.sessionId))
         routes.remember(tabs.filter { $0.spec.utility == nil && !$0.spec.terminal }.compactMap { tab in
-            tab.sessionId.map { ($0, tab.spec) }
+            tab.sessionId.flatMap { tab.running || !running.contains($0) ? ($0, tab.spec) : nil }
         })
         let saved = offline + held.map { SavedTab($0.spec, sessionId: $0.spec.resumeId, selected: $0.selected, id: $0.id) }
             + tabs.filter { $0.spec.utility == nil || $0.spec.terminal }.map {
@@ -248,12 +250,15 @@ final class Workspace: ObservableObject {
         var select: UUID?
         var waiting: [TabToRestore] = []
         for item in specs {
-            if let sid = item.spec.resumeId, live.contains(sid) {
-                waiting.append(item)
+            if let sid = item.spec.resumeId, live.contains(sid), !tabs.contains(where: { $0.sessionId == sid && $0.running }) {
+                if let i = waiting.firstIndex(where: { $0.spec.resumeId == sid }) {
+                    waiting[i].selected = waiting[i].selected || item.selected
+                } else {
+                    waiting.append(item)
+                }
                 continue
             }
-            let tab = restoredTab(item)
-            tabs.append(tab)
+            let tab = reopened(item)
             if item.selected { select = tab.id }
         }
         selected = select ?? selected ?? tabs.first?.id
@@ -261,9 +266,23 @@ final class Workspace: ObservableObject {
         if !waiting.isEmpty { reopenWhenFree(waiting, selectedNow: selected) }
     }
 
-    /// id второй раз не берем: две вкладки с одним id перепутали бы уведомления.
-    private func restoredTab(_ item: TabToRestore) -> TerminalTab {
-        TerminalTab(spec: item.spec, id: item.id.flatMap { id in tabs.contains { $0.id == id } ? nil : id })
+    /// Вкладка записи. Сессия, у которой вкладка уже есть, вторую не получает: два агента на одной переписке
+    /// перемешали бы ответы. id второй раз тоже не берем: две вкладки с одним id перепутали бы уведомления.
+    private func reopened(_ item: TabToRestore) -> TerminalTab {
+        if let sid = item.spec.resumeId, let tab = tabs.first(where: { $0.sessionId == sid && $0.running }) { return tab }
+        if let tab = stopped(with: item.spec) {
+            tab.reopen(item.spec)
+            return tab
+        }
+        let tab = TerminalTab(spec: item.spec, id: item.id.flatMap { id in tabs.contains { $0.id == id } ? nil : id })
+        tabs.append(tab)
+        return tab
+    }
+
+    /// Завершившаяся вкладка сессии, которую открывают. Терминал, где этот claude запускали руками, не она: его перезапуск
+    /// поднял бы оболочку, а не сессию.
+    private func stopped(with spec: LaunchSpec) -> TerminalTab? {
+        spec.resumeId.flatMap { sid in tabs.first { $0.sessionId == sid && !$0.running && $0.spec.utility == nil } }
     }
 
     /// Сессии, чей Claude еще жив. После выхода или обновления приложения Claude прошлого запуска завершается
@@ -280,9 +299,8 @@ final class Workspace: ObservableObject {
                 for item in left where !live.contains(item.spec.resumeId ?? "") {
                     // во вкладке ее мог открыть сам пользователь, пока ждали
                     guard !self.tabs.contains(where: { $0.sessionId == item.spec.resumeId && $0.running }) else { continue }
-                    let tab = self.restoredTab(item)
                     self.held.removeAll { $0.spec.resumeId == item.spec.resumeId }
-                    self.tabs.append(tab)
+                    let tab = self.reopened(item)
                     // выбор переводим, только если пользователь не переключился сам
                     if item.selected, self.selected == selectedNow { self.selected = tab.id }
                 }
@@ -307,7 +325,8 @@ final class Workspace: ObservableObject {
     @Published var notice: String?
 
     /// select: false оставляет выбранной нынешнюю вкладку. Так открываются вкладки, которые попросил агент.
-    func open(_ spec: LaunchSpec, select: Bool = true) {
+    /// remoteControl: выбор из листа новой сессии. Без него завершившаяся вкладка этой сессии оставляет свою настройку.
+    func open(_ spec: LaunchSpec, select: Bool = true, remoteControl: Bool? = nil) {
         // вкладку открыл человек: показать ее, а не оставить за окном другого Mac. Запросы агентов идут с select: false
         if select { RemoteMacMode.shared.leave() }
         // Сессия уже открыта во вкладке: переходим к ней, а не запускаем второй Claude на той же переписке
@@ -318,6 +337,13 @@ final class Workspace: ObservableObject {
         // Открыта в другом окне: второй Claude на той же переписке перемешал бы ответы обоих
         if let sid = spec.resumeId, liveElsewhere.contains(sid) {
             notice = sid
+            return
+        }
+        // Агент в ее вкладке вышел: продолжаем там же. Со второй вкладкой ⌘R в старой запустил бы второго агента
+        if let tab = stopped(with: spec) {
+            tab.reopen(spec, remoteControl: remoteControl)
+            if select || selected == nil { selected = tab.id }
+            RemoteBridge.shared.syncHidden()
             return
         }
         var spec = spec
@@ -509,8 +535,10 @@ final class Workspace: ObservableObject {
         // реестр знает только Claude Code: Codex во вкладке мог запустить claude, и тот не сессия вкладки
         for tab in tabs where tab.running && tab.spec.agent == .claude {
             let root = tab.shellPid
-            // сначала по id сессии: обход дерева процессов это до 32 sysctl на каждую запись
+            // сначала по id сессии: обход дерева процессов это до 32 sysctl на каждую запись. В терминале сессия своя, только
+            // пока claude идет в нем же: ее могли уже продолжить в другом окне
             let match = tab.sessionId.flatMap { sid in live.first { $0.pid != nil && $0.sessionId == sid } }
+                .flatMap { tab.spec.utility == nil || isDescendant($0.pid ?? 0, of: root) ? $0 : nil }
                 ?? live.first { record in record.pid.map { isDescendant($0, of: root) } ?? false }
             if let match {
                 if tab.sessionId != match.sessionId {
@@ -533,6 +561,11 @@ final class Workspace: ObservableObject {
                     tab.saveRemoteControl(connected)
                 }
             } else {
+                // claude в терминале вышел, а оболочка осталась: сессии здесь больше нет, и продолжать ее надо в своей вкладке
+                if tab.spec.utility != nil, tab.sessionId != nil {
+                    tab.sessionId = nil
+                    save()
+                }
                 if tab.status != nil { tab.status = nil }
                 if tab.remoteConnected { tab.remoteConnected = false }
                 if tab.remoteURL != nil { tab.remoteURL = nil }

@@ -832,6 +832,13 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
             if running, pendingAfterExit != nil { view.terminate() }
             return false
         }
+        // пока вкладка стояла, ее сессию продолжили в другой (/resume внутри агента): переходим туда. Живую сессию вне
+        // вкладок здесь не ищем: ею может быть свой же агент, который еще не вышел
+        if keepsSession, !running, let sid = sessionId,
+           let other = Workspace.main?.tabs.first(where: { $0 !== self && $0.running && $0.sessionId == sid }) {
+            Workspace.main?.selected = other.id
+            return false
+        }
         restarting = true
         let step: @MainActor () -> Void = { keepsSession ? self.whenReleased(action) : action() }
         if running {
@@ -926,6 +933,22 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// Перезапуск продолжает ту же сессию, если ее id уже известен. У Codex так же, по id треда.
     func restart() {
         afterStop { self.relaunch() }
+    }
+
+    /// Сессию этой завершившейся вкладки открыли снова: продолжаем ее здесь же, с маршрутом и режимом, которые
+    /// выбрали теперь. remoteControl nil: его не выбирали, остается настройка вкладки.
+    func reopen(_ asked: LaunchSpec, remoteControl: Bool? = nil) {
+        edits.append {
+            $0.projectName = asked.projectName
+            $0.projectPath = asked.projectPath
+            $0.direct = asked.direct
+            $0.subscription = asked.subscription
+            $0.strict = asked.strict
+            $0.routeRemembered = asked.routeRemembered
+            $0.remoteControl = remoteControl ?? ($0.remoteControl || asked.remoteControl)
+            $0.awake = $0.awake || asked.awake
+        }
+        afterStop { self.relaunch(prompt: asked.firstPrompt) }
     }
 
     /// Запуск той же сессии, когда агент уже остановлен. Последний шаг любого перезапуска.
