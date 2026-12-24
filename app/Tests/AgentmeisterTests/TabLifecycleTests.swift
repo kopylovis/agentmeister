@@ -162,6 +162,27 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
     #expect(workspace.claudeTab == nil)
 }
 
+/// Ori Code в фоне задал вопрос: кнопка «Ждут» и значок в строке меню должны узнать об этом сразу, а Workspace молчать.
+@MainActor
+@Test func aBackgroundTabTellsWhenItStartsWaiting() {
+    _ = NSApplication.shared
+    let workspace = Workspace()
+    let tab = TerminalTab(spec: spec())
+    defer { tab.terminate() }
+    workspace.tabs = [tab]
+    var published = 0
+    let watch = workspace.objectWillChange.sink { published += 1 }
+    defer { watch.cancel() }
+    for change in [{ tab.status = "waiting" }, { tab.status = nil }, { tab.rang = true }, { tab.rang = false }, { tab.running = false }] {
+        let before = TabMarks.shared.changes
+        change()
+        #expect(TabMarks.shared.changes == before + 1)
+        change()
+        #expect(TabMarks.shared.changes == before + 1, "то же значение еще раз")
+    }
+    #expect(published == 0)
+}
+
 @Test func tabShellReturnsTheExitCodeOfTheAgent() throws {
     for (job, code) in [("", 7), ("/usr/bin/true", 7), ("", 0)] {
         let task = Process()

@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// Считает смены того, по чему видно, кто ждет и кто закончил: у какой-то вкладки сменился статус, звонок или кончился
+/// процесс. Чип вкладки следит за своей, а кнопке «Ждут» и значку в строке меню нужны все. Счетчик отдельно от Workspace:
+/// с ним статус одной фоновой вкладки перерисовывал бы все окно и меню.
+@MainActor
+final class TabMarks: ObservableObject {
+    static let shared = TabMarks()
+    @Published private(set) var changes = 0
+
+    func note<T: Equatable>(_ old: T, _ new: T) {
+        if old != new { changes &+= 1 }
+    }
+}
+
 extension Workspace {
     /// Вкладки, которым нужен пользователь: сначала ждущие ответа, потом закончившие, которые еще не открывали.
     var attention: [TerminalTab] {
@@ -24,6 +37,7 @@ struct WaitingButton: View {
     @Environment(\.appLang) private var lang
     @EnvironmentObject var workspace: Workspace
     @ObservedObject private var liveSessions = LiveSessions.shared
+    @ObservedObject private var marks = TabMarks.shared
     @ObservedObject private var mode = RemoteMacMode.shared
     @ObservedObject private var alerts = RemoteMacMode.shared.alerts
     @State private var open = Demo.active && Demo.scene.hasPrefix("waiting-")
