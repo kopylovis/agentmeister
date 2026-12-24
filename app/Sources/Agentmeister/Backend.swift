@@ -566,6 +566,9 @@ struct AppState: Decodable, Equatable {
         return sessions.first { $0.id == id }
     }
 
+    /// Проект сохраненной сессии: в чьей папке она шла.
+    func project(ofSession id: String) -> Project? { session(id: id).flatMap { project(containing: $0.cwd) } }
+
     /// Построить индексы. Боковая панель, палитра и Сессии спрашивают сессии проекта и проект пути на каждой
     /// перерисовке, а без индекса это проход по всем сессиям для каждого проекта.
     mutating func buildIndex() {

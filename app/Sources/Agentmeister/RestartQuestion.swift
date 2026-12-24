@@ -17,6 +17,8 @@ enum RestartChange: Equatable {
     case slim(compact: Bool)
     /// Новая сессия в той же вкладке.
     case fresh
+    /// То же, но прежняя сессия удаляется насовсем.
+    case forget
 }
 
 extension Question {
@@ -62,6 +64,12 @@ extension Question {
         case .fresh:
             title = l.t("Начать «\(tab.title)» с чистого листа?", "Start “\(tab.title)” fresh?")
             button = l.t("Начать", "Start")
+        case .forget:
+            title = l.t("Забыть «\(tab.title)»?", "Forget “\(tab.title)”?")
+            button = l.forget
+            destructive = true
+            lines.append(l.t("Проект \(spec.projectName). Переписка, история правок и строки в history.jsonl удалятся, вернуть их нельзя.",
+                             "Project \(spec.projectName). The transcript, its file history and its lines in history.jsonl are deleted and can't be brought back."))
         }
         // с обновлением вкладка сама ждет, пока агент освободится (PendingRestart), без него он останавливается сразу
         if update {
@@ -72,6 +80,7 @@ extension Question {
         lines.append(spec.runsCommand ? l.t("Команда запустится заново.", "The command runs again.")
                      : spec.terminal ? l.t("Терминал откроется заново в той же папке.", "The terminal opens again in the same folder.")
                      : spec.agent == .agy && tab.sessionId == nil ? l.t("Откроется новая сессия Antigravity.", "A new Antigravity session opens.")
+                     : change == .forget ? l.t("Во вкладке откроется чистая сессия.", "A clean session opens in the tab.")
                      : change == .fresh ? l.t("Контекст будет пустым, а эта сессия останется в списке.", "The context is empty, and this session stays in the list.")
                      : l.t("Сессия продолжится с того же места.", "The session picks up where it left off."))
         self.init(title: title, text: lines.joined(separator: " "), button: button, destructive: destructive, cancel: cancel)
@@ -171,4 +180,11 @@ extension TerminalTab {
     }
 
     func askFresh() { ask(.fresh) { self.fresh() } }
+
+    func askForget() {
+        let note = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en").forgetting
+        let sid = sessionId
+        // пока вопрос был на экране, во вкладке начали другую сессию: о ней не спрашивали
+        ask(.forget) { if self.sessionId == sid { self.forget(note: note) } }
+    }
 }

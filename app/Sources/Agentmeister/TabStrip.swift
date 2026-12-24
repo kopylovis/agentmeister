@@ -590,7 +590,7 @@ struct TabMenu: View {
         if claude {
             Divider()
             Button(role: .destructive) {
-                ui.forgetting = tab
+                tab.askForget()
             } label: {
                 Text(l.forget)
                 Text(l.t("удалить без следа", "delete without a trace"))

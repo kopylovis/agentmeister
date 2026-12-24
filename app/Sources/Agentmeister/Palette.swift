@@ -204,7 +204,8 @@ struct PaletteView: View {
             })
         }
 
-        let tab = workspace.current
+        // действия над вкладкой, только пока ее видно: на экране проекта и в превью они достались бы скрытой
+        let tab = workspace.visibleTab
         let claude = tab != nil && tab?.spec.utility == nil && tab?.spec.agent == .claude
         out.append(PaletteItem(id: "a-new", group: .thisSession, title: l.newSession, detail: "", shortcut: keys.label(.newSession), remember: true) {
             ui.newSessionProject = workspace.current?.spec.projectPath
@@ -231,7 +232,7 @@ struct PaletteView: View {
             if claude {
                 out.append(PaletteItem(id: "a-forget", group: .thisSession, title: l.forget,
                                        detail: l.t("удалить без следа и открыть чистую", "delete without a trace and open a clean one")) {
-                    ui.forgetting = tab
+                    tab.askForget()
                 })
             }
         }
