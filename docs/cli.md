@@ -67,6 +67,7 @@ agentmeister brief          where we left off: git, last session, backlog
 agentmeister todo           project backlog between sessions
 agentmeister parallel       a task in its own worktree, with a second Claude
 agentmeister ask            ask a read-only Claude about another project
+agentmeister review         a second agent reviews the uncommitted changes; --agent codex, --size (review -h)
 agentmeister release-notes  material for "What's new" in a release
 agentmeister shot [app]     screenshot of an app window
 agentmeister codex-context  read Codex sessions, instructions and memory (codex-context -h)

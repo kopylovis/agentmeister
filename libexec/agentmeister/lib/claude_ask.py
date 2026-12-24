@@ -16,6 +16,28 @@ def default_model():
     return session_defaults.ask_model()
 
 
+def command(model=None, read=("Read", "Grep", "Glob"), deny=()):
+    """Claude только на чтение: без MCP, без записи сессии, ответ одним JSON. read: что можно без вопроса, deny: чего
+    нельзя совсем."""
+    return [CLAUDE_BIN, "-p", "--no-session-persistence", "--output-format", "json",
+            "--model", model or default_model(), "--tools", "Read,Grep,Glob", "--allowedTools", *read,
+            *(["--disallowedTools", *deny] if deny else []),
+            "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+
+
+def parse(out):
+    """(ответ, токены запроса, причина неудачи) из вывода claude -p. ValueError: это не JSON."""
+    data = json.loads(out)
+    if not isinstance(data, dict):
+        raise ValueError("not an object")
+    answer = (data.get("result") or "").strip()
+    usage = data.get("usage") or {}
+    tokens = sum(usage.get(k, 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    if data.get("is_error") or not answer:
+        return answer, tokens, answer or data.get("subtype") or tr("пустой ответ", "empty answer")
+    return answer, tokens, None
+
+
 def ask(project, question, model=None):
     question = " ".join((question or "").split())
     if not project or not question:
@@ -32,10 +54,7 @@ def ask(project, question, model=None):
                 f"and to the point: facts, file paths with line numbers, the relevant code. If you didn't find it, "
                 f"say so.\n\nQuestion: {question}")
     env = dict(os.environ, MNRH_CHILD="1")
-    cmd = [CLAUDE_BIN, "-p", "--no-session-persistence", "--output-format", "json",
-           "--model", model or default_model(), "--tools", "Read,Grep,Glob", "--allowedTools", "Read", "Grep", "Glob",
-           "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-           "--", prompt]
+    cmd = [*command(model), "--", prompt]
     try:
         r = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=TIMEOUT, env=env,
                            stdin=subprocess.DEVNULL)
@@ -45,18 +64,14 @@ def ask(project, question, model=None):
     except OSError as e:
         return tr(f"Не запустился claude: {e}", f"claude didn't start: {e}"), True
     try:
-        data = json.loads(r.stdout)
+        answer, tokens, why = parse(r.stdout)
     except ValueError:
         tail = (r.stderr or r.stdout).strip()[-800:]
         return tr(f"Claude в {os.path.basename(root)} ответил не JSON: {tail}",
                   f"Claude in {os.path.basename(root)} answered with something other than JSON: {tail}"), True
-    answer = (data.get("result") or "").strip()
-    if data.get("is_error") or not answer:
-        why = answer or data.get('subtype') or tr('пустой ответ', 'empty answer')
+    if why:
         return tr(f"Claude в {os.path.basename(root)} не справился: {why}",
                   f"Claude in {os.path.basename(root)} failed: {why}"), True
-    u = data.get("usage") or {}
-    tokens = sum(u.get(k, 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
     return tr(f"Ответ из {os.path.basename(root)} ({tilde(root)}, {model or default_model()}, ~{tokens // 1000}k токенов):\n\n{answer}",
               f"Answer from {os.path.basename(root)} ({tilde(root)}, {model or default_model()}, ~{tokens // 1000}k tokens):\n\n{answer}"), False
 

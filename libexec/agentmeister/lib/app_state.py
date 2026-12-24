@@ -563,6 +563,8 @@ def session_defaults_state():
 def collect():
     state = {"version": version(), "lang": mnrhlib.lang(), "langSetting": lang_setting(), "projectsDir": mnrhlib.projects_dir(),
              "projectsDirs": mnrhlib.projects_dirs(), "sessionDefaults": session_defaults_state(),
+             # есть ли команда review: без этой пометки приложение не покажет кнопку, старый CLI принял бы слово за проект
+             "review": True,
              "generatedAt": time.time(), "errors": {}}
     for name, part, empty in (("projects", projects, []), ("sessions", sessions, []), ("live", live, []),
                               # сессии Ori отдельно от общего списка: продолжить последнюю в листе New session

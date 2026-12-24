@@ -161,21 +161,21 @@ enum GitChanges {
     }
 
     /// Дифф одного файла против HEAD. Новый файл показывается целиком как добавленный.
-    static func diff(_ change: GitChange, root: String) -> String {
+    /// context: сколько строк вокруг правок, nil как в git (3).
+    static func diff(_ change: GitChange, root: String, context: Int? = nil) -> String {
         if Demo.active { return Demo.diff(change.path) }
         // "\r\n" в Swift один знак: без замены файл с такими переводами строк не делился бы на строки
-        return text(change, root: root).replacingOccurrences(of: "\r\n", with: "\n")
+        return text(change, root: root, context: context).replacingOccurrences(of: "\r\n", with: "\n")
     }
 
-    private static func text(_ change: GitChange, root: String) -> String {
-        let args = change.untracked
-            ? ["--no-color", "--no-index", "--", "/dev/null", change.path]
-            : ["--no-color", "HEAD", "--", change.path]
+    private static func text(_ change: GitChange, root: String, context: Int?) -> String {
+        let look = ["--no-color"] + (context.map { ["-U\($0)"] } ?? [])
+        let args = look + (change.untracked ? ["--no-index", "--", "/dev/null", change.path] : ["HEAD", "--", change.path])
         let filters = repoFilters(in: root)
         let out = git(diffArgs + args, in: root, filters: filters)?.1 ?? ""
         if !out.isEmpty || change.untracked { return out }
         // без коммитов HEAD нет, тогда дифф против индекса
-        return git(diffArgs + ["--no-color", "--cached", "--", change.path], in: root, filters: filters)?.1 ?? ""
+        return git(diffArgs + look + ["--cached", "--", change.path], in: root, filters: filters)?.1 ?? ""
     }
 }
 

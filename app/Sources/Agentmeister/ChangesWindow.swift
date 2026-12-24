@@ -265,7 +265,12 @@ struct ChangesWindow: View {
                               removed = notes
                               store.remove(Set(notes.map(\.id)), from: root)
                               close()
-                          }, l: l)
+                          },
+                          clearReview: notes.contains { $0.review != nil } ? {
+                              removed = notes.filter { $0.review != nil }
+                              store.remove(Set(removed.map(\.id)), from: root)
+                          } : nil,
+                          narrow: narrow, l: l)
     }
 
     private var actions: DiffNoteActions {

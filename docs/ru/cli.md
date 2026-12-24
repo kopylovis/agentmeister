@@ -69,6 +69,7 @@ agentmeister brief          где мы остановились: git, прош�
 agentmeister todo           бэклог проекта между сессиями
 agentmeister parallel       задача в своем worktree, во втором окне Claude
 agentmeister ask            спросить отдельный Claude про другой проект
+agentmeister review         второй агент проверит незакоммиченные изменения; --agent codex, --size (review -h)
 agentmeister release-notes  материал для "Что нового" к релизу
 agentmeister shot [прил.]   снимок окна приложения
 agentmeister codex-context  читать сессии, инструкции и память Codex (codex-context -h)

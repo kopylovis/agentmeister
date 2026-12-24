@@ -95,6 +95,13 @@ code while the agent edits the file. If the lines are gone, the note moves above
 and the code. It doesn't send the prompt, so you can add to it first. With several tabs in the folder you pick one, and
 with none the button copies the notes.
 
+"Review with another agent" asks Claude Code or Codex to read the changes and puts what it finds under the lines, marked
+"from the review". The sheet shows the reviewer, the model, the route and how much text will go out before anything
+starts. The route and strict mode are those of the tab in this folder, or of a new session if there is no tab. The
+review keeps running when you close the window, and each of its notes can be edited, removed or sent to the agent like
+your own. The rules for the reviewer are in [claude-code.md](../docs/claude-code.md#review-by-a-second-agent). The
+button needs `agentmeister` with the `review` command.
+
 Notes and unfinished text are kept in `~/.local/state/agentmeister/proxy/diff-notes.json`, which proxied sessions can't
 write to. A sent note disappears once its lines change, an unsent one stays until you send or remove it, or for 90 days.
 

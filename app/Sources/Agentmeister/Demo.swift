@@ -135,6 +135,26 @@ enum Demo {
         file("diffs/" + path.replacingOccurrences(of: "/", with: "-") + ".diff").flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? ""
     }
 
+    /// Сколько уйдет проверяющему в сцене changes-review-sheet.
+    static var reviewSize: ReviewReport {
+        ReviewReport(files: 3, added: 131, removed: 33, tokens: 4200, skipped: [.init(file: "docs/retry-flow.png", why: "binary")])
+    }
+
+    /// Сцены changes-review: замечания, которые оставил Codex, и итог проверки в полосе.
+    @MainActor static func fillReview(_ root: String, store: DiffNoteStore, l: L) {
+        let path = "src/webhooks/retry.ts", lines = DiffParser.parse(diff(path))
+        func line(_ text: String) -> Int? { lines.first { $0.new != nil && $0.text.contains(text) }?.new }
+        store.add(Reviews.notes([
+            .init(file: path, line: line("const POLICY"), text: l.t("Пауза растет до минуты, а попыток пять: вебхук сдастся через 7,5 секунды. Раньше ждали 36.",
+                                                                  "The delay can grow to a minute, but with five attempts the webhook gives up after 7.5 seconds. It used to wait 36.")),
+            .init(file: path, line: line("export async function retry"), text: l.t("Ответ 429 раньше ждал минуту, теперь он уходит в общие повторы и быстро тратит попытки.",
+                                                                                  "A 429 used to wait a minute. Now it goes through the common retries and burns the attempts quickly.")),
+        ], agent: .codex, before: [path: lines], now: { _ in lines }, source: { _ in [] }), to: root)
+        #if DEBUG
+        Reviews.shared.show(.init(agent: .codex, phase: scene == "changes-review-running" ? .running(since: Date().addingTimeInterval(-72)) : .done(2)), root)
+        #endif
+    }
+
     /// Замечания к диффу для сцен changes: одно ждет отправки, одно отправлено, и поле открыто для третьего.
     @MainActor static func fillChanges(_ root: String, store: DiffNoteStore, l: L) {
         let path = "src/webhooks/retry.ts", lines = DiffParser.parse(diff(path))

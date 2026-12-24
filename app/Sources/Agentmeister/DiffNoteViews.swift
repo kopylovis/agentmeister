@@ -112,17 +112,28 @@ struct DiffNoteCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: "text.bubble").font(.system(size: 11)).foregroundStyle(Ink.link)
+                if let reviewer = note.reviewer {
+                    AgentBadge(agent: reviewer, size: 14)
+                } else {
+                    Image(systemName: "text.bubble").font(.system(size: 11)).foregroundStyle(Ink.link)
+                }
                 Text((showsFile ? note.file + ", " : "") + (showsFile ? DiffNotes.title(note, l).lowercased() : DiffNotes.title(note, l)))
                     .font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.muted)
                     .lineLimit(1).truncationMode(.middle)
+                if let reviewer = note.reviewer {
+                    mark(l.t("из проверки", "from the review"), Ink.modeOn, Ink.modeOnBg)
+                        .help(l.t("Написал \(reviewer.name)", "Written by \(reviewer.name)"))
+                }
                 if note.sent { mark(l.t("отправлено", "sent"), Ink.teal, Ink.tealChip) }
-                if lost { mark(l.t("строк уже нет", "lines are gone"), Ink.amber, Ink.warnChip) }
+                if lost, !note.wholeFile {
+                    if note.outside == true { mark(l.t("вне диффа", "outside the diff"), Ink.muted, Ink.chip) }
+                    else { mark(l.t("строк уже нет", "lines are gone"), Ink.amber, Ink.warnChip) }
+                }
                 Spacer(minLength: 4)
                 button("pencil", l.t("Изменить", "Edit")) { actions.open(note) }
                 button("xmark", l.t("Убрать", "Remove")) { actions.remove(note) }
             }
-            if lost {
+            if lost, !note.code.isEmpty {
                 Text(note.code.prefix(4).joined(separator: "\n") + (note.code.count > 4 ? "\n…" : ""))
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.faint)
                     .lineLimit(5).truncationMode(.tail)
@@ -243,9 +254,17 @@ struct ChangesBar: View {
     let sent: ([DiffNote]) -> Void
     let restore: () -> Void
     let clear: () -> Void
+    /// Убрать замечания проверки. nil: их нет.
+    let clearReview: (() -> Void)?
+    /// Справа узко: кнопка проверки в меню, а вместо фразы только время.
+    let narrow: Bool
     let l: L
     @EnvironmentObject private var workspace: Workspace
     @EnvironmentObject private var ui: UIState
+    @EnvironmentObject private var backend: Backend
+    @ObservedObject private var reviews = Reviews.shared
+    /// Открыт лист проверки.
+    @State private var asking = false
     @State private var here: Set<UUID> = []
     @State private var problem: String?
 
@@ -255,10 +274,17 @@ struct ChangesBar: View {
     static func takes(_ tab: TerminalTab) -> Bool { tab.running && tab.spec.utility == nil && !tab.spec.terminal }
 
     var body: some View {
-        let tabs = tabs
+        let tabs = tabs, run = reviews.runs[root]
+        // старый CLI не знает команды, без агентов проверять некому, а две проверки сразу ни к чему
+        let canReview = (Demo.active || backend.state.review == true) && !ReviewSheet.agents(backend.state).isEmpty && !reviews.running(root)
         HStack(spacing: 10) {
             if let problem {
                 Text(problem).foregroundStyle(Ink.amber).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            } else if let run {
+                ReviewStatus(root: root, run: run, narrow: narrow, l: l).layoutPriority(1)
+            } else if total == 0, narrow, canReview {
+                // рядом с кнопкой подсказке места нет
+                EmptyView()
             } else if total == 0 {
                 Text(l.t("Клик по номеру строки оставит замечание агенту", "Click a line number to leave the agent a note"))
                     .foregroundStyle(Ink.faint).lineLimit(1)
@@ -275,9 +301,18 @@ struct ChangesBar: View {
                 Button(l.t("Вернуть убранное", "Undo remove"), action: restore).buttonStyle(.textLink).lineLimit(1).fixedSize()
             }
             Spacer(minLength: 8)
+            if canReview, !narrow || total == 0 {
+                Button { asking = true } label: { Label(l.t("Проверить другим агентом", "Review with another agent"), systemImage: "checklist") }
+                    .buttonStyle(ChipStyle()).fixedSize()
+            }
             if total > 0 {
                 Menu {
+                    if canReview, narrow {
+                        Button(l.t("Проверить другим агентом…", "Review with another agent…")) { asking = true }
+                        Divider()
+                    }
                     Button(l.t("Скопировать замечания", "Copy notes")) { copy() }.disabled(count == 0)
+                    if let clearReview { Button(l.t("Убрать замечания проверки", "Remove review notes"), role: .destructive, action: clearReview) }
                     Button(l.t("Убрать все", "Remove all"), role: .destructive, action: clear)
                 } label: { Image(systemName: "ellipsis") }
                     .menuStyle(.button).menuIndicator(.hidden).buttonStyle(ChipStyle(iconOnly: true)).fixedSize()
@@ -297,7 +332,15 @@ struct ChangesBar: View {
                 Set(folders.filter { RepoFolder.holds(root, $0.1) }.map(\.0))
             }.value
         }
-        .onChange(of: count) { problem = nil }
+        // не по числу замечаний: оно меняется и от самой отправки, и причина отказа не успела бы показаться
+        .task(id: problem) {
+            guard problem != nil, (try? await Task.sleep(for: .seconds(10))) != nil else { return }
+            problem = nil
+        }
+        .sheet(isPresented: $asking) { ReviewSheet(root: root, tabs: tabs, l: l) }
+        #if DEBUG
+        .task { if Demo.scene == "changes-review-sheet" { asking = true } }
+        #endif
     }
 
     @ViewBuilder

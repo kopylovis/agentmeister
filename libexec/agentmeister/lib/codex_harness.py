@@ -135,9 +135,28 @@ def launch_args(argv):
                                        "Use install to install Codex or restart [ID] to reopen a session."))
 
 
-def launch(codex, args, passthrough):
+def isolated(codex, net, passthrough=()):
+    """codex с --no-daemon, где он есть: общий демон жил бы вне песочницы вкладки. Есть ли он, спрашиваем в той же
+    песочнице, в которой codex пойдет. net как у exec_session."""
     import proxy
 
+    cmd = [codex]
+    probe = cmd
+    proxied = bool(net) and net.split(":")[0] == "vps"
+    if proxied:
+        if not proxy.configured():
+            raise ValueError(tr("Прокси не настроен. Запусти agentmeister proxy setup.",
+                                "Set up the proxy with agentmeister proxy setup."))
+        try:
+            probe = proxy.session_command(proxy.sub_port(proxy.resolve_sub(net[4:] or None)), cmd)
+        except proxy.ProxyError as e:
+            raise ValueError(str(e))
+    if "--no-daemon" not in passthrough and supports_no_daemon(probe, proxy=proxied):
+        cmd.append("--no-daemon")
+    return cmd, probe
+
+
+def launch(codex, args, passthrough):
     project = args.project
     cwd = None
     if project and project != "open":
@@ -158,22 +177,8 @@ def launch(codex, args, passthrough):
             return 130
         cwd, mode, net = state["dir"], state["mode"], state["net"]
         passthrough = open_flow.codex_resume_args(state["sid"], cwd)
-    cmd = [codex]
-    probe = cmd
-    proxied = bool(net) and net.split(":")[0] == "vps"
-    via = net[4:] if proxied and net.startswith("vps:") else None
-    if proxied:
-        if not proxy.configured():
-            raise ValueError(tr("Прокси не настроен. Запусти agentmeister proxy setup.",
-                                "Set up the proxy with agentmeister proxy setup."))
-        try:
-            probe = proxy.session_command(proxy.sub_port(proxy.resolve_sub(via)), cmd)
-        except proxy.ProxyError as e:
-            raise ValueError(str(e))
-    if "--no-daemon" not in passthrough and supports_no_daemon(probe, proxy=proxied):
-        cmd.append("--no-daemon")
-    cmd += passthrough
-    return exec_session(cmd, cwd, mode, net)
+    cmd, _ = isolated(codex, net, passthrough)
+    return exec_session(cmd + passthrough, cwd, mode, net)
 
 
 def restart(codex, argv):
