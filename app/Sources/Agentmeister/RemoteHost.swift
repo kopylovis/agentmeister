@@ -628,6 +628,8 @@ final class RemoteHost {
             if source != nil { out["restart"] = true }
             // режимы и обновления (status, mode-set, update)
             if source != nil { out["status"] = true }
+            // почему оборвался ход (failed во вкладках)
+            if source != nil { out["turnFailed"] = true }
             // уведомления для другого Mac; at: время этого Mac, раньше него пропущенного нет
             out["alerts"] = true
             out["at"] = now().timeIntervalSince1970
@@ -1260,9 +1262,11 @@ final class RemoteHost {
     private func inForce(_ fresh: [RemotePushEvent]) -> [RemotePushEvent] {
         guard !fresh.isEmpty else { return [] }
         let rids = Set((approvals?.remoteApprovals() ?? []).map(\.rid))
-        let status = Dictionary((source?.remoteTabs() ?? []).map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a })
+        let tabs = source?.remoteTabs() ?? [], cut = Set(tabs.filter { $0.failed != nil }.map(\.id))
+        let status = Dictionary(tabs.map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a })
         let valid = fresh.filter { e in
             if let rid = e.rid { return rids.contains(rid) }
+            if e.failed { return e.tab.map(cut.contains) == true }
             return e.tab.flatMap { status[$0] } == (e.kind == "done" ? "idle" : "waiting")
         }
         return valid.enumerated().filter { i, e in

@@ -30,7 +30,7 @@ class Forget(unittest.TestCase):
             sid, other = "11111111-2222-3333-4444-555555555555", "99999999-2222-3333-4444-555555555555"
             cache = os.path.join(os.environ["HOME"], ".cache", "agentmeister")
             files = ["slim-backup/{}.20260101-000000.jsonl.gz", "notify/{}.json", "humanize/{}.hits",
-                     "humanize/{}.primed", "guard/{}.json", "notice/{}.json"]
+                     "humanize/{}.primed", "guard/{}.json", "notice/{}.json", "signals/{}.json"]
             for f in files:
                 for x in (sid, other):
                     p = os.path.join(cache, f.format(x))
@@ -43,7 +43,7 @@ class Forget(unittest.TestCase):
         """)
         self.assertEqual(r.returncode, 0, r.stderr)
         left = r.stdout.split()
-        self.assertEqual(len(left), 6, left)
+        self.assertEqual(len(left), 7, left)
         self.assertTrue(all("99999999" in p for p in left), left)
 
 

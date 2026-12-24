@@ -14,18 +14,20 @@ final class TabMarks: ObservableObject {
 }
 
 extension Workspace {
-    /// Вкладки, которым нужен пользователь: сначала ждущие ответа, потом закончившие, которые еще не открывали.
+    /// Вкладки, которым нужен пользователь: сначала ждущие ответа, за ними с оборвавшимся ходом, потом закончившие,
+    /// которые еще не открывали.
     var attention: [TerminalTab] {
-        tabs.filter { $0.running && $0.status == "waiting" } + tabs.filter { $0.rang && !($0.running && $0.status == "waiting") }
+        tabs.filter { $0.needsYou && $0.cutOff == nil } + tabs.filter { $0.cutOff != nil } + tabs.filter { $0.rang && !$0.needsYou }
     }
 
-    /// Куда ведет ⌘J: следующая ждущая после выбранной, по кругу. Никто не ждет: следующая закончившая. Выбранную, но
-    /// закрытую экраном проекта или вместе с окном, тоже надо показать, и она первая.
+    /// Куда ведет ⌘J: следующая ждущая после выбранной, по кругу. Кроме открытой никто не ждет: следующая закончившая, ведь
+    /// вкладка с лимитом стоит оборванной часами. Выбранную, но закрытую экраном проекта или вместе с окном, тоже надо
+    /// показать, и она первая.
     func nextWaiting() -> TerminalTab? {
-        let waiting = tabs.filter { $0.running && $0.status == "waiting" }
+        let shown = watchedTab
+        let waiting = tabs.filter { $0.needsYou && $0 !== shown }
         let list = waiting.isEmpty ? tabs.filter(\.rang) : waiting
         guard let i = tabs.firstIndex(where: { $0.id == selected }) else { return list.first }
-        let shown = watchedTab
         let after = Set(tabs[(shown == nil ? i : i + 1)...].map(\.id))
         return list.first { after.contains($0.id) } ?? list.first { $0 !== shown }
     }
@@ -48,27 +50,28 @@ struct WaitingButton: View {
         let tabs = workspace.attention
         let elsewhere = workspace.openSessions().others.filter { $0.status == "waiting" }
         let macs = mode.macs.filter { $0.id != mode.mac?.id && alerts.unseen.contains($0.id) }
-        let waiting = tabs.filter { $0.running && $0.status == "waiting" }.count + elsewhere.count
+        let waiting = tabs.filter(\.needsYou).count + elsewhere.count
+        let cut = tabs.contains { $0.cutOff != nil } && !tabs.contains { $0.needsYou && $0.cutOff == nil } && elsewhere.isEmpty
         let all = tabs.count + elsewhere.count + macs.count
         if all > 0 || open {
             Button { open.toggle() } label: {
                 HStack(spacing: 6) {
                     if waiting > 0 {
-                        Circle().fill(Ink.amberDot).frame(width: 7, height: 7)
+                        Circle().fill(cut ? SessionDot.failed : Ink.amberDot).frame(width: 7, height: 7)
                         Text(l.t(waiting == 1 ? "Ждет 1" : "Ждут \(waiting)", "\(waiting) waiting")).fontWeight(.medium)
                     } else {
                         Image(systemName: "bell").font(.system(size: 12, weight: .medium))
                         Text("\(all)").fontWeight(.medium).monospacedDigit()
                     }
                 }
-                .foregroundStyle(waiting > 0 ? Ink.amber : Ink.text2)
+                .foregroundStyle(cut ? Ink.red : waiting > 0 ? Ink.amber : Ink.text2)
                 .padding(.horizontal, 12)
                 .frame(height: 34)
                 .contentShape(Capsule())
             }
             .buttonStyle(.hoverCapsule())
-            .glassEffect(waiting > 0 ? .regular.tint(Ink.amberDot.opacity(0.18)).interactive() : .regular.interactive(), in: .capsule)
-            .help(l.t("Кто ждет ответа и кто закончил", "Who is waiting for you and who has finished"))
+            .glassEffect(waiting > 0 ? .regular.tint((cut ? SessionDot.failed : Ink.amberDot).opacity(0.18)).interactive() : .regular.interactive(), in: .capsule)
+            .help(l.t("Кто ждет ответа, у кого оборвался ход и кто закончил", "Who is waiting for you, whose turn was cut off and who has finished"))
             .accessibilityLabel(l.t("Ждут ответа: \(waiting), закончили: \(all - waiting)", "Waiting for you: \(waiting), finished: \(all - waiting)"))
             .popover(isPresented: $open, arrowEdge: .bottom) {
                 WaitingList(tabs: tabs, elsewhere: elsewhere, macs: macs, l: l) { open = false }
@@ -144,10 +147,12 @@ private struct WaitingRow: View {
 
     var body: some View {
         let waiting = tab.running && tab.status == "waiting"
+        let state = tab.cutOff.map { l.t("ход оборвался: ", "turn cut off: ") + $0.reason(l) }
+            ?? (waiting ? l.t("ждет ответа", "waiting for you") : l.t("закончил", "finished"))
         VStack(alignment: .leading, spacing: 6) {
-            MenuBarRow(status: waiting ? "waiting" : tab.status, agent: tab.spec.utility == nil && !tab.spec.terminal ? tab.spec.agent : nil,
+            MenuBarRow(status: tab.shownStatus, agent: tab.spec.utility == nil && !tab.spec.terminal ? tab.spec.agent : nil,
                        title: tab.title,
-                       detail: tab.spec.projectName + " · " + (waiting ? l.t("ждет ответа", "waiting for you") : l.t("закончил", "finished")),
+                       detail: tab.spec.projectName + " · " + state,
                        elsewhere: false, help: l.t("Открыть вкладку", "Open the tab"), action: open)
             if let ask {
                 // разрешить отсюда можно только то, что видно целиком; остальное открывается во вкладке

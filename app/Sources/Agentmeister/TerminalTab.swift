@@ -47,9 +47,16 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     @Published var status: String? {
         didSet {
             TabMarks.shared.note(oldValue, status)
+            if status == "busy", oldValue != "busy" { workedAt = Date() }
             trackTodo(from: oldValue)
         }
     }
+    /// Когда агент в последний раз взялся за работу: обрыв до этого уже прошел.
+    private(set) var workedAt = Date.distantPast
+    /// Ход оборвала ошибка или лимит (SessionSignals.swift).
+    @Published var failure: SessionSignals.Failure? { didSet { TabMarks.shared.note(oldValue, failure) } }
+    /// «Повторить» не ушло: строка ввода занята.
+    @Published var retryHeld = false
     /// Ход вкладки, начатой с задачи бэклога (spec.todo).
     @Published var todoTurn = TodoTurn.none
     /// Агент свободен. Claude Code пишет shell вместо idle, если ход кончился, а фоновая команда еще идет.
@@ -118,7 +125,11 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         let event = "com.agentmeister.tab.complete." + self.id.uuidString.lowercased()
         var token: Int32 = -1
         if notify_register_dispatch(event, &token, .main, { [weak self] _ in
-            MainActor.assumeIsolated { self?.markCompletion() }
+            MainActor.assumeIsolated {
+                self?.markCompletion()
+                // хук записал, чем кончился ход, до этого события
+                Workspace.main?.trackSignals(now: true)
+            }
         }) == NOTIFY_STATUS_OK {
             completionToken = token
         }
@@ -244,6 +255,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         commandFailed = nil
         running = true
         status = nil
+        // обрыв был у прежнего процесса
+        failure = nil
         startedAt = Date()
         if let screen = spec.demoScreen {
             // без эха: нажатия в демо-вкладке не мусорят на экране, а тесты видят тот же экран после отправки стрелок
@@ -351,8 +364,10 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         board.setString(term, forType: .string)
     }
 
-    func setAwake(_ on: Bool) {
+    /// until: «не спать до»: режим выключится сам (releaseAwake).
+    func setAwake(_ on: Bool, until: Date? = nil) {
         spec.awake = on
+        spec.awakeUntil = on ? until : nil
         updateAwake()
         // tabs.json пишется по изменению списка вкладок, а это изменение внутри вкладки
         Workspace.main?.save()

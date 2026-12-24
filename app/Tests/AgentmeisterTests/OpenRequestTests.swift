@@ -24,7 +24,7 @@ import Testing
     }
 
     /// Просьба, в которой сессия назвала себя вкладкой from. Возвращает открытую вкладку.
-    private func open(_ tabs: [TerminalTab], from: TerminalTab, asker: [String: Any]? = nil, vouched: Bool = true) throws -> LaunchSpec? {
+    private func open(_ tabs: [TerminalTab], from: TerminalTab, asker: [String: Any]? = nil, vouched: Bool = true, more: [String: Any] = [:]) throws -> LaunchSpec? {
         let workspace = Workspace(files: TabFiles(folder: root), routes: SessionRoutes(url: nil))
         workspace.tabs = tabs
         defer {
@@ -34,6 +34,7 @@ import Testing
         var request: [String: Any] = ["path": root.appendingPathComponent("app").path, "from": from.id.uuidString.lowercased(),
                                       "prompt": "сделай", "at": Date().timeIntervalSince1970]
         request["asker"] = asker
+        request.merge(more) { $1 }
         let result = workspace.openRequest(try JSONSerialization.data(withJSONObject: request), vouched: vouched, state: try state()) { _ in }
         guard case .success(let opened)? = result else { return nil }
         return opened.spec
@@ -55,6 +56,18 @@ import Testing
         let strict = tab(strict: true), loose = tab(subscription: "main")
         let spec = try #require(try open([strict, loose], from: loose, asker: ["pid": Int(loose.shellPid), "strict": false]))
         #expect(!spec.strict && spec.subscription == "main")
+    }
+
+    /// Просящая вкладка не спит только до сброса лимита: в новой это не должно стать «не спать» насовсем.
+    @Test func awakeUntilComesWithItsTime() throws {
+        _ = NSApplication.shared
+        let until = Date().addingTimeInterval(3600)
+        for (more, awake, expected) in [(["inherit": true], true, until), (["inherit": true, "awake": true], true, nil), ([:], false, nil)] as [([String: Any], Bool, Date?)] {
+            let from = tab()
+            from.keepAwake(until: until)
+            let spec = try #require(try open([from], from: from, more: more))
+            #expect(spec.awake == awake && spec.awakeUntil == expected, "\(more)")
+        }
     }
 
     /// Просьба файлом из открытой папки: прежний agentmeister в идущей сессии, Codex или Ori Code. asker в ней не читается.

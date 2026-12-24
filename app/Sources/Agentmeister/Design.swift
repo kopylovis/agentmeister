@@ -387,7 +387,7 @@ struct SectionCaption: View {
 }
 
 /// Точка состояния сессии, одна схема на все окно. Зеленая: сессия открыта и ничего не делает. Желтая и мигает:
-/// агент работает. Синяя: агент ждет ответа или разрешения. Серая: сессия сохранена, но не открыта.
+/// агент работает. Синяя: агент ждет ответа или разрешения. Красная: ход оборвала ошибка или лимит. Серая: сессия сохранена, но не открыта.
 extension EnvironmentValues {
     /// Эта сторона боковой карточки (список проектов или рельса) сейчас скрыта. Обе живут все время ради размытия
     /// под барами, и скрытая не должна гонять анимации.
@@ -404,12 +404,14 @@ struct SessionDot: View {
     static let idle = Color(hex: 0x3FB66A)
     static let busy = Color(hex: 0xF2C230)
     static let waiting = Color(hex: 0x3D8BFF)
+    static let failed = Color(hex: 0xE5534B)
 
     private var color: Color {
         guard open else { return Ink.savedDot }
         switch status {
         case "busy": return Self.busy
         case "waiting": return Self.waiting
+        case "failed": return Self.failed
         default: return Self.idle
         }
     }
@@ -419,6 +421,7 @@ struct SessionDot: View {
         switch status {
         case nil: return l.t("сохранена", "saved")
         case "waiting": return l.t("ждет тебя", "waiting for you")
+        case "failed": return l.t("ход оборвался", "turn cut off")
         case "busy": return l.t("работает", "working")
         default: return l.t("открыта", "open")
         }

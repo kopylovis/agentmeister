@@ -436,7 +436,8 @@ extension InfoBar {
                 }
                 .buttonStyle(ChipStyle(on: tab.spec.awake, iconOnly: true))
                 .accessibilityLabel(l.t("Не спать", "Stay awake"))
-                .help(l.t("Не спать. Mac не уснет, пока идет эта сессия", "Stay awake. The Mac stays awake while this session runs"))
+                .help(tab.spec.awakeUntil.map { l.t("Не спать до \(SessionSignals.clock($0, l))", "Stay awake until \(SessionSignals.clock($0, l))") }
+                      ?? l.t("Не спать. Mac не уснет, пока идет эта сессия", "Stay awake. The Mac stays awake while this session runs"))
                 .accessibilityAddTraits(tab.spec.awake ? .isSelected : [])
             }
             if tab.spec.utility == nil, let usage = context {

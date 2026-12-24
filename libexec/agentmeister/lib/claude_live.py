@@ -24,6 +24,7 @@ from mnrhlib import (CACHE, CLAUDE_HOME, CM, OK, WARN, confirm, paint, run, tild
                      write_json)
 import launch_policy  # noqa: E402
 import restart_job  # noqa: E402
+import session_signals  # noqa: E402
 
 OPEN = os.path.join(CACHE, "open")
 OPEN_VOUCHES = os.path.join(restart_job.PROXY_STATE, "open-ok")
@@ -62,6 +63,7 @@ def remember(sid, cwd, pid, tty, bundle, proxy, strict=False):
 
 
 def forget(sid):
+    session_signals.forget(sid)
     try:
         with open(record_path(sid)) as f:
             launch = json.load(f).get("launch")
@@ -156,6 +158,8 @@ def live():
 
 def status(s):
     """Подпись состояния на языке интерфейса и цвет."""
+    if session_signals.failed(s):
+        return tr("ошибка", "error"), "31"
     names, code = STATUS.get(s.get("status"), (None, ""))
     return (tr(*names) if names else str(s.get("status") or "?")), code
 
@@ -179,9 +183,9 @@ def title(s):
 def row(s):
     label, code = status(s)
     folder = os.path.basename(str(s.get("cwd") or "").rstrip("/")) or "~"
-    since = ago(s.get("statusUpdatedAt"))
+    since, failed = ago(s.get("statusUpdatedAt")), session_signals.failed(s)
     return (f"{paint(label.ljust(10), code)} {folder[:22].ljust(22)} {title(s)[:40].ljust(40)} "
-            f"{paint(since, '2')}")
+            f"{paint(since, '2')}" + (" " + paint(session_signals.reason(failed), "31") if failed else ""))
 
 
 def shared_copies(sessions):

@@ -19,10 +19,10 @@ import claude_search  # noqa: E402
 CLAUDE = CLAUDE_HOME
 PROJECTS = os.path.join(CLAUDE, "projects")
 UUID = UUID_RE
-# что agentmeister хранит про сессию сам: резервные копии slim, последний ответ для уведомлений, humanize, guard,
-# полные логи сборок (agentmeister buildlog). В slim-backup на копию три файла: переписка, архив подзадач и описание
+# что agentmeister хранит про сессию сам: резервные копии slim, последний ответ для уведомлений, чем кончился ход и чего
+# сессия ждет (session_signals), humanize, guard, полные логи сборок (agentmeister buildlog). В slim-backup на копию три файла: переписка, архив подзадач и описание
 SESSION_CACHES = [os.path.join(CACHE, sub, "{sid}" + tail) for sub, tail in
-                  (("slim-backup", ".*"), ("notify", ".json"), ("humanize", ".*"), ("guard", ".json"),
+                  (("slim-backup", ".*"), ("notify", ".json"), ("signals", ".json"), ("humanize", ".*"), ("guard", ".json"),
                    ("notice", ".json"), ("logs", "/*.log"))]
 
 

@@ -167,7 +167,8 @@ extension Workspace.SavedTab {
         self.init(projectName: spec.projectName, projectPath: spec.projectPath, agent: spec.agent.rawValue, direct: spec.direct,
                   subscription: spec.subscription, sessionId: sessionId, selected: selected, awake: spec.awake,
                   remoteControl: spec.remoteControl, id: id?.uuidString.lowercased(), parent: spec.parent?.uuidString.lowercased(),
-                  strict: spec.strict ? true : nil, terminal: spec.terminal ? true : nil, todo: spec.todo)
+                  strict: spec.strict ? true : nil, terminal: spec.terminal ? true : nil, todo: spec.todo,
+                  awakeUntil: spec.awake ? spec.awakeUntil?.timeIntervalSince1970 : nil)
     }
 
     /// Запись из старой папки, куда могла писать и сессия в песочнице. «Напрямую» из нее не берем: маршрут либо из
@@ -196,7 +197,10 @@ extension Workspace.SavedTab {
         if terminal == true { return .terminal(name: projectName, path: projectPath, direct: direct, subscription: subscription) }
         var spec = LaunchSpec(projectName: projectName, projectPath: projectPath, agent: LaunchSpec.Agent(rawValue: agent) ?? .claude,
                               direct: direct, subscription: subscription)
-        spec.awake = awake ?? false
+        // «не спать до» прошло, пока приложение было закрыто
+        spec.awakeUntil = awakeUntil.map(Date.init(timeIntervalSince1970:))
+        spec.awake = awake ?? false && spec.awakeUntil.map { $0 > Date() } != false
+        if !spec.awake { spec.awakeUntil = nil }
         spec.remoteControl = remoteControl ?? false
         spec.strict = strict ?? false
         spec.parent = parent.flatMap(UUID.init(uuidString:))

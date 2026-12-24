@@ -668,7 +668,7 @@ struct ProjectSessionRow: View {
     var body: some View {
         let tab = workspace.tabs.first { $0.sessionId == session.id && $0.running }
         let live = liveSessions.list.first { $0.sessionId == session.id }
-        let status = tab?.status ?? live?.status
+        let status = tab?.shownStatus ?? live?.status
         let elsewhere = live != nil && tab == nil
         let meta = tab != nil ? l.t("открыта во вкладке", "open in a tab")
             : elsewhere ? l.t("открыта в другом окне", "open in another window")

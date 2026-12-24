@@ -78,6 +78,7 @@ struct L {
     func statusTitle(_ status: String?) -> String {
         switch status {
         case "waiting": return waiting
+        case "failed": return t("ход оборвался", "turn cut off")
         case "busy": return working
         case "idle", "shell": return idle
         default: return starting
@@ -110,6 +111,7 @@ struct L {
     func shortStatus(_ status: String?) -> String {
         switch status {
         case "waiting": return t("ждет", "waiting")
+        case "failed": return t("оборвалась", "cut off")
         case "busy": return t("идет", "running")
         case "idle", "shell": return t("открыта", "open")
         default: return starting

@@ -339,12 +339,10 @@ struct SidebarRail: View {
 
     var l: L { L(backend.state.lang) }
 
-    /// Сколько сессий проекта открыто и в каком они состоянии: ждущая важнее работающей, работающая важнее простоя.
+    /// Сколько сессий проекта открыто и в каком они состоянии (SessionDot.summary).
     private func state(_ p: AppState.Project) -> (count: Int, status: String?) {
         let (tabs, others) = workspace.openSessions(in: p, state: backend.state)
-        let statuses = tabs.map(\.status) + others.map(\.status)
-        let status = statuses.contains("waiting") ? "waiting" : statuses.contains("busy") ? "busy" : nil
-        return (tabs.count + others.count, status)
+        return (tabs.count + others.count, SessionDot.summary(tabs.map(\.shownStatus) + others.map(\.status)))
     }
 
     /// Две буквы проекта: "Ag" для agentmeister, "OI" для orbit-ios.
@@ -412,7 +410,7 @@ struct SidebarRail: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help(project.name + (s.count == 0 ? "" : " · " + (s.status == "waiting" ? l.t("ждет ответа", "waiting for you")
+                        .help(project.name + (s.count == 0 ? "" : " · " + (s.status == "waiting" ? l.t("ждет ответа", "waiting for you") : s.status == "failed" ? l.t("ход оборвался", "turn cut off")
                               : s.status == "busy" ? l.t("работает", "working") : l.t("открыто \(s.count)", "\(s.count) open"))))
                         .contextMenu {
                             Button(l.newSession) {

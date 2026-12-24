@@ -43,8 +43,10 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
         #expect(next?.id == tabs[expected].id)
         workspace.selected = next?.id
     }
-    // ждет только открытая: идти некуда
+    // кроме открытой никто не ждет: к закончившей, а нет и ее, идти некуда
     tabs[4].status = nil
+    #expect(workspace.selected == tabs[1].id && workspace.nextWaiting()?.id == tabs[2].id)
+    tabs[2].rang = false
     #expect(workspace.nextWaiting() == nil)
     // но под экраном проекта ее не видно: к ней и ведет
     let ui = UIState()

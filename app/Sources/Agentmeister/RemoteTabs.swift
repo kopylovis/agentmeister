@@ -35,6 +35,8 @@ struct RemoteTab: Equatable {
     /// Подзадачи для кольца вокруг точки, как у вкладки на Mac (SubtaskBatch): id и running, done или failed.
     /// Пачку и ее задержку после конца телефон собирает сам по тем же правилам.
     var ring: [RingItem] = []
+    /// Ход оборвала ошибка или лимит. status при этом idle: старый телефон показывает вкладку свободной.
+    var failed: Failed? = nil
 
     /// Сколько фоновых агентов и команд остановится вместе с сессией. Параллельные задачи живут в своих вкладках и идут дальше.
     var stopping: Int { ring.count { $0.state == "running" && ($0.id.hasPrefix("agent-") || $0.id.hasPrefix("shell-")) } }
@@ -71,6 +73,22 @@ struct RemoteTab: Equatable {
     /// Подписка, через которую пойдет браузер вкладки (`via` в web-open), "" каскад.
     var browserVia: String { cascade ? "" : subscription ?? "" }
 
+    struct Failed: Equatable {
+        var at: Double
+        /// limit, login, server или other.
+        var kind: String
+        /// Причина простыми словами на языке этого Mac.
+        var text: String
+        /// Когда сбросится лимит.
+        var resets: Double? = nil
+
+        var json: [String: Any] {
+            var out: [String: Any] = ["at": Int(at), "kind": kind, "text": RemotePushEvent.clip(text, 120)]
+            if let resets { out["resets"] = Int(resets) }
+            return out
+        }
+    }
+
     struct RingItem: Equatable {
         var id: String
         var state: String
@@ -94,6 +112,7 @@ struct RemoteTab: Equatable {
         if canStrict { out["canStrict"] = true }
         if working > 0 { out["working"] = working }
         if !ring.isEmpty { out["ring"] = ring.map { ["id": $0.id, "state": $0.state] } }
+        if let failed { out["failed"] = failed.json }
         return out
     }
 }
@@ -1167,7 +1186,7 @@ extension Workspace: RemoteTabSource {
     }
 
     func remoteTabs() -> [RemoteTab] {
-        let proxy = Backend.main?.state.proxy
+        let proxy = Backend.main?.state.proxy, l = L(Backend.main?.state.lang ?? "en")
         let hidden = RemoteBridge.shared.hiddenTabs
         let visible = tabs.filter { !hidden.contains($0.id.uuidString) }
         return visible.map { t in
@@ -1181,7 +1200,9 @@ extension Workspace: RemoteTabSource {
                 + t.shells.map { RemoteTab.RingItem(id: "shell-" + $0.id, state: $0.status == nil ? "running" : $0.failed ? "failed" : "done") }
             let readOnly = s.terminal || s.utility != nil
             let status: String
-            if !t.running { status = "exited" } else if readOnly { status = "idle" } else {
+            let cut = readOnly ? nil : t.cutOff
+            // ход оборвался: пока сессия ждет сброса лимита, реестр может звать ее занятой
+            if !t.running { status = "exited" } else if readOnly || cut != nil { status = "idle" } else {
                 switch t.status {
                 case "waiting": status = "waiting"
                 case "busy": status = "busy"
@@ -1198,7 +1219,9 @@ extension Workspace: RemoteTabSource {
                              icon: RemoteIcons.id(forProject: s.projectPath),
                              parent: s.parent.map { $0.uuidString }, cascade: s.proxied && s.subscription == nil,
                              awake: s.awake, canStrict: s.proxied && s.agent == .claude && !s.terminal && s.utility == nil,
-                             working: working, ring: RemoteTab.fit(ring, 40))
+                             working: working, ring: RemoteTab.fit(ring, 40),
+                             failed: cut.map { .init(at: $0.at.timeIntervalSince1970, kind: $0.kind.rawValue, text: $0.reason(l),
+                                                     resets: $0.back ? nil : $0.resets?.timeIntervalSince1970) })
         }
     }
 
