@@ -107,7 +107,8 @@ enum Demo {
     }
 
     static func tabs() -> [Tab] {
-        guard let path = file("tabs.json"), let data = FileManager.default.contents(atPath: path) else {
+        // сцены busy-folder: в папке ledger-api работают два агента
+        guard let path = file(scene.hasPrefix("busy-folder") ? "tabs-busy.json" : "tabs.json"), let data = FileManager.default.contents(atPath: path) else {
             return []
         }
         return (try? JSONDecoder().decode([Tab].self, from: data)) ?? []

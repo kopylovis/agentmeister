@@ -42,6 +42,9 @@ one's tab in Terminal or iTerm2. After a reboot, a macOS update or a crash, `age
 whose records are left, each in its own window with `--resume`, the same mode, proxy and flags. The list shown before the
 question says which ones aren't strict and which flags loosen their protection.
 
+When two sessions work in the same git working copy, `ps` says so under the list. They edit the same files, and a commit
+or a branch switch in one affects the other. A worktree and a submodule are separate copies.
+
 ## The app window
 
 - The window header shows the open tab: its title, then the folder, branch and route, Heads up notes and the tab's controls.
@@ -65,6 +68,9 @@ question says which ones aren't strict and which flags loosen their protection.
   button when guard held the command, when the command isn't shown in full or has something hidden, when Claude Code also
   wants to change the mode or add a folder, when the rule is too broad (`Bash(python3 *)` allows any code), and for Codex.
   The phone and Telegram answer only yes or no.
+- When another agent works in the same working copy, "1 more agent here" appears next to the branch in the header. Its
+  menu names the agents and opens their tabs. The new session sheet and the project's screen say the same before you
+  start, with a "Start in its own worktree" button. It's only a hint, you can start in the same folder.
 - ⌘J goes to the next waiting tab, round and round. When no one is waiting, it goes to the next finished one.
 - On a project's screen the right panel belongs to that project: its backlog, open pull requests, parallel tasks and latest
   commits. ⌘K acts on the open project too.

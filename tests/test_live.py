@@ -1,5 +1,9 @@
+import contextlib
+import io
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
@@ -44,6 +48,57 @@ class Labels(unittest.TestCase):
         with patch.object(mnrhlib, "lang", return_value="en"):
             self.assertEqual(claude_live.status({"status": "odd"}), ("odd", ""))
             self.assertEqual(claude_live.status({}), ("?", ""))
+
+
+class SharedCopies(unittest.TestCase):
+    """agentmeister ps говорит, что две сессии правят одну рабочую копию."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def folder(self, name, dot=None):
+        """dot: None обычная папка, dir репозиторий, file worktree или подмодуль."""
+        path = os.path.join(self.tmp, name)
+        os.makedirs(os.path.join(path, ".git") if dot == "dir" else path, exist_ok=True)
+        if dot:
+            with open(os.path.join(path, ".git", "HEAD") if dot == "dir" else os.path.join(path, ".git"), "w") as f:
+                f.write("ref: refs/heads/main\n" if dot == "dir" else "gitdir: /elsewhere\n")
+        return path
+
+    def test_root_is_the_nearest_working_copy(self):
+        app = self.folder("app", "dir")
+        self.assertEqual(mnrhlib.working_copy(self.folder("app/src/ui")), app)
+        self.assertEqual(mnrhlib.working_copy(app), app)
+        tree = self.folder("app/.claude/worktrees/fix", "file")
+        self.assertEqual(mnrhlib.working_copy(self.folder("app/.claude/worktrees/fix/src")), tree)
+        # папка .git без HEAD это не репозиторий, git идет выше
+        os.makedirs(os.path.join(self.folder("app/empty"), ".git"))
+        self.assertEqual(mnrhlib.working_copy(os.path.join(app, "empty")), app)
+        for path in (self.folder("plain"), os.path.join(self.tmp, "gone"), None, "a\0b"):
+            self.assertIsNone(mnrhlib.working_copy(path), path)
+
+    def ps(self, sessions, lang="ru"):
+        out = io.StringIO()
+        with patch.object(mnrhlib, "lang", return_value=lang), patch.object(claude_live, "live", return_value=sessions), \
+                contextlib.redirect_stdout(out):
+            claude_live.ps_cmd(["-l"])
+        return re.sub(r"\x1b\[[0-9;]*m", "", out.getvalue())
+
+    def test_ps_names_the_sessions_that_share_a_folder(self):
+        app, plain = self.folder("app", "dir"), self.folder("plain")
+        tree = self.folder("app/.claude/worktrees/fix", "file")
+        os.symlink(app, os.path.join(self.tmp, "alias"))
+        one, two = {"cwd": app, "name": "A"}, {"cwd": self.folder("app/src"), "name": "B"}
+        text = self.ps([one, two])
+        self.assertIn("открыто сразу 2: «A», «B»", text)
+        self.assertIn(app, text)
+        self.assertIn('2 sessions share', self.ps([one, two], "en"))
+        self.assertIn("«A», «C»", self.ps([one, {"cwd": os.path.join(self.tmp, "alias"), "name": "C"}]))
+        self.assertIn("«A», «A», «A» и еще 1", self.ps([one] * 4))
+        for other in (tree, plain, None, 7):
+            self.assertNotIn("открыто сразу", self.ps([one, {"cwd": other, "name": "D"}]))
+        self.assertNotIn("открыто сразу", self.ps([{"cwd": plain}, {"cwd": plain}]))
 
 
 class Lost(unittest.TestCase):
