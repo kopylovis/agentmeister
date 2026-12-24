@@ -129,6 +129,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         env["FORCE_HYPERLINK"] = "1"
         // хук уведомлений узнает по нему вкладку: клик открывает ее, а если она впереди, уведомления нет
         env["AGENTMEISTER_TAB"] = tab.uuidString.lowercased()
+        // просьбу сессии открыть вкладку приложение берет и у исполнителя host-run (claude_open.APP_ASKS)
+        env["AGENTMEISTER_ASKS_HOST"] = "1"
         env["AGENTMEISTER_METER_AGENT"] = spec.utility == nil && !spec.terminal ? "1" : nil
         // классический режим Claude Code: переписка в прокрутке терминала, ⌘F по ней ищет (Settings > Terminal)
         if spec.agent == .claude && TerminalPrefs.classicRenderer { env["CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN"] = "1" }

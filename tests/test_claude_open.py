@@ -238,7 +238,8 @@ class AppSubtask(unittest.TestCase):
         args = {"path": "/tmp/project", "remote_control": False, "subtask": True, "name": "project · par/x",
                 "prompt": "сделай", "flags": ["--resume", self.TAB, "--fork-session"], **options}
         ok = subprocess.CompletedProcess([], 0, "/dev/ttys001\n", "")
-        with patch.dict(os.environ, TERM_PROGRAM="Agentmeister", AGENTMEISTER_TAB=self.TAB, MNRH_PROXY="1234"), \
+        with patch.dict(os.environ, TERM_PROGRAM="Agentmeister", AGENTMEISTER_TAB=self.TAB, MNRH_PROXY="1234",
+                        AGENTMEISTER_ASKS_HOST=""), \
                 patch.object(claude_open, "APP_OPEN_DIR", self.dir), patch.object(claude_open, "APP_WAIT", 0.5), \
                 patch.object(claude_open, "trusted", return_value=True), \
                 patch.object(claude_open, "project_dirs", return_value=("/tmp", [])), \
@@ -262,6 +263,25 @@ class AppSubtask(unittest.TestCase):
         self.assertEqual(seen[0]["name"], "project · par/x")
         self.assertEqual(seen[0]["flags"], ["--resume", self.TAB, "--fork-session"])
         self.assertEqual(os.listdir(self.dir), [])
+
+    def test_the_runner_asks_for_the_session(self):
+        """Вкладка новой версии приложения: просит исполнитель, а файл в открытой папке остается запасным путем."""
+        import host_run
+        env = {"TERM_PROGRAM": "Agentmeister", "AGENTMEISTER_TAB": self.TAB, "AGENTMEISTER_ASKS_HOST": "1"}
+        with patch.dict(os.environ, env), patch.object(claude_open, "ask_app", return_value={"ok": True}) as file, \
+                patch.object(host_run, "ask_app", return_value=(True, {"ok": True, "tab": "x"})) as runner:
+            self.assertEqual(claude_open.via_app({"path": "/p"}, 5), {"ok": True, "tab": "x"})
+            runner.assert_called_once_with({"path": "/p", "from": self.TAB}, 5)
+            runner.return_value = (True, None)
+            self.assertIsNone(claude_open.via_app({"path": "/p"}))
+            file.assert_not_called()
+            runner.return_value = (False, None)
+            self.assertEqual(claude_open.via_app({"path": "/p"}), {"ok": True})
+            file.assert_called_once_with({"path": "/p", "from": self.TAB}, 0.0)
+        with patch.dict(os.environ, {**env, "AGENTMEISTER_ASKS_HOST": ""}), patch.object(host_run, "ask_app") as runner, \
+                patch.object(claude_open, "ask_app", return_value=None):
+            claude_open.via_app({"path": "/p"})
+            runner.assert_not_called()
 
     def test_refusal_is_reported(self):
         (text, bad), _, run = self.run_open({"ok": False, "error": "flag --x isn't allowed"})

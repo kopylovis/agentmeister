@@ -415,8 +415,8 @@ tabs come back the next time it opens, and each loads when you get to it.
 
 From a session, sandboxed one included, `agentmeister browse [url] [--via <sub>|cascade] [--chrome]` opens it, by
 default on the session's own route, and Claude has the same as the `open_browser` MCP tool. Neither of them opens
-around the proxy. A strict session can't call `open` at all, so there the request goes to the app as a file, like
-`open_claude`: the app checks that the address is http or https and that the subscription exists. The app has to be
+around the proxy. A strict session can't call `open` at all, so there the request goes to the app as a
+file: the app checks that the address is http or https and that the subscription exists. The app has to be
 running with its main window open. Sign-in pages Claude Code opens itself reach the app the same way from app tabs.
 
 ### Zone and language in the browser

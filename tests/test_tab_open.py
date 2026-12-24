@@ -48,7 +48,8 @@ class InApp(unittest.TestCase):
 
     def call(self, fn, args, answer, delay=0.0, wait=0.3):
         app = FakeApp(self.dir, answer, delay)
-        with patch.dict(os.environ, TERM_PROGRAM="Agentmeister", AGENTMEISTER_TAB=TAB, MNRH_PROXY="1234"), \
+        with patch.dict(os.environ, TERM_PROGRAM="Agentmeister", AGENTMEISTER_TAB=TAB, MNRH_PROXY="1234",
+                        AGENTMEISTER_ASKS_HOST=""), \
                 patch.object(claude_open, "APP_OPEN_DIR", self.dir), patch.object(claude_open, "APP_WAIT", wait), \
                 patch.object(claude_open, "project_dirs", return_value=("/tmp", [])), \
                 patch.object(claude_open.subprocess, "run") as run:
