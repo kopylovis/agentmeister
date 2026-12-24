@@ -208,9 +208,14 @@ struct NewTabSheet: View {
 
     /// Подписка текущей вкладки, если она шла через proxy и агент тот же, иначе подписка агента по умолчанию.
     private var subscription: String? {
-        if repeatsBase, let base, base.proxied, let sub = base.subscription { return sub }
-        if let pending, pending.routeRemembered, pending.proxied { return pending.subscription }
-        return backend.state.defaultSubscription(target)
+        Self.subscription(repeating: repeatsBase ? base : pending.flatMap { $0.routeRemembered ? $0 : nil },
+                          otherwise: backend.state.defaultSubscription(target))
+    }
+
+    /// nil у вкладки через proxy значит «по очереди», а не «не выбрано»: повторяется и он.
+    static func subscription(repeating base: LaunchSpec?, otherwise: String?) -> String? {
+        guard let base, base.proxied else { return otherwise }
+        return base.subscription
     }
 
     private func projectName(_ spec: LaunchSpec) -> String {
