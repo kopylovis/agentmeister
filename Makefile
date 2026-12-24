@@ -136,6 +136,7 @@ test:
 	@./bin/agentmeister shot -h >/dev/null
 	@./bin/agentmeister brief -h >/dev/null
 	@./bin/agentmeister parallel -h >/dev/null
+	@./bin/agentmeister pr -h >/dev/null
 	@./bin/agentmeister ask -h >/dev/null
 	@./bin/agentmeister release-notes -h >/dev/null
 	@cd /tmp && $(CURDIR)/bin/agentmeister brief >/dev/null

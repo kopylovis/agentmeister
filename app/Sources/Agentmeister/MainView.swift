@@ -22,7 +22,7 @@ struct MainView: View {
                 window.title = "Agentmeister Demo"
                 // в сцене tabs-list окно узкое, чтобы вкладки не поместились в полосу, в bar-narrow чтобы панель
                 // сессии прокручивалась. В inspector-scroll окно низкое, чтобы прокручивалась правая панель
-                window.setFrame(NSRect(x: 40, y: 40, width: Demo.scene == "bar-narrow" ? 760 : ["remote-mac-narrow", "waiting-rule-narrow"].contains(Demo.scene) ? 900 : Demo.scene == "tabs-list" ? 1000 : 1440,
+                window.setFrame(NSRect(x: 40, y: 40, width: ["bar-narrow", "pr-checks-narrow"].contains(Demo.scene) ? 760 : ["remote-mac-narrow", "waiting-rule-narrow"].contains(Demo.scene) ? 900 : Demo.scene == "tabs-list" ? 1000 : 1440,
                                        height: Demo.scene == "inspector-scroll" ? 560 : 880),
                                 display: true)
                 // снимок с активным окном: цветные кнопки, даже если фокус был у другого приложения
@@ -120,7 +120,7 @@ struct MainView: View {
                 window.makeKeyAndOrderFront(nil)
             case "modes-toggle":
                 ui.sidebarCollapsed = false
-            case "project":
+            case "project", "pr-project":
                 ui.projectScreen = workspace.current.flatMap { backend.state.project(containing: $0.spec.projectPath)?.path }
             case "settings", "settings-modes", "settings-notify", "settings-remote", "settings-remote-keys", "settings-remote-key-new", "settings-remote-key-issued", "settings-remote-key-limits", "settings-remote-details", "settings-remote-rename", "remote-pair", "remote-pair-mac", "remote-pair-confirm", "settings-notify-phone", "settings-notify-add", "settings-general", "settings-buildlog", "settings-lid", "settings-humanize", "settings-guard", "settings-setup-steps", "settings-agents", "settings-search", "settings-skills", "settings-agents-progress", "settings-agents-codex", "settings-agents-agy", "settings-terminal", "settings-terminal-lower", "settings-theme-editor", "settings-doctor", "settings-doctor-toggle", "settings-doctor-fixing", "settings-doctor-failed", "settings-doctor-fixed", "settings-usage", "settings-usage-lower", "settings-proxy-lower", "headsup", "command-running", "command-done", "command-failed", "proxy-change", "proxy-add", "proxy-edit", "telegram-token", "telegram-wait", "telegram-shared":
                 // settings-modes: раздел режимов; settings-notify: уведомления; headsup: раздел агентов с историей заметок Heads up под карточками

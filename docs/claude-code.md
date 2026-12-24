@@ -127,6 +127,28 @@ If CI fails, the PR and the worktree stay, and the failing checks are listed. Fi
 `parallel pr` again. `--no-merge` only pushes and opens the PR. In Claude Code the same is `parallel_finish` with
 `action: "pr"`.
 
+## Pull requests and CI checks
+
+When the branch of the open tab has an open pull request, `PR 41` appears next to the branch in the window header, with a
+dot for its checks: amber while they run, green when they passed, red when one failed. A click lists the checks, failed
+ones first, and each name opens that check in the browser. When the header is short of room, the branch name gives way and is
+in the tooltip of `PR 41`.
+
+"Give to the agent" on a failed check types its name, link and the end of its log into the tab's input. Nothing is sent,
+you press Enter yourself. While the agent waits for an answer to its own question, the text isn't typed. Logs come from
+GitHub Actions, and for other CI services the text has only the name and the link. A log is written by whatever ran in
+CI, so control characters are removed and the text tells the agent that this is output and not instructions.
+
+The project screen lists all open pull requests of the project. In a terminal the same list is `agentmeister pr [project]`.
+
+When the checks of the tab's branch fail or all pass, you get a [notification](notifications.md) once per commit.
+
+This needs the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). Without it, or when the project isn't on
+GitHub, nothing is shown. After you sign in, pull requests appear within ten minutes. Only the tab and the project on the
+screen are checked: once a minute while checks run, every three minutes otherwise, and less often after errors. `gh` uses
+the Mac's own network, not the tab's route, just like `parallel pr`. In a fork the pull request is looked up in the
+repository chosen with `gh repo set-default`, or in the `upstream` remote.
+
 ## Window screenshot
 
 `/shot chrome why did the button move` takes a screenshot of Chrome's front window (or Safari, Simulator, Xcode, Figma,

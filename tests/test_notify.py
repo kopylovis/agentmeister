@@ -394,6 +394,9 @@ class PhoneTargets(unittest.TestCase):
                         with open(state, "w") as f:
                             json.dump({"on": True, "phones": 1, "push": push, "at": time.time()}, f)
                         self.assertEqual(self.names(chans, away=True)[0], want)
+                        # о проверках CI приложение на телефоне не сообщает: Tossling не уступает
+                        with mock.patch.object(notify.channels, "ALL", chans):
+                            self.assertEqual([ch.name for ch in notify.channels.targets(app_tells=False)], ["tossling", "tg"])
                 # приложение на Mac не запущено: state.json устарел, и Tossling снова получает уведомления
                 with open(state, "w") as f:
                     json.dump({"on": True, "phones": 1, "push": 1, "at": time.time() - 3600}, f)

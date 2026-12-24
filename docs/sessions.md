@@ -45,6 +45,7 @@ question says which ones aren't strict and which flags loosen their protection.
 ## The app window
 
 - The window header shows the open tab: its title, then the folder, branch and route, Heads up notes and the tab's controls.
+- Next to the branch stands its open pull request with the state of its [CI checks](claude-code.md#pull-requests-and-ci-checks).
 - Every tab shows the country of its route next to the project, for example KZ, or direct. The tooltip has the full route.
 - A restart, Slim, Fresh start, another subscription, a switch to or from the proxy and strict mode ask first: what stops
   and which route comes next. Esc cancels, Enter does nothing.
@@ -65,8 +66,8 @@ question says which ones aren't strict and which flags loosen their protection.
   wants to change the mode or add a folder, when the rule is too broad (`Bash(python3 *)` allows any code), and for Codex.
   The phone and Telegram answer only yes or no.
 - ⌘J goes to the next waiting tab, round and round. When no one is waiting, it goes to the next finished one.
-- On a project's screen the right panel belongs to that project: its backlog, parallel tasks and latest commits. ⌘K acts on
-  the open project too.
+- On a project's screen the right panel belongs to that project: its backlog, open pull requests, parallel tasks and latest
+  commits. ⌘K acts on the open project too.
 - The modes at the bottom of the sidebar are tiles, a click turns one on or off. The tooltip says what the mode does.
 - Settings have a search field. It finds a single setting by its name in Russian or English, opens its section and
   scrolls to it. ⌘K finds settings as well.

@@ -68,6 +68,7 @@ agentmeister remote         удаленный доступ с телефона:
 agentmeister brief          где мы остановились: git, прошлая сессия, бэклог
 agentmeister todo           бэклог проекта между сессиями
 agentmeister parallel       задача в своем worktree, во втором окне Claude
+agentmeister pr [проект]    открытые PR на GitHub и их проверки CI
 agentmeister ask            спросить отдельный Claude про другой проект
 agentmeister review         второй агент проверит незакоммиченные изменения; --agent codex, --size (review -h)
 agentmeister release-notes  материал для "Что нового" к релизу

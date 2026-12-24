@@ -239,17 +239,17 @@ def any_on():
     return any(ch.on() for ch in ALL)
 
 
-def targets(approval_pending=lambda: False, later=None):
+def targets(approval_pending=lambda: False, later=None, app_tells=True):
     """Каналы, в которые это сообщение надо отправить сейчас. Проверка "не за Mac" дергает ioreg, поэтому
     делается один раз и только если какому-то каналу она нужна. approval_pending зовется лишь для каналов,
     которые сами отвечают на запросы разрешений. В список later попадают каналы, которые молчат только потому, что ты
-    сейчас за Mac."""
+    сейчас за Mac. app_tells=False: приложение на телефоне о таком событии не сообщает, и уступать ему незачем."""
     out, away, app = [], None, None
     for ch in ALL:
         mode = ch.mode()
         if mode == "off":
             continue
-        if ch.yields_to_phone_app:
+        if ch.yields_to_phone_app and app_tells:
             if app is None:
                 import remote_approve
                 app = remote_approve.phone_push()

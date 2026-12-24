@@ -350,7 +350,9 @@ CI_TIMEOUT = 3 * 3600
 
 def gh(cwd, *args, timeout=120):
     try:
-        return subprocess.run(["gh", *args], cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        # в журнале CI бывают и битые символы: из-за одного байта ответ не пропадает
+        return subprocess.run(["gh", *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
+                              timeout=timeout)
     except subprocess.TimeoutExpired as ex:
         return subprocess.CompletedProcess(ex.cmd, 124, "", tr(f"gh не ответил за {timeout} с",
                                                                  f"gh didn't answer in {timeout} s"))

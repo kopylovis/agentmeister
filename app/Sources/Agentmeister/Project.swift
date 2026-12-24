@@ -114,7 +114,7 @@ struct ProjectPanel: View {
     }
 }
 
-/// Бэклог, параллельные задачи и коммиты проекта.
+/// Бэклог, открытые PR, параллельные задачи и коммиты проекта.
 struct ProjectDetails: View {
     @EnvironmentObject var backend: Backend
     @EnvironmentObject var workspace: Workspace
@@ -130,11 +130,13 @@ struct ProjectDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 26) { blocks }
+            .task(id: path) { await PullRequests.shared.watch(.init(path: path, branch: nil)) }
     }
 
     @ViewBuilder private var blocks: some View {
         if let data = info.data(path) {
             backlog(data)
+            ProjectPulls(path: path, l: l)
             parallel(data)
             commits(data)
         } else {

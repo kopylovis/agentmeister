@@ -169,6 +169,7 @@ struct InfoBar: View {
     @State private var phoneOpen = Demo.active && Demo.scene == "remote-choice"
     @State private var proxyOpen = false
     @ObservedObject private var remote = RemoteBridge.shared
+    @ObservedObject private var pulls = PullRequests.shared
 
     private func revealFolder() {
         NSWorkspace.shared.open(URL(fileURLWithPath: tab.spec.projectPath, isDirectory: true))
@@ -239,12 +240,23 @@ struct InfoBar: View {
             : l.t("sandbox-exec, сеть через 127.0.0.1:\(port)", "sandbox-exec, network via 127.0.0.1:\(port)")) + exit
     }
 
-    /// Сколько места в строке под названием досталось ветке.
-    private enum BranchRoom { case full, short, hidden }
+    /// О каком PR спрашивать для этой вкладки. Только ветка из .git/HEAD: в истории сессии она могла устареть. В демо
+    /// папок нет, и ветка берется из сессии.
+    private func pullKey(_ shown: String) -> PullRequests.Key? {
+        guard tab.spec.utility == nil || tab.spec.terminal, let branch = Demo.active ? shown : head, !branch.isEmpty else { return nil }
+        return .init(path: tab.spec.projectPath, branch: branch)
+    }
 
-    /// Строка под названием: откуда вкладка, папка, ветка и маршрут.
+    /// Сколько места в строке под названием досталось ветке и ее PR. В самом узком окне остаются папка и маршрут.
+    private enum BranchRoom { case full, short, pull, hidden }
+
+    /// Строка под названием: откуда вкладка, папка, ветка, ее PR и маршрут.
     @ViewBuilder private func line(_ branch: String, _ room: BranchRoom) -> some View {
         let folder = (tab.spec.projectPath as NSString).lastPathComponent
+        // имя проекта уже стоит на самой вкладке: папка здесь, только если она называется иначе (worktree)
+        let named = folder != tab.spec.projectName || branch.isEmpty
+        let shown = !branch.isEmpty && (room == .full || room == .short)
+        let pull = branch.isEmpty || room == .hidden ? nil : pulls.pull(tab.spec.projectPath, branch: branch)
         HStack(spacing: 5) {
             if let parent = tab.spec.parent, workspace.tabs.contains(where: { $0.id == parent }) {
                 Button { workspace.selected = parent } label: {
@@ -255,16 +267,15 @@ struct InfoBar: View {
                 .fixedSize()
                 Text("·").foregroundStyle(Ink.faint)
             }
-            // имя проекта уже стоит на самой вкладке: папка здесь, только если она называется иначе (worktree)
-            if folder != tab.spec.projectName || branch.isEmpty {
+            if named {
                 Button { revealFolder() } label: {
                     Text(folder).lineLimit(1).truncationMode(.middle)
                 }
                 .buttonStyle(.textLink(Ink.muted))
                 .help(tilde(tab.spec.projectPath) + "\n" + l.t("Открыть папку в Finder", "Open the folder in Finder"))
             }
-            if !branch.isEmpty, room != .hidden {
-                if folder != tab.spec.projectName { Text("·").foregroundStyle(Ink.faint) }
+            if shown {
+                if named { Text("·").foregroundStyle(Ink.faint) }
                 Button { copyBranch(branch) } label: {
                     Label(copied ? l.t("скопировано", "copied") : branch, systemImage: "arrow.triangle.branch")
                         .labelStyle(HeaderLabelStyle())
@@ -274,7 +285,11 @@ struct InfoBar: View {
                 .help(l.t("Ветка \(branch). Клик копирует имя", "Branch \(branch). Click to copy the name"))
                 .frame(idealWidth: room == .short ? 60 : nil, maxWidth: room == .short ? .infinity : nil, alignment: .leading)
             }
-            if folder != tab.spec.projectName || branch.isEmpty || room != .hidden { Text("·").foregroundStyle(Ink.faint) }
+            if let pull {
+                if named || shown { Text("·").foregroundStyle(Ink.faint) }
+                PullRequestChip(pull: pull, tab: tab, l: l)
+            }
+            if named || shown || pull != nil { Text("·").foregroundStyle(Ink.faint) }
             route
             if !tab.running {
                 Text("·").foregroundStyle(Ink.faint)
@@ -305,6 +320,7 @@ struct InfoBar: View {
     var body: some View {
         // ветка из истории сессии осталась бы той, на которой она началась, поэтому сначала .git/HEAD
         let branch = head ?? backend.state.session(id: tab.sessionId)?.branch ?? ""
+        let asked = pullKey(branch)
         // слева название вкладки и под ним мелко папка, ветка и маршрут, справа кнопки одной группой значков. В узком
         // окне сокращается текст, а кнопки стоят на своих местах
         HStack(spacing: 10) {
@@ -317,6 +333,7 @@ struct InfoBar: View {
                 ViewThatFits(in: .horizontal) {
                     line(branch, .full)
                     line(branch, .short)
+                    line(branch, .pull)
                     line(branch, .hidden)
                 }
                 .font(.system(size: 11))
@@ -346,6 +363,11 @@ struct InfoBar: View {
                 if !appearsActive { return }
                 try? await Task.sleep(for: .seconds(5))
             }
+        }
+        // PR ветки и его проверки: и пока окно не впереди, иначе упавшую проверку заметили бы, только вернувшись в него
+        // id вкладки тоже: уведомление ведет на ту, что на экране, а не на соседнюю с той же веткой
+        .task(id: "\(tab.id)|\(asked?.path ?? "")|\(asked?.branch ?? "")") {
+            if let asked { await pulls.watch(asked, tab: tab.id) }
         }
         // остальные вкладки читаем заранее, по одной: иначе при первом переходе полоска контекста появлялась бы
         // чуть позже и сдвигала кнопки
