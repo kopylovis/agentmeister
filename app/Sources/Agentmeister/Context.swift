@@ -23,12 +23,13 @@ enum TranscriptLines {
 
     /// Отдать целые строки, начиная с места offset, которое стоит на начале строки. Возвращает место, до которого
     /// дочитали: недописанная последняя строка дочитается в следующий раз.
-    static func read(_ path: String, from offset: UInt64, chunk: Int = chunk, _ line: (Data) -> Void) -> UInt64 {
+    /// enough: дальше не читать.
+    static func read(_ path: String, from offset: UInt64, chunk: Int = chunk, enough: () -> Bool = { false }, _ line: (Data) -> Void) -> UInt64 {
         guard let handle = FileHandle(forReadingAtPath: path) else { return offset }
         defer { try? handle.close() }
         guard (try? handle.seek(toOffset: offset)) != nil else { return offset }
         var done = offset, rest = Data()
-        while autoreleasepool(invoking: {
+        while !enough(), autoreleasepool(invoking: {
             guard let part = try? handle.read(upToCount: chunk), !part.isEmpty else { return false }
             guard let last = part.lastIndex(of: newline) else {
                 rest.append(part)
@@ -116,6 +117,34 @@ enum SessionContext {
         }
         misses[sessionId] = Date()
         return nil
+    }
+
+    /// Ответил ли агент в сессии хоть раз. Без ответа продолжать нечего: --resume такую сессию не найдет, а переписка
+    /// только из служебных команд удаляется сама. Правило то же, что у списка сессий в app_state.py.
+    static func answered(_ sessionId: String, codex: Bool) -> Bool {
+        (codex ? codexFile(sessionId) : file(sessionId)).map { answered(path: $0, codex: codex) } ?? false
+    }
+
+    /// Читаем до первого ответа, он лежит в начале. Окно в это время ждет, поэтому дальше parts кусков (64 МБ) не ищем.
+    static func answered(path: String, codex: Bool, parts: Int = 256) -> Bool {
+        var found = false, read = 0
+        let enough = {
+            read += 1
+            return found || read > parts
+        }
+        _ = TranscriptLines.read(path, from: 0, chunk: 256 << 10, enough: enough) { raw in
+            guard !found, TranscriptBytes.contains(raw, "\"assistant\"") || codex && TranscriptBytes.contains(raw, "\"AgentMessage\""),
+                  let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else { return }
+            guard codex else {
+                found = o["type"] as? String == "assistant"
+                return
+            }
+            guard let payload = o["payload"] as? [String: Any] else { return }
+            let item = payload["item"] as? [String: Any]
+            found = o["type"] as? String == "response_item" && payload["type"] as? String == "message" && payload["role"] as? String == "assistant"
+                || o["type"] as? String == "event_msg" && payload["type"] as? String == "item_completed" && item?["type"] as? String == "AgentMessage"
+        }
+        return found
     }
 
     /// Последняя подходящая строка с конца файла. Сначала читаются последние 256 КБ, и только если там ничего
