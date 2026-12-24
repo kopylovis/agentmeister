@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Agentmeister
 
@@ -30,4 +31,24 @@ import Testing
     #expect(TerminalTab.codexEditorKey("[tui.keymap.global]\nopen_external_editor = \"ctrl-e\"\n") == "\u{05}")
     #expect(TerminalTab.codexEditorKey("[tui.keymap.global]\nopen_external_editor = \"alt-g\"\n") == nil)
     #expect(TerminalTab.codexEditorKey("# open_external_editor = \"ctrl-e\"\nmodel = \"x\"") == "\u{07}")
+}
+
+/// Перевод из полей приложения уходил напрямую, какой бы маршрут ни был у вкладки. Теперь он тот же, что у сессии.
+@Test func translationTakesTheRouteOfTheSession() throws {
+    var spec = LaunchSpec(projectName: "p", projectPath: "/tmp")
+    #expect(spec.routeKey == "vps")
+    spec.subscription = "home"
+    #expect(spec.routeKey == "vps:home")
+    spec.direct = true
+    #expect(spec.routeKey == "direct")
+    var state = AppState()
+    #expect(state.routeKey(.claude, proxyOnDisk: true) == "vps" && state.routeKey(.claude, proxyOnDisk: false) == "direct")
+    func proxy(_ json: String) throws { state.proxy = try JSONDecoder().decode(AppState.Proxy.self, from: Data(json.utf8)) }
+    let subs = #""subscriptions": [{"name": "main"}, {"name": "home"}]"#
+    try proxy(#"{"configured": true, "defaultRoute": "ask", \#(subs)}"#)
+    #expect(state.routeKey(.claude) == "vps")
+    try proxy(#"{"configured": true, "defaultRoute": "direct", "routes": {"claude": "vps:home"}, \#(subs)}"#)
+    #expect(state.routeKey(.claude) == "vps:home" && state.routeKey(.codex) == "direct")
+    try proxy(#"{"configured": false}"#)
+    #expect(state.routeKey(.claude) == "direct")
 }

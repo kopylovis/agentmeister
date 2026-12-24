@@ -500,7 +500,8 @@ and `exit` (the subscription and the exit country; for a session on the cascade 
   project, `gone`; if it is running outside the tabs visible to the phone, `live`; the route is as for a new session, otherwise `route`.
 - `translate` makes the Mac translate text the same way as `agentmeister translate text` (⌘⇧T). Secrets, slash commands, text
   without non-Latin letters and text longer than 4000 characters don't leave the Mac, and `reason` arrives instead of a translation. The translation is in `text`, with a request at the end to answer in the
-  original language. If there is no translation, `reason` is a short reason for a person. It answers within seconds (up to 14 s at the provider). If there is no
+  original language. If there is no translation, `reason` is a short reason for a person. The text takes the default route of Claude Code
+  on the Mac, and if the proxy doesn't start, it isn't sent anywhere and `reason` says why. It answers within seconds (up to 14 s at the provider, and a few more if the proxy has to start first). If there is no
   key on the Mac, `no-key`; if the text is empty, longer than 20,000 characters or longer than 16,000 bytes in UTF-8, `bad-text`. The phone puts the translation in its input line,
   and a person sends it.
 - `queue-edit` is only for Claude Code (otherwise `bad-agent`). The Mac presses ↑ in its empty input field, and if Claude Code

@@ -44,6 +44,11 @@ Only messages with non-Latin letters leave the Mac. Slash commands, texts over 4
 like a secret (API keys, tokens, private keys, JWT, proxy subscription links, URLs with a password or a token) are not
 sent. The log in `~/Library/Logs/mnrh-translate.log` keeps the time, length and result, not the text.
 
+A translation takes the same route as the session the text is for. In a session the hook and ⌘⇧T go the way the session
+goes, the ⌘E window takes the route of its tab, and the first-prompt field takes the route chosen for the new session.
+Text sent for translation from the phone takes the default route of Claude Code. In a terminal the same is
+`agentmeister translate text --route vps`, or `vps:<subscription>`. If the proxy doesn't start, the text isn't sent.
+
 ### Translating the input line
 
 A hook can't replace the message, so the agent sees both the original and the translation, which costs a few more

@@ -166,8 +166,9 @@ final class InputEditorModel: ObservableObject {
         }
         translating = true
         translateFailure = nil
+        let route = tab?.spec.routeKey ?? "vps"
         Task {
-            let r = await Task.detached(priority: .userInitiated) { Backend.runWithInput(["translate", "text"], input: source) }.value
+            let r = await Backend.translate(source, route: route)
             translating = false
             // пока шел перевод, этот кусок поправили руками: перевод старого текста не ставим
             guard let view = textView, let storage = view.textStorage, NSMaxRange(range) <= storage.length,

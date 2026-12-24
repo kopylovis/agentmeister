@@ -1668,9 +1668,11 @@ extension Workspace: RemoteTabSource {
     func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal? {
         guard TranslateKey.saved else { return .noKey }
         guard let clean = RemoteInput.clean(text) else { return .badText }
+        // для какой вкладки текст, телефон не говорит: маршрут Claude Code по умолчанию
+        let route = Backend.main?.state.routeKey(.claude) ?? "vps"
         Task {
             // тот же agentmeister translate text, что у поля первого запроса: секреты, слэш-команды и длинное наружу не уходят
-            let r = await Task.detached(priority: .userInitiated) { Backend.runWithInput(["translate", "text"], input: clean) }.value
+            let r = await Backend.translate(clean, route: route)
             if r.ok, !r.text.isEmpty { done(r.text, nil) } else { done(nil, r.text) }
         }
         return nil

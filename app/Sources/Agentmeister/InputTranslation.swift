@@ -129,7 +129,9 @@ struct TranslateFieldButton: View {
     @Environment(\.appLang) private var lang
     @EnvironmentObject var ui: UIState
     @Binding var text: String
-    /// Другой Mac: переводит он и своим ключом.
+    /// Маршрут сессии, для которой пишут запрос (AskRoute.key): перевод идет так же, а не мимо proxy.
+    var route = "vps"
+    /// Другой Mac: переводит он, своим ключом и своим маршрутом.
     var remote: RemoteMacSession?
     /// Счетчик нажатий ⌘⇧T, пока окно управляет другим Mac.
     var requests: Int?
@@ -188,10 +190,32 @@ struct TranslateFieldButton: View {
     }
 }
 
+extension Backend {
+    /// Перевести текст командой agentmeister translate text. route: direct, vps или vps:<подписка>. Если proxy не
+    /// поднялся, текст не уходит, а в ответе причина.
+    nonisolated static func translate(_ text: String, route: String) async -> (ok: Bool, text: String) {
+        await Task.detached(priority: .userInitiated) { runWithInput(["translate", "text", "--route", route], input: text) }.value
+    }
+}
+
+extension LaunchSpec {
+    /// Маршрут вкладки, как его пишут в командах agentmeister.
+    var routeKey: String { AskRoute.key(direct: !proxied, subscription: subscription) }
+}
+
+extension AppState {
+    /// Маршрут новых сессий цели тем же ключом. В режиме «спрашивать» через proxy, пока не выбрали. Состояние еще не
+    /// пришло, а proxy настроен: тоже через proxy.
+    func routeKey(_ target: RouteTarget, proxyOnDisk: Bool = AppState.proxyOnDisk) -> String {
+        if proxy == nil && proxyOnDisk { return "vps" }
+        return AskRoute.key(direct: routeDirect(target), subscription: defaultSubscription(target))
+    }
+}
+
 private extension TranslateFieldButton {
     func result(_ source: String, _ l: L) async -> (english: String?, reason: String?) {
         guard let remote else {
-            let r = await Task.detached(priority: .userInitiated) { Backend.runWithInput(["translate", "text"], input: source) }.value
+            let r = await Backend.translate(source, route: route)
             return r.ok ? (r.text, nil) : (nil, r.text)
         }
         do {

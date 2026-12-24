@@ -83,7 +83,7 @@ struct NewSessionSheet: View {
             } tools: {
                 PromptAttachButton(images: $images, l: l).disabled(!asks).opacity(asks ? 1 : 0.45)
                 Spacer(minLength: 8)
-                TranslateFieldButton(text: asks ? $prompt : .constant("")).opacity(asks ? 1 : 0.45)
+                TranslateFieldButton(text: asks ? $prompt : .constant(""), route: AskRoute.key(direct: direct, subscription: subscription)).opacity(asks ? 1 : 0.45)
             }
             SessionWhereRow {
                 SessionProjectMenu(selection: $projectPath, projects: backend.state.projects.map { ($0.path, $0.name) }, l: l) {
@@ -373,7 +373,7 @@ struct ParallelSheet: View {
                 HStack(spacing: 8) {
                     Text(l.t("Задача", "Task")).foregroundStyle(Ink.muted)
                     Spacer(minLength: 8)
-                    TranslateFieldButton(text: $task)
+                    TranslateFieldButton(text: $task, route: AskRoute.key(direct: direct, subscription: subscription))
                 }
                 TextEditor(text: $task)
                     .font(.system(size: 12, design: .monospaced))
