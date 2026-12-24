@@ -16,10 +16,10 @@ struct MarkdownText: View {
         }
         .textSelection(.enabled)
         // ссылки идут тем же путем, что клик в терминале: окно Agentmeister через proxy, Chrome через proxy
-        // или браузер системы, по настройке или с вопросом. Иначе SwiftUI отдал бы их браузеру системы напрямую
+        // или браузер системы, по настройке или с вопросом. Иначе SwiftUI отдал бы их браузеру системы напрямую, а
+        // файл из ссылки запустил бы. Поэтому .systemAction здесь нет
         .environment(\.openURL, OpenURLAction { url in
-            guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return .systemAction }
-            LinkOpener.open(url, place: BrowserSettings.linkPlace, window: NSApp.keyWindow)
+            TextLink(url).open { LinkOpener.open($0, place: BrowserSettings.linkPlace, window: NSApp.keyWindow) }
             return .handled
         })
     }

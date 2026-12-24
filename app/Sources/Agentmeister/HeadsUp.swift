@@ -484,6 +484,7 @@ struct HeadsUpDetail: View {
         .font(.system(size: 12))
         .foregroundStyle(Ink.text2)
         .textSelection(.enabled)
+        .environment(\.openURL, TextLink.action)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
