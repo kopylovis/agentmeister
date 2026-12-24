@@ -342,12 +342,12 @@ struct AppCommands: Commands {
     @ObservedObject private var mode = RemoteMacMode.shared
 
     private func find(_ action: NSTextFinder.Action) {
-        if mode.active { mode.feed?.find.find(action) } else { workspace.current?.find(action) }
+        if mode.active { mode.feed?.find.find(action) } else { workspace.visibleTab?.find(action) }
     }
 
     /// Есть ли куда переходить ⌘↑ и ⌘↓: впереди главное окно с вкладкой агента, а не экран проекта.
     private var promptsReady: Bool {
-        guard !mode.active, let tab = workspace.current, ui.mainKey, !ui.screenOpen else { return false }
+        guard let tab = workspace.visibleTab, ui.mainKey else { return false }
         return tab.spec.claudeSession || (tab.spec.codexSession && tab.view.terminalInputStateSnapshot()?.isAlternateBuffer == false)
     }
 
@@ -362,7 +362,7 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button(l.newSession + "…") {
                 if mode.run(.newSession) { return }
-                ui.newSessionProject = workspace.current?.spec.projectPath
+                ui.newSessionProject = workspace.projectInFront
                 ui.showNewSession = true
             }
             .shortcut(.newSession)
@@ -370,10 +370,10 @@ struct AppCommands: Commands {
             // лист с выбором агента и маршрута для проекта текущей вкладки. Без вкладок лист новой сессии
             Button(l.newTab + "…") {
                 if mode.run(.newTab) { return }
-                if workspace.current != nil && !ui.screenOpen {
+                if workspace.visibleTab != nil {
                     ui.showNewTab = true
                 } else {
-                    ui.newSessionProject = ui.projectScreen ?? workspace.current?.spec.projectPath
+                    ui.newSessionProject = workspace.projectInFront
                     ui.showNewSession = true
                 }
             }
@@ -381,10 +381,12 @@ struct AppCommands: Commands {
             .disabled(mode.disabled(.newTab))
             Button(l.newTerminal) {
                 if mode.run(.newTerminal) { return }
-                // терминал в проекте текущей вкладки берет ее маршрут, без вкладок спрашиваем, если так настроено
-                if workspace.current == nil {
-                    let home = NSHomeDirectory()
-                    workspace.launchTerminal(name: (home as NSString).lastPathComponent, path: home, state: backend.state, ui: ui)
+                // терминал в проекте текущей вкладки берет ее маршрут. На экране проекта и в превью он в проекте, который
+                // там открыт, без вкладок в домашней папке, и маршрут спрашиваем, если так настроено
+                if ui.screenOpen || workspace.current == nil {
+                    let path = workspace.projectInFront ?? NSHomeDirectory()
+                    let name = backend.state.projects.first { $0.path == path }?.name ?? (path as NSString).lastPathComponent
+                    workspace.launchTerminal(name: name, path: path, state: backend.state, ui: ui)
                 } else {
                     workspace.openTerminalHere(state: backend.state)
                 }
@@ -410,47 +412,47 @@ struct AppCommands: Commands {
             }
                 .shortcut(.closeTab)
                 .disabled(!ui.mainKey || (mode.active ? mode.disabled(.closeTab) : !ui.screenOpen && workspace.current == nil))
-            Button(l.restart) { if !mode.run(.restart) { workspace.current?.askRestart() } }
+            Button(l.restart) { if !mode.run(.restart) { workspace.visibleTab?.askRestart() } }
                 .shortcut(.restart)
-                .disabled(mode.disabled(.restart) || workspace.current == nil || !ui.mainKey || ui.screenOpen)
+                .disabled(mode.disabled(.restart) || workspace.visibleTab == nil || !ui.mainKey)
             // переход между запросами в выводе Claude Code, как метки в Terminal и iTerm2
-            Button(l.t("Предыдущий запрос", "Previous prompt")) { if !mode.run(.previousPrompt) { workspace.current?.jumpPrompt(forward: false) } }
+            Button(l.t("Предыдущий запрос", "Previous prompt")) { if !mode.run(.previousPrompt) { workspace.visibleTab?.jumpPrompt(forward: false) } }
                 .shortcut(.previousPrompt)
                 .disabled(!promptsReady)
-            Button(l.t("Следующий запрос", "Next prompt")) { if !mode.run(.nextPrompt) { workspace.current?.jumpPrompt(forward: true) } }
+            Button(l.t("Следующий запрос", "Next prompt")) { if !mode.run(.nextPrompt) { workspace.visibleTab?.jumpPrompt(forward: true) } }
                 .shortcut(.nextPrompt)
                 .disabled(!promptsReady)
             Divider()
             Button(l.t("Параллельная задача…", "Parallel task…")) {
                 if mode.run(.parallel) { return }
-                ui.newSessionProject = workspace.current?.spec.projectPath
+                ui.newSessionProject = workspace.projectInFront
                 ui.showParallel = true
             }
             .shortcut(.parallel)
             .disabled(mode.disabled(.parallel))
             Button(l.t("Спросить другой проект", "Ask another project")) { if !mode.run(.ask) { workspace.typeInClaude("/ask ") } }
                 .shortcut(.ask)
-                .disabled(mode.disabled(.ask) || !workspace.hasClaudeTab)
+                .disabled(mode.disabled(.ask) || workspace.claudeTab == nil)
             Button(l.t("Снимок окна", "Window screenshot")) { if !mode.run(.shot) { workspace.typeInClaude("/shot ") } }
                 .shortcut(.shot)
-                .disabled(mode.disabled(.shot) || !workspace.hasClaudeTab)
+                .disabled(mode.disabled(.shot) || workspace.claudeTab == nil)
             // на экране проекта и в листах с полем запроса переводит поле, иначе строку ввода вкладки
             Button(l.t("Перевести ввод на английский", "Translate the input to English")) {
                 // впереди окно правки ввода (⌘E): переводит текст в нем
                 if InputEditorWindow.translateInKeyWindow() { return }
                 if mode.run(.translateInput) { return }
-                if ui.composerShown { ui.translateComposer += 1 } else { workspace.current?.translateInput() }
+                if ui.composerShown { ui.translateComposer += 1 } else { workspace.visibleTab?.translateInput() }
             }
             .shortcut(.translateInput)
-            .disabled(mode.active ? mode.disabled(.translateInput) : !ui.composerShown && !(workspace.current?.canTranslateInput ?? false))
+            .disabled(mode.active ? mode.disabled(.translateInput) : !ui.composerShown && !(workspace.visibleTab?.canTranslateInput ?? false))
             // строка ввода Claude Code или Codex в окне с обычным редактором, вставки в нем раскрыты целиком
-            Button(l.t("Править ввод в окне", "Edit the input in a window")) { if !mode.run(.editInput) { workspace.current?.editInput() } }
+            Button(l.t("Править ввод в окне", "Edit the input in a window")) { if !mode.run(.editInput) { workspace.visibleTab?.editInput() } }
                 .shortcut(.editInput)
-                .disabled(mode.disabled(.editInput) || ui.composerShown || ui.screenOpen || !(workspace.current?.canEditInput ?? false))
+                .disabled(mode.disabled(.editInput) || ui.composerShown || !(workspace.visibleTab?.canEditInput ?? false))
         }
         // поиск по терминалу текущей вкладки: панель поиска SwiftTerm, ⌘G и ⇧⌘G по совпадениям
         CommandGroup(after: .textEditing) {
-            let canFind = ui.mainKey && (mode.active ? mode.canFind : !ui.screenOpen && workspace.current != nil)
+            let canFind = ui.mainKey && (mode.active ? mode.canFind : workspace.visibleTab != nil)
             Divider()
             Button(l.t("Найти…", "Find…")) { find(.showFindInterface) }
                 .keyboardShortcut("f")

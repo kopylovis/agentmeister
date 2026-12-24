@@ -409,7 +409,7 @@ struct MenuBarPanel: View {
             Button {
                 showMain()
                 if mode.active { return mode.askNewSession() }
-                ui.newSessionProject = workspace.current?.spec.projectPath
+                ui.newSessionProject = workspace.projectInFront
                 ui.showNewSession = true
             } label: {
                 HStack(spacing: 6) {

@@ -131,19 +131,9 @@ struct PaletteView: View {
 
     var l: L { L(backend.state.lang) }
 
-    /// Вкладка Claude Code, в которую палитра вписывает команды вроде /ask: текущая, а на экране проекта вкладка этого
-    /// проекта.
-    private var claudeTab: TerminalTab? {
-        if let path = ui.projectScreen {
-            return workspace.tabs.first { $0.spec.projectPath == path && $0.spec.agent == .claude && $0.spec.utility == nil && $0.running }
-        }
-        guard let tab = workspace.current, tab.spec.utility == nil, tab.spec.agent == .claude, tab.running else { return nil }
-        return tab
-    }
-
-    /// Новая вкладка Claude в проекте текущей вкладки или открытого экрана проекта с этим первым запросом.
+    /// Новая вкладка Claude с этим первым запросом: в проекте, чей экран или сессия открыты, иначе в проекте текущей вкладки.
     private func openWithPrompt(_ prompt: String) {
-        if let path = ui.projectScreen {
+        if ui.screenOpen, let path = workspace.projectInFront {
             let name = backend.state.projects.first { $0.path == path }?.name ?? (path as NSString).lastPathComponent
             var spec = LaunchSpec(projectName: name, projectPath: path)
             spec.applyDefaultRoute(backend.state)
@@ -164,16 +154,11 @@ struct PaletteView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { action() }
     }
 
-    /// Инструмент-команда Claude Code: Enter вписывает ее в текущую вкладку, ⌘Enter открывает с ней новую.
+    /// Инструмент-команда Claude Code: Enter вписывает ее в открытую вкладку, ⌘Enter открывает с ней новую.
     private func slash(_ id: String, _ title: String, _ detail: String, _ command: String, key: String = "",
                        remember: Bool = true) -> PaletteItem {
         PaletteItem(id: id, group: .tools, title: title, detail: detail, shortcut: key, remember: remember, run: {
-            guard let tab = claudeTab else { return openWithPrompt(command) }
-            if ui.projectScreen != nil {
-                workspace.selected = tab.id
-                ui.projectScreen = nil
-            }
-            tab.type(command)
+            if workspace.claudeTab == nil { openWithPrompt(command) } else { workspace.typeInClaude(command) }
         }, runInNewTab: { openWithPrompt(command) })
     }
 
@@ -208,7 +193,7 @@ struct PaletteView: View {
         let tab = workspace.visibleTab
         let claude = tab != nil && tab?.spec.utility == nil && tab?.spec.agent == .claude
         out.append(PaletteItem(id: "a-new", group: .thisSession, title: l.newSession, detail: "", shortcut: keys.label(.newSession), remember: true) {
-            ui.newSessionProject = workspace.current?.spec.projectPath
+            ui.newSessionProject = workspace.projectInFront
             ui.showNewSession = true
         })
         if let tab {
@@ -267,7 +252,7 @@ struct PaletteView: View {
         }
         out.append(PaletteItem(id: "a-parallel", group: .thisSession, title: l.t("Параллельная задача", "Parallel task"),
                                detail: l.t("своя ветка и worktree", "own branch and worktree"), shortcut: keys.label(.parallel), remember: true) {
-            ui.newSessionProject = ui.projectScreen ?? workspace.current?.spec.projectPath
+            ui.newSessionProject = workspace.projectInFront
             ui.showParallel = true
         })
 
@@ -277,7 +262,7 @@ struct PaletteView: View {
         out.append(slash("t-release", l.t("Заметки к релизу", "Release notes"),
                          l.t("\"Что нового\" для fastlane", "\"What's new\" for fastlane"), "/release-notes"))
         // только открывает лист: саму команду вне песочницы запускает клик в нем, а не Enter по привычке
-        if let path = ui.projectScreen ?? workspace.current?.spec.projectPath {
+        if let path = workspace.projectInFront {
             for command in backend.state.hostCommands(in: path) {
                 out.append(PaletteItem(id: "h-\(command.name)", group: .tools, title: command.name,
                                        detail: "host-run · " + l.t("запуск и вывод", "run and output") + " · " + command.line) {

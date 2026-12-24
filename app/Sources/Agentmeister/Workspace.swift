@@ -493,14 +493,28 @@ final class Workspace: ObservableObject {
         tabs = groups.flatMap(\.tabs) + rest
     }
 
-    /// Текущая вкладка с идущим Claude Code: в нее меню и палитра вписывают /ask, /shot и другие команды.
-    var hasClaudeTab: Bool {
-        guard let tab = current else { return false }
-        return tab.spec.utility == nil && tab.spec.agent == .claude && tab.running
+    /// Вкладка с идущим Claude Code, в которую меню и палитра вписывают /ask, /shot и другие команды: выбранная, а на
+    /// экране проекта вкладка этого проекта.
+    var claudeTab: TerminalTab? {
+        let path = ui?.projectScreen
+        return ((current.map { [$0] } ?? []) + (path == nil ? [] : tabs))
+            .first { $0.running && $0.spec.claudeSession && (path == nil || $0.spec.projectPath == path) }
     }
 
+    /// Вкладка сначала выходит вперед: под экраном проекта или превью набранного не видно.
     func typeInClaude(_ text: String) {
-        if hasClaudeTab { current?.type(text) }
+        guard let tab = claudeTab else { return }
+        show(tab)
+        Self.bringMainWindowForward()
+        tab.type(text)
+    }
+
+    /// Проект, с которым открываются листы новой сессии и терминал: тот, чей экран перед глазами, проект сессии в превью,
+    /// иначе проект выбранной вкладки.
+    var projectInFront: String? { projectInFront(Backend.main?.state) }
+
+    func projectInFront(_ state: AppState?) -> String? {
+        ui?.projectScreen ?? ui?.sessionPreview.flatMap { state?.project(ofSession: $0)?.path } ?? current?.spec.projectPath
     }
 
     /// Закрыть вкладку руками (⌘W, крестик, палитра). Если агент в ней может быть посреди ответа, сначала вопрос,

@@ -125,6 +125,43 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
     #expect(workspace.visibleTab === workspace.tabs.last)
 }
 
+/// /ask и /shot из меню дописывались в поле вкладки, которой не видно.
+@MainActor
+@Test func commandsAreTypedIntoATabThatIsShownFirst() {
+    _ = NSApplication.shared
+    let workspace = Workspace(), ui = UIState()
+    workspace.ui = ui
+    let tabs = ["/tmp/a", "/tmp/b", "/tmp/b"].map {
+        TerminalTab(spec: LaunchSpec(projectName: "test", projectPath: $0, demoScreen: "/dev/null"))
+    } + [TerminalTab(spec: spec(.codex))]
+    defer { tabs.forEach { $0.terminate() } }
+    workspace.tabs = tabs
+    workspace.selected = tabs[0].id
+    ui.sessionPreview = "session"
+    #expect(workspace.claudeTab === tabs[0] && workspace.projectInFront == "/tmp/a")
+    // в превью новая сессия и терминал идут в проект этой сессии, а не вкладки под ним
+    var state = AppState()
+    state.projects = [.init(name: "c", path: "/tmp/c")]
+    state.sessions = [.init(id: "session", cwd: "/tmp/c/src", title: "", branch: "", mtime: 0, size: 0, running: false, cwdExists: true)]
+    #expect(workspace.projectInFront(state) == "/tmp/c")
+    workspace.typeInClaude("/ask ")
+    #expect(workspace.visibleTab === tabs[0])
+    // на экране проекта команда идет в его вкладку, а не в ту, что под экраном
+    ui.projectScreen = "/tmp/b"
+    #expect(workspace.projectInFront == "/tmp/b")
+    workspace.typeInClaude("/ask ")
+    #expect(workspace.visibleTab === tabs[1])
+    // выбранная вкладка этого проекта важнее первой
+    workspace.selected = tabs[2].id
+    ui.projectScreen = "/tmp/b"
+    #expect(workspace.claudeTab === tabs[2])
+    ui.projectScreen = "/tmp/c"
+    #expect(workspace.claudeTab == nil)
+    workspace.selected = tabs[3].id
+    ui.projectScreen = nil
+    #expect(workspace.claudeTab == nil)
+}
+
 @Test func tabShellReturnsTheExitCodeOfTheAgent() throws {
     for (job, code) in [("", 7), ("/usr/bin/true", 7), ("", 0)] {
         let task = Process()

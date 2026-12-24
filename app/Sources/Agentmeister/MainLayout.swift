@@ -189,7 +189,7 @@ struct MainHeader: View {
             HStack(spacing: 0) {
                 Button {
                     // на экране проекта новая сессия сразу в этом проекте
-                    ui.newSessionProject = ui.projectScreen ?? workspace.current?.spec.projectPath
+                    ui.newSessionProject = workspace.projectInFront
                     ui.showNewSession = true
                 } label: {
                     // в узком окне от кнопки остается только плюс
