@@ -37,12 +37,16 @@ or delete it.
 Every session start records the session in `~/.cache/agentmeister/open/` with its folder, terminal tab, caffeinate,
 proxy and launch flags, and a normal exit removes the record. Sessions started with `-i` aren't recorded.
 
-`agentmeister ps` lists the open sessions with their state (waiting for you, working, idle) and jumps to the chosen
-one's tab in Terminal or iTerm2. If the last turn was cut off by an error or a limit, the state is "error" and the reason
-stands at the end of the line. A free session that [still waits](notifications.md#when-the-session-still-waits-for-something) for
-background work or its own schedule says so there too. After a reboot, a macOS update or a crash, `agentmeister restore` reopens the sessions
-whose records are left, each in its own window with `--resume`, the same mode, proxy and flags. The list shown before the
-question says which ones aren't strict and which flags loosen their protection.
+`agentmeister ps` lists the open sessions with their state (waiting for you, working, idle) and the memory of the agent
+with everything it has started, and jumps to the chosen one's tab in Terminal or iTerm2.
+[Sleeping tabs](#sleeping-tabs) of the app are in the list too, marked "asleep". If the last turn was cut off by an error
+or a limit, the state is "error" and the reason stands at the end of the line. A free session that
+[still waits](notifications.md#when-the-session-still-waits-for-something) for background work or its own schedule says so
+there too.
+
+After a reboot, a macOS update or a crash, `agentmeister restore` reopens the sessions whose records are left, each in its
+own window with `--resume`, the same mode, proxy and flags. The list shown before the question says which ones aren't
+strict and which flags loosen their protection.
 
 When two sessions work in the same git working copy, `ps` says so under the list. They edit the same files, and a commit
 or a branch switch in one affects the other. A worktree and a submodule are separate copies.
@@ -85,6 +89,28 @@ or a branch switch in one affects the other. A worktree and a submodule are sepa
 - Settings › Rules and skills shows which skills Claude Code and Codex see, which copies of a skill differ, which links are
   broken and how much text the agent reads in every session. Merge turns the other copy into a link to this one, and the
   old folder goes to `~/.local/state/agentmeister/skills-backup`. `agentmeister skills` does the same in a terminal.
+
+### Sleeping tabs
+
+An agent that waits for your next prompt keeps its memory, often several hundred megabytes. "Put to sleep" in the tab's
+menu or in ⌘K stops the agent and leaves the tab in place with its last screen and a moon. Enter, a click in the terminal
+or on the selected tab resumes the same session with the same route and strict mode. A click on another sleeping tab only
+shows its last screen.
+
+Settings › General › "Put idle tabs to sleep" does it on its own after 2 or 8 hours without use. It is off by default.
+
+- A tab stays awake while its agent works, waits for an answer or has something running in the background, and while the
+  prompt has text. The menu says what is in the way.
+- An agent that will go on by itself stays awake too: one waiting for a limit to reset or for its own schedule. If
+  [the turn was cut off](notifications.md#when-a-turn-is-cut-off), retry it or close the notice about it first.
+- A session that couldn't be resumed stays awake as well: one without an answer yet, one started with `-i`, and any
+  Antigravity tab. On its own, a tab connected to Remote Control or with "Stay awake" on doesn't fall asleep either.
+- The first request after a long sleep reads the whole context again and uses more of the limit.
+- After a restart of the app a sleeping tab opens as a normal one.
+- The phone shows a sleeping tab as one whose agent has exited. To wake it from there, resume its session from the
+  project's list.
+- The tooltip of a tab shows the memory of its processes, and for a sleeping one how much it has freed.
+- Moving, slimming and deleting the session of a sleeping tab in the app waits until you close the tab.
 
 ## Slimming old sessions
 

@@ -223,6 +223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // окно закрылось: уведомления снова нужны для всех вкладок
         let front = (AppDirs.cache as NSString).appendingPathComponent("app/front.json")
         try? FileManager.default.removeItem(atPath: front)
+        // спящие вкладки в следующий раз откроются как обычные
+        AsleepTab.write([], to: TabFiles.standard.asleep)
     }
 }
 

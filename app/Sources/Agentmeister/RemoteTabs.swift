@@ -1489,6 +1489,7 @@ extension Workspace: RemoteTabSource {
         guard let t = visibleTab(id) else { return .failure(.noTab) }
         if t.spec.terminal || t.spec.utility != nil { return .failure(.readOnly) }
         if !t.running { return .failure(.exited) }
+        t.lastUsed = Date()
         return .success(t)
     }
 
@@ -1744,6 +1745,12 @@ extension Workspace: RemoteTabSource {
         return .success(tab.id.uuidString)
     }
 
+    /// Сессия спящей вкладки: вкладка просыпается со своим маршрутом и строгостью, а не с теми, что прислал телефон. Nil,
+    /// если такой вкладки нет.
+    func remoteWake(_ session: String) -> Result<String, RemoteRefusal>? {
+        sleeping(session: session).map { $0.wake() ? .success($0.id.uuidString) : .failure(.live) }
+    }
+
     func remoteResume(project: String, agent: String, session: String, route: RemoteRoute) -> Result<String, RemoteRefusal> {
         guard let state = Backend.main?.state,
               let p = state.projects.first(where: { RemoteProject.id($0.path) == project }) else { return .failure(.noProject) }
@@ -1752,6 +1759,7 @@ extension Workspace: RemoteTabSource {
         guard !RemoteBridge.shared.hiddenSessions.contains(session), let saved = known.first(where: { $0.id == session }) else { return .failure(.gone) }
         // уже открыта: та же вкладка, какой бы маршрут у нее ни был, второй агент на переписке не нужен
         if let tab = remoteSessionTabs[session] { return .success(tab) }
+        if let woken = remoteWake(session) { return woken }
         if remoteSessionsElsewhere.contains(session) { return .failure(.live) }
         let subscription: String?
         switch remoteSubscription(state, target: RouteTarget(a), route: route) {

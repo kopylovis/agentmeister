@@ -95,7 +95,7 @@ extension Workspace {
     private func mates(in root: String?, except: TerminalTab?, _ state: AppState, _ roots: [String: String]) -> [FolderMate] {
         guard let root else { return [] }
         let l = L(state.lang), (tabs, others) = openSessions()
-        return tabs.filter { $0 !== except && !$0.spec.terminal && copy(of: $0, roots) == root }.map {
+        return tabs.filter { $0 !== except && !$0.asleep && !$0.spec.terminal && copy(of: $0, roots) == root }.map {
             FolderMate(id: $0.id.uuidString, session: $0.sessionId, tab: $0.id, title: $0.title, agent: $0.spec.agent)
         } + others.enumerated().filter { $1.cwd.flatMap { roots[$0] } == root }.map { index, live in
             let title = [state.session(id: live.sessionId)?.title, live.name].compactMap { $0 }.first { !$0.isEmpty }

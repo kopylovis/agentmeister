@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Вопросы перед тем, как перезапустить вкладку или сменить ей маршрут. Кнопки стоят в ряду с другими, и без вопроса
@@ -19,6 +20,8 @@ enum RestartChange: Equatable {
     case fresh
     /// То же, но прежняя сессия удаляется насовсем.
     case forget
+    /// Остановить агента и оставить вкладку на месте, пока ее не разбудят.
+    case sleep
 }
 
 extension Question {
@@ -70,6 +73,9 @@ extension Question {
             destructive = true
             lines.append(l.t("Проект \(spec.projectName). Переписка, история правок и строки в history.jsonl удалятся, вернуть их нельзя.",
                              "Project \(spec.projectName). The transcript, its file history and its lines in history.jsonl are deleted and can't be brought back."))
+        case .sleep:
+            title = l.t("Усыпить «\(tab.title)»?", "Put “\(tab.title)” to sleep?")
+            button = l.t("Усыпить", "Put to sleep")
         }
         // с обновлением вкладка сама ждет, пока агент освободится (PendingRestart), без него он останавливается сразу
         if update {
@@ -81,8 +87,11 @@ extension Question {
                       "Claude Code updates first, and the tab restarts once the agent is free and \(flows.count > 1 ? "these workflows are" : "this workflow is") done: \(RunningWork.names(flows, l))."))
         }
         if !work.isEmpty { lines.append(work.text(l) + " " + l.t("Все это остановится.", "All of it stops.")) }
-        if !work.wakeups.isEmpty, change != .fresh { lines.append(RunningWork.schedulesAfterRestart(l)) }
-        lines.append(spec.runsCommand ? l.t("Команда запустится заново.", "The command runs again.")
+        if !work.wakeups.isEmpty, change != .fresh, change != .forget { lines.append(RunningWork.schedulesAfterRestart(l)) }
+        lines.append(change == .sleep
+                     ? l.t("Агент остановится и освободит память, вкладка останется на месте с последним экраном. Enter или щелчок по терминалу продолжит сессию с тем же маршрутом. Первый запрос после долгого сна заново читает контекст и тратит больше лимита.",
+                           "The agent stops and frees its memory, and the tab stays in place with its last screen. Enter or a click in the terminal resumes the session with the same route. After a long sleep the first request reads the context again and uses more of the limit.")
+                     : spec.runsCommand ? l.t("Команда запустится заново.", "The command runs again.")
                      : spec.terminal ? l.t("Терминал откроется заново в той же папке.", "The terminal opens again in the same folder.")
                      : spec.agent == .agy && tab.sessionId == nil ? l.t("Откроется новая сессия Antigravity.", "A new Antigravity session opens.")
                      : change == .forget ? l.t("Во вкладке откроется чистая сессия.", "A clean session opens in the tab.")
@@ -192,5 +201,16 @@ extension TerminalTab {
         let sid = sessionId
         // пока вопрос был на экране, во вкладке начали другую сессию: о ней не спрашивали
         ask(.forget) { if self.sessionId == sid { self.forget(note: note) } }
+    }
+
+    /// Усыпить из меню или палитры. Занятая вкладка не засыпает никогда, поэтому вопрос не называет, что остановится:
+    /// если пока он на экране, агента попросили с телефона, вкладка просто остается как была.
+    func askSleep() {
+        Question.later {
+            guard self.sleepHold == nil else { return NSSound.beep() }
+            let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
+            guard Self.confirm(Question(.sleep, tab: self, proxy: Backend.main?.state.proxy, work: RunningWork(), l: l)) else { return }
+            if self.sleepHold == nil { self.sleep() } else { NSSound.beep() }
+        }
     }
 }

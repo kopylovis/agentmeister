@@ -43,6 +43,7 @@ enum Ink {
     static let red = Color(light: NSColor(hex: 0xA3271F), dark: NSColor(hex: 0xF7A19B))
     static let redChip = Color(light: NSColor(hex: 0xE5534B, alpha: 0.10), dark: NSColor(hex: 0xE5534B, alpha: 0.14))
     static let redBorder = Color(light: NSColor(hex: 0xE5534B, alpha: 0.35), dark: NSColor(hex: 0xE5534B, alpha: 0.40))
+    static let asleep = Color(light: NSColor(hex: 0x6470A8), dark: NSColor(hex: 0xA9B4E6))
     static let savedDot = Color(light: NSColor(hex: 0xB5B8C0), dark: NSColor(hex: 0x5A5E68))
 
     static let card = Color(light: .black(0.035), dark: .white(0.05))
@@ -387,7 +388,8 @@ struct SectionCaption: View {
 }
 
 /// Точка состояния сессии, одна схема на все окно. Зеленая: сессия открыта и ничего не делает. Желтая и мигает:
-/// агент работает. Синяя: агент ждет ответа или разрешения. Красная: ход оборвала ошибка или лимит. Серая: сессия сохранена, но не открыта.
+/// агент работает. Синяя: агент ждет ответа или разрешения. Красная: ход оборвала ошибка или лимит. Серая: сессия
+/// сохранена, но не открыта. Луна: вкладка спит.
 extension EnvironmentValues {
     /// Эта сторона боковой карточки (список проектов или рельса) сейчас скрыта. Обе живут все время ради размытия
     /// под барами, и скрытая не должна гонять анимации.
@@ -423,14 +425,21 @@ struct SessionDot: View {
         case "waiting": return l.t("ждет тебя", "waiting for you")
         case "failed": return l.t("ход оборвался", "turn cut off")
         case "busy": return l.t("работает", "working")
+        case "asleep": return l.asleep
         default: return l.t("открыта", "open")
         }
     }
 
     var body: some View {
         let busy = open && status == "busy"
-        // в скрытой панели точка не мигает
-        DotLayer(color: NSColor(color), glow: open, pulse: busy && !hidden, scheme: scheme)
+        Group {
+            if open, status == "asleep" {
+                Image(systemName: "moon.fill").font(.system(size: size + 2)).foregroundStyle(Ink.asleep)
+            } else {
+                // в скрытой панели точка не мигает
+                DotLayer(color: NSColor(color), glow: open, pulse: busy && !hidden, scheme: scheme)
+            }
+        }
             .frame(width: size, height: size)
             .accessibilityElement()
             .accessibilityLabel(Self.label(open ? status ?? "" : nil, L(Backend.main?.state.lang ?? "en")))

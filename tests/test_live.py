@@ -50,6 +50,91 @@ class Labels(unittest.TestCase):
             self.assertEqual(claude_live.status({}), ("?", ""))
 
 
+class Memory(unittest.TestCase):
+    def test_a_child_counts_with_its_parent(self):
+        import subprocess
+        from claude_proc import memory_of
+        hold = "b = bytearray(60_000_000); print(1, flush=True); input()"
+        child = subprocess.Popen(["/bin/sh", "-c", '"$0" -c "$1"; true', sys.executable, hold],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            child.stdout.readline()
+            self.assertGreater(memory_of(child.pid), 60_000_000)
+        finally:
+            child.communicate(b"\n")
+        self.assertIsNone(memory_of(child.pid))
+        self.assertIsNone(memory_of("x"))
+
+    def test_the_column_stands_before_the_time(self):
+        sessions = [{"status": "idle", "cwd": "/w/app", "pid": 5, "statusUpdatedAt": time.time() * 1000 - 120000},
+                    {"status": "asleep", "cwd": "/w/app", "statusUpdatedAt": time.time() * 1000 - 120000}]
+        for lang, sizes in (("ru", {612e6: "612 МБ", 1.24e9: "1,2 ГБ"}), ("en", {612e6: "612 MB", 1.24e9: "1.2 GB"})):
+            for size, text in sizes.items():
+                with patch.object(mnrhlib, "lang", return_value=lang), patch("claude_proc.memory_of", return_value=int(size)):
+                    rows = [re.sub(r"\x1b\[[0-9;]*m", "", r) for r in claude_live.rows(sessions)]
+                self.assertRegex(rows[0], re.escape(text) + r"  2 (мин|min)$")
+                self.assertEqual(rows[0].rindex("2 m" if lang == "en" else "2 м"), rows[1].rindex("2 m" if lang == "en" else "2 м"))
+        # память не видна ни у кого: списка с пустой колонкой нет
+        with patch("claude_proc.memory_of", return_value=None):
+            self.assertEqual(claude_live.rows(sessions), [claude_live.row(s) for s in sessions])
+
+
+class Asleep(unittest.TestCase):
+    """Спящие вкладки приложения в agentmeister ps. Файл пишет AsleepTab.write (Sleep.swift)."""
+    TAB, SID = "0a1b2c3d-0000-4000-8000-00000000000a", "0a1b2c3d-0000-4000-8000-00000000000b"
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.file = os.path.join(self.tmp, "asleep.json")
+        for p in (patch.object(claude_live, "ASLEEP", self.file), patch.object(mnrhlib, "lang", return_value="ru"),
+                  patch("claude_proc.proc_argv", side_effect=lambda pid: ["/Applications/A.app/Contents/MacOS/Agentmeister"] if pid == 77 else ["zsh"])):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def write(self, app=77, **more):
+        item = {"tab": self.TAB, "session": self.SID, "title": "Повторы вебхуков", "cwd": "/w/ledger-api", "since": time.time() - 7200, **more}
+        with open(self.file, "w", encoding="utf-8") as f:
+            import json
+            json.dump({"app": app, "tabs": [item]}, f)
+
+    def ps(self, live=()):
+        out = io.StringIO()
+        with patch.object(claude_live, "live", return_value=list(live)), contextlib.redirect_stdout(out):
+            self.assertEqual(claude_live.ps_cmd(["-l"]), 0)
+        return re.sub(r"\x1b\[[0-9;]*m", "", out.getvalue())
+
+    def test_a_sleeping_tab_is_listed(self):
+        self.assertIn("Открытых сессий Claude Code нет", self.ps())
+        self.write()
+        self.assertRegex(self.ps(), r"^спит +ledger-api +Повторы вебхуков +2 ч\n$")
+        # проснулась, а файл еще прежний
+        self.assertNotIn("спит", self.ps([{"status": "idle", "cwd": "/w/ledger-api", "sessionId": self.SID}]))
+
+    def test_a_file_of_an_app_that_is_gone_means_nothing(self):
+        for app in (78, 0, -1, None, "77", True):
+            self.write(app=app)
+            self.assertEqual(claude_live.asleep(), [], app)
+
+    def test_broken_records_are_skipped(self):
+        for bad in ({"tab": "../x"}, {"session": "--resume"}, {"session": None}, {"tab": 5}):
+            self.write(**bad)
+            self.assertEqual(claude_live.asleep(), [], bad)
+        self.write(title="a\x1b[2Jb", cwd=None, since="x")
+        found = claude_live.asleep()[0]
+        self.assertEqual((found["name"], found["cwd"], found["statusUpdatedAt"]), ("a?[2Jb", "", None))
+        claude_live.row(found)
+        with open(self.file, "w") as f:
+            f.write("[1]")
+        self.assertEqual(claude_live.asleep(), [])
+
+    def test_picking_it_shows_the_tab_in_the_app(self):
+        self.write()
+        with patch("notify.focus_app", return_value=0) as focus:
+            self.assertTrue(claude_live.jump(claude_live.asleep()[0]))
+        focus.assert_called_once_with(self.TAB, self.SID)
+
+
 class SharedCopies(unittest.TestCase):
     """agentmeister ps говорит, что две сессии правят одну рабочую копию."""
 

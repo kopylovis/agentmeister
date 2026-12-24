@@ -44,6 +44,7 @@ struct DetailView: View {
                         if let tab = workspace.current { TerminalFindOverlay(tab: tab) }
                     }
                     .overlay {
+                        if let tab = workspace.current { SleepOverlay(tab: tab).clipShape(.windowCard) }
                     }
                     .overlay {
                         if let tab = workspace.current { InputTranslationOverlay(tab: tab).clipShape(.windowCard) }

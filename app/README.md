@@ -70,6 +70,14 @@ A session that is open in another window (iTerm2, Terminal, a second Agentmeiste
 warning. A second Claude on the same conversation would mix up the replies of both. If the agent in a tab has exited and
 you open its session again, it continues in that tab.
 
+### Sleeping tabs
+
+A sleeping tab (`Sleep.swift`) has no process, only its last screen, and `tabs.json` keeps it like any other tab. Whether a
+tab may sleep is decided by `sleepHold`: everything that `RunningWork` counts as work keeps it awake, and so do a
+question, text in the prompt and a session that can't be resumed. The app writes its sleeping Claude Code tabs to
+`~/.local/state/agentmeister/proxy/asleep.json` for `agentmeister ps`. The demo scenes `sleep` and `sleep-narrow` show
+one. How it works for the user is in [sessions.md](../docs/sessions.md#sleeping-tabs).
+
 ### Restarting from a tab
 
 `/restart`, `/forget`, `/fresh` and `/slim` work inside a tab. The tab sets `MNRH_RESTART_HOOK=2`, like the

@@ -170,7 +170,7 @@ struct ProjectDetails: View {
                 .help(l.t("Каждая задача живет в своей ветке и worktree. Завершить можно слиянием в исходную ветку, через PR с ожиданием CI или выбросить. После этого worktree и ветка убираются.",
                           "Each task lives in its own branch and worktree. Finish by merging into the original branch, through a PR that waits for CI, or by dropping it. The worktree and branch are removed afterwards."))
             ForEach(items, id: \.self) { e in
-                let tabOpen = workspace.tabs.contains { $0.spec.projectPath == e.path && $0.running }
+                let tabOpen = workspace.tabs.contains { $0.spec.projectPath == e.path && $0.open }
                 let ahead = Int(e.ahead ?? "") ?? 0
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
@@ -352,7 +352,7 @@ struct ProjectView: View {
     // MARK: - Шапка
 
     private var header: some View {
-        let openTabs = workspace.tabs.filter { $0.running && $0.spec.utility == nil
+        let openTabs = workspace.tabs.filter { $0.open && $0.spec.utility == nil
             && backend.state.project(containing: $0.spec.projectPath)?.path == path }
         return HStack(alignment: .center, spacing: 14) {
             ProjectIconView(path: path, size: 44)
@@ -635,7 +635,7 @@ struct ProjectView: View {
             if let project, !all.isEmpty {
                 ForEach(shown) { session in
                     // хвост переписки только у закрытой: у идущей во вкладке он меняется на глазах и ничего не говорит
-                    let open = workspace.tabs.contains { $0.sessionId == session.id && $0.running }
+                    let open = workspace.tabs.contains { $0.sessionId == session.id && $0.open }
                     ProjectSessionRow(session: session, project: project,
                                       summary: !open && session.id == data?.last?.id ? data?.last?.summary : nil)
                 }
@@ -666,7 +666,7 @@ struct ProjectSessionRow: View {
     var l: L { L(backend.state.lang) }
 
     var body: some View {
-        let tab = workspace.tabs.first { $0.sessionId == session.id && $0.running }
+        let tab = workspace.tabs.first { $0.sessionId == session.id && $0.open }
         let live = liveSessions.list.first { $0.sessionId == session.id }
         let status = tab?.shownStatus ?? live?.status
         let elsewhere = live != nil && tab == nil

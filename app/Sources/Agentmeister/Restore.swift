@@ -142,6 +142,8 @@ struct TabFiles {
 
     var current: URL { Self.current(folder) }
     var previous: URL { Self.previous(folder) }
+    /// Спящие вкладки этого приложения (AsleepTab), читает agentmeister ps.
+    var asleep: URL { folder.appendingPathComponent("asleep.json") }
     private static func current(_ folder: URL) -> URL { folder.appendingPathComponent("tabs.json") }
     private static func previous(_ folder: URL) -> URL { folder.appendingPathComponent("tabs-previous.json") }
 

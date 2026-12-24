@@ -50,7 +50,7 @@ struct TabAlert: View {
                                   primary: (l.t("Сжать еще раз", "Slim again"), { tab.askSlim() }), secondary: nil))
             }
         }
-        if !tab.running, let code = tab.exitCode, code != 0, tab.spec.utility == nil {
+        if !tab.open, let code = tab.exitCode, code != 0, tab.spec.utility == nil {
             items.append(Item(id: "exit-\(code)-\(tab.startedAt.timeIntervalSince1970)", tone: .red, icon: "exclamationmark.triangle",
                               title: l.t("\(agentName) завершился с кодом \(code)", "\(agentName) exited with code \(code)"),
                               body: tab.spec.agent == .agy

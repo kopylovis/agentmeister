@@ -294,7 +294,7 @@ struct InfoBar: View {
             route
             if !tab.running {
                 Text("·").foregroundStyle(Ink.faint)
-                Text(l.exited + (tab.exitCode.map { ", \($0)" } ?? "")).foregroundStyle(Ink.faint).fixedSize()
+                Text(tab.asleep ? l.asleep : l.exited + (tab.exitCode.map { ", \($0)" } ?? "")).foregroundStyle(Ink.faint).fixedSize()
             }
         }
     }
@@ -479,6 +479,7 @@ extension InfoBar {
                 Toggle(l.t("Не спать", "Stay awake"), isOn: Binding(get: { tab.spec.awake }, set: { tab.setAwake($0) }))
             }
             Button(l.restart + "…") { tab.askRestart() }
+            SleepMenuItem(tab: tab, l: l)
             if TabRouteMenu.available(tab, proxy: backend.state.proxy) {
                 Menu(l.t("Маршрут", "Route")) { TabRouteMenu(tab: tab) }
             }

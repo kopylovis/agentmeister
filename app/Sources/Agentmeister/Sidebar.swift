@@ -409,7 +409,7 @@ struct ProjectRow: View {
         let (tabs, others) = workspace.openSessions(in: project, state: backend.state)
         let count = tabs.count + others.count
         // как на свернутой рельсе: ждет ответа важнее, чем работает
-        let status = SessionDot.summary(tabs.map(\.shownStatus) + others.map(\.status))
+        let status = Workspace.summary(tabs, others)
         HStack(spacing: 0) {
             if let disclosure {
                 Button { withAnimation(.snappy(duration: 0.2)) { disclosure.wrappedValue.toggle() } } label: {
@@ -520,7 +520,7 @@ struct SessionRow: View {
     var l: L { L(backend.state.lang) }
 
     var body: some View {
-        let tab = workspace.tabs.first { $0.sessionId == session.id && $0.running }
+        let tab = workspace.tabs.first { $0.sessionId == session.id && $0.open }
         let live = liveSessions.list.first { $0.sessionId == session.id }
         let status = tab?.shownStatus ?? live?.status
         // пока открыт экран проекта, выделен он, а не вкладка

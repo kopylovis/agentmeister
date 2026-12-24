@@ -158,6 +158,13 @@ final class AppTerminalView: LocalProcessTerminalView {
         }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if let view = event.window?.firstResponder as? AppTerminalView {
+            if event.type == .keyDown {
+                view.tab?.lastUsed = Date()
+                if modifiers.isEmpty, event.keyCode == 36 || event.keyCode == 76, let tab = view.tab, tab.asleep {
+                    tab.wake()
+                    return nil
+                }
+            }
             view.noteExitAsked(event, modifiers: modifiers)
             if view.handlePromptDelete(event, modifiers: modifiers) { return nil }
             if modifiers == .command, event.shortcutLetter == "x", view.cutPromptText() { return nil }
@@ -400,6 +407,8 @@ final class AppTerminalView: LocalProcessTerminalView {
     /// `inRow` says the press was on an input row, a drag may also start above or below the input.
     private var promptPress: (line: PromptMouseLine, offset: Int, clicks: Int, inRow: Bool)?
     private var lastPromptDrag: NSEvent?
+    /// Где нажали мышь на спящей вкладке.
+    private var wakePress: NSPoint?
     private var promptSelection: (line: PromptMouseLine, range: Range<Int>, text: String)?
     /// Выделение стрелками с Shift: неподвижный конец и куда ушел курсор агента. Экран за быстрыми нажатиями
     /// отстает, поэтому положение курсора помним сами.
@@ -707,6 +716,8 @@ final class AppTerminalView: LocalProcessTerminalView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        tab?.lastUsed = Date()
+        wakePress = tab?.asleep == true && event.clickCount == 1 && !event.modifierFlags.contains(.command) ? event.locationInWindow : nil
         promptPress = nil
         lastPromptDrag = nil
         promptSelection = nil
@@ -761,6 +772,9 @@ final class AppTerminalView: LocalProcessTerminalView {
         }
         super.mouseUp(with: event)
         finishPromptGesture(event)
+        // щелчок по спящей вкладке будит ее, а выделение текста мышью нет
+        if let press = wakePress, hypot(event.locationInWindow.x - press.x, event.locationInWindow.y - press.y) <= 4 { tab?.wake() }
+        wakePress = nil
         if let click = downloadPress, let label = click.label, let tab {
             let project = URL(fileURLWithPath: tab.spec.projectPath, isDirectory: true)
             if let file = CodexFiles(project: project).resolve(label), openCodexFile(file, save: click.save, project: project) {

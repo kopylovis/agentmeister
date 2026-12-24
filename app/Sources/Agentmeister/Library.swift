@@ -37,7 +37,10 @@ struct LibraryView: View {
 
     var l: L { L(backend.state.lang) }
 
-    private var liveIds: Set<String> { Set(liveSessions.list.compactMap(\.sessionId)) }
+    /// Сессия спящей вкладки тоже открыта, хотя в реестре Claude Code ее нет.
+    private var liveIds: Set<String> {
+        Set(liveSessions.list.compactMap(\.sessionId) + workspace.tabs.filter(\.asleep).compactMap(\.sessionId))
+    }
     private var goneIds: Set<String> { Set(backend.state.sessions.filter { $0.cwdExists == false }.map(\.id)) }
 
     /// Строки списка. Body считает их один раз: раньше это был проход по всем сессиям три раза на каждую букву
@@ -486,6 +489,7 @@ func highlight(_ text: String, query: String) -> AttributedString {
 
 struct PreviewView: View {
     @EnvironmentObject var backend: Backend
+    @EnvironmentObject var workspace: Workspace
     @ObservedObject private var liveSessions = LiveSessions.shared
     let preview: SessionPreview
     let sessionId: String
@@ -576,7 +580,8 @@ struct PreviewView: View {
     }
 
     private var claudeBody: some View {
-        let live = liveSessions.list.contains { $0.sessionId == sessionId }
+        // удалить, перенести или сжать сессию спящей вкладки нельзя: ей нечего было бы продолжать
+        let live = liveSessions.list.contains { $0.sessionId == sessionId } || workspace.sleeping(session: sessionId) != nil
         return VStack(alignment: .leading, spacing: 12) {
             header
             messages

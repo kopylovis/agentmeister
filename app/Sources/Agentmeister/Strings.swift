@@ -59,6 +59,9 @@ struct L {
     var working: String { t("работает", "working") }
     var idle: String { t("свободна", "idle") }
     var starting: String { t("запускается", "starting") }
+    var asleep: String { t("спит", "asleep") }
+    var putToSleep: String { t("Усыпить", "Put to sleep") }
+    var wake: String { t("Разбудить", "Wake up") }
     var untitled: String { t("без названия", "untitled") }
     var backendError: String { t("Не удалось получить состояние agentmeister", "Couldn't read agentmeister state") }
 
@@ -81,6 +84,7 @@ struct L {
         case "failed": return t("ход оборвался", "turn cut off")
         case "busy": return working
         case "idle", "shell": return idle
+        case "asleep": return asleep
         default: return starting
         }
     }
@@ -114,6 +118,7 @@ struct L {
         case "failed": return t("оборвалась", "cut off")
         case "busy": return t("идет", "running")
         case "idle", "shell": return t("открыта", "open")
+        case "asleep": return asleep
         default: return starting
         }
     }
