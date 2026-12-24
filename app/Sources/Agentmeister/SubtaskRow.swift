@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Ряд подзадач под полосой вкладок: параллельные задачи выбранного агента в своих worktree, его workflow, фоновые
-/// агенты и фоновые команды. В прокручиваемой ленте только то, что идет, и параллельные задачи. Закончившиеся workflow,
-/// агенты и команды свернуты в два цветных счетчика у кнопки "+ задача": готовые и остановленные или упавшие. Клик по
+/// агенты и фоновые команды, а еще расписания, по которым сессия проснется сама. В прокручиваемой ленте только то, что
+/// идет, и параллельные задачи. Закончившиеся workflow, агенты и команды свернуты в два цветных счетчика у кнопки
+/// "+ задача": готовые и остановленные или упавшие. Клик по
 /// счетчику открывает их список, где строка открывает вывод, а крестик убирает ее из ряда. Подпись и
 /// "+ задача" стоят на месте, края ленты уходят в прозрачность, когда за ними что-то есть.
 struct SubtaskRow: View {
@@ -36,6 +37,13 @@ struct SubtaskRow: View {
     private var runningAgents: [SubAgent] { root.agents.filter { !$0.finished } }
     private var runningFlows: [SubFlow] { root.flows.filter { $0.state == .running } }
     private var runningShells: [BackgroundShell] { root.shells.filter { $0.status == nil } }
+    /// Фоновая работа из записи сессии, которой нет среди агентов и команд: наблюдения и прочие задачи.
+    private var otherTasks: [SessionSignals.Waits.Task] { (root.waits?.tasks ?? []).filter { !$0.elsewhere } }
+
+    /// Есть ли что показать из записи сессии.
+    static func waits(_ tab: TerminalTab) -> Bool {
+        tab.running && tab.waits.map { !$0.wakeups.isEmpty || $0.tasks.contains { !$0.elsewhere } } == true
+    }
 
     private var closed: [Closed] {
         let agents = root.agents.filter(\.finished).map { Closed(agent: $0, l: l) }
@@ -116,6 +124,10 @@ struct SubtaskRow: View {
                 }
                 ForEach(runningShells) { shell in
                     ShellChip(shell: shell, l: l) { remove(shell: shell.id) }
+                }
+                if root.running {
+                    ForEach(Array((root.waits?.wakeups ?? []).enumerated()), id: \.offset) { WaitChip($0.element, l) }
+                    ForEach(Array(otherTasks.enumerated()), id: \.offset) { WaitChip($0.element, l) }
                 }
             }
         }

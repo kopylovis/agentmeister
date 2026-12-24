@@ -234,21 +234,128 @@ class Clock(Folder):
         time.tzset()
 
 
+class Cron(Zone):
+    """Расписания сессии: когда она проснется."""
+
+    def test_the_next_runs(self):
+        for text, expected in (("30 14 * * *", [utc(2026, 3, 4, 14, 30), utc(2026, 3, 5, 14, 30)]),
+                               ("*/20 * * * *", [utc(2026, 3, 4, 12, 20), utc(2026, 3, 4, 12, 40)]),
+                               ("0 9-18/3 * * 1-5", [utc(2026, 3, 4, 15), utc(2026, 3, 4, 18)]),
+                               ("0 9 * * 7", [utc(2026, 3, 8, 9), utc(2026, 3, 15, 9)]),
+                               # заданы и число, и день недели: подходит любой из них
+                               ("0 9 6 3 0", [utc(2026, 3, 6, 9), utc(2026, 3, 8, 9)]),
+                               ("5,10 12 4 3 *", [utc(2026, 3, 4, 12, 5), utc(2026, 3, 4, 12, 10)])):
+            with self.subTest(text=text):
+                self.assertEqual(session_signals.fires(text, NOW, 2), expected)
+
+    def test_times_are_of_the_session_zone(self):
+        with mock.patch.dict(os.environ, {"TZ": "Asia/Tbilisi"}):
+            time.tzset()
+            self.assertEqual(session_signals.fires("30 18 * * *", NOW, 1), [utc(2026, 3, 4, 14, 30)])
+
+    def test_a_schedule_we_cannot_read_has_no_time(self):
+        for text in ("", "* * * *", "61 * * * *", "0 9 * * MON", "*/0 * * * *", "0 9 L * *", "0 9 30 2 *", "5-1 * * * *", None, 5, "* " * 200):
+            with self.subTest(text=text):
+                self.assertEqual(session_signals.fires(text, NOW), [])
+
+
+class Waits(Folder):
+    """Чего ждет сессия после хода: background_tasks и session_crons события Stop."""
+
+    BUILD = {"id": "b1", "type": "shell", "status": "running", "description": "Build the app", "command": "make"}
+    CHECK = {"id": "c1", "schedule": "30 14 4 3 *", "recurring": False, "prompt": "check the build"}
+
+    def stop(self, tasks=(), crons=(), **more):
+        self.note("Stop", background_tasks=list(tasks), session_crons=list(crons), **more)
+        return session_signals.read(SID).get("waits")
+
+    def words(self, tasks=(), crons=()):
+        return session_signals.waiting_for(session_signals.waits({"hook_event_name": "Stop", "background_tasks": list(tasks), "session_crons": list(crons)}, NOW), NOW)
+
+    def test_the_record_keeps_names_and_times(self):
+        self.assertEqual(self.stop([self.BUILD], [self.CHECK]), {
+            "at": NOW, "tasks": [{"type": "shell", "name": "Build the app"}],
+            "crons": [{"name": "check the build", "times": [utc(2026, 3, 4, 14, 30)], "recurring": False}]})
+
+    def test_nothing_left_or_nothing_said_leaves_no_record(self):
+        self.stop([self.BUILD])
+        self.assertIsNone(self.stop())
+        self.assertFalse(os.path.exists(os.path.join(self.folder, SID + ".json")))
+        self.stop([self.BUILD])
+        self.note("Stop")
+        self.assertEqual(session_signals.read(SID), {})
+
+    def test_odd_entries_are_skipped(self):
+        odd = [None, 5, {"type": ["x"]}, {"type": "shell", "status": "completed"}, {"type": "dream", "tool": "slow [x](http://e.x)\n"}]
+        crons = [None, {}, {"schedule": 5}, {"schedule": "0 9 L * *"}, {"schedule": "0 13 * * *", "prompt": "<<autonomous-loop-dynamic>>"}]
+        found = self.stop(odd, crons)
+        self.assertEqual(found["tasks"], [{"type": "task", "name": ""}, {"type": "task", "name": "slow x"}])
+        self.assertEqual([(c["name"], c["times"][0], c["recurring"]) for c in found["crons"]], [("", utc(2026, 3, 4, 13), True)])
+        self.assertIsNone(session_signals.waits({"hook_event_name": "Stop", "background_tasks": "x", "session_crons": 5}, NOW))
+
+    def test_a_late_wakeup_is_not_a_year_away(self):
+        # второй срок прошел полтора часа назад, пока шел длинный ход: сессия проснется сразу
+        for schedule, at in (("58 11 4 3 *", utc(2026, 3, 4, 11, 58)), ("30 10 4 3 *", NOW), ("0 9 1 6 *", utc(2026, 6, 1, 9))):
+            with self.subTest(schedule=schedule):
+                self.assertEqual(self.stop((), [{"schedule": schedule, "recurring": False}])["crons"][0]["times"], [at])
+
+    def test_schedules_outlive_a_prompt_and_a_cut_off_turn(self):
+        kept = self.stop([self.BUILD], [self.CHECK])
+        self.note("UserPromptSubmit", prompt="hi")
+        self.assertEqual(session_signals.read(SID), {"waits": kept})
+        self.note("StopFailure", error="server_error")
+        self.assertEqual((self.row()["code"], session_signals.read(SID)["waits"]), ("server_error", kept))
+        self.note("UserPromptSubmit", prompt="hi")
+        self.assertEqual(session_signals.read(SID), {"waits": kept})
+
+    def test_words(self):
+        loop = {"schedule": "0 * * * *", "prompt": "check"}
+        self.assertEqual(self.words([self.BUILD]), "waits for 1 command")
+        self.assertEqual(self.words([self.BUILD, self.BUILD, {"type": "subagent"}, {"type": "teammate"}, {"type": "monitor"}]),
+                         "waits for 2 commands, 2 agents and 1 monitor")
+        self.assertEqual(self.words([self.BUILD], [self.CHECK]), "waits for 1 command, wakes up at 14:30")
+        self.assertEqual(self.words((), [self.CHECK, loop]), "wakes up about 13:00")
+        self.assertEqual(self.words(), "")
+
+    def test_ps_names_it_only_while_the_session_is_free(self):
+        self.stop([self.BUILD], [self.CHECK])
+        now = {"sessionId": SID, "status": "idle", "startedAt": (NOW - 60) * 1000, "statusUpdatedAt": NOW * 1000, "cwd": "/w/ledger"}
+        with mock.patch.object(session_signals.time, "time", return_value=NOW + 5), mock.patch.object(claude_live, "title", return_value="Webhooks"):
+            self.assertIn("waits for 1 command, wakes up at 14:30", claude_live.row(now))
+            self.assertIn("waits for 1 command", claude_live.row({**now, "status": "shell"}))
+            for other in ({"status": "busy"}, {"status": "waiting"}, {"startedAt": (NOW + 1) * 1000}):
+                self.assertNotIn("waits", claude_live.row({**now, **other}))
+
+    def test_a_record_made_by_someone_else_breaks_nothing(self):
+        os.makedirs(self.folder)
+        now = {"sessionId": SID, "status": "idle"}
+        for waits in (5, [], {"at": "x"}, {"at": NOW, "tasks": 5, "crons": [5, {"times": 5}, {"times": ["x", None, 1e13]}]},
+                      {"at": NOW, "tasks": [{"type": []}, {"type": "rm"}]}):
+            with self.subTest(waits=waits), open(os.path.join(self.folder, SID + ".json"), "w") as f:
+                json.dump({"waits": waits}, f)
+                f.flush()
+                with mock.patch.object(session_signals.time, "time", return_value=NOW + 5):
+                    found = session_signals.pending(now)
+                    self.assertEqual(session_signals.waiting_for(found, NOW) if found else "", "")
+
+
 class Hook(Folder):
     """agentmeister notify-hook: уведомление об обрыве, звонок на вкладке и отметка для приложения."""
 
-    def send(self, payload, on=True, after=20, watching=False):
+    def send(self, payload, on=True, after=20, watching=False, now=NOW):
         data = {"session_id": SID, "cwd": "/w/ledger", **payload}
         with contextlib.ExitStack() as stack:
             for fn, value in (("enabled", on), ("after", after), ("app_tab", SID), ("ensure_app", True), ("watching", watching),
                               ("cm_path", ""), ("session_title", "Webhooks")):
                 stack.enter_context(mock.patch.object(notify, fn, return_value=value))
             stack.enter_context(mock.patch("headsup.from_hook"))
-            stack.enter_context(mock.patch.object(notify.time, "time", return_value=NOW))
+            stack.enter_context(mock.patch.object(notify.time, "time", return_value=now))
             stack.enter_context(mock.patch.object(notify.channels, "any_on", return_value=True))
             post = stack.enter_context(mock.patch.object(notify, "post", return_value="ok"))
             jobs = stack.enter_context(mock.patch.object(notify, "start_delivery"))
             bell = stack.enter_context(mock.patch.object(notify, "signal_tab_done"))
+            self.launched = stack.enter_context(mock.patch.object(notify, "launch"))
+            stack.enter_context(mock.patch.object(notify.AGENT, "bin", sys.executable))
             stack.enter_context(mock.patch.object(sys, "stdin", io.StringIO(json.dumps(data))))
             self.assertEqual(notify.hook(), 0)
         return (post.call_args.args[0], post.call_args.args[2]) if post.called else None, \
@@ -295,6 +402,98 @@ class Hook(Folder):
             self.assertEqual(notify.hook(codex=True), 0)
             bell.assert_not_called()
 
+    def prompt(self, text, at):
+        return self.send({"hook_event_name": "UserPromptSubmit", "prompt": text}, now=NOW + at)
+
+    def stop(self, at, tasks=(), crons=(), **more):
+        shown, job, bell = self.send({"hook_event_name": "Stop", "last_assistant_message": "Text", "background_tasks": list(tasks),
+                                      "session_crons": list(crons), **more}, now=NOW + at)
+        self.assertTrue(bell)
+        return shown and shown[0].partition(": ")[2]
+
+    def test_done_comes_when_nothing_is_left(self):
+        two = [Waits.BUILD, {**Waits.BUILD, "id": "b2"}]
+        self.prompt("build it", 0)
+        self.assertEqual(self.stop(60, two), "Turn finished, waits for 2 commands")
+        # агент проснулся сам: об ожидании на эту просьбу уже сказано, а просьба прежняя
+        self.prompt("<task-notification>\n<task-id>b1</task-id>", 300)
+        self.assertIsNone(self.stop(330, two[1:]))
+        self.prompt("<task-notification>\n<task-id>b2</task-id>", 595)
+        self.assertEqual(self.stop(600), "Done in 10m 0s")
+
+    def test_waiting_is_told_once_when_a_command_wakes_the_session_without_a_prompt(self):
+        # о закончившейся команде Claude Code говорит агенту сам, UserPromptSubmit при этом не бывает
+        three = [{**Waits.BUILD, "id": n} for n in ("b1", "b2", "b3")]
+        self.prompt("build it", 0)
+        self.assertEqual(self.stop(60, three), "Turn finished, waits for 3 commands")
+        self.assertIsNone(self.stop(330, three[1:]))
+        self.assertIsNone(self.stop(400, three[2:]))
+        self.assertEqual(self.stop(600), "Done in 10m 0s")
+        # следующая просьба начинает счет заново
+        self.prompt("again", 700)
+        self.launched.assert_called_once()
+        self.assertEqual(self.stop(760, three), "Turn finished, waits for 3 commands")
+
+    def test_an_answered_request_does_not_reach_the_phone_later(self):
+        ask = {"hook_event_name": "Notification", "notification_type": "agent_needs_input", "message": "Which one?"}
+        self.prompt("build it", 0)
+        self.stop(60, [Waits.BUILD])
+        told = notify.load_state(SID)["phone"]
+        self.prompt("<task-notification>", 100)
+        self.assertEqual(notify.load_state(SID)["phone"], told)
+        # сессия спросила, ей ответили, и она снова ждет: сообщение о вопросе ушло бы позже, когда ты отойдешь от Mac
+        self.send(ask, now=NOW + 110)
+        self.assertNotEqual(notify.load_state(SID)["phone"], told)
+        self.stop(120, [Waits.BUILD])
+        self.assertIsNone(notify.load_state(SID).get("phone"))
+        for wake in ("<task-notification>", "again"):
+            self.send({"hook_event_name": "StopFailure", "error": "server_error"}, now=NOW + 130)
+            self.assertTrue(notify.load_state(SID)["phone"])
+            self.prompt(wake, 140)
+            self.assertIsNone(notify.load_state(SID).get("phone"))
+        # баннер об обрыве убирает только запрос человека
+        self.launched.assert_called_once_with(["remove", "--id", SID])
+
+    def test_short_turns_stay_quiet_while_the_session_waits(self):
+        self.prompt("build it", 0)
+        self.assertIsNone(self.stop(5, [Waits.BUILD]))
+        self.prompt("<task-notification>", 100)
+        self.assertIsNone(self.stop(110, [Waits.BUILD]))
+        self.assertIsNone(self.send({"hook_event_name": "Notification", "notification_type": "idle_prompt"}, now=NOW + 170)[0])
+        # этот ход уже длинный
+        self.prompt("<task-notification>", 200)
+        self.assertEqual(self.stop(230, [Waits.BUILD]), "Turn finished, waits for 1 command")
+
+    def test_a_schedule_wakes_the_session_and_a_person_starts_over(self):
+        loop = {"id": "c", "schedule": "*/5 * * * *", "recurring": True, "prompt": "check the deploy"}
+        self.prompt("watch the deploy", 0)
+        self.assertEqual(self.stop(30, crons=[loop]), "Turn finished, wakes up about 12:05")
+        for at in (300, 600):
+            self.prompt("check the deploy", at)
+            self.assertIsNone(self.stop(at + 40, crons=[loop]))
+        self.prompt("and now?", 700)
+        self.assertEqual(self.stop(730, crons=[loop]), "Turn finished, wakes up about 12:15")
+
+    def test_an_older_claude_code_is_told_as_before(self):
+        self.prompt("build it", 0)
+        shown, _, _ = self.send({"hook_event_name": "Stop", "last_assistant_message": "Text"}, now=NOW + 60)
+        self.assertEqual(shown[0], "ledger: Done in 1m 0s")
+        self.prompt("<task-notification>", 100)
+        self.assertIsNone(self.send({"hook_event_name": "Stop"}, now=NOW + 110)[0])
+
+    def test_a_free_session_that_waits_says_so_a_minute_later(self):
+        self.prompt("build it", 0)
+        self.stop(5, [Waits.BUILD])
+        shown, _, _ = self.send({"hook_event_name": "Notification", "notification_type": "idle_prompt"}, now=NOW + 65)
+        self.assertEqual(shown, ("ledger: Turn finished, waits for 1 command", "Text"))
+
+    def test_another_mac_says_the_same(self):
+        with mock.patch.object(notify, "after", return_value=20):
+            event = {"kind": "done", "text": "Text", "took": 60, "waits": "waits for 1 command\n"}
+            self.assertEqual(notify.remote_message(event), ("Turn finished, waits for 1 command", "Text"))
+            self.assertIsNone(notify.remote_message({**event, "took": 5}))
+            self.assertEqual(notify.remote_message({**event, "waits": 5}), ("Done in 1m 0s", "Text"))
+
     def test_the_app_learns_it_with_notifications_off(self):
         shown, _, bell = self.send({"hook_event_name": "StopFailure", "error": "server_error"}, on=False)
         self.assertEqual((shown, bell, self.row()["code"]), (None, True, "server_error"))
@@ -315,6 +514,17 @@ class Russian(Folder):
         self.assertEqual(session_signals.message(self.row(), NOW), ("Ход оборвался, лимит до пн 00:00", "Переписка на месте. Повтори запрос после сброса"))
         self.note("StopFailure", error="server_error")
         self.assertEqual(session_signals.message(self.row(), NOW), ("Ход оборвался, ошибка сервера", "Claude остановился и ждет тебя"))
+
+    def test_words_for_what_is_awaited(self):
+        def words(kinds, crons=()):
+            return session_signals.waiting_for({"tasks": [{"type": k, "name": ""} for k in kinds], "crons": list(crons)}, NOW)
+
+        for kinds, expected in ((["shell"], "ждет 1 команду"), (["shell"] * 2, "ждет 2 команды"), (["shell"] * 11, "ждет 11 команд"),
+                                (["subagent"] * 21, "ждет 21 агента"), (["teammate"] * 5 + ["task"], "ждет 5 агентов и 1 задачу")):
+            self.assertEqual(words(kinds), expected)
+        at = utc(2026, 3, 4, 14, 30)
+        self.assertEqual(words(["monitor"], [{"times": [at], "recurring": False}]), "ждет 1 наблюдение, проснется в 14:30")
+        self.assertEqual(words([], [{"times": [at + 86400], "recurring": True}]), "проснется около чт 14:30")
 
 
 class Install(unittest.TestCase):

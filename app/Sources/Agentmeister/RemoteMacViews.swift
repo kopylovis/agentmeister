@@ -445,6 +445,8 @@ struct RemoteTabDot: View {
             Image(systemName: "stop.circle").font(.system(size: 10)).foregroundStyle(Ink.faint)
         } else if tab.status == "unknown" || tab.agent == "terminal" {
             SessionDot(status: nil, open: false)
+        } else if RemoteMenuSessions.status(tab) == "idle", let waits = tab.waits {
+            WaitsClock(size: 10).help(waits.text)
         } else {
             // подзадачи в работе: сам агент свободен, но дело еще идет
             SessionDot(status: RemoteMenuSessions.status(tab))
@@ -817,7 +819,7 @@ struct RemoteTabChip: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help(tab.title + "\n" + tab.project)
+        .help(([tab.title, tab.project] + [tab.failed?.text, tab.waits?.text].compactMap(\.self)).joined(separator: "\n"))
         .contextMenu {
             if RemoteMacMode.shared.session?.hello.canReview == true {
                 Button(l.t("Изменения", "Changes")) {

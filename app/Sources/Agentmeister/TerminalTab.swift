@@ -55,6 +55,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     private(set) var workedAt = Date.distantPast
     /// Ход оборвала ошибка или лимит (SessionSignals.swift).
     @Published var failure: SessionSignals.Failure? { didSet { TabMarks.shared.note(oldValue, failure) } }
+    /// Чего сессия ждет после хода: фоновой работы и своих расписаний (SessionWaits.swift).
+    @Published var waits: SessionSignals.Waits?
     /// «Повторить» не ушло: строка ввода занята.
     @Published var retryHeld = false
     /// Ход вкладки, начатой с задачи бэклога (spec.todo).
@@ -255,8 +257,9 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
         commandFailed = nil
         running = true
         status = nil
-        // обрыв был у прежнего процесса
+        // обрыв, фоновая работа и расписания были у прежнего процесса
         failure = nil
+        waits = nil
         startedAt = Date()
         if let screen = spec.demoScreen {
             // без эха: нажатия в демо-вкладке не мусорят на экране, а тесты видят тот же экран после отправки стрелок

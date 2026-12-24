@@ -46,6 +46,22 @@ The close button on the banner also removes the red dot. The state goes away by 
 It takes Claude Code's `StopFailure` hook, so only Claude Code tabs have it. The error text is shown without links and is
 never run or opened.
 
+### When the session still waits for something
+
+A turn can end while a background command, an agent or a monitor is still running, or with a wakeup scheduled (`/loop`,
+a reminder). Claude goes on by itself, so instead of "Done" the notification says "Turn finished, waits for 1 command"
+or "Turn finished, wakes up at 14:30". It comes once per prompt of yours, however often the session wakes up, and only
+after a turn longer than the same 20 seconds. "Done" comes when nothing is left, with the time since your prompt. A
+server you keep running in the background counts too: while it runs, you get "Turn finished, waits for 1 command" and no
+"Done".
+
+In the app such a tab has a clock instead of the green dot, and the row under the tabs shows when the session wakes up and why.
+Closing, restarting or changing the route of the tab asks first and names the schedules. Claude Code usually brings recurring
+ones back when the session is reopened, one-time ones may be lost. A recurring run starts up to half an hour later than
+scheduled, so its time is given as "about". `agentmeister ps` shows the same at the end of the line.
+
+It takes a Claude Code version that lists background work in the `Stop` hook. With an older one everything works as before.
+
 ### Sounds
 
 `notify sound off` mutes the Prompt chime. The desktop app also plays a shorter, higher and quieter chime when a

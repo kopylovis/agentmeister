@@ -37,6 +37,8 @@ struct RemoteTab: Equatable {
     var ring: [RingItem] = []
     /// Ход оборвала ошибка или лимит. status при этом idle: старый телефон показывает вкладку свободной.
     var failed: Failed? = nil
+    /// Ход закончен, но сессия проснется сама. status тоже idle.
+    var waits: Waits? = nil
 
     /// Сколько фоновых агентов и команд остановится вместе с сессией. Параллельные задачи живут в своих вкладках и идут дальше.
     var stopping: Int { ring.count { $0.state == "running" && ($0.id.hasPrefix("agent-") || $0.id.hasPrefix("shell-")) } }
@@ -72,6 +74,19 @@ struct RemoteTab: Equatable {
 
     /// Подписка, через которую пойдет браузер вкладки (`via` в web-open), "" каскад.
     var browserVia: String { cascade ? "" : subscription ?? "" }
+
+    struct Waits: Equatable {
+        /// Чего ждет, на языке этого Mac: "ждет 1 команду, проснется в 14:30".
+        var text: String
+        /// Ближайший запуск по расписанию.
+        var next: Double? = nil
+
+        var json: [String: Any] {
+            var out: [String: Any] = ["text": RemotePushEvent.clip(text, 120)]
+            if let next { out["next"] = Int(next) }
+            return out
+        }
+    }
 
     struct Failed: Equatable {
         var at: Double
@@ -113,6 +128,7 @@ struct RemoteTab: Equatable {
         if working > 0 { out["working"] = working }
         if !ring.isEmpty { out["ring"] = ring.map { ["id": $0.id, "state": $0.state] } }
         if let failed { out["failed"] = failed.json }
+        if let waits { out["waits"] = waits.json }
         return out
     }
 }
@@ -1221,7 +1237,8 @@ extension Workspace: RemoteTabSource {
                              awake: s.awake, canStrict: s.proxied && s.agent == .claude && !s.terminal && s.utility == nil,
                              working: working, ring: RemoteTab.fit(ring, 40),
                              failed: cut.map { .init(at: $0.at.timeIntervalSince1970, kind: $0.kind.rawValue, text: $0.reason(l),
-                                                     resets: $0.back ? nil : $0.resets?.timeIntervalSince1970) })
+                                                     resets: $0.back ? nil : $0.resets?.timeIntervalSince1970) },
+                             waits: readOnly ? nil : t.pendingWaits.map { .init(text: $0.words(l), next: $0.wakeups.first?.next.timeIntervalSince1970) })
         }
     }
 

@@ -240,7 +240,7 @@ enum Demo {
     }
 
     /// Сцены turn-failed: ход выбранной вкладки оборвали лимит (turn-failed), ошибка сервера (-error) или вход (-login).
-    /// В waiting-failed оборвался ход соседней вкладки.
+    /// В waiting-failed оборвался ход соседней вкладки. В wakeups выбранная вкладка ждет команду и проснется сама.
     @MainActor static func fillSignals(_ workspace: Workspace) {
         let day = Calendar.current.startOfDay(for: Date())
         func cut(_ kind: SessionSignals.Failure.Kind, _ code: String, _ text: String = "") -> SessionSignals.Failure {
@@ -253,6 +253,16 @@ enum Demo {
         case "waiting-failed":
             workspace.tabs.first { $0.spec.agent == .codex }?.status = "waiting"
             workspace.tabs.last { $0.spec.claudeSession }?.failure = cut(.limit, "rate_limit")
+        case "wakeups", "wakeups-narrow":
+            let l = L(Backend.main?.state.lang ?? "en")
+            workspace.current?.status = "idle"
+            workspace.current?.waits = .init(at: Date(), tasks: [.init(kind: .monitor, name: l.t("логи тестового сервера", "staging server logs"))], wakeups: [
+                .init(name: l.t("проверить сборку", "check the build"), next: day.addingTimeInterval(86400 - 1800)),
+                .init(name: l.t("посмотреть новые ошибки вебхуков", "look for new webhook errors"), next: day.addingTimeInterval(86400 - 900), recurring: true),
+            ])
+            let other = workspace.tabs.last { $0.spec.claudeSession && $0.id != workspace.current?.id }
+            other?.status = "idle"
+            other?.waits = .init(at: Date(), tasks: [.init(kind: .shell, name: "npm run build")])
         default: break
         }
     }

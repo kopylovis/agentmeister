@@ -81,6 +81,7 @@ extension Question {
                       "Claude Code updates first, and the tab restarts once the agent is free and \(flows.count > 1 ? "these workflows are" : "this workflow is") done: \(RunningWork.names(flows, l))."))
         }
         if !work.isEmpty { lines.append(work.text(l) + " " + l.t("Все это остановится.", "All of it stops.")) }
+        if !work.wakeups.isEmpty, change != .fresh { lines.append(RunningWork.schedulesAfterRestart(l)) }
         lines.append(spec.runsCommand ? l.t("Команда запустится заново.", "The command runs again.")
                      : spec.terminal ? l.t("Терминал откроется заново в той же папке.", "The terminal opens again in the same folder.")
                      : spec.agent == .agy && tab.sessionId == nil ? l.t("Откроется новая сессия Antigravity.", "A new Antigravity session opens.")
@@ -97,7 +98,8 @@ extension Question {
                         text: RunningWork.list(tabs.map(\.title), l) + ".\n\n"
                             + (work.isEmpty ? "" : l.t("Остановится:", "This stops:") + "\n" + AppDelegate.describe(work, l) + "\n\n")
                             + l.t("Сессии продолжатся с того же места. Если агент занят или в сессии идет workflow, вкладка перезапустится, когда они закончат.",
-                                  "The sessions pick up where they left off. If an agent is busy or a workflow is running, that tab restarts once they are done."),
+                                  "The sessions pick up where they left off. If an agent is busy or a workflow is running, that tab restarts once they are done.")
+                            + (work.contains { !$0.work.wakeups.isEmpty } ? " " + RunningWork.schedulesAfterRestart(l) : ""),
                         button: l.t("Перезапустить", "Restart"))
     }
 
@@ -150,14 +152,13 @@ extension TerminalTab {
             let l = L(UserDefaults.standard.string(forKey: "lastLang") ?? "en")
             let stops: @MainActor () -> [(title: String, work: RunningWork)] = {
                 tabs.filter { !$0.closed }.map { tab in
-                    let work = RunningWork(tab)
-                    return (tab.title, RunningWork(agents: work.agents, commands: work.commands))
+                    var work = RunningWork(tab)
+                    // их конца вкладка дождется
+                    (work.answering, work.flows) = (false, [])
+                    return (tab.title, work)
                 }
             }
-            let total: @MainActor () -> RunningWork = {
-                let work = stops().map(\.work)
-                return RunningWork(agents: work.flatMap(\.agents), commands: work.flatMap(\.commands))
-            }
+            let total: @MainActor () -> RunningWork = { RunningWork(all: stops().map(\.work)) }
             guard !stops().isEmpty, RunningWork.agreed(to: total(), now: { total() }, ask: { _ in confirm(.several(stops(), l)) }) else { return }
             tabs.forEach { $0.restartOnceFree() }
         }

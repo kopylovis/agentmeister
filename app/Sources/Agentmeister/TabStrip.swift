@@ -305,6 +305,9 @@ struct TabChip: View {
             SessionDot(status: tab.shownStatus, size: 6)
         } else if tab.rang && !selected {
             Image(systemName: "bell.fill").font(.system(size: 7)).foregroundStyle(Ink.amber)
+        } else if tab.pendingWaits?.wakeups.isEmpty == false {
+            // о фоновой работе говорит само кольцо, а расписания в нем нет
+            WaitsClock(size: 8)
         } else if tab.running && tab.idle {
             SessionDot(status: "idle", size: 6)
         }
@@ -314,6 +317,7 @@ struct TabChip: View {
     private var tooltip: String {
         var lines = [tab.title, tab.spec.projectName]
         if let cut = tab.cutOff { lines.append(cut.title(l)) }
+        if let waits = tab.pendingWaits { lines.append(l.t("Ход закончен, ", "Turn finished, ") + waits.words(l)) }
         if tab.spec.utility == nil || tab.spec.terminal || tab.spec.proxied {
             lines.append(tab.spec.routeLabel(l, proxy: backend.state.proxy))
         }
@@ -405,6 +409,8 @@ struct TabChip: View {
                         Image(systemName: "bell.fill").font(.system(size: 9)).foregroundStyle(Ink.amber)
                     } else if !tab.running {
                         Image(systemName: "stop.circle").font(.system(size: 11)).foregroundStyle(Ink.faint)
+                    } else if tab.pendingWaits != nil {
+                        WaitsClock()
                     } else if tab.idle {
                         // свободный агент тоже с точкой, зеленой, как в боковой панели
                         SessionDot(status: "idle")
@@ -458,13 +464,15 @@ struct TabChip: View {
     }
 }
 
-/// Ряд подзадач, пока у агента есть подзадачи-вкладки или фоновые агенты в сессии.
+/// Ряд подзадач, пока у агента есть подзадачи-вкладки, фоновая работа в сессии или расписания.
 struct SubtaskRowHost: View {
     @ObservedObject var root: TerminalTab
     let subtasks: [TerminalTab]
 
     var body: some View {
-        if !subtasks.isEmpty || !root.agents.isEmpty || !root.flows.isEmpty || !root.shells.isEmpty { SubtaskRow(root: root, subtasks: subtasks) }
+        if !subtasks.isEmpty || !root.agents.isEmpty || !root.flows.isEmpty || !root.shells.isEmpty || SubtaskRow.waits(root) {
+            SubtaskRow(root: root, subtasks: subtasks)
+        }
     }
 }
 

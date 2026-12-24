@@ -1,7 +1,8 @@
 import Foundation
 import SwiftUI
 
-/// Чем закончился ход сессии Claude Code, если не ответом: его оборвала ошибка или лимит. Запись ведет хук уведомлений
+/// Чем закончился ход сессии Claude Code, если не ответом: его оборвала ошибка или лимит. И чего сессия еще ждет после
+/// хода (SessionWaits.swift). Запись ведет хук уведомлений
 /// (libexec/agentmeister/lib/session_signals.py), здесь она только читается. Писать в ее папку может и сессия из
 /// песочницы, поэтому от записи зависит лишь то, что показано: ссылок и команд из нее не берем, а любое действие
 /// начинается со щелчка человека. Записи нет или она непонятна, значит, вкладка выглядит как раньше.
@@ -28,13 +29,14 @@ struct SessionSignals: Equatable {
     }
 
     var failure: Failure?
+    var waits: Waits?
 
     static var folder: String { (AppDirs.cache as NSString).appendingPathComponent("signals") }
     static let maxBytes = 65536
 
     // MARK: чтение
 
-    static func read(_ session: String) -> SessionSignals { read(session, folder: folder, now: Date()) }
+    @Sendable static func read(_ session: String) -> SessionSignals { read(session, folder: folder, now: Date()) }
 
     /// Только обычный файл разумного размера: на месте записи может лежать ссылка или FIFO.
     static func read(_ session: String, folder: String, now: Date) -> SessionSignals {
@@ -50,7 +52,7 @@ struct SessionSignals: Equatable {
 
     static func parse(_ data: Data, now: Date) -> SessionSignals {
         guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return SessionSignals() }
-        return SessionSignals(failure: failure(o["failed"], now: now))
+        return SessionSignals(failure: failure(o["failed"], now: now), waits: waits(o["waits"], now: now))
     }
 
     private static func failure(_ value: Any?, now: Date) -> Failure? {
@@ -68,7 +70,7 @@ struct SessionSignals: Equatable {
         return out
     }
 
-    private static func time(_ value: Any?) -> Date? {
+    static func time(_ value: Any?) -> Date? {
         guard let n = (value as? NSNumber)?.doubleValue, n > 0, n < 1e11 else { return nil }
         return Date(timeIntervalSince1970: n)
     }
@@ -176,10 +178,13 @@ extension TerminalTab {
     /// Вкладка ждет человека: агент спросил или ход оборвался.
     var needsYou: Bool { running && ["waiting", "failed"].contains(shownStatus) }
 
-    /// Запись сессии прочитана. Обрыв не наш, если он случился до запуска этого процесса, и прошел, если агент после него
+    /// Запись сессии прочитана, true: обрыв появился или пропал. Обрыв не наш, если он случился до запуска этого процесса, и прошел, если агент после него
     /// взялся за работу: хук уберет запись сам, но у сессии без хука запроса она осталась бы.
     @discardableResult
     func apply(_ signals: SessionSignals) -> Bool {
+        // расписания и фоновая работа живут, пока жив процесс: у нового они появятся с его первым ходом
+        let pending = signals.waits.flatMap { $0.at > startedAt ? $0 : nil }
+        if waits != pending { waits = pending }
         // опрос реестра отстает от хука на пару секунд
         let fresh = signals.failure.flatMap { $0.at > startedAt && $0.at > workedAt.addingTimeInterval(-5) ? $0 : nil }
         guard failure != fresh else { return false }

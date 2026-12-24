@@ -28,7 +28,15 @@ extension RemoteTab {
                   ring: objects(o["ring"]).prefix(40).compactMap { r in
                       guard let id = r["id"] as? String, let state = r["state"] as? String else { return nil }
                       return RingItem(id: id, state: state)
-                  }, failed: (o["failed"] as? [String: Any]).flatMap(Failed.init(wire:)))
+                  }, failed: (o["failed"] as? [String: Any]).flatMap(Failed.init(wire:)),
+                  waits: (o["waits"] as? [String: Any]).flatMap(Waits.init(wire:)))
+    }
+}
+
+extension RemoteTab.Waits {
+    init?(wire o: [String: Any]) {
+        guard let text = filled(o["text"]) else { return nil }
+        self.init(text: SessionSignals.clean(text, 120), next: (o["next"] as? NSNumber)?.doubleValue)
     }
 }
 
