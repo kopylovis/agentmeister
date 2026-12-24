@@ -224,8 +224,8 @@ struct MainView: View {
         .onChange(of: backend.state.lang) { UserDefaults.standard.set(backend.state.lang, forKey: "lastLang") }
         .commandSheets(.main)
         // первым после обновления идет «Что нового», остальное открывается, когда его закрыли
-        .sheet(isPresented: Binding(get: { !ui.news.isEmpty }, set: { if !$0 { ui.news = []; WhatsNew.markSeen() } })) {
-            WhatsNewSheet(news: ui.news)
+        .sheet(isPresented: Binding(get: { !ui.news.isEmpty }, set: { if !$0 { ui.news = []; ui.newsHistory = false; WhatsNew.markSeen() } })) {
+            WhatsNewSheet(news: ui.news, history: ui.newsHistory)
         }
         .sheet(isPresented: ui.afterNews($ui.showNewSession)) {
             NewSessionSheet(initialProject: ui.newSessionProject)

@@ -1,6 +1,7 @@
 [
  {
   "version": "1.87.0",
+  "date": "2026-12-24",
   "groups": [
    {
     "icon": "terminal",
@@ -176,6 +177,7 @@
  },
  {
   "version": "1.86.1",
+  "date": "2026-12-23",
   "groups": [
    {
     "icon": "macwindow",
@@ -194,6 +196,7 @@
  },
  {
   "version": "1.86.0",
+  "date": "2026-12-23",
   "groups": [
    {
     "icon": "macwindow",
@@ -249,6 +252,7 @@
  },
  {
   "version": "1.85.0",
+  "date": "2026-12-23",
   "groups": [
    {
     "icon": "macwindow",
@@ -371,6 +375,1113 @@
      {
       "ru": "Теперь большие файлы загружаются быстрее.",
       "en": "Now big files upload faster."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.84.1",
+  "date": "2026-12-22",
+  "groups": [
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Сессии",
+     "en": "Sessions"
+    },
+    "items": [
+     {
+      "ru": "Теперь вкладка переименовывается сразу, без ожидания.",
+      "en": "Now a tab is renamed at once, without a wait."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.84.0",
+  "date": "2026-12-22",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь модель и усилие Claude Code и Codex на другом Mac видны в поле запроса, и там же их можно сменить.",
+      "en": "Now the prompt field for another Mac shows the model and effort of Claude Code and Codex, and lets you change them."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.83.1",
+  "date": "2026-12-22",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь запросы из очереди на другом Mac можно отправить сразу кнопкой «Сейчас».",
+      "en": "Now queued prompts on another Mac can be sent right away with the Now button."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.83.0",
+  "date": "2026-12-22",
+  "groups": [
+   {
+    "icon": "gearshape",
+    "title": {
+     "ru": "Настройка",
+     "en": "Setup"
+    },
+    "items": [
+     {
+      "ru": "Теперь канал обновлений Claude Code, Stable или Latest, выбирается в Настройки › Агенты.",
+      "en": "Now you pick the Claude Code update channel, Stable or Latest, in Settings › Agents."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.82.2",
+  "date": "2026-12-22",
+  "groups": [
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Сессии",
+     "en": "Sessions"
+    },
+    "items": [
+     {
+      "ru": "Теперь закрытие вкладки спрашивает, если агент еще отвечает.",
+      "en": "Now closing a tab asks first if the agent may still be answering."
+     },
+     {
+      "ru": "Теперь вкладки с отключенного диска ждут в списке, пока диск не вернется.",
+      "en": "Now tabs from a disk that isn't mounted stay in the list until it comes back."
+     }
+    ]
+   },
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь окно ⌘E спрашивает, прежде чем выбросить правку.",
+      "en": "Now the ⌘E window asks before throwing away edited text."
+     }
+    ]
+   },
+   {
+    "icon": "shield",
+    "title": {
+     "ru": "Защита",
+     "en": "Protection"
+    },
+    "items": [
+     {
+      "ru": "Теперь строгая сессия не может достучаться до Docker и других контейнеров и открывать ссылки и программы.",
+      "en": "Now a strict session can't reach Docker and other containers, or open links and apps."
+     },
+     {
+      "ru": "Теперь guard не принимает ответы вроде «да, но не удаляй» за согласие.",
+      "en": "Now guard doesn't take answers like “yes, but don't delete it” as consent."
+     }
+    ]
+   },
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь много занятых вкладок не обрывают связь с телефоном.",
+      "en": "Now many busy tabs don't drop the phone's connection."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.82.1",
+  "date": "2026-12-21",
+  "groups": [
+   {
+    "icon": "gearshape",
+    "title": {
+     "ru": "Настройка",
+     "en": "Setup"
+    },
+    "items": [
+     {
+      "ru": "Теперь после замены приложения на диске проверка обновлений предлагает перезапуск, а не показывает ошибку.",
+      "en": "Now checking for updates offers a restart instead of an error when the app was replaced on disk."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.82.0",
+  "date": "2026-12-21",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь ретранслятор сам отправляет выданный ключ письмом. В Настройки › Удаленный доступ видно, ушло ли оно.",
+      "en": "Now the relay emails an issued key by itself. Settings › Remote access shows whether the letter went out."
+     }
+    ]
+   },
+   {
+    "icon": "gearshape",
+    "title": {
+     "ru": "Настройка",
+     "en": "Setup"
+    },
+    "items": [
+     {
+      "ru": "Теперь с вопросами и ошибками можно написать на support@monoroh.com.",
+      "en": "Now you can write to support@monoroh.com with questions and bugs."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.81.0",
+  "date": "2026-12-20",
+  "groups": [
+   {
+    "icon": "gearshape",
+    "title": {
+     "ru": "Настройка",
+     "en": "Setup"
+    },
+    "items": [
+     {
+      "ru": "Теперь agentmeister ничего не запускает из утилиты mnrh и не трогает ее файлы.",
+      "en": "Now agentmeister runs nothing from the mnrh utility and leaves its files alone."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.80.2",
+  "date": "2026-12-19",
+  "groups": [
+   {
+    "icon": "network",
+    "title": {
+     "ru": "Proxy",
+     "en": "Proxy"
+    },
+    "items": [
+     {
+      "ru": "Теперь страницы, которые Claude Code открывает сам, идут в браузер, выбранный для ссылок, и не минуют proxy.",
+      "en": "Now pages that Claude Code opens by itself go to the browser you picked for links and never past the proxy."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.80.1",
+  "date": "2026-12-19",
+  "groups": [
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь закрепленная строка запроса не теряет многострочные запросы и работает с любой темой Claude Code.",
+      "en": "Now the sticky prompt bar keeps multi-line prompts and works with any Claude Code theme."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.80.0",
+  "date": "2026-12-18",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь на вопрос Claude о доверии к папке можно ответить с телефона или другого Mac.",
+      "en": "Now you can answer Claude's folder trust question from your phone or another Mac."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.79.2",
+  "date": "2026-12-18",
+  "groups": [
+   {
+    "icon": "gearshape",
+    "title": {
+     "ru": "Настройка",
+     "en": "Setup"
+    },
+    "items": [
+     {
+      "ru": "Теперь приложение обновляется сразу до последней версии, а не по одной.",
+      "en": "Now the app updates straight to the latest version, not one at a time."
+     },
+     {
+      "ru": "Теперь обновления проверяются и при запуске.",
+      "en": "Now the app also checks for updates at launch."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.79.1",
+  "date": "2026-12-18",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь Mac остается на связи с телефоном под заставкой и с погасшим экраном.",
+      "en": "Now the Mac stays reachable from your phone under the screen saver and with the display off."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.79.0",
+  "date": "2026-12-18",
+  "groups": [
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Сессии",
+     "en": "Sessions"
+    },
+    "items": [
+     {
+      "ru": "Теперь агент может открыть вкладку Codex или терминала, а не только Claude Code.",
+      "en": "Now an agent can open a Codex or a terminal tab, not only Claude Code."
+     }
+    ]
+   },
+   {
+    "icon": "shield",
+    "title": {
+     "ru": "Защита",
+     "en": "Protection"
+    },
+    "items": [
+     {
+      "ru": "Теперь терминал в обход proxy агент открывает только с твоего согласия.",
+      "en": "Now an agent opens a terminal that bypasses the proxy only after you agree."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.78.0",
+  "date": "2026-12-17",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь новой сессии на другом Mac можно дать файлы, выбрать прямой маршрут и перевести первый запрос.",
+      "en": "Now a new session on another Mac can take files, go direct and have its first prompt translated."
+     },
+     {
+      "ru": "Теперь на вопросы Codex можно ответить с телефона и другого Mac.",
+      "en": "Now you can answer Codex questions from your phone and another Mac."
+     }
+    ]
+   },
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Сессии",
+     "en": "Sessions"
+    },
+    "items": [
+     {
+      "ru": "Теперь перенос разговора из Codex в Claude Code сначала спрашивает и показывает папку и маршрут.",
+      "en": "Now moving a conversation from Codex to Claude Code asks first and shows the folder and the route."
+     }
+    ]
+   },
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь файлы из ответов Codex открываются по ⌘-щелчку.",
+      "en": "Now files in Codex replies open with a ⌘-click."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.77.2",
+  "date": "2026-12-17",
+  "groups": [
+   {
+    "icon": "gearshape",
+    "title": {
+     "ru": "Настройка",
+     "en": "Setup"
+    },
+    "items": [
+     {
+      "ru": "Теперь можно выбрать, каким маршрутом скачиваются обновления агентов: Настройки › Основные.",
+      "en": "Now you can choose the route agent updates are downloaded through: Settings › General."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.77.1",
+  "date": "2026-12-17",
+  "groups": [
+   {
+    "icon": "network",
+    "title": {
+     "ru": "Proxy",
+     "en": "Proxy"
+    },
+    "items": [
+     {
+      "ru": "Теперь вход в Claude Code и Codex помнит, что ты уже вошел в браузере.",
+      "en": "Now signing in to Claude Code and Codex remembers your browser sign-ins."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.77.0",
+  "date": "2026-12-17",
+  "groups": [
+   {
+    "icon": "shield",
+    "title": {
+     "ru": "Защита",
+     "en": "Protection"
+    },
+    "items": [
+     {
+      "ru": "Теперь ответ с телефона не может подтвердить запрос, которого ты не видел.",
+      "en": "Now an answer from the phone can't approve a request you didn't see."
+     },
+     {
+      "ru": "Теперь отозванный телефон не может вернуться в список сам.",
+      "en": "Now a revoked phone can't put itself back in the list."
+     }
+    ]
+   },
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Сессии",
+     "en": "Sessions"
+    },
+    "items": [
+     {
+      "ru": "Теперь вкладки сохраняют свои сессии, даже если список сессий не загрузился.",
+      "en": "Now tabs keep their sessions even if the session list fails to load."
+     },
+     {
+      "ru": "Теперь /forget удаляет все копии сессии.",
+      "en": "Now /forget deletes every copy of the session."
+     }
+    ]
+   },
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь встроенный браузер скачивает файлы, выбирает их для загрузки и показывает окна страниц.",
+      "en": "Now the built-in browser downloads files, picks them for uploads and shows page dialogs."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.76.0",
+  "date": "2026-12-16",
+  "groups": [
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь адресная строка встроенного браузера ищет в Google, если ввести не адрес.",
+      "en": "Now the address bar of the built-in browser searches Google when you type anything but an address."
+     },
+     {
+      "ru": "Теперь на пустой вкладке браузера есть проверка IP и WebRTC.",
+      "en": "Now an empty browser tab has IP and WebRTC checks."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.75.0",
+  "date": "2026-12-16",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь из окна можно переключать режимы другого Mac и обновлять на нем Agentmeister.",
+      "en": "Now the window can switch another Mac's modes and update its Agentmeister."
+     },
+     {
+      "ru": "Теперь браузер другого Mac открывается без сессии: ⇧⌘B.",
+      "en": "Now another Mac's browser opens without a session: ⇧⌘B."
+     }
+    ]
+   },
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь во встроенном браузере есть вкладки, и они возвращаются после закрытия окна.",
+      "en": "Now the built-in browser has tabs, and they come back after the window is closed."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.74.0",
+  "date": "2026-12-16",
+  "groups": [
+   {
+    "icon": "network",
+    "title": {
+     "ru": "Proxy",
+     "en": "Proxy"
+    },
+    "items": [
+     {
+      "ru": "Теперь Claude Desktop можно открыть через proxy: Настройки › Proxy и host-run.",
+      "en": "Now Claude Desktop can open through the proxy: Settings › Proxy and host-run."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.73.0",
+  "date": "2026-12-16",
+  "groups": [
+   {
+    "icon": "network",
+    "title": {
+     "ru": "Proxy",
+     "en": "Proxy"
+    },
+    "items": [
+     {
+      "ru": "Теперь можно разрешить адреса Claude на всем Mac только через VPN: Настройки › Proxy и host-run.",
+      "en": "Now you can allow Claude addresses only through a VPN on the whole Mac: Settings › Proxy and host-run."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.72.1",
+  "date": "2026-12-16",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь телефоны и другие Mac можно переименовать.",
+      "en": "Now you can rename phones and other Macs."
+     },
+     {
+      "ru": "Теперь список ключей ретранслятора обновляется сам.",
+      "en": "Now the list of relay keys refreshes by itself."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.72.0",
+  "date": "2026-12-16",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь удаленный доступ показан схемой, и видно, где обрывается связь.",
+      "en": "Now remote access is drawn as a scheme, so you can see where the connection breaks."
+     },
+     {
+      "ru": "Теперь приложение для iPhone может поставить любой через TestFlight.",
+      "en": "Now anyone can install the iPhone app from TestFlight."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.71.0",
+  "date": "2026-12-15",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь общему ретранслятору нужен ключ. Запросить его можно на remote.monoroh.com/access.",
+      "en": "Now the shared relay needs a key. Request one at remote.monoroh.com/access."
+     },
+     {
+      "ru": "Теперь ключи своего ретранслятора выдаются прямо из настроек.",
+      "en": "Now you issue keys for your own relay right in Settings."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.70.1",
+  "date": "2026-12-15",
+  "groups": [
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь выделение в поле ввода не сбивается, пока агент отвечает, и работает ⌘X.",
+      "en": "Now a selection in the input stays while the agent answers, and ⌘X works."
+     }
+    ]
+   },
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Сессии",
+     "en": "Sessions"
+    },
+    "items": [
+     {
+      "ru": "Теперь вкладка сама закрывается после /exit и /quit.",
+      "en": "Now a tab closes by itself after /exit and /quit."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.70.0",
+  "date": "2026-12-15",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь в запросе для другого Mac по «/» открывается список команд, а картинки видны миниатюрами.",
+      "en": "Now “/” in the prompt for another Mac lists commands, and images show as thumbnails."
+     },
+     {
+      "ru": "Теперь контекст и лимиты другого Mac стоят в одной капсуле.",
+      "en": "Now the context and limits of another Mac sit in one capsule."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.69.1",
+  "date": "2026-12-15",
+  "groups": [
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Сессии",
+     "en": "Sessions"
+    },
+    "items": [
+     {
+      "ru": "Теперь в подзадачах не зависают команды, которых не было, а «Остановить» убирает их всегда.",
+      "en": "Now commands that never ran don't hang among the subtasks, and Stop always clears a command."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.69.0",
+  "date": "2026-12-15",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь подзадачи другого Mac можно остановить из окна и с телефона.",
+      "en": "Now you can stop another Mac's subtasks from the window and the phone."
+     },
+     {
+      "ru": "Теперь на экране другого Mac есть закрепленный запрос и переход между запросами: ⌘↑ и ⌘↓.",
+      "en": "Now another Mac's screen has the sticky prompt and moves between prompts with ⌘↑ and ⌘↓."
+     },
+     {
+      "ru": "Теперь ссылки другого Mac открываются в браузере через proxy его сессии.",
+      "en": "Now another Mac's links open in a browser through its session's proxy."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.68.2",
+  "date": "2026-12-15",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь связь с другим Mac восстанавливается сразу после сна или смены сети.",
+      "en": "Now the connection to another Mac comes back right after sleep or a network change."
+     },
+     {
+      "ru": "Теперь при обрыве видно, на чьей стороне проблема.",
+      "en": "Now a lost connection says which side has the problem."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.68.1",
+  "date": "2026-12-15",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь отказ при подключении другого Mac называет причину.",
+      "en": "Now a refused pairing with another Mac says why."
+     },
+     {
+      "ru": "Теперь Mac сам замечает мертвую связь с ретранслятором и подключается заново.",
+      "en": "Now the Mac notices a dead relay connection and reconnects."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.68.0",
+  "date": "2026-12-15",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь на другом Mac можно смотреть изменения, запускать параллельные задачи и искать по перепискам.",
+      "en": "Now you can review changes, run parallel tasks and search conversations on another Mac."
+     },
+     {
+      "ru": "Теперь уведомления другого Mac приходят и сюда.",
+      "en": "Now notifications from another Mac arrive here too."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.67.0",
+  "date": "2026-12-15",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь окно может управлять другим Mac: переключатель стоит над проектами.",
+      "en": "Now the window can control another Mac: the switcher is above the projects."
+     }
+    ]
+   },
+   {
+    "icon": "shield",
+    "title": {
+     "ru": "Защита",
+     "en": "Protection"
+    },
+    "items": [
+     {
+      "ru": "Теперь доступ к другому Mac открывает Touch ID.",
+      "en": "Now Touch ID opens access to another Mac."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.66.0",
+  "date": "2026-12-14",
+  "groups": [
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь ⌘E открывает ввод агента в обычном редакторе, где вставки видны целиком.",
+      "en": "Now ⌘E opens the agent's input in a native editor with pastes in full."
+     },
+     {
+      "ru": "Теперь редактор форматирует JSON и XML, подсвечивает код и показывает Markdown.",
+      "en": "Now the editor formats JSON and XML, highlights code and previews Markdown."
+     },
+     {
+      "ru": "Теперь строка ввода во вкладке ведет себя как обычное текстовое поле.",
+      "en": "Now the input line in a tab works like a text field."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.65.0",
+  "date": "2026-12-14",
+  "groups": [
+   {
+    "icon": "sparkles",
+    "title": {
+     "ru": "Агенты",
+     "en": "Agents"
+    },
+    "items": [
+     {
+      "ru": "Теперь есть четвертый агент, Ori Code от OpenRouter, с выбором модели и ценой хода.",
+      "en": "Now there is a fourth agent, OpenRouter's Ori Code, with a model picker and the price of a turn."
+     }
+    ]
+   },
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь запросы разрешений Codex приходят на телефон.",
+      "en": "Now Codex permission requests reach the phone."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.64.1",
+  "date": "2026-12-14",
+  "groups": [
+   {
+    "icon": "gearshape",
+    "title": {
+     "ru": "Настройка",
+     "en": "Setup"
+    },
+    "items": [
+     {
+      "ru": "Теперь инструменты Gradle и очистки Mac живут в утилите mnrh: mnrh deps, mnrh ram и mnrh disk.",
+      "en": "Now the Gradle and Mac cleanup tools live in the mnrh utility: mnrh deps, mnrh ram and mnrh disk."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.64.0",
+  "date": "2026-12-14",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь с телефона можно выбрать маршрут новой сессии, включить «Не спать» и строгий режим.",
+      "en": "Now the phone can pick a new session's route and switch Stay awake and strict mode."
+     },
+     {
+      "ru": "Теперь телефон показывает подзадачи и экран вкладки таким, каким его рисует Mac.",
+      "en": "Now the phone shows subtasks and draws the tab's screen the way the Mac does."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.63.0",
+  "date": "2026-12-13",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь есть приложение для Android и iPhone: вкладки агентов, запросы и ответы с телефона.",
+      "en": "Now there is an app for Android and iPhone: agent tabs, prompts and answers from your phone."
+     },
+     {
+      "ru": "Теперь телефон подключается по QR-коду в Настройки › Удаленный доступ, а ретранслятор не видит содержимого.",
+      "en": "Now a phone pairs by QR code in Settings › Remote access, and the relay sees no content."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.62.0",
+  "date": "2026-12-12",
+  "groups": [
+   {
+    "icon": "network",
+    "title": {
+     "ru": "Proxy",
+     "en": "Proxy"
+    },
+    "items": [
+     {
+      "ru": "Теперь закрепленный сервер отключается, если начал выходить не в той стране.",
+      "en": "Now a pinned server is dropped if it starts exiting in the wrong country."
+     },
+     {
+      "ru": "Теперь браузер через proxy ждет проверки страны и только потом открывает страницу.",
+      "en": "Now the proxy browser waits for the country check before it opens a page."
+     }
+    ]
+   },
+   {
+    "icon": "shield",
+    "title": {
+     "ru": "Защита",
+     "en": "Protection"
+    },
+    "items": [
+     {
+      "ru": "Теперь строгий режим можно выключить для одной вкладки, даже если он включен в настройках.",
+      "en": "Now strict mode can be turned off for one tab even when it is on in Settings."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.61.0",
+  "date": "2026-12-12",
+  "groups": [
+   {
+    "icon": "shield",
+    "title": {
+     "ru": "Защита",
+     "en": "Protection"
+    },
+    "items": [
+     {
+      "ru": "Теперь ответ из Telegram нельзя подделать из сессии.",
+      "en": "Now a session can't forge an answer from Telegram."
+     }
+    ]
+   },
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Сессии",
+     "en": "Sessions"
+    },
+    "items": [
+     {
+      "ru": "Теперь кнопка перезапуска под вкладкой сохраняет маршрут через proxy.",
+      "en": "Now the restart button under a tab keeps the proxy route."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.60.1",
+  "date": "2026-12-12",
+  "groups": [
+   {
+    "icon": "network",
+    "title": {
+     "ru": "Proxy",
+     "en": "Proxy"
+    },
+    "items": [
+     {
+      "ru": "Теперь браузер через proxy работает и без открытых сессий.",
+      "en": "Now the proxy browser works without any open session."
+     }
+    ]
+   },
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Сессии",
+     "en": "Sessions"
+    },
+    "items": [
+     {
+      "ru": "Теперь сессии запускаются и после обновления, которое оставило старый mihomo.",
+      "en": "Now sessions start after an update that left an old mihomo running."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "version": "1.60.0",
+  "date": "2026-12-12",
+  "groups": [
+   {
+    "icon": "gearshape",
+    "title": {
+     "ru": "Настройка",
+     "en": "Setup"
+    },
+    "items": [
+     {
+      "ru": "Теперь обновления агентов проверяются, пока приложение открыто. Как часто, выбирается в Настройки › Основные.",
+      "en": "Now agent updates are checked while the app is open. Settings › General sets how often."
+     }
+    ]
+   },
+   {
+    "icon": "macwindow",
+    "title": {
+     "ru": "Окно",
+     "en": "Window"
+    },
+    "items": [
+     {
+      "ru": "Теперь ход обновления агентов виден в верхней панели.",
+      "en": "Now the top bar shows the progress of agent updates."
      }
     ]
    }

@@ -278,6 +278,7 @@ struct AgentmeisterApp: App {
                 .environmentObject(backend)
                 .environment(\.appLang, backend.state.lang)
                 .environmentObject(SettingsState.shared)
+                .environmentObject(ui)
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
@@ -496,14 +497,10 @@ struct AppCommands: Commands {
                 .disabled(mode.disabled(.inspector) || ui.inspectorRoom != .fits)
         }
         CommandGroup(replacing: .help) {
-            Button(l.t("Что нового", "What's New")) {
-                // открытый лист закрылся бы вместе с тем, что в нем набрали
-                Workspace.openSheet {
-                    Workspace.bringMainWindowForward()
-                    ui.news = WhatsNew.all
-                }
-            }
-            .disabled(WhatsNew.all.isEmpty)
+            Button(l.t("Что нового", "What's New")) { ui.showNews(history: false) }
+                .disabled(WhatsNew.all.isEmpty)
+            Button(l.t("История изменений", "Version History")) { ui.showNews(history: true) }
+                .disabled(WhatsNew.all.isEmpty)
             Button(l.t("Мастер первого запуска", "First-run setup")) {
                 Workspace.openSheet {
                     ui.onboardingStep = 0

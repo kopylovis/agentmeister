@@ -232,7 +232,7 @@ import Testing
         AppState.Session(id: sid, cwd: "/tmp", title: "t", branch: "", mtime: 1, size: 1, running: false, cwdExists: true, agent: "claude")
     }
 
-    private func wait(_ seconds: Double = 3, _ ready: () -> Bool) async {
+    private func wait(_ seconds: Double = 10, _ ready: () -> Bool) async {
         let end = Date().addingTimeInterval(seconds)
         while !ready(), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
     }

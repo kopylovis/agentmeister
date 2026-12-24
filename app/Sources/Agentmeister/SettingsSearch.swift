@@ -28,6 +28,7 @@ enum SettingsIndex {
         .init(section: .general, ru: "Язык", en: "Language", words: "english русский английский"),
         .init(section: .general, ru: "Оформление", en: "Appearance", words: "тема темная светлая dark light theme"),
         .init(section: .general, ru: "Мастер первого запуска", en: "First-run setup", words: "onboarding wizard"),
+        .init(section: .general, ru: "История изменений", en: "Version history", words: "changelog что нового версии обновления what's new releases"),
         .init(section: .general, ru: "Папки с проектами", en: "Project folders", words: "projects-dir Developer каталог"),
         .init(section: .general, ru: "Показывать в строке меню", en: "Show in menu bar", words: "значок menubar icon"),
         .init(section: .general, ru: "Оставаться в строке меню после закрытия окна", en: "Keep running in the menu bar when the window closes", words: "фон background dock"),

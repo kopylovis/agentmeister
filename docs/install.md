@@ -43,6 +43,10 @@ item with the new version in the Agentmeister menu installs a downloaded update 
 After an update the What's New window opens once, with the changes of every version you skipped, starting from 1.85.0.
 Restoring tabs, agent updates and other sheets wait until you close it. You can open it again from the Help menu.
 
+Every version since 1.60.0 is in the version history: Help › Version History, the All versions button in the What's New
+window, or Settings › General. When you open it, the app reads `share/agentmeister/whats-new.json` from this repository on
+GitHub, so it also shows versions newer than the installed one. Offline you see the list built into the app.
+
 After an update, if agentmeister or promptsill came from Homebrew, the app runs `brew update` and `brew upgrade` for
 them in the background, so the terminal and the status line get the new version too. The log is in
 `~/Library/Logs/Agentmeister/brew-upgrade.log`.

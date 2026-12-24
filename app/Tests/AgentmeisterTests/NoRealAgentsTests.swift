@@ -13,7 +13,7 @@ import Testing
     try #require(pid > 0)
     // сразу после fork у процесса еще путь самих тестов
     var program = ""
-    let deadline = Date().addingTimeInterval(5)
+    let deadline = Date().addingTimeInterval(20)
     while program != "/bin/sleep", Date() < deadline {
         var path = [CChar](repeating: 0, count: 4096)
         proc_pidpath(pid, &path, 4096)

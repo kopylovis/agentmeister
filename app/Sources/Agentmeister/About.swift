@@ -2,10 +2,12 @@ import AppKit
 import SwiftUI
 
 /// Окно "О программе" вместо стандартной панели macOS: слева значок и обновления, справа версия, сборка и ссылки
-/// на автора, исходники, изменения этой версии и issues.
+/// на автора, исходники, историю изменений и issues.
 struct AboutView: View {
     @Environment(\.appLang) private var lang
     @ObservedObject private var updates = Updates.shared
+    @EnvironmentObject private var ui: UIState
+    @Environment(\.openWindow) private var openWindow
     @State private var cli: String?
 
     var l: L { L(lang) }
@@ -60,10 +62,11 @@ struct AboutView: View {
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                     link(l.t("Автор", "Author"), "github.com/kopylovis", "https://github.com/kopylovis")
                     link(l.t("Исходники", "Source"), "kopylovis/agentmeister", Self.repo)
-                    // у сборки из исходников нет своей страницы релиза
-                    if version != "dev" {
-                        link(l.t("Изменения", "Changes"), l.t("Что нового в \(version)", "What's new in \(version)"),
-                             Self.repo + "/releases/tag/v\(version)")
+                    GridRow {
+                        Text(l.t("Изменения", "Changes")).foregroundStyle(Ink.muted)
+                        Button(l.t("История изменений", "Version history")) { ui.showNews(history: true) { openWindow(id: "main") } }
+                            .buttonStyle(.link)
+                            .disabled(WhatsNew.all.isEmpty)
                     }
                     link(l.t("Проблемы", "Problems"), l.t("Открыть issue", "Open an issue"), Self.repo + "/issues/new")
                     GridRow {
