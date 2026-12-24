@@ -412,30 +412,29 @@ struct ProjectRow: View {
         let waiting = statuses.contains("waiting")
         // как на свернутой рельсе: ждет ответа важнее, чем работает
         let status = waiting ? "waiting" : statuses.contains("busy") ? "busy" : nil
-        HStack(spacing: 8) {
-            // клик открывает экран проекта, повторный клик закрывает его. Жест висит на всем, кроме "+":
-            // simultaneousGesture на всей строке срабатывал и вместе с кнопкой новой сессии
-            HStack(spacing: 6) {
-                Group {
-                    if let disclosure {
-                        Button { withAnimation(.snappy(duration: 0.2)) { disclosure.wrappedValue.toggle() } } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(Ink.faint)
-                                .rotationEffect(.degrees(disclosure.wrappedValue ? 90 : 0))
-                                .frame(width: 12, height: 22)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        // VoiceOver слышит этот шеврон у каждого проекта: имя проекта и состояние в подписи
-                        .accessibilityLabel(l.t("Сессии \(project.name)", "\(project.name) sessions"))
-                        .accessibilityValue(disclosure.wrappedValue ? l.t("развернуто", "expanded") : l.t("свернуто", "collapsed"))
-                        .accessibilityHint(disclosure.wrappedValue ? l.t("Свернуть сессии", "Collapse sessions")
-                                                                   : l.t("Показать сессии", "Show sessions"))
-                    } else {
-                        Color.clear.frame(width: 12, height: 22)
-                    }
+        HStack(spacing: 0) {
+            if let disclosure {
+                Button { withAnimation(.snappy(duration: 0.2)) { disclosure.wrappedValue.toggle() } } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Ink.faint)
+                        .rotationEffect(.degrees(disclosure.wrappedValue ? 90 : 0))
+                        .frame(width: 12)
+                        .padding(.leading, 4)
+                        .padding(.trailing, 6)
+                        .frame(height: 28)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                // VoiceOver слышит этот шеврон у каждого проекта: имя проекта и состояние в подписи
+                .accessibilityLabel(l.t("Сессии \(project.name)", "\(project.name) sessions"))
+                .accessibilityValue(disclosure.wrappedValue ? l.t("развернуто", "expanded") : l.t("свернуто", "collapsed"))
+                .accessibilityHint(disclosure.wrappedValue ? l.t("Свернуть сессии", "Collapse sessions")
+                                                           : l.t("Показать сессии", "Show sessions"))
+            }
+            // клик открывает экран проекта, повторный клик закрывает его. Стрелка и "+" стоят снаружи: simultaneousGesture
+            // срабатывает и вместе с кнопкой внутри него, и стрелка заодно открывала бы экран проекта
+            HStack(spacing: 6) {
                 ProjectIconView(path: project.path, size: 18)
                     .overlay(alignment: .bottomTrailing) {
                         if count > 0 {
@@ -456,7 +455,7 @@ struct ProjectRow: View {
                 }
             }
             .frame(minHeight: 28)
-            .padding(.leading, 4)
+            .padding(.leading, disclosure == nil ? 22 : 0)
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { ui.projectScreen = ui.projectScreen == project.path ? nil : project.path })
             if hover {
@@ -470,6 +469,7 @@ struct ProjectRow: View {
                 .buttonStyle(.hover(6))
                 .help(l.newSession)
                 .accessibilityLabel(l.newSession)
+                .padding(.leading, 8)
             }
         }
         .frame(minHeight: 28)
