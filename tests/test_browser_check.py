@@ -5,7 +5,6 @@ import os
 import plistlib
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -76,15 +75,13 @@ class Record(Folder):
         self.assertEqual(bc.state()[0]["accepted"], ["proxy", "language"])
         self.assertEqual(os.stat(bc.record_file()).st_mode & 0o777, 0o600)
 
-    def test_failed_check_is_not_a_refusal_and_is_retried_later(self):
+    def test_failed_check_is_not_a_refusal_and_is_retried_every_time(self):
         app = self.app("159.0")
         with patch.object(bc, "read_prefs", side_effect=EOFError("closed")) as ask:
             self.assertEqual(bc.check(app, ARGS)["status"], "unknown")
             bc.check(app, ARGS)
-            self.assertEqual(ask.call_count, 1)
-            with patch.object(bc.time, "time", return_value=time.time() + bc.RETRY + 1):
-                bc.check(app, ARGS)
             self.assertEqual(ask.call_count, 2)
+        self.assertEqual(doctor.fields(doctor.check_browser()[0])[::2], ("warn", ["browser-check"]))
         with patch.object(bc, "read_prefs", return_value={}):
             self.assertEqual(bc.check(app, ARGS, force=True)["status"], "unknown")
 

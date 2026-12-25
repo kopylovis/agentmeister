@@ -457,7 +457,8 @@ version the app checks the flags. It starts the browser invisibly for a second w
 from `chrome://prefs-internals` whether the proxy, the WebRTC block and the language took effect.
 
 If one didn't, the app says which and offers the Agentmeister window on the same route. Without a working proxy flag the
-profile doesn't open at all. If the check itself fails, the profile opens as usual and the check runs again a day later.
+profile doesn't open at all. If the check itself fails, the app says so and asks too, and checks again the next time the
+profile starts.
 The result is in Settings › Browser and `agentmeister doctor`, and `agentmeister browser-check` repeats it.
 
 The WebRTC block is also written into the settings of the profile itself, so it doesn't depend on the flag's name. The

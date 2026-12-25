@@ -23,8 +23,7 @@ from mnrhlib import BAD, OK, WARN, tr  # noqa: E402
 
 POLICY = "disable_non_proxied_udp"
 PROXY, WEBRTC, LANGUAGE = "--proxy-server", "--webrtc-ip-handling-policy", "--accept-lang"
-TIMEOUT = 20
-RETRY = 86400  # проверить не вышло: снова спрашивать браузер не чаще раза в сутки, а не при каждом открытии
+TIMEOUT = 15  # столько ждет и человек, который открыл ссылку: потом приложение спросит, открывать ли без проверки
 FORMAT = 1  # поменялась сама проверка: прежние записи не годятся
 
 
@@ -188,14 +187,11 @@ def probe(app, args):
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def current(record, info, args, now=None):
-    """Запись годится: та же версия браузера и те же ключи. Значения (порт, язык) на то, понимает ли он ключ, не влияют."""
-    if not record or not info or record.get("version") != info[1]:
-        return False
-    if {a.split("=", 1)[0] for a in record["args"]} != set(switches(args)):
-        return False
-    age = (now or time.time()) - (record.get("time") or 0)
-    return record["status"] != "unknown" or 0 <= age < RETRY
+def current(record, info, args):
+    """Запись годится: та же версия браузера и те же ключи. Значения (порт, язык) на то, понимает ли он ключ, не влияют.
+    Сорванная проверка не ответ: в следующий раз браузер спрашивают снова."""
+    return bool(record and info and record["status"] != "unknown" and record.get("version") == info[1]
+                and {a.split("=", 1)[0] for a in record["args"]} == set(switches(args)))
 
 
 def save(app, record):

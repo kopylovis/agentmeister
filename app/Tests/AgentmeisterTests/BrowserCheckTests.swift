@@ -4,11 +4,16 @@ import Testing
 
 private func check(_ json: String) throws -> BrowserCheck { try JSONDecoder().decode(BrowserCheck.self, from: Data(json.utf8)) }
 
-@Test func onlyARefusedSwitchStopsTheProfile() throws {
-    #expect(try check(#"{"status": "ok", "rejected": [], "version": "159.0", "format": 1}"#).refusal == nil)
-    #expect(try check(#"{"status": "rejected", "rejected": ["webrtc"], "version": "160.0"}"#).refusal == ["webrtc"])
-    // проверить не вышло: профиль открывается как раньше
-    #expect(try check(#"{"status": "unknown", "rejected": [], "reason": "closed"}"#).refusal == nil)
+@Test func profileOpensSilentlyOnlyAfterAPassedCheck() throws {
+    #expect(try BrowserCheck.stop(check(#"{"status": "ok", "rejected": [], "version": "159.0", "format": 1}"#)) == nil)
+    let refused = try BrowserCheck.stop(check(#"{"status": "rejected", "rejected": ["webrtc"], "version": "160.0"}"#))
+    #expect(refused == .refused(["webrtc"]) && refused?.canOpenAsIs == true)
+    // без proxy страница ушла бы напрямую
+    #expect(!BrowserCheck.Stop.refused(["proxy", "language"]).canOpenAsIs)
+    // проверка сорвалась, ответ непонятный или его нет совсем: спросить
+    #expect(try BrowserCheck.stop(check(#"{"status": "unknown", "rejected": [], "reason": "closed"}"#)) == .unchecked)
+    #expect(try BrowserCheck.stop(check(#"{"status": "rejected"}"#)) == .unchecked)
+    #expect(BrowserCheck.stop(nil) == .unchecked)
 }
 
 @Test func checkOfAnEarlierVersionIsOutdated() throws {
