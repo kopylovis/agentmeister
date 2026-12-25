@@ -56,6 +56,8 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
     /// Чем кончилась последняя проверка, для другого Mac: окон Sparkle ему не видно.
     @Published private(set) var last = RemoteStatus.Update.State.idle
     private var found: String?
+    /// Sparkle показал новую версию окном на этом Mac: дальше решает тот, кто за ним, сама она не скачается и не встанет.
+    private var asking = false
     private var launched: LaunchedBinary?
 
     /// Приложение заменили на диске: обновиться оно сможет только после перезапуска.
@@ -128,7 +130,17 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
     /// Для другого Mac. nil: эта сборка через Sparkle не обновляется.
     var remote: RemoteStatus.Update? {
         guard available, let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return nil }
-        return .init(version: version, state: last, found: found, ready: ready, auto: autoInstall)
+        return .init(version: version, state: last, found: found, ready: ready, auto: autoInstall && !asking)
+    }
+
+    /// Проверка кончилась, скачанной версии нет. «Найдена» при автозагрузке значит «скачивается», а качать уже некому:
+    /// загрузка сорвалась или окно закрыли. Без этого другой Mac вечно показывал бы загрузку.
+    nonisolated static func settled(_ state: RemoteStatus.Update.State, ready: Bool, auto: Bool, failed: Bool) -> RemoteStatus.Update.State {
+        switch state {
+        case .checking: return .failed
+        case .found where auto && !ready: return failed ? .failed : .idle
+        default: return state
+        }
     }
 
     /// Поставить скачанную версию сейчас: приложение закроется (с вопросом, если агенты заняты) и откроется снова.
@@ -163,7 +175,10 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
     private func plainCheck(manual: Bool) {
         guard let updater, !updater.sessionInProgress else { return }
         if replaced {
-            if last == .checking { last = .failed }
+            // отмена устаревшей версии могла дойти сюда: новой проверки не будет, ждать ее конца нечего
+            discarding = nil
+            next = nil
+            last = Self.settled(last, ready: ready != nil, auto: updater.automaticallyDownloadsUpdates, failed: true)
             if manual { Question.later { AppDelegate.askRestart(l: L(UserDefaults.standard.string(forKey: "lastLang") ?? "en"), replaced: true) } }
             return
         }
@@ -264,6 +279,7 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
     nonisolated func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
         MainActor.assumeIsolated {
             installing = false
+            asking = false
             if discarding != nil {
                 if skipped, tries < 3 {
                     skipped = false
@@ -279,9 +295,12 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandard
                 DispatchQueue.main.async { [weak self] in self?.refresh(manual: false) }
                 return
             }
-            if last == .checking { last = .failed }
+            last = Self.settled(last, ready: ready != nil, auto: autoInstall, failed: error != nil)
         }
     }
+
+    /// Окно Sparkle с новой версией открылось на этом Mac.
+    fileprivate func asked() { asking = true }
 
     // MARK: SPUStandardUserDriverDelegate
 
@@ -298,6 +317,7 @@ private final class UpdateUserDriver: SPUStandardUserDriver {
             reply(choice)
             return
         }
+        owner?.asked()
         super.showUpdateFound(with: appcastItem, state: state, reply: reply)
     }
 }
