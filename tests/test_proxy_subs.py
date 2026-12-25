@@ -4,10 +4,14 @@ import json
 import urllib.parse
 import os
 from pathlib import Path
+import re
 import shutil
+import socketserver
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -353,12 +357,18 @@ class FakeMihomo:
 
     def __call__(self, path, method="GET", body=None, timeout=2):
         kind, _, name = path.strip("/").partition("/")
+        node = re.match(r"/providers/proxies/([^/]+)/([^/]+)/healthcheck\?", path)
+        if node:
+            provider, server = map(urllib.parse.unquote, node.groups())
+            if server not in [n["name"] for n in self.providers.get(provider, [])]:
+                return {"message": "Resource not found"}
+            return {"message": "timeout"} if server in self.dead else {"delay": 120}
         if path.endswith("/healthcheck"):
             self.checked = getattr(self, "checked", []) + [path.split("/")[3]]
             return {}
         if "/delay?" in path:
-            node = urllib.parse.unquote(path.split("/")[2].split("?")[0])
-            return {"message": "timeout"} if node in self.dead else {"delay": 120}
+            # как настоящий mihomo: серверы подписок он знает только внутри провайдера
+            return {"message": "Resource not found"}
         if path.startswith("/providers/proxies/"):
             return {"proxies": self.providers.get(path.rsplit("/", 1)[1], [])}
         if method == "PUT":
@@ -562,6 +572,109 @@ class PinnedServer(CountryGuard):
         self.pin("main", "kz-2")
         g.step(None)
         self.assertEqual(self.api.groups["GATE"], "kz-2")
+
+    def test_idle_pin_says_why_once(self):
+        """Закрепленный сервер с самого начала не отвечает: причина в журнале один раз и в файле для окна."""
+        g = self.guard({"VPS-home": "se-1", "GATE-home": "VPS-home"}, [("se-1", True), ("se-2", True)],
+                       {"se-1": "SE", "se-2": "SE"})
+        lines = []
+        g.log = lines.append
+        self.api.dead = ("se-2",)
+        self.pin("home", "se-2")
+        with patch.object(proxy, "held_subs", return_value={"home"}):
+            for _ in range(3):
+                g.pin_alive.clear()
+                g.step("home")
+            self.assertEqual(len([x for x in lines if "не отвечает" in x]), 1)
+            self.assertEqual(proxy.pin_problems(), {"home": "dead"})
+            self.api.dead = ()
+            g.pin_alive.clear()
+            g.step("home")
+            self.assertEqual(proxy.pin_problems(), {})
+
+    def test_pin_problem_is_only_about_the_current_pin_and_live_sessions(self):
+        g = self.guard({"VPS-home": "se-1", "GATE-home": "VPS-home"}, [("se-1", True), ("us-1", True)],
+                       {"se-1": "SE", "us-1": "US"})
+        self.pin("home", "us-1")
+        g.step("home")
+        with patch.object(proxy, "held_subs", return_value={"home"}):
+            self.assertEqual(proxy.pin_problems(), {"home": "country"})
+            self.pin("home", "se-1")  # закрепили другой, сторож его еще не смотрел
+            self.assertEqual(proxy.pin_problems(), {})
+            self.pin("home", "us-1")
+        with patch.object(proxy, "held_subs", return_value=set()):
+            self.assertEqual(proxy.pin_problems(), {})
+
+    def test_new_pin_is_checked_right_away(self):
+        g = self.guard({"VPS-home": "se-1", "GATE-home": "VPS-home"},
+                       [("se-1", True), ("se-2", True), ("se-3", True)], {"se-1": "SE", "se-2": "SE", "se-3": "SE"})
+        self.api.dead = ("se-2",)
+        self.pin("home", "se-2")
+        g.step("home")
+        self.pin("home", "se-3")
+        g.step("home")
+        self.assertEqual(self.api.groups["GATE-home"], "se-3")
+
+
+class Tunnel(socketserver.StreamRequestHandler):
+    """HTTP proxy для настоящего mihomo: сам отвечает 204 на любой запрос внутри CONNECT, в сеть не ходит."""
+
+    def head(self):
+        first = self.rfile.readline()
+        while self.rfile.readline().strip():
+            pass
+        return first
+
+    def handle(self):
+        if self.head().startswith(b"CONNECT"):
+            self.wfile.write(b"HTTP/1.1 200 OK\r\n\r\n")
+            if self.head():
+                self.wfile.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+
+
+@unittest.skipUnless(shutil.which("mihomo"), "requires mihomo")
+class PinnedServerInMihomo(Folder):
+    """Те же ворота в настоящем mihomo: поддельный не заметил бы, что адреса запроса в нем нет."""
+
+    def test_pin_holds_the_gate(self):
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Tunnel)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        socks = tempfile.TemporaryDirectory(dir="/tmp")  # путь сокета в macOS не длиннее 104 байт
+        self.addCleanup(socks.cleanup)
+        sock = os.path.join(socks.name, "m.sock")
+        os.makedirs(f"{self.tmp.name}/subs")
+        os.makedirs(proxy.STATE)
+        nodes = "".join(f'  - {{name: "{n}", type: http, server: 127.0.0.1, port: {server.server_address[1]}}}\n'
+                        for n in ("home 1", "home 2/b"))
+        Path(proxy.CONFIG).write_text(f"""external-controller-unix: {sock}
+proxy-providers:
+  home:
+    type: file
+    path: ./subs/home.txt
+    health-check: {{enable: true, url: "http://probe.test/", interval: 300}}
+proxy-groups:
+  - {{name: VPS-home, type: fallback, use: [home], proxies: [REJECT], url: "http://probe.test/", interval: 300}}
+  - {{name: GATE-home, type: select, proxies: [VPS-home, REJECT], use: [home]}}
+rules: ["MATCH,GATE-home"]
+""")
+        Path(self.tmp.name, "subs/home.txt").write_text("proxies:\n" + nodes)
+        run = subprocess.Popen(["mihomo", "-d", self.tmp.name, "-f", proxy.CONFIG], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+        self.addCleanup(run.wait)
+        self.addCleanup(run.terminate)
+        with patch.object(proxy, "SOCK", sock), patch.object(proxy, "probe_url", return_value="http://probe.test/"), \
+                patch.object(proxy, "extra_subs", return_value={"home": {"country": "SE"}}):
+            for _ in range(100):
+                if proxy.mihomo_api("/proxies/GATE-home").get("now"):
+                    break
+                time.sleep(0.1)
+            guard = proxy.Guard(probe=lambda node: "SE", log=lambda text: None)
+            proxy.write_pins({"home": "home 2/b"})
+            guard.step("home")
+            self.assertEqual(proxy.mihomo_api("/proxies/GATE-home").get("now"), "home 2/b")
 
 
 class Chain(Folder):

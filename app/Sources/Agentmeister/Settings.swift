@@ -2083,7 +2083,8 @@ struct ProxySubscriptions: View {
 
     /// Сервер выхода подписки: автоматически (fallback, IP может меняться) или закрепленный (proxy pin).
     private func pinMenu(_ s: AppState.Proxy.Subscription, _ servers: [AppState.Proxy.Subscription.Server]) -> some View {
-        Menu {
+        let off = s.pinned != nil && s.pinProblem != nil
+        return Menu {
             Button {
                 pin(s.name, "-")
             } label: {
@@ -2101,25 +2102,39 @@ struct ProxySubscriptions: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: s.pinned == nil ? "arrow.triangle.branch" : "pin.fill").font(.system(size: 10))
+                Image(systemName: s.pinned == nil ? "arrow.triangle.branch" : off ? "pin.slash.fill" : "pin.fill").font(.system(size: 10))
                 Text(s.pinned ?? l.t("авто", "auto")).lineLimit(1).truncationMode(.middle)
             }
             .font(.system(size: 11))
-            .foregroundStyle(s.pinned == nil ? Ink.muted : Ink.teal)
+            .foregroundStyle(s.pinned == nil ? Ink.muted : off ? Ink.warn : Ink.teal)
             .padding(.horizontal, 8)
             .frame(height: 20)
             .frame(maxWidth: 180)
-            .background(Capsule().fill(s.pinned == nil ? Ink.card : Ink.tealChip))
+            .background(Capsule().fill(s.pinned == nil ? Ink.card : off ? Ink.warnChip : Ink.tealChip))
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(s.pinned == nil
-              ? l.t("Выход выбирает fallback: первый живой сервер, IP может меняться. Можно закрепить один сервер.",
-                    "Fallback picks the exit: the first live server, the IP may change. You can pin one server.")
-              : l.t("Выход держится на \(s.pinned!), пока он отвечает и выходит в нужной стране. Если он упадет, сессии уйдут на запасные и вернутся, когда он оживет.",
-                    "The exit stays on \(s.pinned!) while it answers and exits in the right country. If it goes down, sessions move to the backups and come back once it's alive."))
+        .help(pinHelp(s))
+    }
+
+    private func pinHelp(_ s: AppState.Proxy.Subscription) -> String {
+        guard let pinned = s.pinned else {
+            return l.t("Выход выбирает fallback: первый живой сервер, IP может меняться. Можно закрепить один сервер.",
+                       "Fallback picks the exit: the first live server, the IP may change. You can pin one server.")
+        }
+        switch s.pinProblem {
+        case "dead":
+            return l.t("\(pinned) не отвечает, выход идет через запасные серверы. Когда он оживет, выход вернется на него.",
+                       "\(pinned) isn't answering, the exit goes through the backup servers. It comes back once the server is alive.")
+        case "country":
+            return l.t("\(pinned) выходит не в той стране, что задана подписке, поэтому выход идет через запасные серверы.",
+                       "\(pinned) doesn't exit in the subscription's country, so the exit goes through the backup servers.")
+        default:
+            return l.t("Выход держится на \(pinned), пока он отвечает и выходит в нужной стране. Если он упадет, сессии уйдут на запасные и вернутся, когда он оживет.",
+                       "The exit stays on \(pinned) while it answers and exits in the right country. If it goes down, sessions move to the backups and come back once it's alive.")
+        }
     }
 
     /// Цепочка: подписка выходит в сеть напрямую или через серверы другой (proxy chain). mihomo перезапускается

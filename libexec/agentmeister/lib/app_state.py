@@ -983,8 +983,11 @@ def settings():
         if proxy.configured():
             # серверы подписок для выбора закрепленного: только окну настроек, главному окну они не нужны
             pins = proxy.read_pins()
+            problems = proxy.pin_problems() if base.get("running") else {}
             for sub in base.get("subscriptions") or []:
                 sub["pinned"] = pins.get(sub["name"])
+                # закрепленный сервер сейчас не держит выход: "dead" или "country"
+                sub["pinProblem"] = problems.get(sub["name"])
                 sub["servers"] = proxy.server_names(sub["name"])
             # проверка песочницы перед последним запуском строгой сессии: когда, все ли закрыто
             base["strictCheck"] = proxy.read_strict_check()
