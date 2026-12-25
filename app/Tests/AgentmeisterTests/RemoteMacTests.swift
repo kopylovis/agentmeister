@@ -1824,6 +1824,16 @@ private func uploadsDir(_ net: Net) -> String {
     #expect(text(.init(version: "1", state: .checking, ready: "2")).0 == "Restart to update to 2")
 }
 
+/// Проверка на том Mac кончилась, а версия не скачана: «Скачивается» висеть не должно.
+@Test func remoteUpdateStopsDownloadingWhenTheCheckEnds() {
+    #expect(Updates.settled(.found, ready: false, auto: true, failed: true) == .failed)
+    #expect(Updates.settled(.found, ready: false, auto: true, failed: false) == .idle)
+    #expect(Updates.settled(.found, ready: true, auto: true, failed: false) == .found)
+    #expect(Updates.settled(.found, ready: false, auto: false, failed: false) == .found)
+    #expect(Updates.settled(.checking, ready: false, auto: true, failed: false) == .failed)
+    #expect(Updates.settled(.current, ready: false, auto: true, failed: true) == .current)
+}
+
 @MainActor
 @Test func remoteMacTranslatesAndTakesTheQueueBack() async throws {
     let net = Net(), keys = FakeKeys(), m = mode(net, keys)
