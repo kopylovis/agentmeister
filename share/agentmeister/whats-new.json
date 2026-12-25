@@ -1,5 +1,32 @@
 [
  {
+  "version": "1.89.0",
+  "date": "2026-12-25",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь при управлении другим Mac можно сменить не только модель, но и усилие агента: чип слева в поле запроса.",
+      "en": "Now you can change the agent's effort on another Mac, not only its model: the chip on the left of the prompt field."
+     },
+     {
+      "ru": "Теперь усилие меняется и с телефона, в листе модели вкладки. Нужны Android 80 или iPhone 35.",
+      "en": "Now the effort can be changed from the phone too, on the model sheet of a tab. Needs Android 80 or iPhone 35."
+     },
+     {
+      "ru": "Теперь усилие, выбранное командой /effort, видно на удаленке сразу, а не после следующего ответа.",
+      "en": "Now an effort picked with /effort shows up remotely at once, not after the next answer."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.88.1",
   "date": "2026-12-25",
   "groups": [
