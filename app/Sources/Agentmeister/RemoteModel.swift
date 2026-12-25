@@ -45,6 +45,28 @@ struct RemoteModelItem: Equatable, Identifiable {
     }
 }
 
+/// Ответ на models: модели и уровни усилия нынешней. Уровней нет: модель их не знает или тот Mac старый.
+struct RemoteModelList: Equatable {
+    var items: [RemoteModelItem] = []
+    var efforts: [String] = []
+
+    var json: [String: Any] {
+        var out: [String: Any] = ["items": items.map(\.json)]
+        if !efforts.isEmpty { out["efforts"] = efforts }
+        return out
+    }
+
+    init(items: [RemoteModelItem] = [], efforts: [String] = []) {
+        self.items = items
+        self.efforts = efforts
+    }
+
+    init(wire o: [String: Any]) {
+        items = (o["items"] as? [[String: Any]] ?? []).prefix(40).compactMap(RemoteModelItem.init(wire:))
+        for case let level as String in (o["efforts"] as? [Any] ?? []).prefix(12) where RemoteModels.isEffort(level) && !efforts.contains(level) { efforts.append(level) }
+    }
+}
+
 /// Какая модель у вкладки Claude Code и Codex и какой командой ее сменить.
 enum RemoteModels {
     // MARK: Claude Code
@@ -80,8 +102,29 @@ enum RemoteModels {
         }
     }
 
+    /// Вывод /effort после смены: "Set effort level to high (saved as your default for new sessions): …".
+    static func claudeEffortLine(_ raw: Data) -> String? {
+        guard TranscriptBytes.contains(raw, "Set effort level to"),
+              let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any], o["isSidechain"] as? Bool != true,
+              ["user", "system"].contains(o["type"] as? String),
+              let text = ((o["message"] as? [String: Any])?["content"] ?? o["content"]) as? String,
+              let m = text.prefixMatch(of: #/<local-command-stdout>Set effort level to ([a-z]+)\b/#) else { return nil }
+        return String(m.1)
+    }
+
+    /// Модель по переписке с конца. Усилие, выбранное после последнего ответа, новее того, что записано в ответе.
+    static func claude(in path: String) -> RemoteModel? {
+        var effort: String?
+        return SessionContext.lastMatch(in: path, limit: 4 << 20) { raw -> RemoteModel? in
+            if effort == nil, let set = claudeEffortLine(raw) { effort = set }
+            guard var model = claudeLine(raw) else { return nil }
+            model.effort = effort ?? model.effort
+            return model
+        }
+    }
+
     static func claude(_ sessionId: String?, home: String = LoginEnvironment.claudeHome) -> RemoteModel? {
-        if let path = sessionId.flatMap(SessionContext.file), let found = SessionContext.lastMatch(in: path, limit: 4 << 20, claudeLine) { return found }
+        if let found = sessionId.flatMap(SessionContext.file).flatMap(claude(in:)) { return found }
         // в новой сессии ответов еще нет: модель по умолчанию из настроек, если ее выбирали
         let file = (home as NSString).appendingPathComponent("settings.json")
         let settings = FileManager.default.contents(atPath: file).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -157,6 +200,43 @@ enum RemoteModels {
         if let shown = codexFooter(screen, models) { return shown }
         guard let path = threadId.flatMap(SessionContext.codexFile) else { return nil }
         return SessionContext.lastMatch(in: path, limit: 4 << 20) { codexLine($0, models) }
+    }
+
+    // MARK: Усилие
+
+    /// Уровень уходит в командную строку агента.
+    static func isEffort(_ s: String) -> Bool { s.wholeMatch(of: #/[a-z]{1,16}/#) != nil }
+
+    /// Уровни /effort у модели по таблице из документации Claude Code (model-config). Без версии ("Opus" из настроек)
+    /// или пока модель неизвестна, все: лишний уровень Claude Code сам опустит до ближайшего.
+    static func claudeEfforts(_ name: String?) -> [String] {
+        let all = ["low", "medium", "high", "xhigh", "max"]
+        guard let name, !claude.contains(where: { $0.name == name }) else { return all }
+        guard let m = name.wholeMatch(of: #/(Fable|Opus|Sonnet|Haiku) (\d+)(?:\.(\d+))?/#), let major = Int(m.2) else { return [] }
+        let version = (major, m.3.flatMap { Int($0) } ?? 0)
+        switch m.1 {
+        case "Fable": return all
+        case "Haiku": return version >= (5, 5) ? all : []
+        default:
+            if version == (4, 6) { return all.filter { $0 != "xhigh" } }
+            return version >= (m.1 == "Opus" ? (4, 7) : (5, 0)) ? all : []
+        }
+    }
+
+    static func efforts(agent: String, now: RemoteModel?, codex: [CodexModel]) -> [String] {
+        switch agent {
+        case "claude": claudeEfforts(now?.name)
+        case "codex": codex.first { $0.name == now?.name }?.efforts.filter(isEffort) ?? []
+        default: []
+        }
+    }
+
+    /// Команда, которая меняет только усилие. nil: такого уровня у нынешней модели нет.
+    static func effortCommand(agent: String, effort: String, now: CodexNow?, claude: RemoteModel?, codex: [CodexModel]) -> String? {
+        guard efforts(agent: agent, now: agent == "claude" ? claude : now?.model, codex: codex).contains(effort) else { return nil }
+        if agent == "claude" { return "/effort " + effort }
+        guard let now, let model = codex.first(where: { $0.name == now.model.name }) else { return nil }
+        return command(agent: agent, id: model.slug, now: CodexNow(model: RemoteModel(name: model.name, effort: effort), fast: now.fast), codex: codex)
     }
 
     // MARK: Смена

@@ -175,6 +175,7 @@ enum RemoteRefusal: String, Error {
     /// Ori Code с телефона без модели: ни своей в запросе, ни модели по умолчанию на Mac. Ori взял бы
     /// openrouter/auto, где модель под каждый запрос выбирает OpenRouter.
     case noModel = "no-model"
+    case noEffort = "no-effort"
 }
 
 /// Сохраненная сессия проекта для «Продолжить» в листе новой сессии на телефоне (`sessions`), как последние
@@ -365,7 +366,9 @@ protocol RemoteTabSource: AnyObject {
     /// Забранное из очереди некому отдать: вернуть в поле вкладки, не отправляя.
     func remoteQueueBack(_ id: String, text: String)
     /// Модели, на которые можно перевести вкладку Claude Code или Codex, с отметкой у текущей.
-    func remoteModels(_ id: String) -> Result<[RemoteModelItem], RemoteRefusal>
+    func remoteModels(_ id: String) -> Result<RemoteModelList, RemoteRefusal>
+    /// Сменить усилие, модель остается.
+    func remoteEffortSet(_ id: String, effort: String) -> RemoteRefusal?
     /// Сменить модель вкладки командой /model в поле агента.
     func remoteModelSet(_ id: String, model: String) -> RemoteRefusal?
     /// Экран проекта: git, бэклог, параллельные задачи.
@@ -401,7 +404,8 @@ extension RemoteTabSource {
     func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal? { .noTab }
     func remoteQueueEdit(_ id: String, done: @escaping @MainActor (Result<String, RemoteRefusal>) -> Void) -> RemoteRefusal? { .noTab }
     func remoteQueueBack(_ id: String, text: String) {}
-    func remoteModels(_ id: String) -> Result<[RemoteModelItem], RemoteRefusal> { .failure(.noTab) }
+    func remoteModels(_ id: String) -> Result<RemoteModelList, RemoteRefusal> { .failure(.noTab) }
+    func remoteEffortSet(_ id: String, effort: String) -> RemoteRefusal? { .noTab }
     func remoteModelSet(_ id: String, model: String) -> RemoteRefusal? { .noTab }
     func remoteProject(_ id: String) async -> Result<RemoteProjectInfo, RemoteRefusal> { .failure(.noProject) }
     func remoteChanges(project: String?, tab: String?) async -> Result<RemoteChanges, RemoteRefusal> { .failure(.noProject) }
@@ -1395,14 +1399,15 @@ extension Workspace: RemoteTabSource {
         t.view.terminalContentSnapshot(region: .viewport).map { RemoteInput.screenLines($0.rows) } ?? []
     }
 
-    func remoteModels(_ id: String) -> Result<[RemoteModelItem], RemoteRefusal> {
+    func remoteModels(_ id: String) -> Result<RemoteModelList, RemoteRefusal> {
         switch agentTab(id) {
         case .failure(let r): return .failure(r)
         case .success(let t):
             let agent = RouteTarget(t.spec.agent).rawValue
             guard agent == "claude" || agent == "codex" else { return .failure(.badAgent) }
-            return .success(RemoteModels.items(agent: agent, now: remoteModel(t, agent: agent, lines: viewportLines(t)),
-                                               codex: agent == "codex" ? RemoteModels.codexCatalog() : []))
+            let now = remoteModel(t, agent: agent, lines: viewportLines(t)), codex = agent == "codex" ? RemoteModels.codexCatalog() : []
+            return .success(RemoteModelList(items: RemoteModels.items(agent: agent, now: now, codex: codex),
+                                            efforts: RemoteModels.efforts(agent: agent, now: now, codex: codex)))
         }
     }
 
@@ -1415,12 +1420,34 @@ extension Workspace: RemoteTabSource {
             let codex = agent == "codex" ? RemoteModels.codexCatalog() : []
             let now = agent == "codex" ? RemoteModels.codex(t.sessionId, screen: viewportLines(t), models: codex) : nil
             guard let command = RemoteModels.command(agent: agent, id: model, now: now, codex: codex) else { return .noModel }
-            // после чужого текста в поле команда стала бы частью запроса
-            if remoteScreen(id, from: nil, to: nil)?.draft != nil { return .draft }
-            if let r = remoteSend(id, text: command, now: false) { return r }
-            RemoteModels.changed(id + "/" + (t.sessionId ?? ""))
-            return nil
+            return modelCommand(command, t)
         }
+    }
+
+    func remoteEffortSet(_ id: String, effort: String) -> RemoteRefusal? {
+        switch agentTab(id) {
+        case .failure(let r): return r
+        case .success(let t):
+            let agent = RouteTarget(t.spec.agent).rawValue
+            guard agent == "claude" || agent == "codex" else { return .badAgent }
+            let codex = agent == "codex" ? RemoteModels.codexCatalog() : []
+            let command = RemoteModels.effortCommand(
+                agent: agent, effort: effort,
+                now: agent == "codex" ? RemoteModels.codex(t.sessionId, screen: viewportLines(t), models: codex) : nil,
+                claude: agent == "claude" ? remoteModel(t, agent: agent, lines: []) : nil, codex: codex)
+            guard let command else { return .noEffort }
+            return modelCommand(command, t)
+        }
+    }
+
+    /// Ввести /model или /effort в поле агента.
+    private func modelCommand(_ command: String, _ t: TerminalTab) -> RemoteRefusal? {
+        let id = t.id.uuidString
+        // после чужого текста в поле команда стала бы частью запроса
+        if remoteScreen(id, from: nil, to: nil)?.draft != nil { return .draft }
+        if let r = remoteSend(id, text: command, now: false) { return r }
+        RemoteModels.changed(id + "/" + (t.sessionId ?? ""))
+        return nil
     }
 
     func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal? {

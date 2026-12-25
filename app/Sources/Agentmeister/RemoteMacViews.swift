@@ -23,6 +23,7 @@ enum RemoteMacText {
         case "bad-agent": l.t("Такого агента на том Mac нет", "That agent isn't on the other Mac")
         case "route": l.t("Этот маршрут на том Mac недоступен, выбери другой", "That route isn't available on the other Mac, pick another one")
         case "no-model": l.t("На том Mac не выбрана модель для Ori", "No Ori model is chosen on the other Mac")
+        case "no-effort": l.t("У этой модели нет такого уровня усилия", "This model has no such effort level")
         case "no-key": l.t("На том Mac нет ключа для перевода", "The other Mac has no translation key")
         case "web-off": l.t("На том Mac выключен браузер для телефона и другого Mac. Включи его там: Настройки → Удаленный доступ",
                             "The browser for the phone and another Mac is off on that Mac. Turn it on there: Settings → Remote access")
