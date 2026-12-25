@@ -97,8 +97,26 @@ enum ChromeProfile {
         var proxyPort: Int?
         var zone: String?
         var language: String?
+        /// Процесс запущен с ключом WebRTC, который понимает Chrome 159. В записи прежних версий его нет: такой
+        /// профиль надо перезапустить, иначе WebRTC в нем так и идет мимо proxy.
+        var webRTC: Bool? = nil
 
         var isPlain: Bool { proxyPort == nil && zone == nil && language == nil }
+
+        /// С чем профиль надо запускать сейчас.
+        static func wanted(proxyPort: Int?, identity: BrowserIdentity) -> Launch {
+            Launch(proxyPort: proxyPort, zone: identity.zone, language: identity.language,
+                   webRTC: proxyPort == nil ? nil : true)
+        }
+
+        var proxyArguments: [String] {
+            guard let proxyPort else { return [] }
+            // WebRTC иначе шлет UDP напрямую, мимо proxy, и сайт видит настоящий IP. Chrome 159 читает ключ без
+            // force-, браузеры на Chromium постарше с ним. Незнакомый ключ они пропускают молча
+            return ["--proxy-server=http://127.0.0.1:\(proxyPort)",
+                    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+                    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+        }
     }
 
     /// Файл в папке профиля, куда пишется Launch при каждом запуске процесса профиля.
@@ -199,7 +217,7 @@ enum ChromeProfile {
     /// Открыть профиль: если он уже запущен с другими proxy, поясом или языком, сначала спросить про перезапуск.
     private static func launchChecked(_ app: URL, link: URL?, path: String, proxyPort: Int?, identity: BrowserIdentity,
                                       clean: Bool) {
-        let want = Launch(proxyPort: proxyPort, zone: identity.zone, language: identity.language)
+        let want = Launch.wanted(proxyPort: proxyPort, identity: identity)
         func outdated() -> (pid: pid_t, had: Launch?)? {
             guard let pid = runningPid(path) else { return nil }
             let had = (try? Data(contentsOf: URL(fileURLWithPath: stampPath(path)))).flatMap { try? JSONDecoder().decode(Launch.self, from: $0) }
@@ -249,6 +267,7 @@ enum ChromeProfile {
         var parts = [want.proxyPort.map { "proxy 127.0.0.1:\($0)" } ?? l.t("напрямую", "direct")]
         if let zone = want.zone { parts.append(zone) }
         if let language = want.language { parts.append(language) }
+        if want.webRTC == true { parts.append(l.t("WebRTC только через proxy", "WebRTC only through the proxy")) }
         return parts.joined(separator: ", ")
     }
 
@@ -269,11 +288,7 @@ enum ChromeProfile {
         touched[path] = Date()
         var args = ["--user-data-dir=" + path,
                     "--no-first-run", "--no-default-browser-check"]
-        if let proxyPort = want.proxyPort {
-            args.append("--proxy-server=http://127.0.0.1:\(proxyPort)")
-            // WebRTC иначе шлет UDP напрямую, мимо proxy, и сайт видит настоящий IP
-            args.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
-        }
+        args += want.proxyArguments
         // --accept-lang задает и Accept-Language, и navigator.language(s). --lang на macOS Chrome не берет, а
         // -AppleLanguages он принимает за адрес и открывает вкладку "(en-us)"
         if let languages = identity.languageList {

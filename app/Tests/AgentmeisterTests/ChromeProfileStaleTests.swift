@@ -13,6 +13,20 @@ import Testing
     #expect(!ChromeProfile.stale(had: nil, want: Launch()))
 }
 
+@MainActor @Test func webRTCStaysBehindTheProxyInTheChromeProfile() throws {
+    let want = ChromeProfile.Launch.wanted(proxyPort: 17891, identity: BrowserIdentity(zone: "Asia/Almaty", language: "kk-KZ"))
+    #expect(want.proxyArguments.contains("--proxy-server=http://127.0.0.1:17891"))
+    // Chrome 159 читает только этот ключ, с force- он его пропускает
+    #expect(want.proxyArguments.contains("--webrtc-ip-handling-policy=disable_non_proxied_udp"))
+    // профиль запущен прежней версией с теми же proxy, поясом и языком, но WebRTC в нем открыт
+    let old = try JSONDecoder().decode(ChromeProfile.Launch.self,
+                                       from: Data(#"{"language":"kk-KZ","zone":"Asia/Almaty","proxyPort":17891}"#.utf8))
+    #expect(ChromeProfile.stale(had: old, want: want))
+    #expect(!ChromeProfile.stale(had: want, want: want))
+    let direct = ChromeProfile.Launch.wanted(proxyPort: nil, identity: BrowserIdentity())
+    #expect(direct.proxyArguments.isEmpty && direct.isPlain && direct.webRTC == nil)
+}
+
 @MainActor @Test func runningPidComesFromTheSingletonLock() throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
     try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
