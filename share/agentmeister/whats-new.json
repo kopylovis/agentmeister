@@ -1,5 +1,24 @@
 [
  {
+  "version": "1.88.1",
+  "date": "2026-12-25",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь при управлении другим Mac строка обновления не висит на «Скачивается»: она говорит, что загрузка сорвалась или что версию надо поставить на том Mac.",
+      "en": "Now the update row for another Mac no longer hangs on “Downloading”: it says when the check failed or when the version has to be installed on that Mac."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.88.0",
   "date": "2026-12-24",
   "groups": [
