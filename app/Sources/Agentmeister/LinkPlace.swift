@@ -297,25 +297,21 @@ enum ChromeProfile {
         let args = BrowserCheck.command(app: app.path, profile: path, switches: switches(want, identity))
         Task {
             let check: BrowserCheck? = await Backend.json(args)
-            guard let refused = check?.refusal else {
+            guard let stop = BrowserCheck.stop(check) else {
                 start(app, link: link, dir: path, want: want, identity: identity, clean: clean)
                 return
             }
-            Question.later { askRefused(refused) }
+            Question.later { ask(stop) }
         }
 
-        func askRefused(_ refused: [String]) {
+        func ask(_ stop: BrowserCheck.Stop) {
             let l = L(ProxyBrowser.shared.lang)
             let alert = NSAlert()
-            alert.messageText = l.t("\(name) не принял настройки: \(BrowserCheck.words(refused, l))",
-                                    "\(name) didn't accept the settings: \(BrowserCheck.words(refused, l))")
-            alert.informativeText = l.t(
-                "Скорее всего, браузер обновился и понимает их по-другому. В отдельном профиле сайт может увидеть настоящие данные этого Mac. Окно Agentmeister идет тем же маршрутом и от этих настроек не зависит.",
-                "The browser was probably updated and reads them differently now. In the separate profile a site may see this Mac's real data. The Agentmeister window takes the same route and doesn't depend on these settings.")
+            alert.messageText = stop.title(name, l)
+            alert.informativeText = stop.text(l)
             alert.addButton(withTitle: l.t("Открыть в окне Agentmeister", "Open in the Agentmeister window"))
             alert.addButton(withTitle: l.cancel)
-            // без proxy страница ушла бы напрямую: так не открываем и по просьбе
-            if !refused.contains("proxy") { alert.addButton(withTitle: l.t("Открыть профиль как есть", "Open the profile as is")) }
+            if stop.canOpenAsIs { alert.addButton(withTitle: l.t("Открыть профиль как есть", "Open the profile as is")) }
             switch alert.runModal() {
             case .alertFirstButtonReturn:
                 ProxyBrowser.shared.open(link, port: want.proxyPort, via: vias[path], offered: true)

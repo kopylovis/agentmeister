@@ -27,10 +27,48 @@ struct BrowserCheck: Decodable, Equatable {
         ["browser-check", "--json", "--profile", profile, "--app", app, "--"] + switches
     }
 
-    /// Nil: открывать как обычно. Команда не ответила или проверить не вышло: это не отказ от ключей.
-    var refusal: [String]? {
-        guard status == "rejected", let rejected, !rejected.isEmpty else { return nil }
-        return rejected
+    /// Почему профиль нельзя открыть молча.
+    enum Stop: Equatable {
+        case refused([String])
+        /// Проверка сорвалась: браузер не ответил или agentmeister не запустился. Принял ли он ключи, неизвестно.
+        case unchecked
+
+        /// Без proxy страница ушла бы напрямую: так профиль не открываем и по просьбе.
+        var canOpenAsIs: Bool {
+            if case .refused(let keys) = self { return !keys.contains("proxy") }
+            return true
+        }
+
+        func title(_ name: String, _ l: L) -> String {
+            switch self {
+            case .refused(let keys):
+                return l.t("\(name) не принял настройки: \(BrowserCheck.words(keys, l))",
+                           "\(name) didn't accept the settings: \(BrowserCheck.words(keys, l))")
+            case .unchecked:
+                return l.t("Не вышло проверить настройки \(name)", "Couldn't check the settings of \(name)")
+            }
+        }
+
+        func text(_ l: L) -> String {
+            let window = l.t(" Окно Agentmeister идет тем же маршрутом и от этих настроек не зависит.",
+                             " The Agentmeister window takes the same route and doesn't depend on these settings.")
+            switch self {
+            case .refused:
+                return l.t("Скорее всего, браузер обновился и понимает их по-другому. В отдельном профиле сайт может увидеть настоящие данные этого Mac.",
+                           "The browser was probably updated and reads them differently now. In the separate profile a site may see this Mac's real data.") + window
+            case .unchecked:
+                return l.t("Принял ли браузер proxy, запрет WebRTC и язык, неизвестно. Если нет, сайт увидит настоящий IP этого Mac. При следующем запуске профиля проверка повторится.",
+                           "It's unknown whether the browser accepted the proxy, the WebRTC block and the language. If it didn't, a site sees this Mac's real IP. The check runs again the next time the profile starts.") + window
+            }
+        }
+    }
+
+    /// Nil: ключи приняты, открывать.
+    static func stop(_ check: BrowserCheck?) -> Stop? {
+        guard let check else { return .unchecked }
+        if check.status == "ok" { return nil }
+        guard check.status == "rejected", let rejected = check.rejected, !rejected.isEmpty else { return .unchecked }
+        return .refused(rejected)
     }
 }
 
@@ -135,8 +173,8 @@ struct BrowserPane: View {
 
     @ViewBuilder private var checkRow: some View {
         SettingsRow(l.t("Проверка настроек профиля", "Profile settings check"),
-                    l.t("После обновления браузера приложение проверяет, что он принял proxy, запрет WebRTC мимо proxy и язык. Если нет, профиль не откроется без вопроса.",
-                        "After the browser updates, the app checks that it accepted the proxy, the block on WebRTC outside the proxy and the language. If not, the profile won't open without asking."),
+                    l.t("После обновления браузера приложение проверяет, что он принял proxy, запрет WebRTC мимо proxy и язык. Если нет или проверить не вышло, профиль не откроется без вопроса.",
+                        "After the browser updates, the app checks that it accepted the proxy, the block on WebRTC outside the proxy and the language. If not, or if the check fails, the profile won't open without asking."),
                     titleFont: .system(size: 13)) {
             // проверять нечего, пока профиль не открывали: ключи и маршрут берутся из последнего запуска
             if check != nil {
@@ -180,8 +218,8 @@ struct BrowserPane: View {
                         "\(who) didn't accept: \(BrowserCheck.words(check.rejected ?? [], l)). Open pages in the Agentmeister window."),
                     "exclamationmark.shield", Ink.red)
         default:
-            return (l.t("Проверить \(who) не вышло. Профиль открывается, но приняты ли настройки, неизвестно.",
-                        "Couldn't check \(who). The profile opens, but whether it accepted the settings is unknown."), "exclamationmark.shield", Ink.amber)
+            return (l.t("Проверить \(who) не вышло. Перед запуском профиля приложение проверит снова и спросит, если опять не выйдет.",
+                        "Couldn't check \(who). Before the profile starts the app checks again and asks if that fails too."), "exclamationmark.shield", Ink.amber)
         }
     }
 }
