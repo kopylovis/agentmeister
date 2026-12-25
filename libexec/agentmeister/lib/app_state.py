@@ -1001,6 +1001,7 @@ def settings():
     part("hostRun", host_run)
     part("modesInfo", modes_info)
     part("proxy", proxy_settings)
+    part("browser", lambda: __import__("browser_check").state())
     part("modes", modes)
     part("claude", lambda: agent_info("claude"))
     part("codex", lambda: agent_info("codex"))

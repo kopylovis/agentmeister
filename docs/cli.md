@@ -58,6 +58,7 @@ agentmeister lid            stay awake with the lid closed; setup, remove
 agentmeister proxy          status; setup, add, list, test, update, restart, remove, run
 agentmeister host-run <name>  a listed command outside the proxy sandbox; log [name] shows recent runs, stop <name> stops one
 agentmeister browse [url]   Agentmeister browser through the proxy, --via <sub>, --chrome (browse -h)
+agentmeister browser-check  check that Chrome accepted the proxy, WebRTC and language flags
 
 # Phone
 agentmeister remote         remote access from the phone: relay, token, on|off, rename, forget

@@ -409,7 +409,8 @@ Pages the agent opens and links clicked in a tab go through that tab's subscript
 browser window and Chrome profile. The profiles keep their sign-ins in
 `~/Library/Application Support/Agentmeister/Browser`, out of `~/.cache` that cleaners empty. Instead of Chrome the
 separate profile can be Brave, Edge, Vivaldi, Chromium or Yandex Browser. With more than one installed, Settings ›
-Proxy and host-run › Proxy browser lets you pick.
+Browser lets you pick. The other browser options are there too: where links from a tab open, whether the agent's pages
+go through the proxy, and the route of a window opened without a link.
 
 Signing in to Claude Code or Codex from Settings opens in the same profile. You pick the route in the dialog, and if
 you're already signed in to Google or claude.ai there, you don't have to do it again. To use another account, tick
@@ -447,6 +448,20 @@ different `navigator.language` would stand out.
 Like `--proxy-server`, Chrome flags apply to a new profile process. If the profile is already running with another
 proxy, zone or language (or was started by an older version), the app asks whether to restart it before opening the
 link.
+
+### Checking the Chrome flags
+
+Chrome silently skips a flag it doesn't know, and a browser update can rename one. That happened to the flag that keeps
+WebRTC behind the proxy, and sites saw another IP. So before the first launch of the proxied profile on each new browser
+version the app checks the flags. It starts the browser invisibly for a second with an empty temporary profile and reads
+from `chrome://prefs-internals` whether the proxy, the WebRTC block and the language took effect.
+
+If one didn't, the app says which and offers the Agentmeister window on the same route. Without a working proxy flag the
+profile doesn't open at all. If the check itself fails, the profile opens as usual and the check runs again a day later.
+The result is in Settings › Browser and `agentmeister doctor`, and `agentmeister browser-check` repeats it.
+
+The WebRTC block is also written into the settings of the profile itself, so it doesn't depend on the flag's name. The
+check shows what the browser turned on, not what it does on a page. For that open the WebRTC test on browserleaks.com.
 
 ## Antigravity
 

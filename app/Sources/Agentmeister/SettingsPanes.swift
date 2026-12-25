@@ -1654,7 +1654,7 @@ struct DoctorPane: View {
         case "codex": return .codex
         case "agy": return .agy
         case "ori": return .ori
-        case "proxy", "shield", "hostrun": return .network
+        case "proxy", "shield", "hostrun", "browser": return .network
         case "notify", "lid", "modes", "skills": return .mac
         default: return .claude
         }

@@ -3,7 +3,7 @@ import Quartz
 import SwiftTerm
 import UniformTypeIdentifiers
 
-/// Настройки встроенного браузера. Хранятся в UserDefaults, переключаются в Настройки → Proxy.
+/// Настройки встроенного браузера. Хранятся в UserDefaults, переключаются в Настройки → Браузер.
 enum BrowserSettings {
     static let forAgentKey = "browserForAgent"
     static let linkPlaceKey = "browserLinkPlace"

@@ -266,6 +266,8 @@ struct SettingsData: Decodable {
     let codex: Agent?
     let agy: Agent?
     var ori: Agent? = nil
+    /// Проверки ключей профиля по браузерам. Nil в старом ответе.
+    var browser: [BrowserCheck]? = nil
     let errors: [String: String]?
 }
 
@@ -288,16 +290,17 @@ extension Backend {
 
 /// Разделы окна настроек в порядке макета. General добавлен сверху: язык и вид.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, proxy, modes, notify, remote, terminal, agents, skills, shortcuts, usage, doctor
+    case general, proxy, browser, modes, notify, remote, terminal, agents, skills, shortcuts, usage, doctor
     var id: String { rawValue }
 
     /// Группы в списке разделов: приложение, агенты и их маршрут, связь, сведения.
-    static let groups: [[SettingsSection]] = [[.general, .terminal, .shortcuts], [.agents, .skills, .proxy, .modes], [.notify, .remote], [.usage, .doctor]]
+    static let groups: [[SettingsSection]] = [[.general, .terminal, .shortcuts], [.agents, .skills, .proxy, .browser, .modes], [.notify, .remote], [.usage, .doctor]]
 
     func title(_ l: L) -> String {
         switch self {
         case .general: return l.t("Основные", "General")
         case .proxy: return l.t("Proxy и host-run", "Proxy and host-run")
+        case .browser: return l.t("Браузер", "Browser")
         case .modes: return l.t("Режимы", "Modes")
         case .notify: return l.t("Уведомления", "Notifications")
         case .remote: return l.t("Удаленный доступ", "Remote access")
@@ -365,10 +368,11 @@ struct SettingsView: View {
             ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if failed, data == nil, [.proxy, .modes, .notify, .remote, .agents].contains(current) { unread } else {
+                    if failed, data == nil, [.proxy, .browser, .modes, .notify, .remote, .agents].contains(current) { unread } else {
                     switch current {
                     case .general: GeneralPane()
                     case .proxy: ProxyHostRunPane(data: data, reload: reload)
+                    case .browser: BrowserPane(data: data, reload: reload)
                     case .modes: ModesPane(data: data, reload: reload)
                     case .notify: NotifyPane(data: data, reload: reload)
                     case .remote: RemotePane(data: data, reload: reload)
@@ -1267,9 +1271,6 @@ struct ProxyHostRunPane: View {
     @EnvironmentObject var workspace: Workspace
     let data: SettingsData?
     let reload: () async -> Void
-    @AppStorage(BrowserSettings.forAgentKey) private var browserForAgent = true
-    @AppStorage(BrowserSettings.linkPlaceKey) private var linkPlace = BrowserSettings.linkPlace.rawValue
-    @AppStorage(ChromeProfile.key) private var chromium = ""
     @State private var confirmRemove = false
     @State private var settingUp = false
     @State private var adding = false
@@ -1381,43 +1382,6 @@ struct ProxyHostRunPane: View {
                     Text(l.t("Подписка и конфиг mihomo удалятся. Сессии через proxy перестанут запускаться, пока proxy не настроен снова.",
                              "The subscription and the mihomo config go away. Proxied sessions won't start until the proxy is set up again."))
                 }
-            }
-            GlassSection(spacing: 10) {
-                SettingsHeading(l.t("Браузер через proxy", "Proxy browser"))
-                SettingsRow(l.t("Страницы от агента через proxy", "Pages the agent opens go through the proxy"),
-                            titleFont: .system(size: 13)) {
-                    Toggle(l.t("Страницы от агента через proxy", "Pages the agent opens go through the proxy"), isOn: $browserForAgent)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                }
-                SettingsRow(l.t("Ссылки по клику из вкладки", "Links you click in a tab"), titleFont: .system(size: 13)) {
-                    Picker(l.t("Ссылки по клику из вкладки", "Links you click in a tab"), selection: $linkPlace) {
-                        Text(l.t("Спрашивать", "Ask")).tag(LinkPlace.ask.rawValue)
-                        Text(l.t("Окно Agentmeister", "Agentmeister window")).tag(LinkPlace.builtin.rawValue)
-                        if ChromeProfile.app != nil {
-                            Text(l.t("Отдельный профиль \(ChromeProfile.name)", "Separate \(ChromeProfile.name) profile")).tag(LinkPlace.chrome.rawValue)
-                        }
-                        Text(l.t("Браузер по умолчанию", "Default browser")).tag(LinkPlace.system.rawValue)
-                    }
-                    .labelsHidden()
-                    // запомненный Chrome без Chrome: в списке его нет, ссылка все равно спросит
-                    .onAppear { if linkPlace == LinkPlace.chrome.rawValue && ChromeProfile.app == nil { linkPlace = LinkPlace.ask.rawValue } }
-                }
-                if ChromeProfile.installed.count > 1 {
-                    SettingsRow(l.t("Браузер для отдельного профиля", "Browser for the separate profile"),
-                                l.t("Тот, что откроет вход и ссылки через proxy, с профилем на каждый маршрут.",
-                                    "The one that opens sign-in and links through the proxy, with a profile per route."),
-                                titleFont: .system(size: 13)) {
-                        Picker(l.t("Браузер для отдельного профиля", "Browser for the separate profile"), selection: $chromium) {
-                            ForEach(ChromeProfile.installed, id: \.id) { Text($0.name).tag($0.id) }
-                        }
-                        .labelsHidden()
-                        .frame(width: 160)
-                        .onAppear { if !ChromeProfile.installed.contains(where: { $0.id == chromium }) { chromium = ChromeProfile.chosen?.id ?? "" } }
-                    }
-                }
-                Note(text: l.t("Страницы, которые агент во вкладке через proxy открывает сам (артефакты, OAuth для MCP), идут через тот же mihomo: в отдельный профиль, если он выбран для ссылок, иначе во встроенный браузер. У входа в агента свое окно и свой выбор. Если mihomo не запущен, браузер ничего не грузит. Ссылку, по которой кликнули во вкладке через proxy, приложение открывает там, где выбрано, или спрашивает. В вопросе можно запомнить выбор.",
-                               "Pages a proxied tab opens by itself (artifacts, MCP OAuth) go through the same mihomo: to the separate profile if you picked it for links, otherwise to the built-in browser. Agent sign-in has its own window and its own choice. With mihomo stopped the browser loads nothing. A link you click in a proxied tab opens where you picked, or the app asks. The question can remember your choice."))
             }
         } else {
             ProgressView()
@@ -2484,7 +2448,6 @@ private struct TargetRoutes: View {
     private var backend: Backend { Backend.main! }
     let proxy: SettingsData.Proxy
     let reload: () async -> Void
-    @State private var saving: RouteTarget?
 
     var body: some View {
         let l = L(settings.state.lang)
@@ -2503,36 +2466,15 @@ private struct TargetRoutes: View {
     }
 
     private func tile(_ target: RouteTarget, _ l: L) -> some View {
-        let own = proxy.routes?[target.rawValue]
-        let subs = proxy.subscriptions ?? []
-        let cascade = subs.filter { $0.inCascade != false }.map(\.name)
-        let common = RouteLook.of(commonChoice, l, subscriptions: subs, cascade: cascade)
-        let look = own.map { RouteLook.of($0, l, subscriptions: subs, cascade: cascade) }
-            ?? RouteLook(text: l.t("Как у всех", "Default"), kind: .inherit)
-        var options: [(String, String)?] = [("default", l.t("Как у всех: ", "Default: ") + common.text.lowercased()), nil,
-                                            ("vps", cascade.count > 1 ? l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", ")
-                                                                      : l.t("Через proxy", "Via proxy"))]
-        if subs.count > 1 {
-            for s in subs { options.append(RouteLook.only(s, l)) }
-        }
-        options += [("direct", l.directly), nil, ("ask", l.t("Спрашивать каждый раз", "Ask every time"))]
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             icon(target)
             VStack(alignment: .leading, spacing: 2) {
                 Text(target.title(l)).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.text)
-                Text(own == nil ? common.text : l.t("свой маршрут", "its own route"))
+                Text(proxy.routes?[target.rawValue] == nil ? TargetRouteMenu.common(proxy, l).text : l.t("свой маршрут", "its own route"))
                     .font(.system(size: 11)).foregroundStyle(Ink.muted).lineLimit(1)
             }
             Spacer(minLength: 8)
-            RouteMenu(look: look, options: options, selection: own ?? "default", busy: saving == target) { value in
-                saving = target
-                Task {
-                    _ = await backend.perform(["proxy", "remember", value, "--agent", target.rawValue])
-                    await reload()
-                    saving = nil
-                }
-            }
-            .accessibilityLabel(l.t("Маршрут: ", "Route: ") + target.title(l))
+            TargetRouteMenu(target: target, proxy: proxy, reload: reload)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2553,13 +2495,52 @@ private struct TargetRoutes: View {
                 .background(Circle().fill(Ink.tealDot.opacity(0.16)))
         }
     }
+}
 
-    private var commonChoice: String {
-        switch proxy.defaultRoute {
-        case "direct": return "direct"
-        case "ask": return "ask"
-        default: return proxy.defaultSubscription.map { "vps:" + $0 } ?? "vps"
+/// Чип с меню маршрута агента, терминала или браузера: в плитке раздела Proxy и в разделе "Браузер".
+struct TargetRouteMenu: View {
+    @EnvironmentObject var settings: SettingsState
+    private var backend: Backend { Backend.main! }
+    let target: RouteTarget
+    let proxy: SettingsData.Proxy
+    let reload: () async -> Void
+    @State private var saving = false
+
+    /// Маршрут новых сессий, которым идут все, у кого нет своего.
+    static func common(_ proxy: SettingsData.Proxy, _ l: L) -> RouteLook {
+        let subs = proxy.subscriptions ?? []
+        let choice = switch proxy.defaultRoute {
+        case "direct": "direct"
+        case "ask": "ask"
+        default: proxy.defaultSubscription.map { "vps:" + $0 } ?? "vps"
         }
+        return RouteLook.of(choice, l, subscriptions: subs, cascade: subs.filter { $0.inCascade != false }.map(\.name))
+    }
+
+    var body: some View {
+        let l = L(settings.state.lang)
+        let own = proxy.routes?[target.rawValue]
+        let subs = proxy.subscriptions ?? []
+        let cascade = subs.filter { $0.inCascade != false }.map(\.name)
+        let common = Self.common(proxy, l)
+        let look = own.map { RouteLook.of($0, l, subscriptions: subs, cascade: cascade) }
+            ?? RouteLook(text: l.t("Как у всех", "Default"), kind: .inherit)
+        var options: [(String, String)?] = [("default", l.t("Как у всех: ", "Default: ") + common.text.lowercased()), nil,
+                                            ("vps", cascade.count > 1 ? l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", ")
+                                                                      : l.t("Через proxy", "Via proxy"))]
+        if subs.count > 1 {
+            for s in subs { options.append(RouteLook.only(s, l)) }
+        }
+        options += [("direct", l.directly), nil, ("ask", l.t("Спрашивать каждый раз", "Ask every time"))]
+        return RouteMenu(look: look, options: options, selection: own ?? "default", busy: saving) { value in
+            saving = true
+            Task {
+                _ = await backend.perform(["proxy", "remember", value, "--agent", target.rawValue])
+                await reload()
+                saving = false
+            }
+        }
+        .accessibilityLabel(l.t("Маршрут: ", "Route: ") + target.title(l))
     }
 }
 
