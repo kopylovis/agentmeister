@@ -1,5 +1,49 @@
 [
  {
+  "version": "1.90.0",
+  "date": "2026-12-25",
+  "groups": [
+   {
+    "icon": "globe",
+    "title": {
+     "ru": "Браузер",
+     "en": "Browser"
+    },
+    "items": [
+     {
+      "ru": "Теперь у браузера свой раздел в Настройках: ссылки из вкладок, страницы агента, маршрут нового окна и браузер для отдельного профиля. Раньше это было в «Proxy и host-run».",
+      "en": "Now the browser has its own section in Settings: links from tabs, the agent's pages, the route of a new window and the browser for the separate profile. It used to be in Proxy and host-run."
+     },
+     {
+      "ru": "Теперь WebRTC в профиле Chrome снова не выдает сайтам IP мимо proxy: Chrome 159 перестал понимать прежнюю настройку.",
+      "en": "Now WebRTC in the Chrome profile stays behind the proxy again: Chrome 159 had stopped understanding the old setting, and sites could see another IP."
+     },
+     {
+      "ru": "Теперь после обновления Chrome приложение проверяет, что он принял proxy, запрет WebRTC и язык, и спрашивает, если нет или проверить не вышло.",
+      "en": "Now after a Chrome update the app checks that it accepted the proxy, the WebRTC block and the language, and asks you if not or if the check fails."
+     }
+    ]
+   },
+   {
+    "icon": "shield",
+    "title": {
+     "ru": "Proxy",
+     "en": "Proxy"
+    },
+    "items": [
+     {
+      "ru": "Теперь закрепленный сервер подписки действительно держит выход. Раньше выход оставался на автоматическом выборе.",
+      "en": "Now a pinned subscription server really holds the exit. Before, the exit stayed on the automatic choice."
+     },
+     {
+      "ru": "Теперь чип сервера в строке подписки показывает, если закрепленный сервер не используется, и почему.",
+      "en": "Now the server chip in the subscription row shows when the pinned server isn't in use, and why."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.89.0",
   "date": "2026-12-25",
   "groups": [
