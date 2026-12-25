@@ -435,11 +435,11 @@ final class RemoteMacSession: ObservableObject {
     }
 
     /// Модели, на которые можно перевести вкладку.
-    func models(_ tab: String) async throws -> [RemoteModelItem] {
-        (try await ask("models", ["tab": tab])["items"] as? [[String: Any]] ?? []).prefix(40).compactMap(RemoteModelItem.init(wire:))
-    }
+    func models(_ tab: String) async throws -> RemoteModelList { RemoteModelList(wire: try await ask("models", ["tab": tab])) }
 
     func setModel(_ tab: String, _ model: String) async throws { _ = try await ask("model-set", ["tab": tab, "model": model]) }
+
+    func setEffort(_ tab: String, _ effort: String) async throws { _ = try await ask("effort-set", ["tab": tab, "effort": effort]) }
 
     /// Эти заметки прочли здесь.
     func notesRead(_ ids: [String]) async throws { _ = try await ask("notes-read", ["ids": ids]) }

@@ -26,13 +26,13 @@ struct TranslateFailure: View {
     }
 }
 
-/// Модель вкладки в поле запроса. Меню переводит вкладку на другую.
+/// Модель и усилие вкладки в поле запроса. Меню меняет то и другое.
 struct RemoteModelMenu: View {
     @ObservedObject var session: RemoteMacSession
     let tab: RemoteTab
     @ObservedObject var feed: RemoteMacFeed
     let l: L
-    @State private var items: [RemoteModelItem] = []
+    @State private var list = RemoteModelList()
 
     private var online: Bool { session.connection == .online }
 
@@ -41,8 +41,20 @@ struct RemoteModelMenu: View {
         Menu {
             Section(tab.agent == "claude" ? l.t("Останется и для новых сессий на том Mac", "Also kept for new sessions on that Mac")
                     : l.t("Только для этой сессии", "For this session only")) {
-                ForEach(items) { item in
-                    Toggle(item.name, isOn: Binding(get: { item.on }, set: { _ in pick(item) }))
+                ForEach(list.items) { item in
+                    Toggle(item.name, isOn: Binding(get: { item.on }, set: { _ in
+                        if !item.on { change { try await $0.setModel(tab.id, item.id) } }
+                    }))
+                }
+            }
+            if !list.efforts.isEmpty {
+                Section(tab.agent == "claude" ? l.t("Усилие. Тоже запомнится, кроме max", "Effort. Also kept, except max") : l.t("Усилие", "Effort")) {
+                    ForEach(list.efforts, id: \.self) { level in
+                        let on = level == model?.effort
+                        Toggle(level, isOn: Binding(get: { on }, set: { _ in
+                            if !on { change { try await $0.setEffort(tab.id, level) } }
+                        }))
+                    }
                 }
             }
         } label: {
@@ -52,21 +64,20 @@ struct RemoteModelMenu: View {
         .buttonStyle(ChipStyle())
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(!online || items.isEmpty || feed.sending || tab.status == "exited")
-        .help(l.t("Модель агента. Нажмите, чтобы сменить", "The agent's model. Click to change it"))
-        .accessibilityLabel(l.t("Модель", "Model") + (model.map { ": " + $0.name } ?? ""))
+        .disabled(!online || list.items.isEmpty || feed.sending || tab.status == "exited")
+        .help(l.t("Модель и усилие агента. Нажмите, чтобы сменить", "The agent's model and effort. Click to change them"))
+        .accessibilityLabel(l.t("Модель", "Model") + (model.map { ": " + [$0.name, $0.effort].compactMap { $0 }.joined(separator: " ") } ?? ""))
         // отметка в меню стоит у текущей модели, поэтому список берем заново, когда она сменилась
         .task(id: [tab.id, model?.name ?? "", online ? "online" : ""]) {
-            if Demo.active { return items = RemoteModels.items(agent: "claude", now: model, codex: []) }
+            if Demo.active { return list = RemoteModelList(items: RemoteModels.items(agent: "claude", now: model, codex: []), efforts: RemoteModels.claudeEfforts(model?.name)) }
             guard online, let found = try? await session.models(tab.id), !Task.isCancelled else { return }
-            items = found
+            list = found
         }
     }
 
-    private func pick(_ item: RemoteModelItem) {
-        guard !item.on else { return }
+    private func change(_ set: @escaping (RemoteMacSession) async throws -> Void) {
         Task {
-            guard await feed.act({ try await $0.setModel(tab.id, item.id) }) else { return }
+            guard await feed.act(set) else { return }
             // агент примет команду не сразу
             for _ in 0..<3 {
                 try? await Task.sleep(for: .seconds(1))

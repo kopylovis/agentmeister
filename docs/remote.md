@@ -159,8 +159,9 @@ copied to the other Mac, and the agent gets its path there. ⌘⇧T translates t
 takes messages back from the Claude Code queue, and "Now" next to it sends the queue without waiting for the turn to
 end. If the connection drops before the messages arrive, they go back into the prompt on that Mac. Esc, ⌃C and ⌃O in the
 prompt field go to the agent, as in its terminal.
-The chip on the left shows the model of a Claude Code or Codex tab, and a click changes it. Claude Code also keeps the choice
-for new sessions, Codex changes only this one.
+The chip on the left shows the model and effort of a Claude Code or Codex tab, and a click changes either. Claude Code also
+keeps the choice for new sessions, except the `max` effort, Codex changes only this one. The levels offered are those of the
+current model. Phones do the same on the model sheet of a tab.
 ⌃O opens and closes Claude Code's full transcript, and a new prompt closes it too. While the field is empty and the
 agent shows a menu, so do the up and down arrows, Enter and Tab. Text that already stands in the prompt on that Mac,
 such as an inserted note, is sent with the same buttons.

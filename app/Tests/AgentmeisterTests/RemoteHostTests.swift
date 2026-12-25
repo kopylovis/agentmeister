@@ -393,8 +393,16 @@ final class FakeTabs: RemoteTabSource {
     var queueBack: [String] = []
     func remoteQueueBack(_ id: String, text: String) { queueBack.append(id + " " + text) }
     var model = "Opus"
-    func remoteModels(_ id: String) -> Result<[RemoteModelItem], RemoteRefusal> {
-        id == "a" ? .success(RemoteModels.items(agent: "claude", now: RemoteModel(name: model), codex: [])) : .failure(.noTab)
+    var effort = "high"
+    func remoteModels(_ id: String) -> Result<RemoteModelList, RemoteRefusal> {
+        id == "a" ? .success(.init(items: RemoteModels.items(agent: "claude", now: RemoteModel(name: model), codex: []), efforts: RemoteModels.claudeEfforts(model)))
+            : .failure(.noTab)
+    }
+    func remoteEffortSet(_ id: String, effort: String) -> RemoteRefusal? {
+        guard id == "a" else { return .noTab }
+        guard RemoteModels.claudeEfforts(model).contains(effort) else { return .noEffort }
+        self.effort = effort
+        return nil
     }
     func remoteModelSet(_ id: String, model: String) -> RemoteRefusal? {
         guard id == "a" else { return .noTab }
@@ -1177,6 +1185,48 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(RemoteModels.command(agent: "claude", id: "opus\n/exit", now: nil, codex: []) == nil)
     #expect(RemoteModels.items(agent: "claude", now: RemoteModel(name: "Opus 5.6"), codex: []).filter(\.on).map(\.id) == ["opus"])
     #expect(RemoteModels.items(agent: "codex", now: sol?.model, codex: models).filter(\.on).map(\.id) == ["gpt-6-sol"])
+}
+
+@Test func remoteEffortLevelsAndCommands() throws {
+    let all = ["low", "medium", "high", "xhigh", "max"]
+    #expect(["Fable 5.2", "Opus 5.6", "Opus 4.7", "Sonnet 5", "Haiku 5.5", "Opus", nil].allSatisfy { RemoteModels.claudeEfforts($0) == all })
+    #expect(["Opus 4.6", "Sonnet 4.6"].allSatisfy { RemoteModels.claudeEfforts($0) == ["low", "medium", "high", "max"] })
+    #expect(["Opus 4.5", "Haiku 4.5", "vendor/some-model"].allSatisfy { RemoteModels.claudeEfforts($0).isEmpty })
+    func claude(_ level: String, _ name: String) -> String? {
+        RemoteModels.effortCommand(agent: "claude", effort: level, now: nil, claude: RemoteModel(name: name), codex: [])
+    }
+    #expect(claude("max", "Opus 5.6") == "/effort max")
+    #expect(claude("xhigh", "Opus 4.6") == nil && claude("high\n/exit", "Opus 5.6") == nil && claude("", "Opus 5.6") == nil)
+
+    // Codex меняет усилие той же командой, что и модель, скорость остается
+    let models = [RemoteModels.CodexModel(slug: "gpt-6-sol", name: "GPT-6-Sol", efforts: ["low", "high", "bad; rm"])]
+    let now = RemoteModels.CodexNow(model: RemoteModel(name: "GPT-6-Sol", effort: "low"), fast: true)
+    #expect(RemoteModels.efforts(agent: "codex", now: now.model, codex: models) == ["low", "high"])
+    #expect(RemoteModels.effortCommand(agent: "codex", effort: "high", now: now, claude: nil, codex: models) == "/model gpt-6-sol --reasoning=high --speed=priority")
+    #expect(RemoteModels.effortCommand(agent: "codex", effort: "max", now: now, claude: nil, codex: models) == nil)
+    #expect(RemoteModels.effortCommand(agent: "codex", effort: "high", now: nil, claude: nil, codex: models) == nil)
+
+    let list = RemoteModelList(wire: ["items": [["id": "opus", "name": "Opus"]], "efforts": ["low", "low", "/exit", 5, "max"]])
+    #expect(list.efforts == ["low", "max"] && list.items.count == 1)
+    #expect(RemoteModelList(wire: list.json) == list && RemoteModelList(wire: ["items": []]).efforts.isEmpty)
+}
+
+@Test func remoteEffortPickedAfterTheLastAnswerWins() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jsonl")
+    defer { try? FileManager.default.removeItem(at: file) }
+    func model(_ lines: String...) throws -> RemoteModel? {
+        try (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+        return RemoteModels.claude(in: file.path)
+    }
+    func set(_ text: String) -> String { #"{"type":"user","message":{"role":"user","content":"<local-command-stdout>\#(text)</local-command-stdout>"}}"# }
+    let answer = #"{"type":"assistant","effort":"high","message":{"model":"claude-opus-5-6","content":[]}}"#
+    let medium = set("Set effort level to medium (saved as your default for new sessions): Balanced approach · Ultracode off")
+    let max = set("Set effort level to max (this session only): Maximum capability")
+    #expect(try model(answer, medium, max) == RemoteModel(name: "Opus 5.6", effort: "max"))
+    #expect(try model(medium, answer) == RemoteModel(name: "Opus 5.6", effort: "high"))
+    #expect(try model(answer, set("Set model to `Sonnet 5.6`"), medium) == RemoteModel(name: "Sonnet 5.6", effort: "medium"))
+    // та же фраза в запросе об усилии не говорит
+    #expect(try model(answer, #"{"type":"user","message":{"content":"Set effort level to low"}}"#)?.effort == "high")
 }
 
 @Test func remoteQueueSeenOnClaudeScreen() {
@@ -2274,7 +2324,7 @@ private final class SlowPhone {
     var hello = try ask(1, ["t": "hello"])
     #expect(hello["access"] as? String == "answer" && hello["screenHash"] as? Bool == true)
     // старое приложение про access не знает, но прячет кнопки без этих полей
-    #expect(["restart", "parallel", "direct", "newFiles", "moveToClaude", "queueEdit", "models"].allSatisfy { hello[$0] == nil })
+    #expect(["restart", "parallel", "direct", "newFiles", "moveToClaude", "queueEdit", "models", "efforts"].allSatisfy { hello[$0] == nil })
     #expect(try result(1, ["t": "tabs"]) == "tabs" && result(1, ["t": "screen", "tab": "a"]) == "screen" && result(1, ["t": "projects"]) == "projects")
     #expect(try result(1, ["t": "send", "tab": "a", "text": "дальше", "req": "q1"]) == "sent")
     #expect(try result(1, ["t": "approval", "rid": "r1", "decision": "allow"]) == "ok" && approvals.answered.count == 1)

@@ -639,6 +639,8 @@ final class RemoteHost {
             if source != nil { out["queueEdit"] = true }
             // модель вкладки и ее смена (models, model-set)
             if source != nil { out["models"] = true }
+            // уровни усилия в models и их смена (effort-set)
+            if source != nil { out["efforts"] = true }
             // клавиши сверх старого списка
             if source != nil { out["keys"] = RemoteInput.extraKeys }
             // key сверяет mark с вопросом на экране
@@ -858,8 +860,12 @@ final class RemoteHost {
             guard let source else { return refuse("unsupported") }
             switch source.remoteModels(tab) {
             case .failure(let r): refuse(r.rawValue)
-            case .success(let items): answer(["t": "models", "tab": tab, "items": items.map(\.json)])
+            case .success(let list): answer(list.json.merging(["t": "models", "tab": tab]) { _, t in t })
             }
+        case "effort-set":
+            guard let source else { return refuse("unsupported") }
+            if let r = source.remoteEffortSet(tab, effort: msg["effort"] as? String ?? "") { return refuse(r.rawValue) }
+            answer(["t": "ok"])
         case "model-set":
             guard let source else { return refuse("unsupported") }
             if let r = source.remoteModelSet(tab, model: msg["model"] as? String ?? "") { return refuse(r.rawValue) }
