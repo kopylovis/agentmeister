@@ -364,6 +364,8 @@ struct AppState: Decodable, Equatable {
             var via: String? = nil
             /// Закрепленный сервер (proxy pin) и серверы подписки. Только в ответе для настроек.
             var pinned: String? = nil
+            /// Почему закрепленный сервер сейчас не держит выход: dead не отвечает, country выходит не в той стране.
+            var pinProblem: String? = nil
             var servers: [Server]? = nil
             /// Часовой пояс и локаль сессий и окон браузера через эту подписку (proxy timezone, proxy locale).
             var zone: String? = nil

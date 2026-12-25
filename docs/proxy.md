@@ -153,7 +153,8 @@ route.
 mihomo's fallback takes the first live server of a subscription, so the exit IP can change between sessions.
 `agentmeister proxy pin [<sub>] <server>` keeps the exit on one server while it answers and exits in the right
 country. If it goes down, sessions move to the other servers and come back once it's alive. `proxy servers [<sub>]`
-shows the servers with their latency, and `proxy pin <sub> -` unpins.
+shows the servers with their latency, and `proxy pin <sub> -` unpins. While the pinned server isn't in use,
+`proxy pin` says why, and so does the server chip in the app.
 
 The cascade takes the pinned server of the first subscription in its queue. In the app the server is picked in the
 subscription row of Settings › Proxy and host-run.

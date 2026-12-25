@@ -1461,6 +1461,7 @@ def revive(state, now):
 
 
 PIN_CHECK = 30  # так часто сторож проверяет, что закрепленный сервер отвечает
+PIN_TIMEOUT = 3000  # мс: в задержку входит и рукопожатие, далекий живой сервер отвечает за секунду и дольше
 
 
 def pins_file():
@@ -1482,6 +1483,34 @@ def write_pins(pins):
         write_private(pins_file(), (json.dumps(pins, ensure_ascii=False, indent=2) + "\n").encode())
     else:
         Path(pins_file()).unlink(missing_ok=True)
+
+
+def pin_problems_file():
+    return os.path.join(STATE, "pin-problems.json")
+
+
+def pin_problems():
+    """Почему закрепленные серверы не держат выход: подписка -> "dead" (не отвечает) или "country" (выходит не в
+    той стране). Пишет сторож. Только про подписки, через которые сейчас идут сессии: остальные он не проверяет."""
+    try:
+        with open(pin_problems_file()) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    pins, gates, out = read_pins(), {gate_group(sub) for sub in held_subs()}, {}
+    for gate, item in data.items() if isinstance(data, dict) else ():
+        if gate not in gates or not isinstance(item, dict) or item.get("problem") not in ("dead", "country"):
+            continue
+        sub = item.get("sub")
+        if isinstance(sub, str) and pins.get(sub) and pins[sub] == item.get("node"):
+            out[sub] = item["problem"]
+    return out
+
+
+def pin_problem_text(problem):
+    return {"dead": tr("не отвечает, выход через запасные", "not answering, going through the backups"),
+            "country": tr("выходит не в той стране, выход через запасные",
+                          "exits in the wrong country, going through the backups")}.get(problem, "")
 
 
 def link_name(word):
@@ -1536,7 +1565,9 @@ class Guard:
         self.searched = {}  # подписка с закрытыми воротами -> когда искали сервер нужной страны
         self.unsure = {}    # подписка, закрытая из-за серверов с неизвестной страной -> через сколько искать снова
         self.pinned = {}    # ворота -> сервер, который сторож поставил в них по proxy pin
-        self.pin_alive = {}  # ворота -> (отвечает ли закрепленный сервер, когда проверен)
+        self.pin_alive = {}  # (ворота, сервер) -> (отвечает ли закрепленный сервер, когда проверен)
+        self.pin_notes = {}  # ворота -> почему закрепленный сервер их не держит, для окна и команд (pin_problems)
+        self.pin_saved = None  # что из pin_notes уже записано в файл
         self.pid = None
 
     def reset(self, pid=None):
@@ -1632,15 +1663,35 @@ class Guard:
                 return pins[sub], sub
         return None
 
-    def node_alive(self, gate, node):
-        """Отвечает ли сервер: проверка задержки mihomo через него, не чаще раза в PIN_CHECK секунд."""
-        alive, at = self.pin_alive.get(gate, (None, 0))
+    def node_alive(self, gate, node, sub):
+        """Отвечает ли сервер подписки sub: проверка задержки mihomo через него, не чаще раза в PIN_CHECK секунд.
+        Серверы подписок mihomo знает только внутри провайдера, /proxies/<имя>/delay на них отвечает 404."""
+        alive, at = self.pin_alive.get((gate, node), (None, 0))
         if alive is None or self.clock() - at >= PIN_CHECK:
-            got = self.api(f"/proxies/{urllib.parse.quote(node, safe='')}/delay?timeout=1800&url="
-                           f"{urllib.parse.quote(probe_url(), safe='')}")
+            provider = "vps" if sub == MAIN else sub
+            got = self.api(f"/providers/proxies/{urllib.parse.quote(provider, safe='')}/"
+                           f"{urllib.parse.quote(node, safe='')}/healthcheck?timeout={PIN_TIMEOUT}&url="
+                           f"{urllib.parse.quote(probe_url(), safe='')}", timeout=PIN_TIMEOUT / 1000 + 1)
             alive = isinstance(got.get("delay"), int) and got["delay"] > 0
-            self.pin_alive[gate] = (alive, self.clock())
+            self.pin_alive[gate, node] = (alive, self.clock())
         return alive
+
+    def note_pin(self, gate, node=None, sub=None, problem=None):
+        """Запомнить, почему закрепленный сервер не держит ворота, или что все в порядке (без problem).
+        True, если причина новая и о ней пора написать в журнал."""
+        note = {"sub": sub, "node": node, "problem": problem} if problem else None
+        fresh = note is not None and self.pin_notes.get(gate) != note
+        if note:
+            self.pin_notes[gate] = note
+        else:
+            self.pin_notes.pop(gate, None)
+        if self.pin_saved != self.pin_notes:
+            try:
+                write_private(pin_problems_file(), (json.dumps(self.pin_notes, ensure_ascii=False) + "\n").encode())
+                self.pin_saved = dict(self.pin_notes)
+            except OSError:
+                pass
+        return fresh
 
     def pin_step(self, key, gate, fallback, current):
         """proxy pin: держать в воротах выбранный сервер, пока он отвечает и выходит в нужной стране. True,
@@ -1648,6 +1699,7 @@ class Guard:
         pin = self.pin_for(key)
         held = self.pinned.get(gate)
         if not pin:
+            self.note_pin(gate)
             if held:
                 self.pinned.pop(gate, None)
                 # "!node": закрепленный выходил не в той стране. Ворота на нем быть не должны, но сбрасываем и тогда
@@ -1659,16 +1711,18 @@ class Guard:
                     return None
             return False
         node, sub = pin
-        if not self.node_alive(gate, node):
+        if not self.node_alive(gate, node, sub):
+            if self.note_pin(gate, node, sub, "dead"):
+                self.log(f"{gate}: закрепленный сервер {node} не отвечает, выход через запасные")
             if current == node:
                 self.api(f"/proxies/{gate}", "PUT", {"name": "REJECT"})
                 self.seen.pop(key, None)
-                self.log(f"{gate}: закрепленный сервер {node} не отвечает, выход через запасные")
                 return None
             return False
         want = self.want(key, sub)
         loc = self.country(node)
         if want and loc != want:
+            self.note_pin(gate, node, sub, "country")
             if self.pinned.get(gate) != f"!{node}":
                 self.log(f"{gate}: закрепленный сервер {node} выходит в {loc or 'неизвестно где'}, а нужен {want}")
                 self.pinned[gate] = f"!{node}"
@@ -1684,6 +1738,7 @@ class Guard:
             self.record(key, node, sub, loc)
             self.log(f"{gate}: выход через закрепленный сервер {node} ({loc or '?'})")
         self.pinned[gate] = node
+        self.note_pin(gate)
         return True
 
     def step(self, key):
@@ -3578,8 +3633,9 @@ def pin_cmd(rest):
         if not pins:
             print(tr("Закрепленных серверов нет: выход выбирает fallback, IP может меняться.",
                      "No pinned servers: fallback picks the exit, the IP may change."))
+        problems = pin_problems()
         for sub, node in pins.items():
-            print(f"📌 {sub}: {node}")
+            print(f"📌 {sub}: {node}" + (f", {pin_problem_text(problems[sub])}" if sub in problems else ""))
         return 0
     if in_session():
         print(f"{WARN} {in_session_note()}: agentmeister proxy pin")
