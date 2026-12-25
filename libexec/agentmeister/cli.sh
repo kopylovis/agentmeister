@@ -106,6 +106,7 @@ Session proxy
   agentmeister proxy               status; setup, test, update, restart, remove (proxy -h)
   agentmeister host-run <name>     allowlisted command outside the proxy sandbox (host-run -h)
   agentmeister browse [url]        Agentmeister browser through the proxy, --via <sub>, --chrome (browse -h)
+  agentmeister browser-check       check that Chrome accepted the proxy, WebRTC and language switches
 
 Project tools (Claude also calls them on its own)
   agentmeister codex-context       read Codex sessions, instructions and memory (codex-context -h)
@@ -190,6 +191,7 @@ EOF
   agentmeister proxy               состояние; setup, test, update, restart, remove (proxy -h)
   agentmeister host-run <имя>      команда из белого списка вне песочницы proxy (host-run -h)
   agentmeister browse [адрес]      браузер Agentmeister через proxy, --via <подписка>, --chrome (browse -h)
+  agentmeister browser-check       проверить, что Chrome принял ключи proxy, WebRTC и языка
 
 Инструменты проекта (Claude зовет их и сам)
   agentmeister codex-context       читать сессии, инструкции и память Codex (codex-context -h)
@@ -294,6 +296,7 @@ case "${1:-}" in
   proxy) shift; exec /usr/bin/python3 "$(dirname "$MENU")/proxy.py" "$@" ;;
   host-run) shift; exec /usr/bin/python3 "$LIB/host_run.py" "$@" ;;
   browse) shift; exec /usr/bin/python3 "$LIB/browse.py" "$@" ;;
+  browser-check) shift; exec /usr/bin/python3 "$LIB/browser_check.py" "$@" ;;
   sessions) shift; exec /usr/bin/python3 "$(dirname "$MENU")/claude_sessions.py" "$@" ;;
   usage) shift; exec /usr/bin/python3 "$(dirname "$MENU")/claude_usage.py" "$@" ;;
   headsup) shift; exec /usr/bin/python3 "$LIB/headsup.py" "$@" ;;

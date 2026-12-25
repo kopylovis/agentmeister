@@ -1,5 +1,21 @@
 {
  "errors": {},
+ "browser": [
+  {
+   "app": "/Applications/Google Chrome.app",
+   "name": "Chrome",
+   "version": "159.0.8154.113",
+   "installed": "159.0.8154.113",
+   "status": "ok",
+   "accepted": [
+    "proxy",
+    "webrtc",
+    "language"
+   ],
+   "rejected": [],
+   "time": 0
+  }
+ ],
  "remote": {
   "relay": "https://relay.example.com",
   "page": "https://phone.example.com",

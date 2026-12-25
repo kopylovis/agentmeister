@@ -263,6 +263,9 @@ def build(out):
         "models": {"claude": "opus", "codex": "gpt-5.5"}}
     settings = {
         "errors": {},
+        "browser": [{"app": "/Applications/Google Chrome.app", "name": "Chrome", "version": "159.0.8154.113",
+                     "installed": "159.0.8154.113", "status": "ok", "accepted": ["proxy", "webrtc", "language"], "rejected": [],
+                     "time": NOW - 3600}],
         "remote": {"relay": "https://relay.example.com", "page": "https://phone.example.com", "enabled": True, "token": True,
                    "key": "enclave", "phones": [{"id": "a1b2c3d4", "name": t("Work phone", "Рабочий телефон"), "device": "Pixel 10 Pro",
                                                  "added": NOW - 9 * 86400, "push": "text",

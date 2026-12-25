@@ -67,8 +67,9 @@ final class ProxyBrowser {
 
     /// port и via: порт и подписка вкладки, от которой пришла ссылка. Без них порт каскада.
     /// Без url окно открывается на стартовой странице выхода, а открытое просто выходит вперед.
-    func open(_ url: URL?, port: Int? = nil, via: String? = nil) {
-        if let url, offer(url) { return }
+    /// offered: ссылка уже прошла через диалог входа, второй раз ему ее не отдавать.
+    func open(_ url: URL?, port: Int? = nil, via: String? = nil, offered: Bool = false) {
+        if let url, !offered, offer(url) { return }
         let port = port ?? self.port
         if raise(.port(port), url) { return }
         let exit = BrowserExit(store: Self.store(BrowserRoute(via: via)), port: port, via: via, identity: BrowserIdentity.of(BrowserRoute(via: via), proxy))

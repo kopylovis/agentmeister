@@ -16,7 +16,7 @@ enum ChromeProfile {
         ("com.google.Chrome", "Chrome"), ("com.brave.Browser", "Brave"), ("com.microsoft.edgemac", "Edge"),
         ("com.vivaldi.Vivaldi", "Vivaldi"), ("org.chromium.Chromium", "Chromium"), ("ru.yandex.desktop.yandex-browser", "Yandex"),
     ]
-    /// Выбор в Настройках > Proxy > Браузер через proxy, по умолчанию первый установленный из known.
+    /// Выбор в Настройках > Браузер, по умолчанию первый установленный из known.
     static let key = "chromium.bundle"
 
     /// Установленные браузеры. Панель Proxy и поле адреса спрашивают это на каждой перерисовке, а это запрос к
@@ -152,6 +152,7 @@ enum ChromeProfile {
             return
         }
         let path = dir(profile)
+        vias[path] = via
         // профиль через proxy держит mihomo, пока запущен: без сессий иначе ходить было бы не через что
         if proxyPort != nil, !holding.contains(path) {
             holding.insert(path)
@@ -181,6 +182,8 @@ enum ChromeProfile {
     /// Профили, которые сейчас держат mihomo, и их билеты.
     private static var holding: Set<String> = []
     private static var tickets: [String: ProxyHold.Ticket] = [:]
+    /// Подписка профиля: если браузер не примет ключи, страница откроется в окне Agentmeister тем же маршрутом.
+    private static var vias: [String: String] = [:]
     /// Часы проверки процесса профиля: у профиля одни, новые заменяют прежние.
     private static var watchers: [String: Timer] = [:]
     /// Когда профиль последний раз запускали или перезапускали: в этот промежуток процесса может не быть.
@@ -282,18 +285,62 @@ enum ChromeProfile {
         }
     }
 
+    /// Запустить профиль. Новый процесс через proxy сначала проверяется: принял ли браузер этой версии ключи.
+    /// Проверенная версия отвечает из записи, работающий профиль ключей уже не возьмет, его не проверяем.
     private static func launch(_ app: URL, link: URL?, dir path: String, want: Launch, identity: BrowserIdentity,
                                clean: Bool) {
+        guard want.proxyPort != nil, runningPid(path) == nil else {
+            start(app, link: link, dir: path, want: want, identity: identity, clean: clean)
+            return
+        }
+        touched[path] = Date()
+        let args = BrowserCheck.command(app: app.path, profile: path, switches: switches(want, identity))
+        Task {
+            let check: BrowserCheck? = await Backend.json(args)
+            guard let refused = check?.refusal else {
+                start(app, link: link, dir: path, want: want, identity: identity, clean: clean)
+                return
+            }
+            Question.later { askRefused(refused) }
+        }
+
+        func askRefused(_ refused: [String]) {
+            let l = L(ProxyBrowser.shared.lang)
+            let alert = NSAlert()
+            alert.messageText = l.t("\(name) не принял настройки: \(BrowserCheck.words(refused, l))",
+                                    "\(name) didn't accept the settings: \(BrowserCheck.words(refused, l))")
+            alert.informativeText = l.t(
+                "Скорее всего, браузер обновился и понимает их по-другому. В отдельном профиле сайт может увидеть настоящие данные этого Mac. Окно Agentmeister идет тем же маршрутом и от этих настроек не зависит.",
+                "The browser was probably updated and reads them differently now. In the separate profile a site may see this Mac's real data. The Agentmeister window takes the same route and doesn't depend on these settings.")
+            alert.addButton(withTitle: l.t("Открыть в окне Agentmeister", "Open in the Agentmeister window"))
+            alert.addButton(withTitle: l.cancel)
+            // без proxy страница ушла бы напрямую: так не открываем и по просьбе
+            if !refused.contains("proxy") { alert.addButton(withTitle: l.t("Открыть профиль как есть", "Open the profile as is")) }
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                ProxyBrowser.shared.open(link, port: want.proxyPort, via: vias[path], offered: true)
+            case .alertThirdButtonReturn:
+                start(app, link: link, dir: path, want: want, identity: identity, clean: clean)
+            default:
+                return
+            }
+        }
+    }
+
+    /// Ключи, от которых зависит, что увидит сайт.
+    private static func switches(_ want: Launch, _ identity: BrowserIdentity) -> [String] {
+        // --accept-lang задает и Accept-Language, и navigator.language(s). --lang на macOS Chrome не берет, а
+        // -AppleLanguages он принимает за адрес и открывает вкладку "(en-us)"
+        want.proxyArguments + (identity.languageList.map { ["--accept-lang=" + $0] } ?? [])
+    }
+
+    private static func start(_ app: URL, link: URL?, dir path: String, want: Launch, identity: BrowserIdentity,
+                              clean: Bool) {
         let fresh = runningPid(path) == nil
         touched[path] = Date()
         var args = ["--user-data-dir=" + path,
                     "--no-first-run", "--no-default-browser-check"]
-        args += want.proxyArguments
-        // --accept-lang задает и Accept-Language, и navigator.language(s). --lang на macOS Chrome не берет, а
-        // -AppleLanguages он принимает за адрес и открывает вкладку "(en-us)"
-        if let languages = identity.languageList {
-            args.append("--accept-lang=" + languages)
-        }
+        args += switches(want, identity)
         if clean { args.append(chosen?.id == "com.microsoft.edgemac" ? "--inprivate" : "--incognito") }
         if let link { args.append(link.absoluteString) }
         let config = NSWorkspace.OpenConfiguration()

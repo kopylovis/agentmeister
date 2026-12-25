@@ -60,6 +60,7 @@ agentmeister lid            не засыпать с закрытой крышк
 agentmeister proxy          состояние; setup, add, list, test, update, restart, remove, run
 agentmeister host-run <имя>  команда из белого списка вне песочницы proxy; log [имя] покажет запуски, stop <имя> остановит
 agentmeister browse [адрес]  браузер Agentmeister через proxy, --via <подписка>, --chrome (browse -h)
+agentmeister browser-check   проверить, что Chrome принял флаги proxy, WebRTC и языка
 
 # Телефон
 agentmeister remote         удаленный доступ с телефона: relay, token, on|off, rename, forget

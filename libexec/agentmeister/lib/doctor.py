@@ -534,6 +534,20 @@ def check_shield():
             ("warn", proxy_shield.describe(info), ["proxy", "shield", "on", "--gui"])]
 
 
+def check_browser():
+    import browser_check
+    out = []
+    for _, record, now in browser_check.rows():
+        level, text = browser_check.describe(record)
+        if record.get("version") != now:
+            level, text = "off", tr(f"профиль браузера: {record.get('name')} обновился до {now}, ключи проверятся при "
+                                    "следующем открытии профиля",
+                                    f"browser profile: {record.get('name')} was updated to {now}, its switches will be "
+                                    "checked the next time the profile opens")
+        out.append((level, text) if level == "ok" else (level, text, ["browser-check"]))
+    return out
+
+
 def check_lid():
     import claude_lid
     if not claude_lid.switched_on():
@@ -594,7 +608,7 @@ def check_modes():
 
 
 CHECKS = [check_install, check_commands, check_settings, check_iterm, check_mcp, check_codex, check_agy, check_ori, check_zsh,
-          check_notify, check_proxy, check_shield,
+          check_notify, check_proxy, check_shield, check_browser,
           check_lid, check_modes, check_skills]
 
 
