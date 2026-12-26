@@ -424,7 +424,8 @@ sheet picks the Agentmeister window or the Chrome profile and the route (the cas
 Chrome only), and an empty address opens a page with the window's exit. Its IP and WebRTC buttons open browserleaks.com
 to check what sites see. The route badge in the browser window reopens the page through another subscription.
 
-The address bar works like the one in Chrome. A domain, an IP or a full link opens, anything else goes to Google search.
+The address bar works like the one in Chrome. A domain, an IP or a full link opens, anything else goes to
+the search engine picked in Settings › Browser: Google, DuckDuckGo, Yandex or Bing.
 A leading `?` always searches. The address field of the ⇧⌘B sheet follows the same rules.
 
 The window has tabs. ⌘T opens one, ⌘W closes it, ⌃Tab goes to the next, and ⌘-click opens a link in the background.

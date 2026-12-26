@@ -616,7 +616,7 @@ final class BrowserModel: NSObject, ObservableObject, Identifiable, WKNavigation
         }
     }
 
-    /// Строка адреса: адрес открывается, остальное ищет Google.
+    /// Строка адреса: адрес открывается, остальное ищет выбранный поисковик.
     func go(_ text: String) {
         if let url = BrowserAddress.url(text) { load(url) }
     }
@@ -958,7 +958,7 @@ struct BrowserStartPage: View {
                     .help(check.url.absoluteString)
                 }
             }
-            Text(l.t("Адрес или запрос для Google вводится в строке сверху, ⌘L", "Type an address or a Google search in the bar above, ⌘L"))
+            Text(l.t("Адрес или запрос для \(SearchEngine.chosen.name(l)) вводится в строке сверху, ⌘L", "Type an address or a \(SearchEngine.chosen.name(l)) search in the bar above, ⌘L"))
                 .font(.system(size: 12))
                 .foregroundStyle(Ink.faint)
         }
@@ -1005,7 +1005,7 @@ struct BrowserView: View {
                     .padding(.vertical, 6)
                     .glassEffect(.regular, in: .capsule)
                 }
-                TextField(l.t("Адрес или поиск в Google", "Address or Google search"), text: $editing)
+                TextField(l.t("Адрес или поиск в \(SearchEngine.chosen.name(l))", "Address or \(SearchEngine.chosen.name(l)) search"), text: $editing)
                     .textFieldStyle(.plain)
                     .focused($addressFocused)
                     .onSubmit { model.go(editing); addressFocused = false }
