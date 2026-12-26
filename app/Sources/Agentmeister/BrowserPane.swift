@@ -90,6 +90,7 @@ struct BrowserPane: View {
     var body: some View {
         PaneTitle(l.t("Браузер", "Browser"))
         pages
+        SiteRulesSection(l: l)
         profile
     }
 
@@ -100,7 +101,7 @@ struct BrowserPane: View {
                         l.t("Артефакты, OAuth для MCP и другое, что агент открывает сам. Вкладкам, которые уже открыты, браузер по умолчанию достанется после перезапуска.",
                             "Artifacts, MCP OAuth and whatever else the agent opens by itself. Tabs that are already open switch to or from the default browser after a restart."),
                         titleFont: .system(size: 13)) {
-                Picker(l.t("Агент открывает страницу", "The agent opens a page"), selection: $agentPlace) { places }
+                Picker(l.t("Агент открывает страницу", "The agent opens a page"), selection: $agentPlace) { LinkPlaces(l: l) }
                     .labelsHidden()
                     // выбранный Chrome без Chrome: страница все равно откроется в окне Agentmeister
                     .onAppear { if agentPlace == LinkPlace.chrome.rawValue && ChromeProfile.app == nil { agentPlace = LinkPlace.builtin.rawValue } }
@@ -110,7 +111,7 @@ struct BrowserPane: View {
                         titleFont: .system(size: 13)) {
                 Picker(l.t("Ты кликаешь ссылку во вкладке", "You click a link in a tab"), selection: $linkPlace) {
                     Text(l.t("Спрашивать", "Ask")).tag(LinkPlace.ask.rawValue)
-                    places
+                    LinkPlaces(l: l)
                 }
                 .labelsHidden()
                 // запомненный Chrome без Chrome: в списке его нет, ссылка все равно спросит
@@ -131,7 +132,7 @@ struct BrowserPane: View {
                     ForEach(SearchEngine.allCases, id: \.rawValue) { Text($0.name(l)).tag($0.rawValue) }
                 }
                 .labelsHidden()
-                .frame(width: 160)
+                .fixedSize()
             }
             SettingsRow(l.t("Часовой пояс и язык страниц", "Time zone and language of pages"),
                         l.t("Те же, что у сессий: по стране выхода или свои.", "The same as for sessions: from the exit country or your own."),
@@ -142,15 +143,6 @@ struct BrowserPane: View {
             Note(text: l.t("Если mihomo не работает, страница через proxy не откроется: сама она напрямую не уйдет.",
                            "If mihomo isn't running, a proxied page doesn't open: it never falls back to a direct connection."))
         }
-    }
-
-    /// Места, общие для страниц агента и для клика.
-    @ViewBuilder private var places: some View {
-        Text(l.t("Окно Agentmeister", "Agentmeister window")).tag(LinkPlace.builtin.rawValue)
-        if ChromeProfile.app != nil {
-            Text(l.t("Отдельный профиль \(ChromeProfile.name)", "Separate \(ChromeProfile.name) profile")).tag(LinkPlace.chrome.rawValue)
-        }
-        Text(l.t("Браузер по умолчанию, мимо proxy", "Default browser, outside the proxy")).tag(LinkPlace.system.rawValue)
     }
 
     @ViewBuilder private var profile: some View {

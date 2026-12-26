@@ -92,11 +92,11 @@ enum TextOrigin: Equatable {
             case .mac(let mac, let via):
                 if RemoteLinks.web(page.absoluteString) != nil { ProxyBrowser.shared.open(page, via: via, mac: mac) }
             case .here:
-                LinkOpener.open(page, place: BrowserSettings.linkPlace, window: NSApp.keyWindow)
+                LinkOpener.click(page, window: NSApp.keyWindow)
             case .tab(let subscription):
                 let exit = port(Backend.main?.state.proxy)
                 guard exit.open else { return NSSound.beep() }
-                LinkOpener.open(page, place: BrowserSettings.linkPlace, window: NSApp.keyWindow, port: exit.port, via: subscription)
+                LinkOpener.click(page, window: NSApp.keyWindow, port: exit.port, via: subscription)
             }
         }
     }
