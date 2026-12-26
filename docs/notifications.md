@@ -64,9 +64,32 @@ It takes a Claude Code version that lists background work in the `Stop` hook. Wi
 
 ### Sounds
 
-`notify sound off` mutes the Prompt chime. The desktop app also plays a shorter, higher and quieter chime when a
-session's background agent, background command or a whole workflow finishes. It's a separate switch in Settings › Notifications ›
-Subtask sound.
+Each event has its own sound: the agent finished, the agent asks, a subtask finished (a background agent, a background
+command or a whole workflow). Choose them in Settings › Notifications › Sounds; a click on a sound plays it. A question plays
+one sound, even when both the app and the banner report it.
+
+| Group | What's in it |
+|---|---|
+| Agentmeister | eleven sounds of our own, from the quiet Glow to the insistent Knock |
+| iPhone | the alert tones that come with macOS (Chord, Tri-tone, Note and others). They're played from the system; if this Mac doesn't have them, the group isn't shown |
+| macOS | the system alert sounds |
+| Your files | any sound you add: mp3, m4a, m4r, wav, aiff, ogg, up to 20 MB, the first 5 seconds are played |
+
+Samsung, Pixel and other phone sounds belong to their makers, so they aren't bundled. Copy the file from your phone and add it.
+
+By default "finished" plays Chord from the iPhone group (Prompt if there are no such tones), a question plays Question, a
+subtask plays Subtask.
+
+The same from the terminal:
+
+```sh
+agentmeister notify sound                    # what is chosen and the list
+agentmeister notify sound ask Knock          # done, ask or subtask
+agentmeister notify sound subtask off        # no sound for this event
+agentmeister notify sound done default       # back to the default
+agentmeister notify sound add ~/Downloads/Whistle.ogg
+agentmeister notify sound remove file:Whistle
+```
 
 ### The Notify app
 

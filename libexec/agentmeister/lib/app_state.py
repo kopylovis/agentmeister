@@ -550,14 +550,18 @@ def host_run_summary():
             "list": [{"name": name, "cwd": r["cwd"], "run": r["run"], "args": r["args"]} for name, r in sorted(rules.items())]}
 
 
-def notify_sound_name():
-    import notify
-    return notify.sound_name() or "off"
-
-
-def notify_sound_choices():
-    import notify
-    return notify.sound_choices()
+def notify_sounds(choices=False):
+    """Звуки событий: id и файл, который играет приложение, null без звука. choices добавляет список на выбор. Путь к
+    источнику, а не к копии в ~/Library/Sounds: ту может подменить сессия."""
+    import sounds
+    known = sounds.sources()
+    out = {}
+    for event in sounds.EVENTS:
+        sound = sounds.chosen(event, known)
+        out[event] = sound and {"id": sound, "path": os.path.normpath(known[sound])}
+    if choices:
+        out["choices"] = [{"id": sound, "path": os.path.normpath(path)} for sound, path in known.items()]
+    return out
 
 
 def session_defaults_state():
@@ -577,6 +581,7 @@ def collect():
                               # сессии Ori отдельно от общего списка: продолжить последнюю в листе New session
                               ("oriSessions", ori_sessions, []),
                               ("proxy", proxy_state, None), ("modes", modes, {}), ("hostRun", host_run_summary, None),
+                              ("sounds", notify_sounds, None),
                               ("signedIn", lambda: {b: signed_in(b)["signedIn"] for b in AGENTS}, None),
                               # какие агенты стоят: неустановленных нет в выборе агента. Только поиск в PATH, без запуска
                               ("installed", installed_agents, None),
@@ -895,7 +900,7 @@ def settings():
         tossling = ntfy_alert.endpoint()  # одна проверка: она запускает tossling config
         tossling_mode = ntfy_alert.phone_mode() if tossling else "off"
         return {"on": cfg.get("notify", "on") != "off", "after": after, "sound": cfg.get("notify_sound", "on") != "off",
-                "soundName": notify_sound_name(), "soundChoices": notify_sound_choices(),
+                "sounds": notify_sounds(choices=True),
                 "away": away,
                 "telegram": {"connected": bool(telegram.chat()), "bot": cfg.get("telegram_bot") or None,
                              "when": "always" if cfg.get("telegram_when") == "always" else "away", "away": away,

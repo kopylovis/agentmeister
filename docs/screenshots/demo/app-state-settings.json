@@ -13,7 +13,7 @@
     "language"
    ],
    "rejected": [],
-   "time": 0
+   "time": 1798315872
   }
  ],
  "remote": {
@@ -27,40 +27,40 @@
     "id": "a1b2c3d4",
     "name": "Work phone",
     "device": "Pixel 10 Pro",
-    "added": 1797204318.155357,
+    "added": 1797541872.460417,
     "push": "text",
     "app": {
      "platform": "android",
      "version": "0.1.0",
      "build": 76
     },
-    "seen": 1797981738.155357
+    "seen": 1798319292.460417
    },
    {
     "id": "c3d4e5f6",
     "name": "Kitchen iPad",
     "device": "iPad Air",
-    "added": 1797549918.155357,
+    "added": 1797887472.460417,
     "push": "text",
     "app": {
      "platform": "ios",
      "version": "0.1.1",
      "build": 33
     },
-    "seen": 1797888318.155357,
+    "seen": 1798225872.460417,
     "access": "answer"
    },
    {
     "id": "b2c3d4e5",
     "name": "Office MacBook",
     "device": "mbp-14-7c21",
-    "added": 1797722718.155357,
+    "added": 1798060272.460417,
     "mac": true,
     "app": {
      "platform": "mac",
      "version": "1.84.0"
     },
-    "seen": 1797974718.155357
+    "seen": 1798312272.460417
    }
   ]
  },
@@ -68,14 +68,178 @@
   "on": true,
   "after": 30,
   "sound": true,
-  "soundName": "Prompt",
-  "soundChoices": [
-   "Prompt",
-   "Basso",
-   "Glass",
-   "Ping",
-   "Tink"
-  ],
+  "sounds": {
+   "done": {
+    "id": "iphone:Chord",
+    "path": "/System/Library/Sounds/Glass.aiff"
+   },
+   "ask": {
+    "id": "own:Question",
+    "path": "/System/Library/Sounds/Glass.aiff"
+   },
+   "subtask": {
+    "id": "own:Subtask",
+    "path": "/System/Library/Sounds/Glass.aiff"
+   },
+   "choices": [
+    {
+     "id": "own:Prompt",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "own:Question",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "own:Subtask",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "own:Wood",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "own:Glow",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "own:Drop",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "own:Flute",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "own:Pixel",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "own:Knock",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "own:Harp",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "own:Bell",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Tri-Tone",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Aurora",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Bamboo",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Chord",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Circles",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Complete",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Hello",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Input",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Keys",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Note",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Popcorn",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Pulse",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "iphone:Synth",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Basso",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Blow",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Bottle",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Frog",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Funk",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Glass",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Hero",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Morse",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Ping",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Pop",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Purr",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Sosumi",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Submarine",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "mac:Tink",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    },
+    {
+     "id": "file:Spaceline",
+     "path": "/System/Library/Sounds/Glass.aiff"
+    }
+   ]
+  },
   "away": 300,
   "telegram": {
    "connected": true,
@@ -115,7 +279,7 @@
    "encrypted": true,
    "public": true,
    "error": {
-    "at": 1797979518,
+    "at": 1798317072,
     "text": "HTTP 400, the server doesn't know this device key. Copy the key again in the Bark app"
    }
   },
@@ -153,10 +317,10 @@
  "guard": {
   "on": true,
   "log": [
-   "22.12 01:25  ask   force-push     git push --force origin main",
-   "23.12 00:25  hold  rm-root        rm -rf ../build-cache"
+   "25.12 23:11  ask   force-push     git push --force origin main",
+   "26.12 22:11  hold  rm-root        rm -rf ../build-cache"
   ],
-  "lastHit": 1797971118,
+  "lastHit": 1798308672,
   "logPath": "/Users/demo/Library/Logs/mnrh-guard.log",
   "secrets": [
    "*.tfvars",
@@ -221,10 +385,10 @@
   "translateProvider": "google",
   "translateFallback": "openrouter",
   "translateLog": [
-   "2026-12-23 02:35:18 3f9c2a1e 240 зн 5910 мс Google AI Studio не ответил вовремя, перевел OpenRouter",
-   "2026-12-23 02:54:18 3f9c2a1e 182 зн 640 мс переведен",
-   "2026-12-23 03:13:18 3f9c2a1e 96 зн пропущен, похоже на секрет (ключ API)",
-   "2026-12-23 03:21:18 3f9c2a1e 131 зн 1380 мс переведен"
+   "2026-12-27 00:21:12 3f9c2a1e 240 зн 5910 мс Google AI Studio не ответил вовремя, перевел OpenRouter",
+   "2026-12-27 00:40:12 3f9c2a1e 182 зн 640 мс переведен",
+   "2026-12-27 00:59:12 3f9c2a1e 96 зн пропущен, похоже на секрет (ключ API)",
+   "2026-12-27 01:07:12 3f9c2a1e 131 зн 1380 мс переведен"
   ],
   "translateMedianMs": 1380,
   "translateLogPath": "/Users/demo/Library/Logs/mnrh-translate.log"
@@ -282,7 +446,7 @@
   ],
   "country": "KZ",
   "strictCheck": {
-   "time": 1797980418,
+   "time": 1798317972,
    "ok": true,
    "failed": []
   },
@@ -290,7 +454,7 @@
    "on": true,
    "ok": true,
    "problem": null,
-   "time": 1797981878
+   "time": 1798319432
   }
  },
  "modes": {

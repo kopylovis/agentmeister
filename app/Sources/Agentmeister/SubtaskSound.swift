@@ -1,17 +1,10 @@
 import AppKit
 
-/// Звук конца фоновой подзадачи сессии: агента в фоне или команды Bash в фоне. Уведомление о самой сессии
-/// звучит Prompt, а подзадача своим звуком, выше и тише (share/agentmeister/notify/Agentmeister-Subtask.wav,
-/// его собирает tools/subtask_sound.py). Дочерние вкладки сюда не входят: это сессии Claude, о них и так
+/// Звук конца фоновой подзадачи сессии: агента в фоне или команды Bash в фоне. Какой, выбирают в настройках
+/// (EventSounds), по умолчанию Subtask, он выше и тише Prompt. Дочерние вкладки сюда не входят: это сессии Claude, о них и так
 /// приходит обычное уведомление.
 @MainActor
 enum SubtaskSound {
-    static let key = "notify.subtaskSound"
-
-    static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
-
-    private static let sound: NSSound? = LoginEnvironment.besideCLI("share/agentmeister/notify/Agentmeister-Subtask.wav")
-        .flatMap { NSSound(contentsOfFile: $0, byReference: true) }
     private static var lastPlayed = Date.distantPast
 
     /// Закончилась ли подзадача, которую прошлый опрос застал идущей. Остановленные из приложения или убитые
@@ -32,44 +25,30 @@ enum SubtaskSound {
         return agentDone || shellDone || flowDone
     }
 
-    /// force из настроек: прослушать звук, даже если он выключен.
-    static func play(force: Bool = false) {
-        guard force || enabled, let sound else { return }
+    static func play() {
         // несколько подзадач закончились за один опрос или у разных вкладок подряд: один звук
-        guard force || Date().timeIntervalSince(lastPlayed) > 1.5 else { return }
+        guard let path = EventSounds.path(.subtask), Date().timeIntervalSince(lastPlayed) > 1.5 else { return }
         lastPlayed = Date()
-        sound.stop()
-        sound.play()
+        SoundPlayer.play(path)
     }
 }
 
 /// Звук вопроса: агент ждет решения. Claude Code показал выбор (вопрос AskUserQuestion, разрешение, план), Codex
-/// задал вопрос или просит одобрения. Интонация вопроса, две ноты вверх с подъемом в конце
-/// (share/agentmeister/notify/Agentmeister-Question.wav, его собирает tools/question_sound.py). Звучит, только если
-/// на вкладку сейчас не смотрят: другая вкладка, поверх экран проекта, окно не в фокусе или приложение в фоне.
+/// задал вопрос или просит одобрения. Какой звук, выбирают в настройках (EventSounds), по умолчанию Question. Звучит,
+/// только если на вкладку сейчас не смотрят: другая вкладка, поверх экран проекта, окно не в фокусе или приложение в фоне.
 @MainActor
 enum QuestionSound {
-    static let key = "notify.questionSound"
-
-    static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
-
-    private static let sound: NSSound? = LoginEnvironment.besideCLI("share/agentmeister/notify/Agentmeister-Question.wav")
-        .flatMap { NSSound(contentsOfFile: $0, byReference: true) }
+    private static let stamps = (Workspace.appDir as NSString).appendingPathComponent("asked")
     private static var lastPlayed = Date.distantPast
 
     /// Агент вкладки ждет решения.
     static func asked(by tab: TerminalTab) {
         let watching = NSApp.isActive && Workspace.main?.watchedTab === tab && tab.view.window?.isKeyWindow == true
-        if !watching { play() }
-    }
-
-    /// force из настроек: прослушать звук, даже если он выключен.
-    static func play(force: Bool = false) {
-        guard force || enabled, let sound else { return }
+        guard !watching, let path = EventSounds.path(.ask), !AskStamp.bannerPlayed(tab.id, in: stamps) else { return }
+        AskStamp.appPlayed(tab.id, in: stamps)
         // несколько вкладок спросили разом: один звук
-        guard force || Date().timeIntervalSince(lastPlayed) > 2 else { return }
+        guard Date().timeIntervalSince(lastPlayed) > 2 else { return }
         lastPlayed = Date()
-        sound.stop()
-        sound.play()
+        SoundPlayer.play(path)
     }
 }
