@@ -59,6 +59,10 @@ final class RemoteBridge: ObservableObject {
         host?.refreshTabs()
     }
 
+    /// Вкладка запускается или останавливается: телефону сразу, а не со следующим опросом. Не из самого запуска:
+    /// список вкладок читает ее же состояние.
+    func tabStarting() { Task { @MainActor in self.host?.refreshTabs() } }
+
     /// Сессия вкладки меняется после /clear и появляется не сразу, поэтому сверяемся на каждом опросе и перед ответом.
     func syncHidden() {
         var next = hiding
