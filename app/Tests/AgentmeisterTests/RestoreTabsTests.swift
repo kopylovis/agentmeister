@@ -108,6 +108,26 @@ import Testing
         }
     }
 
+    /// «Продолжить» с телефона: та же вкладка тем же маршрутом, а сессию, которая идет в другой вкладке, вторым агентом не трогают.
+    @Test func aPhoneResumesAStoppedTabOnItsOwnRoute() async throws {
+        try await withWorkspace { workspace, _ in
+            workspace.open(session("s1", subscription: "work"))
+            workspace.open(session("s2"))
+            let first = workspace.tabs[0], second = workspace.tabs[1], id = first.id.uuidString
+            first.liveSessions = { [] }
+            second.liveSessions = { [] }
+            #expect(workspace.remoteTabResume(id) == nil && first.running)
+            stop(first)
+            #expect(workspace.remoteTabResume(id) == nil)
+            await wait { first.running }
+            #expect(first.running && first.spec.resumeId == "s1" && first.spec.subscription == "work" && workspace.tabs.count == 2)
+            stop(first)
+            second.sessionId = "s1"
+            #expect(workspace.remoteTabResume(id) == .live && !first.running)
+            #expect(workspace.remoteTabResume(UUID().uuidString) == .noTab)
+        }
+    }
+
     /// claude запускали руками в терминале: сессия открывается своей вкладкой, а не возвращает оболочку.
     @Test func sessionThatRanInATerminalOpensInATabOfItsOwn() async throws {
         try await withWorkspace { workspace, _ in

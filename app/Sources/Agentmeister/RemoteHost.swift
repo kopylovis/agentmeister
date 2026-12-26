@@ -634,6 +634,8 @@ final class RemoteHost {
             if source != nil { out["turnWaits"] = true }
             // запуск вкладки (starting в tabs)
             if source != nil { out["starting"] = true }
+            // продолжить завершенную вкладку (tab-resume)
+            if source != nil { out["tabResume"] = true }
             // уведомления для другого Mac; at: время этого Mac, раньше него пропущенного нет
             out["alerts"] = true
             out["at"] = now().timeIntervalSince1970
@@ -1077,6 +1079,14 @@ final class RemoteHost {
             if let r = source.remoteClose(tab) { return refuse(r.rawValue) }
             log(.closed, text: title)
             answer(["t": "ok"])
+        case "tab-resume":
+            // агент во вкладке вышел: та же сессия тем же маршрутом. Повтор запроса второй раз ничего не запускает
+            guard let source else { return refuse("unsupported") }
+            let before = source.remoteTabs().first { $0.id == tab }
+            if let r = source.remoteTabResume(tab) { return refuse(r.rawValue) }
+            if before?.status == "exited", before?.starting == nil { log(.opened, text: before?.title) }
+            answer(["t": "ok"])
+            refreshTabs()
         case "push":
             // токен FCM и ключ push (32 байта base64url); пустой токен выключает push на этот телефон
             guard let phoneId = ch.phoneId, let i = phones.firstIndex(where: { $0.id == phoneId }),

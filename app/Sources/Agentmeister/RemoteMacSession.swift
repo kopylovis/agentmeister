@@ -657,6 +657,9 @@ final class RemoteMacSession: ObservableObject {
     /// Проверить там обновления или поставить скачанное, тогда Agentmeister перезапустится и связь вернется сама.
     func update(install: Bool) async throws { _ = try await ask("update", ["install": install]) }
 
+    /// Продолжить сессию вкладки, в которой агент вышел.
+    func resume(_ tab: String) async throws { _ = try await ask("tab-resume", ["tab": tab]) }
+
     /// Закрыть вкладку: агент на том Mac завершится.
     func close(_ tab: String) async throws { _ = try await ask("close", ["tab": tab]) }
 

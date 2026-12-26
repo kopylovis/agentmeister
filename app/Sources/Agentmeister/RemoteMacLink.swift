@@ -12,6 +12,8 @@ struct RemoteMacHello: Equatable {
     var canReadNotes = false
     /// Тот Mac останавливает подзадачи по просьбе отсюда.
     var canStopSubtasks = false
+    /// Тот Mac умеет продолжать завершенную вкладку (tab-resume).
+    var canResumeTab = false
     /// Экран проекта с диффом.
     var canReview = false
     /// Параллельные задачи.
@@ -55,6 +57,7 @@ struct RemoteMacHello: Equatable {
         canModels = o["models"] as? Bool ?? false
         canReadNotes = o["notesRead"] as? Bool ?? false
         canStopSubtasks = o["subtaskStop"] as? Bool ?? false
+        canResumeTab = o["tabResume"] as? Bool ?? false
         canReview = o["changes"] as? Bool ?? false
         canParallel = o["parallel"] as? Bool ?? false
         canSearch = o["search"] as? Bool ?? false
