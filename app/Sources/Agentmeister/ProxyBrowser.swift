@@ -223,7 +223,7 @@ extension BrowseRequest {
         guard let route = resolve(tabProxied: spec?.proxied == true, tabVia: spec?.subscription, proxy: proxy) else { return false }
         // открытый диалог входа забирает страницу себе, где бы ни открывались остальные
         if auto, let url, ProxyBrowser.shared.offer(url) { return true }
-        let chrome = inChrome(linkPlace: BrowserSettings.linkPlace, signIn: spec?.signIn == true || spec?.signInDialog == true)
+        let chrome = inChrome(agentPlace: BrowserSettings.agentPlace, signIn: spec?.signIn == true || spec?.signInDialog == true)
         BrowserLauncher.open(url, chrome: chrome, route: route, proxy: proxy)
         return true
     }
