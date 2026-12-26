@@ -127,7 +127,14 @@ func browserOpensAddresses(_ text: String, _ url: String) {
     ("javascript:alert(1)", "javascript%3Aalert%281%29"), ("hm...", "hm..."), ("? github.com", "github.com"), ("256.1.1.1", "256.1.1.1"),
 ])
 func browserSearchesTheRest(_ text: String, _ query: String) {
-    #expect(BrowserAddress.url(text)?.absoluteString == "https://www.google.com/search?q=" + query)
+    #expect(BrowserAddress.url(text, engine: .google)?.absoluteString == "https://www.google.com/search?q=" + query)
+}
+
+@Test(arguments: [(SearchEngine.duckduckgo, "https://duckduckgo.com/?q=a%20b"), (.yandex, "https://yandex.com/search/?text=a%20b"),
+                  (.bing, "https://www.bing.com/search?q=a%20b")])
+func browserSearchesWithTheChosenEngine(_ engine: SearchEngine, _ url: String) {
+    #expect(BrowserAddress.url("? a b", engine: engine)?.absoluteString == url)
+    #expect(BrowserAddress.url("example.com", engine: engine)?.absoluteString == "https://example.com")
 }
 
 @Test(arguments: ["  ", "?", "ftp://example.com", "file:///etc/hosts", "https://"])

@@ -53,6 +53,7 @@ enum SettingsIndex {
         .init(section: .browser, ru: "Агент открывает страницу", en: "The agent opens a page", words: "страницы от агента через proxy webkit oauth артефакты artifacts"),
         .init(section: .browser, ru: "Ты кликаешь ссылку во вкладке", en: "You click a link in a tab", words: "ссылки по клику links открывать url"),
         .init(section: .browser, ru: "Маршрут нового окна", en: "Route of a new window", words: "напрямую direct подписка subscription каскад cascade"),
+        .init(section: .browser, ru: "Поиск из адресной строки", en: "Search from the address bar", words: "поисковик google duckduckgo яндекс yandex bing engine"),
         .init(section: .browser, ru: "Браузер для отдельного профиля", en: "Browser for the separate profile", words: "chrome brave edge vivaldi chromium yandex яндекс"),
         .init(section: .browser, ru: "Проверка настроек профиля", en: "Profile settings check", words: "webrtc chrome утечка leak ip ключи switches"),
 

@@ -1,6 +1,33 @@
 import Foundation
 
-/// Строка адреса браузера, как в Chrome: адрес открывается, остальное уходит в поиск Google.
+/// Поисковик строки адреса. Выбирают в Настройки → Браузер: с чужого IP Google чаще просит капчу.
+enum SearchEngine: String, CaseIterable {
+    case google, duckduckgo, yandex, bing
+
+    static let key = "browserSearch"
+    static var chosen: SearchEngine { UserDefaults.standard.string(forKey: key).flatMap(SearchEngine.init) ?? .google }
+
+    func name(_ l: L) -> String {
+        switch self {
+        case .google: return "Google"
+        case .duckduckgo: return "DuckDuckGo"
+        case .yandex: return l.t("Яндекс", "Yandex")
+        case .bing: return "Bing"
+        }
+    }
+
+    /// Адрес до самого запроса.
+    var prefix: String {
+        switch self {
+        case .google: return "https://www.google.com/search?q="
+        case .duckduckgo: return "https://duckduckgo.com/?q="
+        case .yandex: return "https://yandex.com/search/?text="
+        case .bing: return "https://www.bing.com/search?q="
+        }
+    }
+}
+
+/// Строка адреса браузера, как в Chrome: адрес открывается, остальное уходит в выбранный поисковик.
 enum BrowserAddress {
     /// Кнопки пустой вкладки. Такие же на стартовой странице браузера в телефоне.
     static let checks: [(title: String, icon: String, url: URL)] = [
@@ -9,25 +36,25 @@ enum BrowserAddress {
     ]
 
     /// Пустая строка и схема не из сети (ftp://, file://) дают nil. "?" в начале всегда значит поиск.
-    static func url(_ text: String) -> URL? {
+    static func url(_ text: String, engine: SearchEngine = .chosen) -> URL? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return nil }
-        if t.hasPrefix("?") { return search(String(t.dropFirst())) }
+        if t.hasPrefix("?") { return search(String(t.dropFirst()), engine: engine) }
         if let scheme = t.range(of: "://"), t[..<scheme.lowerBound].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "+-.".contains($0)) }) {
             let host = host(of: t[scheme.upperBound...])
-            if host.contains(where: \.isWhitespace) { return search(t) }
+            if host.contains(where: \.isWhitespace) { return search(t, engine: engine) }
             guard ["http", "https"].contains(t[..<scheme.lowerBound].lowercased()), let url = URL(string: t), url.host()?.isEmpty == false else { return nil }
             return url
         }
-        guard isAddress(t), let url = URL(string: "https://" + t), url.host() != nil else { return search(t) }
+        guard isAddress(t), let url = URL(string: "https://" + t), url.host() != nil else { return search(t, engine: engine) }
         return url
     }
 
-    static func search(_ query: String) -> URL? {
+    static func search(_ query: String, engine: SearchEngine = .chosen) -> URL? {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         // + и & в запросе значат сами себя, поэтому кодируется все, кроме букв, цифр и -._~
         guard !q.isEmpty, let encoded = q.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
-        return URL(string: "https://www.google.com/search?q=" + encoded)
+        return URL(string: engine.prefix + encoded)
     }
 
     private static let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")

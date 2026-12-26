@@ -81,6 +81,7 @@ struct BrowserPane: View {
     let reload: () async -> Void
     @AppStorage(BrowserSettings.agentPlaceKey) private var agentPlace = BrowserSettings.agentPlace.rawValue
     @AppStorage(BrowserSettings.linkPlaceKey) private var linkPlace = BrowserSettings.linkPlace.rawValue
+    @AppStorage(SearchEngine.key) private var search = SearchEngine.google.rawValue
     @AppStorage(ChromeProfile.key) private var chromium = ""
     @AppStorage("settingsSection") private var section = SettingsSection.general.rawValue
 
@@ -122,6 +123,15 @@ struct BrowserPane: View {
                             titleFont: .system(size: 13)) {
                     TargetRouteMenu(target: .browser, proxy: proxy, reload: reload)
                 }
+            }
+            SettingsRow(l.t("Поиск из адресной строки", "Search from the address bar"),
+                        l.t("С чужого IP Google чаще просит капчу.", "From a shared exit IP Google asks for a captcha more often."),
+                        titleFont: .system(size: 13)) {
+                Picker(l.t("Поиск из адресной строки", "Search from the address bar"), selection: $search) {
+                    ForEach(SearchEngine.allCases, id: \.rawValue) { Text($0.name(l)).tag($0.rawValue) }
+                }
+                .labelsHidden()
+                .frame(width: 160)
             }
             SettingsRow(l.t("Часовой пояс и язык страниц", "Time zone and language of pages"),
                         l.t("Те же, что у сессий: по стране выхода или свои.", "The same as for sessions: from the exit country or your own."),
