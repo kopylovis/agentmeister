@@ -82,6 +82,9 @@ struct RemoteMacPalette: View {
         if canManage, let tab = mode.tab, !tab.readOnly {
             tool("close", l.closeTab, tab.title, label(.closeTab), sheet: true) { mode.closing = tab }
         }
+        if session.hello.canResumeTab, let tab = mode.tab, !tab.readOnly, tab.status == "exited", tab.starting == nil {
+            tool("resume", l.t("Продолжить сессию", "Resume the session"), tab.title) { mode.perform { try await $0.resume(tab.id) } }
+        }
         if canManage, let tab = mode.tab, !tab.readOnly, tab.status != "exited" {
             tool("awake", tab.awake ? l.t("Разрешить сон", "Let it sleep") : l.t("Не спать", "Stay awake"), tab.title) {
                 mode.perform { try await $0.set(tab.id, awake: !tab.awake) }

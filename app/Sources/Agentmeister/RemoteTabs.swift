@@ -346,6 +346,8 @@ protocol RemoteTabSource: AnyObject {
     func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal?
     /// Закрыть вкладку агента: процесс завершается, как кнопкой закрытия.
     func remoteClose(_ id: String) -> RemoteRefusal?
+    /// Продолжить сессию вкладки, в которой агент вышел или уснул, тем же маршрутом. Идущая вкладка остается как есть.
+    func remoteTabResume(_ id: String) -> RemoteRefusal?
     /// Прошлые запросы вкладки для ↑ и ↓ на телефоне, новые первыми.
     func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal>
     /// PNG иконки проекта по id из списка вкладок. nil: такой иконки нет.
@@ -405,6 +407,7 @@ extension RemoteTabSource {
     func remoteSubtask(_ id: String, kind: String, item: String) -> Result<[String: Any], RemoteRefusal> { .failure(.noTab) }
     func remoteSubtaskStop(_ id: String, kind: String, item: String) async -> Result<Bool, RemoteRefusal> { .failure(.noTab) }
     func remoteSet(_ id: String, awake: Bool?, strict: Bool?) -> RemoteRefusal? { .noTab }
+    func remoteTabResume(_ id: String) -> RemoteRefusal? { .noTab }
     func remoteQueueEdit(_ id: String, done: @escaping @MainActor (Result<String, RemoteRefusal>) -> Void) -> RemoteRefusal? { .noTab }
     func remoteQueueBack(_ id: String, text: String) {}
     func remoteModels(_ id: String) -> Result<RemoteModelList, RemoteRefusal> { .failure(.noTab) }
@@ -1840,6 +1843,18 @@ extension Workspace: RemoteTabSource {
         guard let t = visibleTab(id) else { return .noTab }
         if t.spec.terminal || t.spec.utility != nil { return .readOnly }
         close(t.id)
+        return nil
+    }
+
+    func remoteTabResume(_ id: String) -> RemoteRefusal? {
+        guard let t = visibleTab(id) else { return .noTab }
+        if t.spec.terminal || t.spec.utility != nil { return .readOnly }
+        t.lastUsed = Date()
+        if t.asleep { return t.wake() ? nil : .live }
+        if t.running { return nil }
+        // сессию тем временем продолжили в другом месте: второй агент перемешал бы ответы
+        if let sid = t.sessionId, liveElsewhere.contains(sid) || tabs.contains(where: { $0 !== t && $0.running && $0.sessionId == sid }) { return .live }
+        t.restart()
         return nil
     }
 

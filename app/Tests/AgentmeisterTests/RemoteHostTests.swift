@@ -454,6 +454,13 @@ final class FakeTabs: RemoteTabSource {
         if let awake { tabs[tabs.firstIndex { $0.id == id }!].awake = awake }
         return nil
     }
+    var tabResumes: [String] = []
+    func remoteTabResume(_ id: String) -> RemoteRefusal? {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return .noTab }
+        if tab.readOnly { return .readOnly }
+        tabResumes.append(id)
+        return nil
+    }
     var stopCalls: [String] = []
     func remoteSubtaskStop(_ id: String, kind: String, item: String) async -> Result<Bool, RemoteRefusal> {
         guard tabs.contains(where: { $0.id == id }) else { return .failure(.noTab) }
@@ -912,6 +919,10 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "key", "id": 8, "tab": "a", "key": "y"])["t"] as? String == "ok")
     #expect(try ask(["t": "tab-set", "id": 30, "tab": "a", "awake": true])["t"] as? String == "ok")
     #expect(tabs.setCalls.last?.1 == true && tabs.setCalls.last?.2 == nil)
+    #expect(try ask(["t": "tab-resume", "id": 32, "tab": "a"])["t"] as? String == "ok" && tabs.tabResumes == ["a"])
+    #expect(try ask(["t": "tab-resume", "id": 33, "tab": "t"])["error"] as? String == "read-only")
+    #expect(try ask(["t": "tab-resume", "id": 34, "tab": "zzz"])["error"] as? String == "no-tab")
+    #expect(try ask(["t": "hello", "id": 35])["tabResume"] as? Bool == true)
     // перезапуск: ответ сразу, сам перезапуск чуть позже, когда ответ уже ушел
     #expect(try ask(["t": "app-restart", "id": 40])["t"] as? String == "ok")
     #expect(tabs.restarts == 0)
@@ -2324,13 +2335,13 @@ private final class SlowPhone {
     var hello = try ask(1, ["t": "hello"])
     #expect(hello["access"] as? String == "answer" && hello["screenHash"] as? Bool == true)
     // старое приложение про access не знает, но прячет кнопки без этих полей
-    #expect(["restart", "parallel", "direct", "newFiles", "moveToClaude", "queueEdit", "models", "efforts"].allSatisfy { hello[$0] == nil })
+    #expect(["restart", "parallel", "direct", "newFiles", "moveToClaude", "queueEdit", "models", "efforts", "tabResume"].allSatisfy { hello[$0] == nil })
     #expect(try result(1, ["t": "tabs"]) == "tabs" && result(1, ["t": "screen", "tab": "a"]) == "screen" && result(1, ["t": "projects"]) == "projects")
     #expect(try result(1, ["t": "send", "tab": "a", "text": "дальше", "req": "q1"]) == "sent")
     #expect(try result(1, ["t": "approval", "rid": "r1", "decision": "allow"]) == "ok" && approvals.answered.count == 1)
     let typed = source.typed.count, tabs = source.tabs.count
     for op: [String: Any] in [["t": "new", "project": project, "agent": "claude", "text": "x", "direct": true], ["t": "close", "tab": "a"], ["t": "mode-set", "mode": "humanize", "on": true],
-                              ["t": "app-restart"], ["t": "update", "install": true], ["t": "tab-set", "tab": "a", "awake": true], ["t": "model-set", "tab": "a", "model": "sonnet"],
+                              ["t": "app-restart"], ["t": "update", "install": true], ["t": "tab-set", "tab": "a", "awake": true], ["t": "tab-resume", "tab": "a"], ["t": "model-set", "tab": "a", "model": "sonnet"],
                               ["t": "parallel-new", "project": project, "text": "x"], ["t": "web-open"], ["t": "queue-edit", "tab": "a"], ["t": "subtask-stop", "tab": "a", "kind": "agent", "item": "1"],
                               ["t": "file", "project": project, "req": "f", "name": "a", "size": 1, "part": 0, "parts": 1, "data": "AA=="],
                               ["t": "key", "tab": "a", "key": "ctrl-c"], ["t": "key", "tab": "a", "key": "enter", "mark": "старая"], ["t": "будущее"]] {
