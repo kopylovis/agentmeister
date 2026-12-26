@@ -75,6 +75,7 @@ struct BrowserCheck: Decodable, Equatable {
 /// Раздел "Браузер": где и каким маршрутом открываются страницы, браузер отдельного профиля и проверка его ключей.
 struct BrowserPane: View {
     @EnvironmentObject var settings: SettingsState
+    @EnvironmentObject private var ui: UIState
     @Environment(\.commandHost) private var host
     @ObservedObject private var runs = CommandRuns.shared
     let data: SettingsData?
@@ -89,10 +90,51 @@ struct BrowserPane: View {
 
     var body: some View {
         PaneTitle(l.t("Браузер", "Browser"))
+        siteView
         pages
         SiteRulesSection(l: l)
         profile
         SignInsSection(proxy: settings.state.proxy, l: l).id("browser-signins")
+    }
+
+    /// Маршрут, который показывает таблица: выбранный для нового окна, а без выбора каскад.
+    private var route: BrowserRoute {
+        guard let own = settings.state.proxy?.routes?["browser"], own.hasPrefix("vps:") else { return .cascade }
+        return .subscription(String(own.dropFirst(4)))
+    }
+
+    @ViewBuilder private var siteView: some View {
+        if let proxy = settings.state.proxy, proxy.configured {
+            GlassSection {
+                HStack(spacing: 10) {
+                    SettingsHeading(l.t("Что видит сайт", "What a site sees"))
+                    Chip(background: Ink.tealChip, foreground: Ink.teal, height: 22) { Text(route.label(l, proxy)) }
+                    Spacer()
+                    Button(l.t("Новое окно", "New window")) {
+                        Workspace.openSheet {
+                            Workspace.bringMainWindowForward()
+                            ui.showBrowser = true
+                        }
+                    }
+                    .buttonStyle(PillStyle(small: true))
+                }
+                SiteViewTable(rows: SiteView.rows(route, proxy, check: check, l: l), browser: ChromeProfile.app == nil ? nil : ChromeProfile.name, l: l)
+                HStack(spacing: 8) {
+                    ForEach(BrowserAddress.checks, id: \.title) { test in
+                        Button(l.t("Тест \(test.title)", "\(test.title) test")) { BrowserLauncher.open(test.url, chrome: false, route: route, proxy: proxy) }
+                            .buttonStyle(PillStyle(small: true))
+                            .help(l.t("Открыть \(test.url.host() ?? "") в окне Agentmeister", "Open \(test.url.host() ?? "") in the Agentmeister window"))
+                    }
+                }
+                SettingsRow(l.t("Часовой пояс и язык страниц", "Time zone and language of pages"),
+                            l.t("Те же, что у сессий: по стране выхода или свои.", "The same as for sessions: from the exit country or your own."),
+                            titleFont: .system(size: 13)) {
+                    Button(l.t("Пояс и язык…", "Zone and language…")) { section = SettingsSection.proxy.rawValue }
+                        .buttonStyle(PillStyle(small: true))
+                }
+                if ChromeProfile.app != nil { checkRow }
+            }
+        }
     }
 
     private var pages: some View {
@@ -135,12 +177,6 @@ struct BrowserPane: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            SettingsRow(l.t("Часовой пояс и язык страниц", "Time zone and language of pages"),
-                        l.t("Те же, что у сессий: по стране выхода или свои.", "The same as for sessions: from the exit country or your own."),
-                        titleFont: .system(size: 13)) {
-                Button(l.t("Открыть Proxy", "Open Proxy")) { section = SettingsSection.proxy.rawValue }
-                    .buttonStyle(PillStyle(small: true))
-            }
             Note(text: l.t("Если mihomo не работает, страница через proxy не откроется: сама она напрямую не уйдет.",
                            "If mihomo isn't running, a proxied page doesn't open: it never falls back to a direct connection."))
         }
@@ -168,7 +204,6 @@ struct BrowserPane: View {
                         Text(ChromeProfile.name).foregroundStyle(Ink.muted)
                     }
                 }
-                checkRow
             }
         }
     }

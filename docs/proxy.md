@@ -415,6 +415,10 @@ Agentmeister window, in the separate profile or in the default browser outside t
 Rules for sites say where links to a site and its subdomains open, for example github.com always in the default browser.
 A rule is added there or in the question ("Remember for github.com") and works only for links you click.
 
+The What a site sees section at the top compares the Agentmeister window and the separate profile: IP, WebRTC, time zone
+and language. An amber dot marks what stays as on this Mac. The table is worked out from how the app starts both; the IP
+and WebRTC tests open browserleaks.com and show the real answer.
+
 The Profiles and sign-ins section lists what is stored: the Agentmeister window and the separate profile of every route,
 with the size on disk. Clear erases sign-ins and cookies there, an open profile is closed first. Folders left by earlier
 versions can be deleted there too.

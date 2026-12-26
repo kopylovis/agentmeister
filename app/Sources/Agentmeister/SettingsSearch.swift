@@ -50,6 +50,8 @@ enum SettingsIndex {
         .init(section: .proxy, ru: "Язык сессий", en: "Session language", words: "locale LANG локаль"),
         .init(section: .proxy, ru: "Команды host-run", en: "host-run commands", words: "белый список allowlist вне песочницы"),
 
+        .init(section: .browser, ru: "Что видит сайт", en: "What a site sees", words: "ip webrtc fingerprint утечка leak тест test"),
+        .init(section: .browser, ru: "Часовой пояс и язык страниц", en: "Time zone and language of pages", words: "timezone locale navigator accept-language"),
         .init(section: .browser, ru: "Агент открывает страницу", en: "The agent opens a page", words: "страницы от агента через proxy webkit oauth артефакты artifacts"),
         .init(section: .browser, ru: "Ты кликаешь ссылку во вкладке", en: "You click a link in a tab", words: "ссылки по клику links открывать url"),
         .init(section: .browser, ru: "Маршрут нового окна", en: "Route of a new window", words: "напрямую direct подписка subscription каскад cascade"),
