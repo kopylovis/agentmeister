@@ -51,7 +51,7 @@ final class ProxyBrowser {
     private static let storeId = UUID(uuidString: "5E3C1B2A-7D4F-4C61-9B0E-A6E1D2F3C4B5")!
 
     /// Хранилище окна подписки: у каждой свои куки, сайт не связывает выходы разных подписок.
-    private static func storeId(for subscription: String) -> UUID {
+    static func storeId(for subscription: String) -> UUID {
         var bytes = Array(Insecure.MD5.hash(data: Data(("agentmeister-browser-" + subscription).utf8)))
         bytes[6] = (bytes[6] & 0x0F) | 0x30
         bytes[8] = (bytes[8] & 0x3F) | 0x80
@@ -63,6 +63,42 @@ final class ProxyBrowser {
     static func store(_ route: BrowserRoute, clean: Bool = false) -> WKWebsiteDataStore {
         if clean || route == .direct { return .nonPersistent() }
         return WKWebsiteDataStore(forIdentifier: route.via.map(storeId(for:)) ?? storeId)
+    }
+
+    /// Хранилища окон на диске: чьи они и открыто ли окно. Имя в UUID захеширован, поэтому прежние окна узнаем по
+    /// запомненным рамкам: AppKit держит их в настройках под именем окна.
+    func stores(_ subscriptions: [String]) -> [SignIns] {
+        let bundle = Bundle.main.bundleIdentifier ?? "com.agentmeister.app"
+        let folder = (NSHomeDirectory() as NSString).appendingPathComponent("Library/WebKit/\(bundle)/WebsiteDataStore")
+        let frame = "NSWindow Frame ProxyBrowser-"
+        let seen = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(frame) }.map { String($0.dropFirst(frame.count)) }
+        return Self.stores(folder, subscriptions: subscriptions, windows: seen,
+                           macs: RemoteMacMode.shared.macs.map { ($0.id, $0.name) }).map { item in
+            var item = item
+            switch item.kind {
+            case .window(let route): item.open = route.port(proxy).map { windows[.port($0)] != nil } ?? false
+            case .mac(_, let via): item.open = RemoteMacMode.shared.macs.contains { Self.storeId(for: "mac-\($0.id)-\(via)") == item.store && windows[.mac("mac-\($0.id)-\(via)")] != nil }
+            default: break
+            }
+            return item
+        }
+    }
+
+    /// windows: имена окон, которые когда-то открывали: подписка или mac-<id>-<подписка того Mac>.
+    static func stores(_ folder: String, subscriptions: [String], windows: [String], macs: [(id: String, name: String)]) -> [SignIns] {
+        var known: [UUID: SignIns.Kind] = [storeId: .window(.cascade)]
+        for name in windows {
+            if let mac = macs.first(where: { name.hasPrefix("mac-\($0.id)-") }) {
+                known[storeId(for: name)] = .mac(name: mac.name, via: String(name.dropFirst("mac-\(mac.id)-".count)))
+            } else if !name.hasPrefix("mac-") {
+                known[storeId(for: name)] = .window(.subscription(name))
+            }
+        }
+        for name in subscriptions { known[storeId(for: name)] = .window(.subscription(name)) }
+        return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted().compactMap { name in
+            guard let id = UUID(uuidString: name) else { return nil }
+            return SignIns(kind: known[id] ?? .lostWindow, path: (folder as NSString).appendingPathComponent(name), store: id)
+        }
     }
 
     /// port и via: порт и подписка вкладки, от которой пришла ссылка. Без них порт каскада.

@@ -92,6 +92,7 @@ struct BrowserPane: View {
         pages
         SiteRulesSection(l: l)
         profile
+        SignInsSection(proxy: settings.state.proxy, l: l).id("browser-signins")
     }
 
     private var pages: some View {
