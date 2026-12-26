@@ -39,6 +39,8 @@ struct RemoteTab: Equatable {
     var failed: Failed? = nil
     /// Ход закончен, но сессия проснется сама. status тоже idle.
     var waits: Waits? = nil
+    /// Вкладка запускается, и экрана у нее еще нет. Поверх любого status: между двумя процессами он exited.
+    var starting: TabStarting? = nil
 
     /// Сколько фоновых агентов и команд остановится вместе с сессией. Параллельные задачи живут в своих вкладках и идут дальше.
     var stopping: Int { ring.count { $0.state == "running" && ($0.id.hasPrefix("agent-") || $0.id.hasPrefix("shell-")) } }
@@ -129,6 +131,7 @@ struct RemoteTab: Equatable {
         if !ring.isEmpty { out["ring"] = ring.map { ["id": $0.id, "state": $0.state] } }
         if let failed { out["failed"] = failed.json }
         if let waits { out["waits"] = waits.json }
+        if let starting { out["starting"] = starting.json }
         return out
     }
 }
@@ -1242,7 +1245,8 @@ extension Workspace: RemoteTabSource {
                              working: working, ring: RemoteTab.fit(ring, 40),
                              failed: cut.map { .init(at: $0.at.timeIntervalSince1970, kind: $0.kind.rawValue, text: $0.reason(l),
                                                      resets: $0.back ? nil : $0.resets?.timeIntervalSince1970) },
-                             waits: readOnly ? nil : t.pendingWaits.map { .init(text: $0.words(l), next: $0.wakeups.first?.next.timeIntervalSince1970) })
+                             waits: readOnly ? nil : t.pendingWaits.map { .init(text: $0.words(l), next: $0.wakeups.first?.next.timeIntervalSince1970) },
+                             starting: t.remoteStarting())
         }
     }
 

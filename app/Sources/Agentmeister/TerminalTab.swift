@@ -110,6 +110,15 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// Перезапуск уже идет: ждем выхода агента, claude update или команду sessions. Повторный запрос до нового
     /// старта ничего не делает, иначе второй claude update убил бы сессию, которую открыл первый.
     private var restarting = false
+    /// С какого момента вкладка останавливается ради нового запуска.
+    private var stoppingAt = Date()
+    /// Запуск, который еще не дошел до поля ввода агента (remoteStarting). Дошел, и здесь снова nil.
+    var boot: TabStarting?
+    private var launched = false
+    /// Прежний процесс выходит, чтобы вкладка запустилась снова. Засыпающая вкладка не запускается.
+    var stopping: TabStarting? {
+        restarting && !closed && (!asleep || waking) ? TabStarting(kind: waking ? .resume : .restart, step: .stop, at: stoppingAt) : nil
+    }
     /// С какого момента вкладка спит (Sleep.swift): процесс агента остановлен, чтобы освободить память, а на экране
     /// остался его последний вывод. Снимает новый запуск.
     @Published private(set) var sleeping: Date? {
@@ -268,6 +277,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     func start() {
         restarting = false
         guard !closed else { return }
+        // проснулась: для человека сессия продолжается, а не перезапускается
+        let woke = asleep || waking
         sleeping = nil
         waking = false
         lastUsed = Date()
@@ -293,6 +304,9 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
                               currentDirectory: NSHomeDirectory())
             return
         }
+        boot = TabStarting(kind: spec.resumeId == nil ? .new : launched && !woke ? .restart : .resume, at: startedAt)
+        launched = true
+        RemoteBridge.shared.tabStarting()
         #if DEBUG
         // тест, который забыл про demoScreen, не должен открыть настоящую сессию агента на этом Mac
         if Self.underTests, !spec.bare {
@@ -940,6 +954,8 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
             return false
         }
         restarting = true
+        stoppingAt = Date()
+        RemoteBridge.shared.tabStarting()
         let step: @MainActor () -> Void = { keepsSession ? self.whenReleased(action) : action() }
         if running {
             pendingAfterExit = step
