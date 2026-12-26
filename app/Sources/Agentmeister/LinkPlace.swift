@@ -411,7 +411,7 @@ enum LinkOpener {
 }
 
 /// Лист "Где открыть ссылку": те же места, что в диалоге входа, и "Запомнить выбор". Запомненное место меняется
-/// в Настройки, раздел Proxy, там же можно вернуть вопрос.
+/// в Настройки, раздел «Браузер», там же можно вернуть вопрос.
 struct LinkPlaceSheet: View {
     let url: URL
     let l: L
@@ -446,7 +446,7 @@ struct LinkPlaceSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Toggle(l.t("Запомнить выбор", "Remember my choice"), isOn: $remember)
                     .toggleStyle(.checkbox)
-                Text(l.t("Поменять можно в настройках, раздел Proxy", "You can change it in Settings > Proxy"))
+                Text(l.t("Поменять можно в настройках, раздел «Браузер»", "You can change it in Settings > Browser"))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
             HStack(spacing: 8) {
