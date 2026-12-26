@@ -5,10 +5,26 @@ import UniformTypeIdentifiers
 
 /// Настройки встроенного браузера. Хранятся в UserDefaults, переключаются в Настройки → Браузер.
 enum BrowserSettings {
-    static let forAgentKey = "browserForAgent"
+    static let agentPlaceKey = "browserAgentPlace"
     static let linkPlaceKey = "browserLinkPlace"
-    /// Страницы, которые открывает агент во вкладке через proxy. По умолчанию включено.
-    static var forAgent: Bool { UserDefaults.standard.object(forKey: forAgentKey) as? Bool ?? true }
+    /// Где открываются страницы, которые открывает агент во вкладке через proxy: окно Agentmeister, отдельный профиль
+    /// или браузер по умолчанию мимо proxy.
+    static var agentPlace: LinkPlace {
+        let place = agentPlace(.standard)
+        // прежний выбор закрепляем сразу: иначе место страниц агента менялось бы вместе с местом ссылок
+        if UserDefaults.standard.string(forKey: agentPlaceKey) == nil { UserDefaults.standard.set(place.rawValue, forKey: agentPlaceKey) }
+        return place
+    }
+
+    /// Раньше был переключатель browserForAgent, а отдельный профиль страницы агента брали из места для ссылок.
+    static func agentPlace(_ defaults: UserDefaults) -> LinkPlace {
+        if let raw = defaults.string(forKey: agentPlaceKey), let place = LinkPlace(rawValue: raw), place != .ask { return place }
+        if defaults.object(forKey: "browserForAgent") as? Bool == false { return .system }
+        return defaults.string(forKey: linkPlaceKey) == LinkPlace.chrome.rawValue ? .chrome : .builtin
+    }
+
+    /// Страницы от агента идут через proxy. Нет, если для них выбран браузер по умолчанию.
+    static var forAgent: Bool { agentPlace != .system }
     /// Где открыть ссылку, по которой кликнули во вкладке через proxy. По умолчанию спросить. До выбора места
     /// был переключатель browserForLinks, включенный значил встроенный браузер.
     static var linkPlace: LinkPlace {
@@ -41,7 +57,7 @@ enum TranslateKey {
 }
 
 /// Терминал вкладки. Отличается от SwiftTerm одним: ссылки http и https из вкладки через proxy может открыть
-/// во встроенном браузере. Во вкладке входа так всегда, пока включен браузер для агента. В остальных вкладках
+/// во встроенном браузере. Во вкладке входа так всегда, пока страницы агента идут через proxy. В остальных вкладках
 /// место берется из настройки, по умолчанию приложение спрашивает (LinkPlaceSheet).
 final class AppTerminalView: LocalProcessTerminalView {
     weak var tab: TerminalTab?

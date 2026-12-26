@@ -26,16 +26,34 @@ private func parse(_ text: String) -> BrowseRequest? { BrowseRequest.parse(URL(s
     #expect(sub.chrome)
 }
 
-/// Страница от BROWSER открывается там же, где ссылки по клику, но мимо proxy не уходит и вход не трогает.
-@Test func browseFromAgentFollowsLinkPlace() throws {
+/// Страница от BROWSER открывается там, где выбрано для агента, но мимо proxy не уходит и вход не трогает.
+@Test func browseFromAgentFollowsItsPlace() throws {
     let auto = try #require(parse("agentmeister://browse?url=https%3A%2F%2Fexample.com&place=auto"))
     #expect(auto.auto && !auto.chrome)
-    #expect(auto.inChrome(linkPlace: .chrome, signIn: false))
-    #expect(!auto.inChrome(linkPlace: .chrome, signIn: true))
-    for place in [LinkPlace.ask, .builtin, .system] { #expect(!auto.inChrome(linkPlace: place, signIn: false)) }
+    #expect(auto.inChrome(agentPlace: .chrome, signIn: false))
+    #expect(!auto.inChrome(agentPlace: .chrome, signIn: true))
+    for place in [LinkPlace.ask, .builtin, .system] { #expect(!auto.inChrome(agentPlace: place, signIn: false)) }
     // agentmeister browse без --chrome просит встроенное окно, с ним Chrome при любой настройке
-    #expect(!BrowseRequest().inChrome(linkPlace: .chrome, signIn: false))
-    #expect(BrowseRequest(chrome: true).inChrome(linkPlace: .builtin, signIn: false))
+    #expect(!BrowseRequest().inChrome(agentPlace: .chrome, signIn: false))
+    #expect(BrowseRequest(chrome: true).inChrome(agentPlace: .builtin, signIn: false))
+}
+
+/// У агента и у клика свой выбор. Прежний переключатель и место ссылок, от которых зависели страницы агента, переходят в него.
+@Test func agentPlaceIsItsOwnChoice() throws {
+    let name = "am-agent-place-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    #expect(BrowserSettings.agentPlace(defaults) == .builtin)
+    defaults.set("system", forKey: BrowserSettings.linkPlaceKey)
+    #expect(BrowserSettings.agentPlace(defaults) == .builtin)
+    defaults.set("chrome", forKey: BrowserSettings.linkPlaceKey)
+    #expect(BrowserSettings.agentPlace(defaults) == .chrome)
+    defaults.set(false, forKey: "browserForAgent")
+    #expect(BrowserSettings.agentPlace(defaults) == .system)
+    defaults.set("builtin", forKey: BrowserSettings.agentPlaceKey)
+    #expect(BrowserSettings.agentPlace(defaults) == .builtin)
+    defaults.set("ask", forKey: BrowserSettings.agentPlaceKey)
+    #expect(BrowserSettings.agentPlace(defaults) == .system)
 }
 
 /// Ссылку может прислать агент из песочницы: мимо proxy она не открывает ни с какими параметрами.

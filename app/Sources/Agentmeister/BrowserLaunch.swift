@@ -78,7 +78,7 @@ enum BrowserRoute: Hashable {
 /// agentmeister://browse. Его шлют помощник BROWSER во вкладке через proxy, команда agentmeister browse и
 /// MCP-инструмент open_browser. url страница (без него стартовая страница выхода), tab вкладка, откуда пришел
 /// запрос, via cascade или имя подписки (без него маршрут вкладки), place=chrome профиль Chrome, place=auto (его шлет
-/// помощник BROWSER) место ссылок из настроек. Мимо proxy ссылка
+/// помощник BROWSER) место страниц агента из настроек. Мимо proxy ссылка
 /// не открывает: ее может прислать агент из песочницы, а tab он пишет сам. Напрямую только из листа ⌘⇧B.
 struct BrowseRequest: Equatable {
     var url: URL?
@@ -86,7 +86,7 @@ struct BrowseRequest: Equatable {
     /// Nil значит маршрут вкладки.
     var route: BrowserRoute?
     var chrome = false
-    /// Страницу открыл агент через BROWSER: место берется из настройки ссылок.
+    /// Страницу открыл агент через BROWSER: место берется из его настройки.
     var auto = false
 
     static func parse(_ link: URL) -> BrowseRequest? {
@@ -120,11 +120,12 @@ struct BrowseRequest: Equatable {
         return request
     }
 
-    /// Открыть ли в профиле Chrome. Страница от BROWSER идет туда, только если Chrome выбран для ссылок. "Спрашивать" и
-    /// "Браузер по умолчанию" остаются встроенным окном: агент открывает страницу без клика, а браузер системы ушел бы
-    /// мимо proxy. Вход в агента тоже во встроенном окне, как ссылки по клику из вкладки входа.
-    func inChrome(linkPlace: LinkPlace, signIn: Bool) -> Bool {
-        chrome || (auto && linkPlace == .chrome && !signIn)
+    /// Открыть ли в профиле Chrome. Страница от BROWSER идет туда, только если Chrome выбран для страниц агента. С
+    /// "Браузером по умолчанию" BROWSER во вкладке не ставится, а вкладка, открытая до этого выбора, получает
+    /// встроенное окно: запрос агента мимо proxy не уходит. Вход в агента тоже во встроенном окне, как ссылки по
+    /// клику из вкладки входа.
+    func inChrome(agentPlace: LinkPlace, signIn: Bool) -> Bool {
+        chrome || (auto && agentPlace == .chrome && !signIn)
     }
 
     /// Маршрут с учетом вкладки. Nil значит не открывать: подписки больше нет.

@@ -409,8 +409,9 @@ Pages the agent opens and links clicked in a tab go through that tab's subscript
 browser window and Chrome profile. The profiles keep their sign-ins in
 `~/Library/Application Support/Agentmeister/Browser`, out of `~/.cache` that cleaners empty. Instead of Chrome the
 separate profile can be Brave, Edge, Vivaldi, Chromium or Yandex Browser. With more than one installed, Settings ›
-Browser lets you pick. The other browser options are there too: where links from a tab open, whether the agent's pages
-go through the proxy, and the route of a window opened without a link.
+Browser lets you pick. The other browser options are there too: where the agent's pages open, where links you click in a
+tab open, and the route of a window opened without a link. The two places are independent. The agent's pages open in the
+Agentmeister window, in the separate profile or in the default browser outside the proxy; a clicked link can also ask.
 
 Signing in to Claude Code or Codex from Settings opens in the same profile. You pick the route in the dialog, and if
 you're already signed in to Google or claude.ai there, you don't have to do it again. To use another account, tick
