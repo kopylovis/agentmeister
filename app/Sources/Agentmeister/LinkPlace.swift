@@ -354,6 +354,11 @@ enum ChromeProfile {
 
 @MainActor
 enum LinkOpener {
+    /// Ссылка, по которой кликнули: по правилу ее сайта, а без него туда, куда идут все ссылки.
+    static func click(_ url: URL, window: NSWindow?, port: Int? = nil, via: String? = nil) {
+        open(url, place: SiteRules.saved.place(for: url) ?? BrowserSettings.linkPlace, window: window, port: port, via: via)
+    }
+
     /// Открыть ссылку из вкладки через proxy там, где выбрано. ask спрашивает в листе поверх окна вкладки.
     /// port и via: порт mihomo и подписка вкладки. Без них порт каскада.
     static func open(_ url: URL, place: LinkPlace, window: NSWindow?, port: Int? = nil, via: String? = nil) {
@@ -390,7 +395,14 @@ enum LinkOpener {
         let host = NSHostingView(rootView: LinkPlaceSheet(url: url, l: L(ProxyBrowser.shared.lang)) { place, remember in
             close()
             guard let place else { return }
-            if remember { UserDefaults.standard.set(place.rawValue, forKey: BrowserSettings.linkPlaceKey) }
+            switch remember {
+            case .no: break
+            case .all: UserDefaults.standard.set(place.rawValue, forKey: BrowserSettings.linkPlaceKey)
+            case .site(let site):
+                var rules = SiteRules.saved
+                rules.set(site, place)
+                UserDefaults.standard.set(rules.text, forKey: SiteRules.key)
+            }
             open(url, place: place, window: nil, port: port, via: via)
         })
         // размер считается один раз: лист, который сам меняет размер окна во время layout, роняет приложение
@@ -415,10 +427,12 @@ enum LinkOpener {
 struct LinkPlaceSheet: View {
     let url: URL
     let l: L
+    /// Запомнить ли место: нет, для всех ссылок или только для этого сайта.
+    enum Remember: Equatable { case no, all, site(String) }
     /// nil значит отмену. Второй аргумент говорит, запомнить ли место.
-    let done: (LinkPlace?, Bool) -> Void
+    let done: (LinkPlace?, Remember) -> Void
     @State private var place: LinkPlace = .builtin
-    @State private var remember = false
+    @State private var remember = Remember.no
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -444,14 +458,19 @@ struct LinkPlaceSheet: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel(l.t("Где открыть ссылку", "Where to open the link"))
             VStack(alignment: .leading, spacing: 4) {
-                Toggle(l.t("Запомнить выбор", "Remember my choice"), isOn: $remember)
+                // отмечен один из двух: место либо для сайта, либо для всех
+                if let site = SiteRules.site(url.absoluteString) {
+                    Toggle(l.t("Запомнить для \(site)", "Remember for \(site)"), isOn: on(.site(site)))
+                        .toggleStyle(.checkbox).lineLimit(1).truncationMode(.middle)
+                }
+                Toggle(l.t("Запомнить для всех ссылок", "Remember for all links"), isOn: on(.all))
                     .toggleStyle(.checkbox)
                 Text(l.t("Поменять можно в настройках, раздел «Браузер»", "You can change it in Settings > Browser"))
                     .font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
             HStack(spacing: 8) {
                 Spacer()
-                PillButton(title: l.t("Отмена", "Cancel")) { done(nil, false) }
+                PillButton(title: l.t("Отмена", "Cancel")) { done(nil, .no) }
                     .keyboardShortcut(.cancelAction)
                 PillButton(title: l.t("Открыть", "Open"), prominent: true) { done(place, remember) }
                     .keyboardShortcut(.defaultAction)
@@ -460,6 +479,10 @@ struct LinkPlaceSheet: View {
         .padding(24)
         .frame(width: 480)
         .foregroundStyle(Ink.text)
+    }
+
+    private func on(_ value: Remember) -> Binding<Bool> {
+        Binding(get: { remember == value }, set: { remember = $0 ? value : .no })
     }
 
     private func row(_ value: LinkPlace, _ title: String, _ desc: String) -> some View {

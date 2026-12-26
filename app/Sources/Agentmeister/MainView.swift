@@ -88,6 +88,8 @@ struct MainView: View {
                 await Backlog.shared.demo(scene, workspace: workspace, ui: ui, state: backend.state)
             case "sign-in":
                 ui.signingIn = .claude
+            case "link-place":
+                LinkOpener.open(URL(string: "https://gist.github.com/example/pull/128")!, place: .ask, window: NSApp.windows.first { $0.isVisible })
             case "new-browser":
                 ui.showBrowser = true
             case "browser-start":

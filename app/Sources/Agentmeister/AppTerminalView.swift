@@ -858,7 +858,7 @@ final class AppTerminalView: LocalProcessTerminalView {
                     return
                 }
             } else {
-                LinkOpener.open(url, place: BrowserSettings.linkPlace, window: window, port: port, via: spec.subscription)
+                LinkOpener.click(url, window: window, port: port, via: spec.subscription)
                 return
             }
         }
