@@ -124,7 +124,7 @@ enum ChromeProfile {
 
     /// pid работающего процесса профиля: SingletonLock в папке ссылается на "<хост>-<pid>". Nil, если профиль
     /// не запущен.
-    static func runningPid(_ dir: String) -> pid_t? {
+    nonisolated static func runningPid(_ dir: String) -> pid_t? {
         guard let target = try? FileManager.default.destinationOfSymbolicLink(
                 atPath: (dir as NSString).appendingPathComponent("SingletonLock")),
               let last = target.split(separator: "-").last, let pid = pid_t(last), pid > 0, kill(pid, 0) == 0
@@ -283,6 +283,16 @@ enum ChromeProfile {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             MainActor.assumeIsolated { waitForExit(pid, dir: dir, deadline: deadline, then: then) }
         }
+    }
+
+    /// Закрыть профиль, если он открыт. false: процесс не наш браузер или за 10 секунд не вышел.
+    static func close(_ dir: String) async -> Bool {
+        guard let pid = runningPid(dir) else { return true }
+        // замок мог остаться от упавшего браузера, а его pid достаться другой программе
+        guard let running = NSRunningApplication(processIdentifier: pid), known.contains(where: { $0.id == running.bundleIdentifier }) else { return false }
+        running.terminate()
+        await withCheckedContinuation { done in waitForExit(pid, dir: dir, deadline: Date().addingTimeInterval(10)) { done.resume() } }
+        return runningPid(dir) == nil
     }
 
     /// Запустить профиль. Новый процесс через proxy сначала проверяется: принял ли браузер этой версии ключи.

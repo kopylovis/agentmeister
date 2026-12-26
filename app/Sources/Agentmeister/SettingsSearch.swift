@@ -56,6 +56,7 @@ enum SettingsIndex {
         .init(section: .browser, ru: "Правила для сайтов", en: "Rules for sites", words: "сайт домен github.com site domain rule правило"),
         .init(section: .browser, ru: "Поиск из адресной строки", en: "Search from the address bar", words: "поисковик google duckduckgo яндекс yandex bing engine"),
         .init(section: .browser, ru: "Браузер для отдельного профиля", en: "Browser for the separate profile", words: "chrome brave edge vivaldi chromium yandex яндекс"),
+        .init(section: .browser, ru: "Профили и входы", en: "Profiles and sign-ins", words: "cookie куки очистить clear размер size место диск"),
         .init(section: .browser, ru: "Проверка настроек профиля", en: "Profile settings check", words: "webrtc chrome утечка leak ip ключи switches"),
 
         .init(section: .modes, ru: "guard, спрашивает об опасных командах", en: "guard, asks about risky commands", words: "защита секреты secrets push force", mode: "guard"),

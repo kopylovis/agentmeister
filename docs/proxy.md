@@ -415,6 +415,10 @@ Agentmeister window, in the separate profile or in the default browser outside t
 Rules for sites say where links to a site and its subdomains open, for example github.com always in the default browser.
 A rule is added there or in the question ("Remember for github.com") and works only for links you click.
 
+The Profiles and sign-ins section lists what is stored: the Agentmeister window and the separate profile of every route,
+with the size on disk. Clear erases sign-ins and cookies there, an open profile is closed first. Folders left by earlier
+versions can be deleted there too.
+
 Signing in to Claude Code or Codex from Settings opens in the same profile. You pick the route in the dialog, and if
 you're already signed in to Google or claude.ai there, you don't have to do it again. To use another account, tick
 "Without saved sign-ins". The Agentmeister window without the proxy keeps no sign-ins.
