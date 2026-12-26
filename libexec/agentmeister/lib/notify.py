@@ -1,5 +1,4 @@
 import contextlib
-import filecmp
 import json
 import os
 import re
@@ -26,6 +25,7 @@ import ntfy_channel
 import presence
 import pushover_channel
 import session_signals
+import sounds
 import telegram
 import webhook_channel
 
@@ -123,8 +123,12 @@ def usage():
              f"{after()} с, по умолчанию {DEFAULT_AFTER})",
              f"agentmeister notify after <sec>  notify about a finished reply only if the turn took longer (now "
              f"{after()}s, default {DEFAULT_AFTER})"))
-    print(tr("agentmeister notify sound on|off|<звук> звук: Prompt или системный (notify sound без значения покажет список)",
-             "agentmeister notify sound on|off|<name> sound: Prompt or a system sound (notify sound alone lists them)"))
+    print(tr("agentmeister notify sound        звуки событий и список, из чего выбрать",
+             "agentmeister notify sound        the sounds of events and the list to choose from"))
+    print(tr("  … sound [done|ask|subtask] <звук>|default|off   агент закончил (по умолчанию), спрашивает, подзадача",
+             "  … sound [done|ask|subtask] <name>|default|off   agent finished (the default), asks, subtask"))
+    print(tr("  … sound add <файл> | remove <имя>               свой звук, например с телефона",
+             "  … sound add <file> | remove <name>              your own sound, from a phone for example"))
     print(tr(f"agentmeister notify away <сек>   через сколько секунд без мыши и клавиатуры ты не за Mac, общее для "
              f"всех каналов на телефон (сейчас {presence.away_after()} с)",
              f"agentmeister notify away <sec>   seconds without mouse and keyboard after which you are away from the "
@@ -176,62 +180,91 @@ def after():
         return DEFAULT_AFTER
 
 
-SYSTEM_SOUNDS = os.path.join("/System", "Library", "Sounds")
-
-
-def sound_choices():
-    """Звуки на выбор: Prompt (свой) и системные из /System/Library/Sounds."""
+def sound_file(event="done"):
+    """Имя файла в ~/Library/Sounds для уведомления о событии или None без звука."""
+    known = sounds.sources()
+    sound = sounds.chosen(event, known)
+    if sound is None:
+        return None
     try:
-        system = sorted(n[:-5] for n in os.listdir(SYSTEM_SOUNDS) if n.endswith(".aiff"))
-    except OSError:
-        system = []
-    return ["Prompt"] + system
-
-
-def sound_name():
-    """notify_sound в config: off, Prompt (on, по умолчанию) или имя системного звука."""
-    value = read_config().get("notify_sound", "on")
-    if value == "off":
-        return None
-    if value in ("on", "Prompt") or value not in sound_choices():
-        return "Prompt"
-    return value
-
-
-def sound():
-    return sound_name() is not None
-
-
-def sound_file():
-    """Имя файла в ~/Library/Sounds для уведомления или None без звука. Системный звук копируется туда же,
-    где лежит Prompt: оттуда его берут и приложение уведомлений, и osascript."""
-    name = sound_name()
-    if name is None:
-        return None
-    if name == "Prompt":
+        return sounds.installed(sound, known)
+    except (OSError, sounds.SoundError) as exc:
+        log_error(f"sound {sound}: {exc}")
+    try:
+        return sounds.installed("own:Prompt", known)
+    except OSError as exc:
+        log_error(f"Prompt: {exc}")
         return "Agentmeister-Prompt.wav"
-    target = os.path.join(HOME, "Library", "Sounds", f"Agentmeister-{name}.aiff")
-    if not os.path.isfile(target):
+
+
+def sound_label(sound):
+    """Chord (iPhone), у своих звуков одно имя."""
+    if sound is None:
+        return tr("выключен", "off")
+    group, _, name = sound.partition(":")
+    place = {"mac": "macOS", "iphone": "iPhone", "file": tr("свой файл", "your file")}.get(group)
+    return f"{name} ({place})" if place else name
+
+
+SOUND_EVENTS = {"done": ("агент закончил", "agent finished"), "ask": ("агент спрашивает", "agent asks"),
+                "subtask": ("подзадача закончилась", "subtask finished")}
+
+
+def sound_command(rest):
+    """agentmeister notify sound …"""
+    event = "done"
+    if rest and rest[0] == "add" and len(rest) == 2:
         try:
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            shutil.copyfile(os.path.join(SYSTEM_SOUNDS, f"{name}.aiff"), target)
-        except OSError as exc:
-            log_error(f"sound {name}: {exc}")
-            return "Agentmeister-Prompt.wav"
-    return os.path.basename(target)
-
-
-def install_sound():
-    name = "Agentmeister-Prompt.wav"
-    source = os.path.join(os.path.dirname(AGENT.src), name)
-    directory = os.path.join(HOME, "Library", "Sounds")
-    target = os.path.join(directory, name)
-    if os.path.isfile(target) and filecmp.cmp(source, target, shallow=False):
-        return
-    os.makedirs(directory, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=directory) as tmp:
-        staged = shutil.copyfile(source, os.path.join(tmp, name))
-        os.replace(staged, target)
+            print(sound_label(sounds.add(rest[1])))
+            return 0
+        except (OSError, sounds.SoundError) as exc:
+            print({"missing": tr("Такого файла нет", "No such file"),
+                   "big": tr("Файл больше 20 МБ", "The file is over 20 MB"),
+                   "name": tr("Переименуй файл: в имени нужны буквы или цифры", "Rename the file: the name needs letters or digits"),
+                   "format": tr("macOS не смогла прочитать этот звук", "macOS couldn't read this sound")}
+                  .get(getattr(exc, "kind", ""), str(exc)), file=sys.stderr)
+            return 1
+    if rest and rest[0] == "remove" and len(rest) == 2:
+        if sounds.remove(rest[1]):
+            print(tr("Звук удален", "Sound removed"))
+            return 0
+        print(tr("Такого добавленного звука нет", "There is no such added sound"), file=sys.stderr)
+        return 1
+    if rest and rest[0] == "migrate" and len(rest) == 3:  # зовет приложение, один раз
+        sounds.migrate(rest[1] == "on", rest[2] == "on")
+        for name in ("done", "ask"):
+            sound_file(name)
+        return 0
+    if rest and rest[0] in sounds.EVENTS:
+        event, rest = rest[0], rest[1:]
+        if not rest:
+            print(sound_label(sounds.chosen(event)))
+            return 0
+    known = sounds.sources()
+    if not rest:
+        for key, (ru, en) in SOUND_EVENTS.items():
+            print(f"{key:8} {tr(ru, en)}: {sound_label(sounds.chosen(key, known))}")
+        groups = {}
+        for sound in known:
+            groups.setdefault(sound.partition(":")[0], []).append(sound.partition(":")[2])
+        for group, names in groups.items():
+            print(f"\n{group}: " + ", ".join(names))
+        return 0
+    if len(rest) != 1:
+        return None
+    if rest[0] in ("on", "default", "off"):
+        value = "off" if rest[0] == "off" else None
+    else:
+        value = sounds.find(rest[0], known)
+        if not value:
+            print(tr(f"Звука {rest[0]} нет. Список: agentmeister notify sound",
+                     f"There is no sound {rest[0]}. The list: agentmeister notify sound"), file=sys.stderr)
+            return 1
+    sounds.choose(event, value)
+    # перевести звук iPhone сразу: хук сессии живет недолго и в песочнице
+    sound_file(event)
+    print(f"{tr(*SOUND_EVENTS[event])}: {sound_label(sounds.chosen(event, known))}")
+    return 0
 
 
 def ensure_app(background=False):
@@ -253,10 +286,6 @@ def ensure_app(background=False):
             return False
     ok = os.access(AGENT.bin, os.X_OK)
     if ok:
-        try:
-            install_sound()
-        except OSError as exc:
-            log_error(f"Prompt: {exc}")
         for legacy in (OLD_APP, OLD_CLAUDE_APP):
             if os.path.isdir(legacy):
                 shutil.rmtree(legacy, ignore_errors=True)
@@ -290,10 +319,10 @@ on run argv
 end run'''
 
 
-def fallback_post(title, subtitle, body):
+def fallback_post(title, subtitle, body, event="done"):
     """Уведомление без нашего приложения, пока оно собирается: нажатие не переключит на вкладку."""
     snd = ""
-    file = sound_file()
+    file = event and sound_file(event)
     if file and os.path.exists(os.path.join(HOME, "Library", "Sounds", file)):
         snd = os.path.splitext(file)[0]
     try:
@@ -313,12 +342,12 @@ def launch(args):
     return "ok"
 
 
-def post(title, subtitle, body, sid, click=None, wait=False):
+def post(title, subtitle, body, sid, click=None, wait=False, event="done"):
+    """event: чей звук играть (sounds.EVENTS), None беззвучно."""
     args = ["post", "--title", title, "--subtitle", subtitle, "--body", body, "--id", sid]
     if click:
         args += ["--click", click]
-    file = sound_file()
-    args += ["--sound", file or "off"]
+    args += ["--sound", event and sound_file(event) or "off"]
     with tempfile.TemporaryDirectory(prefix="agentmeister-notify-") as directory:
         result = os.path.join(directory, "result")
         started = launch(args + ["--result", result])
@@ -910,12 +939,13 @@ def remote():
     where = " · ".join(oneline(p, 60) for p in (event["mac"], event["project"]) if p)
     title = f"{where}: {head}" if where else head
     subtitle = oneline(event["title"], 120)
+    sound = "ask" if event.get("kind") == "approval" else "done"
     if not ensure_app(background=True):
-        result = fallback_post(title, subtitle, body)
+        result = fallback_post(title, subtitle, body, event=sound)
     else:
         cm = cm_path()
         click = " ".join(shlex.quote(a) for a in [cm, "focus", "mac", mac] + ([tab] if tab else [])) if cm else None
-        result = post(title, subtitle, body, f"mac-{mac}-{tab}", click)
+        result = post(title, subtitle, body, f"mac-{mac}-{tab}", click, event=sound)
     if result != "ok":
         log_error(result)
         return 1
@@ -1203,15 +1233,22 @@ def hook(codex=False, agy=False, ori=False, payload=None):
         return 0
     if title is None:
         title = notice_title(payload, codex or agy, ori)
+    sound = "ask" if is_question(payload) else "done"
+    if sound == "ask" and tab:
+        # вкладку озвучивает и приложение: второй звук об одном вопросе не нужен
+        if sounds.app_played(tab):
+            sound = None
     if ensure_app(background=True):
         cm = cm_path()
         click = f"{shlex.quote(cm)} focus {shlex.quote(tty)} {shlex.quote(bundle)}" if cm and tty and bundle else None
         if click and tab:
             click += f" {shlex.quote(sid)}"
-        result = post(f"{project}: {head}", title, body, sid, click)
+        result = post(f"{project}: {head}", title, body, sid, click, event=sound)
     else:
-        result = fallback_post(f"{project}: {head}", title, body)
+        result = fallback_post(f"{project}: {head}", title, body, event=sound)
     if result == "ok":
+        if sound == "ask" and tab and sounds.chosen("ask"):
+            sounds.stamp(tab)
         mark(sid, st.get("prompt_at"), notified=True, **said)
     else:
         log_error(result)
@@ -1279,6 +1316,12 @@ ASKS = {"permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "ag
 def is_ask(payload):
     """Агент ждет ответа на запрос или вопрос или остановлен ошибкой, а не просто закончил ход."""
     return payload.get("hook_event_name") in ("PermissionRequest", "StopFailure") or payload.get("notification_type") in ASKS
+
+
+def is_question(payload):
+    """Агент ждет решения: вопрос, разрешение или план. Обрыв хода и лимит сюда не входят, у них звук конца хода."""
+    return is_ask(payload) and payload.get("hook_event_name") != "StopFailure" and \
+        payload.get("notification_type") not in session_signals.WAITS
 
 
 def left_mac(job):
@@ -1365,9 +1408,9 @@ def cm_path():
 def status():
     on = enabled()
     print(tr(f"Уведомления: {'включены' if on else 'выключены'}; о готовом ответе — если ход дольше {after()} с; "
-             f"звук {'есть' if sound() else 'выключен'}",
+             f"звук {sound_label(sounds.chosen('done'))}",
              f"Notifications: {'on' if on else 'off'}; done replies only if the turn took over {after()}s; "
-             f"sound {'on' if sound() else 'off'}"))
+             f"sound {sound_label(sounds.chosen('done'))}"))
     print(tr(f"Приложение: {tilde(AGENT.app)}", f"App: {tilde(AGENT.app)}") + (
         "" if os.path.exists(AGENT.bin) else tr(" (соберётся при первом уведомлении)", " (builds on the first notification)")))
     import claude_settings
@@ -1551,13 +1594,10 @@ def main():
         print(tr(f"Уведомления {'включены' if rest[0] == 'on' else 'выключены'}",
                  f"Notifications {'on' if rest[0] == 'on' else 'off'}"))
         return 0
-    if rest[0] == "sound" and len(rest) == 2 and (rest[1] in ("on", "off") or rest[1] in sound_choices()):
-        write_config(notify_sound=None if rest[1] in ("on", "Prompt") else rest[1])
-        print(tr(f"Звук {sound_name() or 'выключен'}", f"Sound {sound_name() or 'off'}"))
-        return 0
-    if rest[0] == "sound" and len(rest) == 1:
-        print(tr("Звуки: ", "Sounds: ") + ", ".join(sound_choices()) + ", off")
-        return 0
+    if rest[0] == "sound":
+        code = sound_command(rest[1:])
+        if code is not None:
+            return code
     if rest[0] == "after" and len(rest) == 2 and rest[1].isdigit():
         write_config(notify_after=rest[1])
         print(tr(f"О готовом ответе — если ход шёл дольше {rest[1]} с",

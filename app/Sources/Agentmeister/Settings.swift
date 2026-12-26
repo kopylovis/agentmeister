@@ -99,9 +99,8 @@ struct SettingsData: Decodable {
         let on: Bool
         let after: Int
         let sound: Bool
-        /// Prompt, имя системного звука или off; список на выбор. Nil в старом ответе app-state.
-        let soundName: String?
-        let soundChoices: [String]?
+        /// Звуки событий и список на выбор. Nil в старом ответе app-state.
+        var sounds: EventSounds? = nil
         var away: Int? = nil
         let telegram: Telegram
         let phone: Phone
@@ -399,7 +398,7 @@ struct SettingsView: View {
             // демо settings-notify-phone снимает каналы на телефон: прокрутить к ним, когда данные загрузились
             .onAppear {
                 // settings-agents так же прокручивает к карточкам агентов
-                let target = ["settings-sleep": "setting-" + l.t("Усыплять вкладки без дела", "Put idle tabs to sleep"), "settings-notify-phone": "phone-channels", "settings-agents": "agent-cards", "settings-terminal-lower": "terminal-groups",
+                let target = ["settings-sleep": "setting-" + l.t("Усыплять вкладки без дела", "Put idle tabs to sleep"), "settings-notify-phone": "phone-channels", "settings-notify-sound": "event-sounds", "settings-agents": "agent-cards", "settings-terminal-lower": "terminal-groups",
                               "settings-usage-lower": "usage-sessions", "settings-proxy-lower": "proxy-protection", "settings-remote-keys": "relay-keys", "settings-remote-key-new": "relay-keys", "settings-remote-key-issued": "relay-keys", "settings-remote-key-limits": "relay-keys", "settings-remote-details": "relay-keys"][Demo.scene]
                 guard let target else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { scroller.scrollTo(target, anchor: .top) }

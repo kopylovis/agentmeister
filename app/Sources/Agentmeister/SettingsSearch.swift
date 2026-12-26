@@ -64,9 +64,9 @@ enum SettingsIndex {
 
         .init(section: .notify, ru: "Уведомления на этом Mac", en: "Notifications on this Mac", words: "notify баннер banner"),
         .init(section: .notify, ru: "Сообщать, если ход длился дольше", en: "Tell me when a turn took longer than", words: "секунды seconds порог"),
-        .init(section: .notify, ru: "Звук", en: "Sound", words: "prompt тихо silent"),
-        .init(section: .notify, ru: "Звук конца подзадачи", en: "Subtask sound", words: "субагент subagent"),
-        .init(section: .notify, ru: "Звук вопроса", en: "Question sound", words: "разрешение permission"),
+        .init(section: .notify, ru: "Агент закончил", en: "Agent finished", words: "звук sound prompt chord iphone samsung мелодия рингтон ringtone тихо silent"),
+        .init(section: .notify, ru: "Подзадача закончилась", en: "Subtask finished", words: "звук sound субагент subagent"),
+        .init(section: .notify, ru: "Агент спрашивает", en: "Agent asks", words: "звук sound вопрос question разрешение permission"),
         .init(section: .notify, ru: "Значок в Dock", en: "Dock icon", words: "badge подпрыгивает bounce"),
         .init(section: .notify, ru: "На телефон", en: "To your phone", words: "уведомления notifications telegram tossling ntfy бот bot канал channel push"),
         .init(section: .notify, ru: "Не за Mac после", en: "Away after", words: "минуты minutes экран заблокирован locked отошел"),

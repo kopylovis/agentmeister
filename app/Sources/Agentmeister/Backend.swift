@@ -511,6 +511,8 @@ struct AppState: Decodable, Equatable {
         var dot: Color { running ? Ink.tealDot : isStarting ? Ink.faint : Ink.amberDot }
     }
 
+    /// Звуки событий: приложение само играет вопрос и конец подзадачи. Nil в старом ответе app-state.
+    var sounds: EventSounds?
     /// Выполнен ли вход в агентов, по их собственным файлам.
     var signedIn: [String: Bool]?
     /// Какие агенты стоят на этом Mac. Nil в старом ответе: тогда показываются все.
@@ -853,6 +855,7 @@ final class Backend: ObservableObject {
                     ProxyBrowser.shared.port = self.state.proxy?.port ?? 17890
                     ProxyBrowser.shared.lang = self.state.lang
                     ProxyBrowser.shared.proxy = self.state.proxy
+                    EventSounds.move(self)
                 case .failure(let error):
                     let text = error is DecodingError ? "app-state: \(error.localizedDescription)" : error.localizedDescription
                     if self.lastError != text { self.lastError = text }

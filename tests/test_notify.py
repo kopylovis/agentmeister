@@ -1278,19 +1278,6 @@ class NativePush(unittest.TestCase):
 
 
 class ClaudeNotify(unittest.TestCase):
-    def test_prompt_installed_in_user_sounds_and_repaired_after_change(self):
-        with tempfile.TemporaryDirectory() as home, mock.patch.object(notify, "HOME", home):
-            target = os.path.join(home, "Library", "Sounds", "Agentmeister-Prompt.wav")
-            source = os.path.join(os.path.dirname(notify.AGENT.src), "Agentmeister-Prompt.wav")
-            with open(source, "rb") as f:
-                expected = f.read()
-            for _ in range(2):
-                notify.install_sound()
-                with open(target, "rb") as f:
-                    self.assertEqual(f.read(), expected)
-                with open(target, "wb") as f:
-                    f.write(b"old sound")
-
     def test_helper_receives_post_arguments_and_confirms_delivery(self):
         def accept(args, **kwargs):
             self.assertEqual(args[:4], [notify.AGENT.bin, "post", "--title", "tab name"])
@@ -1299,7 +1286,7 @@ class ClaudeNotify(unittest.TestCase):
                 receipt.write("ok")
 
         with mock.patch.object(notify.subprocess, "Popen", side_effect=accept), \
-                mock.patch.object(notify, "sound", return_value=True):
+                mock.patch.object(notify, "sound_file", return_value=None):
             self.assertEqual(notify.post("tab name", "", "ready", "test"), "ok")
 
     def test_interactive_question_without_tty(self):
@@ -1820,21 +1807,6 @@ class OriNotify(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class SoundChoice(unittest.TestCase):
-    def test_names_files_and_fallbacks(self):
-        import tempfile
-        home = tempfile.mkdtemp()
-        with mock.patch.object(notify, "HOME", home):
-            for value, name, file in (("on", "Prompt", "Agentmeister-Prompt.wav"), ("off", None, None),
-                                      ("Glass", "Glass", "Agentmeister-Glass.aiff"), ("Nope", "Prompt", "Agentmeister-Prompt.wav")):
-                with mock.patch.object(notify, "read_config", return_value={"notify_sound": value}):
-                    self.assertEqual(notify.sound_name(), name, value)
-                    self.assertEqual(notify.sound_file(), file, value)
-            self.assertTrue(os.path.isfile(os.path.join(home, "Library", "Sounds", "Agentmeister-Glass.aiff")))
-        self.assertEqual(notify.sound_choices()[0], "Prompt")
-        self.assertIn("Glass", notify.sound_choices())
 
 
 class TelegramSetupFromTheApp(unittest.TestCase):

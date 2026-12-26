@@ -746,8 +746,6 @@ struct NotifyPane: View {
     let data: SettingsData?
     let reload: () async -> Void
     @AppStorage(DockAttention.key) private var dock = true
-    @AppStorage(SubtaskSound.key) private var subtaskSound = true
-    @AppStorage(QuestionSound.key) private var questionSound = true
 
     var l: L { L(settings.state.lang) }
 
@@ -777,42 +775,6 @@ struct NotifyPane: View {
                         Text(l.t("с", "s")).foregroundStyle(Ink.muted)
                     }
                 }
-                if let choices = n.soundChoices, let current = n.soundName {
-                    row(l.t("Звук", "Sound"), l.t("Prompt свой, остальные системные. Без звука уведомления приходят беззвучно.",
-                                                 "Prompt is ours, the rest are system sounds. With no sound notifications arrive silently.")) {
-                        Picker(l.t("Звук", "Sound"), selection: Binding(get: { current }, set: { run(["notify", "sound", $0]) })) {
-                            ForEach(choices, id: \.self) { Text($0).tag($0) }
-                            Divider()
-                            Text(l.t("Без звука", "No sound")).tag("off")
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    }
-                } else {
-                    row(l.t("Звук Prompt", "Prompt sound"), l.t("Без него уведомления приходят беззвучно", "Without it notifications arrive silently")) {
-                        HeaderSwitch(label: "sound", on: n.sound) { run(["notify", "sound", $0 ? "on" : "off"]) }
-                    }
-                }
-                row(l.t("Звук конца подзадачи", "Subtask sound"),
-                    l.t("Короткий сигнал, когда у сессии заканчивается фоновый агент, команда в фоне или весь workflow. Выше и тише Prompt.",
-                        "A short chime when a session's background agent, background command or a whole workflow finishes. Higher and quieter than Prompt.")) {
-                    HStack(spacing: 8) {
-                        Button { SubtaskSound.play(force: true) } label: { Image(systemName: "speaker.wave.2") }
-                            .buttonStyle(.borderless)
-                            .help(l.t("Прослушать", "Play"))
-                        Toggle("", isOn: $subtaskSound).toggleStyle(.switch).labelsHidden()
-                    }
-                }
-                row(l.t("Звук вопроса", "Question sound"),
-                    l.t("Когда агент ждет решения: Claude Code предлагает выбрать вариант или просит разрешения, Codex задает вопрос или просит одобрения. Только если на вкладку сейчас не смотрят.",
-                        "When an agent waits for your decision: Claude Code offers options or asks for permission, Codex asks a question or needs approval. Only when you aren't looking at the tab.")) {
-                    HStack(spacing: 8) {
-                        Button { QuestionSound.play(force: true) } label: { Image(systemName: "speaker.wave.2") }
-                            .buttonStyle(.borderless)
-                            .help(l.t("Прослушать", "Play"))
-                        Toggle("", isOn: $questionSound).toggleStyle(.switch).labelsHidden()
-                    }
-                }
                 row(l.t("Значок в Dock", "Dock icon"),
                     l.t("Подпрыгивает, когда вкладка ждет ответа, а окно не в фокусе. Число на значке показывает, сколько вкладок ждут.",
                         "Bounces when a tab is waiting for you and the window isn't focused. The badge shows how many tabs are waiting.")) {
@@ -823,6 +785,15 @@ struct NotifyPane: View {
                     CommandButton(title: l.t("Прислать тест", "Send test"), args: ["notify", "test"], reload: reload)
                     Spacer()
                 }
+            }
+            if let sounds = n.sounds {
+                GlassSection {
+                    SettingsHeading(l.t("Звуки", "Sounds"))
+                    ForEach(EventSounds.Event.allCases, id: \.self) { event in
+                        EventSoundRow(event: event, sounds: sounds, l: l, reload: reload)
+                    }
+                }
+                .id("event-sounds")
             }
             PhoneChannels(n: n, reload: reload)
             Note(text: l.t("Если сессия подключена к Remote Control и в /config включено Push when actions required, ее запросы и вопросы не дублируются в каналы на телефон. Уведомление на Mac остается.",

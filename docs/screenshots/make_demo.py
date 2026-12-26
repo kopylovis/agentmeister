@@ -224,6 +224,19 @@ def screens():
     }
 
 
+def sound(name):
+    # путь одинаковый у всех: в демо важны названия, а не звук
+    return {"id": name, "path": "/System/Library/Sounds/Glass.aiff"}
+
+
+SOUNDS = {"done": sound("iphone:Chord"), "ask": sound("own:Question"), "subtask": sound("own:Subtask"), "choices": [
+    sound(f"{group}:{name}") for group, names in (
+        ("own", "Prompt Question Subtask Wood Glow Drop Flute Pixel Knock Harp Bell"),
+        ("iphone", "Tri-Tone Aurora Bamboo Chord Circles Complete Hello Input Keys Note Popcorn Pulse Synth"),
+        ("mac", "Basso Blow Bottle Frog Funk Glass Hero Morse Ping Pop Purr Sosumi Submarine Tink"),
+        ("file", "Spaceline")) for name in names.split()]}
+
+
 def session(i, project, title, branch, ago, size, agent="claude", running=False):
     return {"id": f"0c1d2e3f-4a5b-4c6d-8e7f-{i:012d}", "cwd": f"{D}/{project}", "title": title, "branch": branch,
             "mtime": NOW - ago, "size": size, "running": running, "cwdExists": True, "agent": agent}
@@ -265,7 +278,7 @@ def build(out):
         "errors": {},
         "browser": [{"app": "/Applications/Google Chrome.app", "name": "Chrome", "version": "159.0.8154.113",
                      "installed": "159.0.8154.113", "status": "ok", "accepted": ["proxy", "webrtc", "language"], "rejected": [],
-                     "time": NOW - 3600}],
+                     "time": int(NOW - 3600)}],
         "remote": {"relay": "https://relay.example.com", "page": "https://phone.example.com", "enabled": True, "token": True,
                    "key": "enclave", "phones": [{"id": "a1b2c3d4", "name": t("Work phone", "Рабочий телефон"), "device": "Pixel 10 Pro",
                                                  "added": NOW - 9 * 86400, "push": "text",
@@ -276,7 +289,7 @@ def build(out):
                                                 {"id": "b2c3d4e5", "name": t("Office MacBook", "MacBook на работе"), "device": "mbp-14-7c21",
                                                  "added": NOW - 3 * 86400, "mac": True,
                                                  "app": {"platform": "mac", "version": "1.84.0"}, "seen": NOW - 2 * 3600}]},
-        "notify": {"on": True, "after": 30, "sound": True, "soundName": "Prompt", "soundChoices": ["Prompt", "Basso", "Glass", "Ping", "Tink"], "away": 300,
+        "notify": {"on": True, "after": 30, "sound": True, "sounds": SOUNDS, "away": 300,
                    "telegram": {"connected": True, "bot": "demo_agents_bot", "when": "away", "away": 300, "approve": True},
                    "phone": {"mode": "off", "configured": True},
                    "tossling": {"mode": "off", "configured": True, "server": "https://tossling.example.com", "source": "cli",
