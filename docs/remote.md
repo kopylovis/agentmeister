@@ -41,9 +41,12 @@ where a prompt went, not its text, and stays on the Mac in `~/.config/agentmeist
 
 ### Several Macs
 
-A phone can pair with several Macs. Tap the Mac name above the tabs to switch or to pair one more. The phone stays
-connected to one Mac at a time and learns about the others from notifications, which name the Mac and open it when
-tapped. Settings have a page for each Mac with its name, notifications, key check and disconnecting.
+A phone can pair with several Macs. While the app is open it stays connected to all of them, and the tabs screen shows them
+together: whoever waits for an answer is on top, then a section for each Mac. Tap a section title to fold it. If a Mac goes
+offline, its section shrinks to a line with **Retry**. Tap the line above the tabs for the list of Macs, where you drag them to
+reorder or pair one more. A new session and a search ask which Mac to use. Hold a tab and drag it to change
+the order of tabs, on the Mac too. This needs Android build 85 or iPhone build 40; older
+ones stay connected to one Mac at a time. Settings have a page for each Mac with its name, notifications, key check and disconnecting.
 
 ### Relay
 
