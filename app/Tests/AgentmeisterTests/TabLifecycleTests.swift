@@ -22,6 +22,25 @@ private func spec(_ agent: LaunchSpec.Agent = .claude) -> LaunchSpec {
 }
 
 @MainActor
+@Test func aTabIsPlacedNextToItsNeighbour() {
+    _ = NSApplication.shared
+    let workspace = Workspace()
+    let tabs = (0..<4).map { _ in TerminalTab(spec: spec()) }
+    defer { tabs.forEach { $0.terminate() } }
+    workspace.tabs = tabs
+    func order() -> [Int] { workspace.tabs.compactMap { t in tabs.firstIndex { $0 === t } } }
+    workspace.place(tabs[0].id, near: tabs[2].id, after: true)
+    #expect(order() == [1, 2, 0, 3])
+    // повтор с телефона ничего не сдвигает
+    workspace.place(tabs[0].id, near: tabs[2].id, after: true)
+    #expect(order() == [1, 2, 0, 3])
+    workspace.place(tabs[3].id, near: tabs[1].id, after: false)
+    #expect(order() == [3, 1, 2, 0])
+    workspace.place(tabs[3].id, near: tabs[3].id, after: true)
+    #expect(order() == [3, 1, 2, 0])
+}
+
+@MainActor
 @Test func nextWaitingGoesRoundTheWaitingTabs() {
     _ = NSApplication.shared
     let workspace = Workspace()

@@ -454,6 +454,13 @@ final class FakeTabs: RemoteTabSource {
         if let awake { tabs[tabs.firstIndex { $0.id == id }!].awake = awake }
         return nil
     }
+    func remoteTabMove(_ id: String, near: String, after: Bool) -> RemoteRefusal? {
+        guard let from = tabs.firstIndex(where: { $0.id == id }), tabs.contains(where: { $0.id == near }) else { return .noTab }
+        guard id != near else { return nil }
+        let tab = tabs.remove(at: from)
+        tabs.insert(tab, at: tabs.firstIndex { $0.id == near }! + (after ? 1 : 0))
+        return nil
+    }
     var tabResumes: [String] = []
     func remoteTabResume(_ id: String) -> RemoteRefusal? {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .noTab }
@@ -923,6 +930,17 @@ final class FakeApprovals: RemoteApprovalSource {
     #expect(try ask(["t": "tab-resume", "id": 33, "tab": "t"])["error"] as? String == "read-only")
     #expect(try ask(["t": "tab-resume", "id": 34, "tab": "zzz"])["error"] as? String == "no-tab")
     #expect(try ask(["t": "hello", "id": 35])["tabResume"] as? Bool == true)
+    // порядок вкладок: место по соседу, повтор ничего не сдвигает
+    #expect(try ask(["t": "hello", "id": 40])["tabMove"] as? Bool == true)
+    let order = tabs.tabs.map(\.id), last = try #require(order.last), first = try #require(order.first)
+    for id in [41, 42] {
+        #expect(try ask(["t": "tab-move", "id": id, "tab": first, "after": last])["t"] as? String == "ok")
+        #expect(tabs.tabs.map(\.id) == Array(order.dropFirst()) + [first])
+    }
+    #expect(try ask(["t": "tab-move", "id": 43, "tab": first, "before": order[1]])["t"] as? String == "ok" && tabs.tabs.map(\.id) == order)
+    #expect(try ask(["t": "tab-move", "id": 44, "tab": first])["error"] as? String == "bad-request")
+    #expect(try ask(["t": "tab-move", "id": 45, "tab": first, "after": last, "before": last])["error"] as? String == "bad-request")
+    #expect(try ask(["t": "tab-move", "id": 46, "tab": first, "after": "zzz"])["error"] as? String == "no-tab")
     // перезапуск: ответ сразу, сам перезапуск чуть позже, когда ответ уже ушел
     #expect(try ask(["t": "app-restart", "id": 40])["t"] as? String == "ok")
     #expect(tabs.restarts == 0)
@@ -2335,13 +2353,13 @@ private final class SlowPhone {
     var hello = try ask(1, ["t": "hello"])
     #expect(hello["access"] as? String == "answer" && hello["screenHash"] as? Bool == true)
     // старое приложение про access не знает, но прячет кнопки без этих полей
-    #expect(["restart", "parallel", "direct", "newFiles", "moveToClaude", "queueEdit", "models", "efforts", "tabResume"].allSatisfy { hello[$0] == nil })
+    #expect(["restart", "parallel", "direct", "newFiles", "moveToClaude", "queueEdit", "models", "efforts", "tabResume", "tabMove"].allSatisfy { hello[$0] == nil })
     #expect(try result(1, ["t": "tabs"]) == "tabs" && result(1, ["t": "screen", "tab": "a"]) == "screen" && result(1, ["t": "projects"]) == "projects")
     #expect(try result(1, ["t": "send", "tab": "a", "text": "дальше", "req": "q1"]) == "sent")
     #expect(try result(1, ["t": "approval", "rid": "r1", "decision": "allow"]) == "ok" && approvals.answered.count == 1)
     let typed = source.typed.count, tabs = source.tabs.count
     for op: [String: Any] in [["t": "new", "project": project, "agent": "claude", "text": "x", "direct": true], ["t": "close", "tab": "a"], ["t": "mode-set", "mode": "humanize", "on": true],
-                              ["t": "app-restart"], ["t": "update", "install": true], ["t": "tab-set", "tab": "a", "awake": true], ["t": "tab-resume", "tab": "a"], ["t": "model-set", "tab": "a", "model": "sonnet"],
+                              ["t": "app-restart"], ["t": "update", "install": true], ["t": "tab-set", "tab": "a", "awake": true], ["t": "tab-resume", "tab": "a"], ["t": "tab-move", "tab": "a", "after": "t"], ["t": "model-set", "tab": "a", "model": "sonnet"],
                               ["t": "parallel-new", "project": project, "text": "x"], ["t": "web-open"], ["t": "queue-edit", "tab": "a"], ["t": "subtask-stop", "tab": "a", "kind": "agent", "item": "1"],
                               ["t": "file", "project": project, "req": "f", "name": "a", "size": 1, "part": 0, "parts": 1, "data": "AA=="],
                               ["t": "key", "tab": "a", "key": "ctrl-c"], ["t": "key", "tab": "a", "key": "enter", "mark": "старая"], ["t": "будущее"]] {

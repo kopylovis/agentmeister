@@ -348,6 +348,8 @@ protocol RemoteTabSource: AnyObject {
     func remoteClose(_ id: String) -> RemoteRefusal?
     /// Продолжить сессию вкладки, в которой агент вышел или уснул, тем же маршрутом. Идущая вкладка остается как есть.
     func remoteTabResume(_ id: String) -> RemoteRefusal?
+    /// Поставить вкладку сразу после [near] или, без [after], сразу перед ней.
+    func remoteTabMove(_ id: String, near: String, after: Bool) -> RemoteRefusal?
     /// Прошлые запросы вкладки для ↑ и ↓ на телефоне, новые первыми.
     func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal>
     /// PNG иконки проекта по id из списка вкладок. nil: такой иконки нет.
@@ -1843,6 +1845,12 @@ extension Workspace: RemoteTabSource {
         guard let t = visibleTab(id) else { return .noTab }
         if t.spec.terminal || t.spec.utility != nil { return .readOnly }
         close(t.id)
+        return nil
+    }
+
+    func remoteTabMove(_ id: String, near: String, after: Bool) -> RemoteRefusal? {
+        guard let t = visibleTab(id), let n = visibleTab(near) else { return .noTab }
+        place(t.id, near: n.id, after: after)
         return nil
     }
 

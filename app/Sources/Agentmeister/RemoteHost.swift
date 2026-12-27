@@ -636,6 +636,8 @@ final class RemoteHost {
             if source != nil { out["starting"] = true }
             // продолжить завершенную вкладку (tab-resume)
             if source != nil { out["tabResume"] = true }
+            // переставить вкладку (tab-move)
+            if source != nil { out["tabMove"] = true }
             // уведомления для другого Mac; at: время этого Mac, раньше него пропущенного нет
             out["alerts"] = true
             out["at"] = now().timeIntervalSince1970
@@ -1079,6 +1081,14 @@ final class RemoteHost {
             if let r = source.remoteClose(tab) { return refuse(r.rawValue) }
             log(.closed, text: title)
             answer(["t": "ok"])
+        case "tab-move":
+            // место по соседу, а не номером: список на телефоне мог отстать, и повтор запроса ничего не сдвигает
+            guard let source else { return refuse("unsupported") }
+            let after = msg["after"] as? String, before = msg["before"] as? String
+            guard let near = after ?? before, after == nil || before == nil else { return refuse("bad-request") }
+            if let r = source.remoteTabMove(tab, near: near, after: after != nil) { return refuse(r.rawValue) }
+            answer(["t": "ok"])
+            refreshTabs()
         case "tab-resume":
             // агент во вкладке вышел: та же сессия тем же маршрутом. Повтор запроса второй раз ничего не запускает
             guard let source else { return refuse("unsupported") }
