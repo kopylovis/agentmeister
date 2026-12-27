@@ -1,5 +1,24 @@
 [
  {
+  "version": "1.92.0",
+  "date": "2026-12-27",
+  "groups": [
+   {
+    "icon": "bell",
+    "title": {
+     "ru": "Уведомления",
+     "en": "Notifications"
+    },
+    "items": [
+     {
+      "ru": "Теперь звуки в Настройках › Уведомления можно слушать, не выбирая: нажатие только играет звук, а ставит его кнопка «Выбрать».",
+      "en": "Now you can listen to sounds in Settings › Notifications without picking them: a click only plays a sound, the Choose button sets it."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.91.1",
   "date": "2026-12-27",
   "groups": [
