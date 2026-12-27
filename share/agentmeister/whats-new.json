@@ -1,5 +1,24 @@
 [
  {
+  "version": "1.91.1",
+  "date": "2026-12-27",
+  "groups": [
+   {
+    "icon": "bell",
+    "title": {
+     "ru": "Уведомления",
+     "en": "Notifications"
+    },
+    "items": [
+     {
+      "ru": "Теперь список звуков в Настройках › Уведомления стоит на месте, когда нажимаешь на звуки один за другим.",
+      "en": "Now the list of sounds in Settings › Notifications stays in place while you click one sound after another."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.91.0",
   "date": "2026-12-27",
   "groups": [
