@@ -142,12 +142,10 @@ struct EventSoundRow: View {
         SettingsRow(Self.title(event, l), detail, titleFont: .system(size: 13, weight: .medium)) {
             HStack(spacing: 8) {
                 Button { open.toggle() } label: {
-                    HStack(spacing: 6) {
-                        Text(current?.label(l) ?? l.t("Без звука", "No sound"))
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
-                    }
+                    SoundChipLabel(text: current?.label(l) ?? l.t("Без звука", "No sound"))
                 }
                 .buttonStyle(ChipStyle())
+                .help(current?.label(l) ?? "")
                 .accessibilityLabel(l.t("Звук: ", "Sound: ") + Self.title(event, l))
                 .accessibilityValue(current?.label(l) ?? l.t("Без звука", "No sound"))
                 .task {
@@ -165,6 +163,21 @@ struct EventSoundRow: View {
                     .disabled(current == nil)
             }
         }
+    }
+}
+
+/// Подпись чипа одной ширины для любого звука. К чипу привязано окно со списком: от ширины по названию оно
+/// прыгало после каждого клика, а описание слева переносилось заново.
+struct SoundChipLabel: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(text).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
+        }
+        .frame(width: 150)
     }
 }
 
