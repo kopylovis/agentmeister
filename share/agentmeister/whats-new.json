@@ -1,5 +1,78 @@
 [
  {
+  "version": "1.91.0",
+  "date": "2026-12-27",
+  "groups": [
+   {
+    "icon": "bell",
+    "title": {
+     "ru": "Уведомления",
+     "en": "Notifications"
+    },
+    "items": [
+     {
+      "ru": "Теперь у каждого события свой звук: агент закончил, агент спрашивает, подзадача закончилась. Выбор в Настройках › Уведомления › «Звуки».",
+      "en": "Now each event has its own sound: the agent finished, the agent asks, a subtask finished. Pick them in Settings › Notifications › Sounds."
+     },
+     {
+      "ru": "Теперь можно взять звуки iPhone из macOS, восемь новых звуков Agentmeister или свой файл.",
+      "en": "Now you can use the iPhone tones that come with macOS, eight new Agentmeister sounds or a file of your own."
+     },
+     {
+      "ru": "Теперь на вопрос агента играет один звук, а не два.",
+      "en": "Now an agent's question plays one sound, not two."
+     }
+    ]
+   },
+   {
+    "icon": "globe",
+    "title": {
+     "ru": "Браузер",
+     "en": "Browser"
+    },
+    "items": [
+     {
+      "ru": "Теперь место для страниц, которые открывает агент, и для ссылок, по которым кликаешь ты, выбирается отдельно.",
+      "en": "Now the place for pages the agent opens and for links you click are two separate choices."
+     },
+     {
+      "ru": "Теперь есть правила для сайтов: например, github.com всегда в браузере по умолчанию. Вопрос о ссылке запоминает выбор для одного сайта или для всех.",
+      "en": "Now there are rules for sites: for example, github.com always opens in the default browser. The question about a link remembers your choice for one site or for all of them."
+     },
+     {
+      "ru": "Теперь таблица «Что видит сайт» показывает IP, WebRTC, часовой пояс и язык в окне Agentmeister и в отдельном профиле.",
+      "en": "Now the What a site sees table shows the IP, WebRTC, time zone and language in the Agentmeister window and in the separate profile."
+     },
+     {
+      "ru": "Теперь в «Профили и входы» видно, где хранятся входы на сайты и сколько они занимают. Их можно открыть или очистить.",
+      "en": "Now Profiles and sign-ins shows where site sign-ins are kept and how much space they take. You can open or clear each one."
+     },
+     {
+      "ru": "Теперь адресная строка ищет в Google, DuckDuckGo, Яндексе или Bing, на выбор.",
+      "en": "Now the address bar searches with Google, DuckDuckGo, Yandex or Bing, your choice."
+     }
+    ]
+   },
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефоны и другие Mac",
+     "en": "Phones and other Macs"
+    },
+    "items": [
+     {
+      "ru": "Теперь телефон показывает, на каком шаге запуск сессии. Нужны Android 81 или iPhone 36.",
+      "en": "Now the phone shows which step a starting session is at. Needs Android 81 or iPhone 36."
+     },
+     {
+      "ru": "Теперь завершенную сессию можно продолжить с телефона, а на другом Mac из палитры команд. Нужны Android 82 или iPhone 37.",
+      "en": "Now a finished session can be resumed from the phone, and on another Mac from the command palette. Needs Android 82 or iPhone 37."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.90.0",
   "date": "2026-12-25",
   "groups": [
