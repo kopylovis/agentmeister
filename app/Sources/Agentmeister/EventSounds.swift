@@ -155,7 +155,7 @@ struct EventSoundRow: View {
                     open = true
                 }
                 .popover(isPresented: $open, arrowEdge: .bottom) {
-                    SoundPicker(event: event, sounds: sounds, l: l, reload: reload)
+                    SoundPicker(event: event, sounds: sounds, l: l, reload: reload) { open = false }
                 }
                 Button { if let current { SoundPlayer.play(current.path) } } label: { Label(l.t("Прослушать", "Play"), systemImage: "speaker.wave.2") }
                     .buttonStyle(ChipStyle(iconOnly: true))
@@ -181,19 +181,29 @@ struct SoundChipLabel: View {
     }
 }
 
-/// Список звуков. Клик играет звук и сразу ставит его, список остается открытым: слушают несколько подряд.
+/// Что отмечено в списке звуков: текущий звук события и тот, который послушали последним. off значит без звука.
+struct SoundChoice: Equatable {
+    var current: String
+    var heard: String?
+
+    /// Что поставит кнопка «Выбрать». nil: слушали текущий или еще ничего.
+    var pending: String? { heard == current ? nil : heard }
+}
+
+/// Список звуков. Клик только играет звук и подсвечивает его: слушают несколько подряд. Ставит звук кнопка «Выбрать»
+/// или ↩, и список закрывается. Закрыли без нее, звук прежний.
 struct SoundPicker: View {
     let event: EventSounds.Event
     let sounds: EventSounds
     let l: L
     let reload: () async -> Void
+    let close: () -> Void
     @State private var query = ""
-    /// Нажатый звук до ответа CLI. off значит без звука.
-    @State private var picked: String?
+    @State private var heard: String?
     @State private var busy = false
     @FocusState private var searching: Bool
 
-    private var selected: String { picked ?? sounds[event]?.id ?? "off" }
+    private var choice: SoundChoice { SoundChoice(current: sounds[event]?.id ?? "off", heard: heard) }
 
     var body: some View {
         let groups = sounds.found(query, l)
@@ -224,35 +234,45 @@ struct SoundPicker: View {
             .frame(height: 340)
             HStack(spacing: 8) {
                 Button(l.t("Добавить файл…", "Add a file…"), action: add).buttonStyle(PillStyle(small: true))
-                Button(l.t("Без звука", "No sound")) { set("off") }.buttonStyle(ChipStyle(on: selected == "off"))
-                if busy { ProgressView().controlSize(.small) }
+                Button(l.t("Без звука", "No sound")) { heard = "off" }.buttonStyle(ChipStyle(on: (choice.pending ?? choice.current) == "off"))
                 Spacer()
+                if busy { ProgressView().controlSize(.small) }
+                Button(l.t("Выбрать", "Choose"), action: choose)
+                    .buttonStyle(PillStyle(prominent: true, small: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(choice.pending == nil || busy)
             }
-            Text(l.t("Свой файл станет короче 5 секунд. Подойдет и звук с Android: ogg читается.",
-                     "Your own file is cut to 5 seconds. A sound from Android works too: ogg is supported."))
+            Text(l.t("Нажатие только играет звук, ставит его кнопка «Выбрать». Свой файл станет короче 5 секунд, подойдет и ogg с Android.",
+                     "A click only plays a sound, Choose sets it. Your own file is cut to 5 seconds, ogg from Android works too."))
                 .font(.system(size: 11)).foregroundStyle(Ink.faint)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
         .frame(width: 460)
-        .onChange(of: sounds) { picked = nil }
+        .task {
+            // демо: звук послушали, но еще не выбрали
+            guard Demo.scene == "settings-notify-sound" else { return }
+            heard = "own:Drop"
+        }
     }
 
     private func cell(_ sound: EventSounds.Sound) -> some View {
-        let on = selected == sound.id
+        let on = choice.current == sound.id, waits = choice.pending == sound.id
         return HStack(spacing: 0) {
             Button {
                 SoundPlayer.play(sound.path)
-                set(sound.id)
+                heard = sound.id
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: on ? "checkmark" : "play.fill").font(.system(size: 9, weight: .semibold)).frame(width: 12)
-                    Text(sound.name).font(.system(size: 12, weight: on ? .medium : .regular)).lineLimit(1)
+                    Image(systemName: on ? "checkmark" : waits ? "speaker.wave.2.fill" : "play.fill").font(.system(size: 9, weight: .semibold)).frame(width: 12)
+                    Text(sound.name).font(.system(size: 12, weight: on || waits ? .medium : .regular)).lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .foregroundStyle(on ? Ink.modeOn : Ink.text2)
+                .foregroundStyle(on || waits ? Ink.modeOn : Ink.text2)
                 .padding(.horizontal, 8)
                 .frame(height: 28)
-                .background(RoundedRectangle(cornerRadius: 8).fill(on ? Ink.modeOnBg : .clear))
+                .background(RoundedRectangle(cornerRadius: 8).fill(waits ? Ink.modeOnBg : .clear))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(waits ? Ink.modeOnBorder : .clear))
             }
             .buttonStyle(HoverStyle(shape: AnyShape(RoundedRectangle(cornerRadius: 8))))
             .help(sound.name)
@@ -265,18 +285,20 @@ struct SoundPicker: View {
         }
     }
 
-    private func set(_ id: String) {
-        guard id != selected else { return }
-        picked = id
-        run([event.rawValue, id])
+    private func choose() {
+        guard let id = choice.pending else { return }
+        run([event.rawValue, id], then: close)
     }
 
-    private func run(_ args: [String]) {
+    /// then: только если CLI согласился.
+    private func run(_ args: [String], then: @escaping () -> Void = {}) {
         busy = true
         Task {
-            if await !Backend.main!.perform(["notify", "sound"] + args) { picked = nil }
+            let done = await Backend.main!.perform(["notify", "sound"] + args)
             await reload()
             busy = false
+            if let heard, heard != "off", sounds.choices?.contains(where: { $0.id == heard }) == false { self.heard = nil }
+            if done { then() }
         }
     }
 

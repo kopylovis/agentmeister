@@ -65,8 +65,8 @@ It takes a Claude Code version that lists background work in the `Stop` hook. Wi
 ### Sounds
 
 Each event has its own sound: the agent finished, the agent asks, a subtask finished (a background agent, a background
-command or a whole workflow). Choose them in Settings › Notifications › Sounds; a click on a sound plays it. A question plays
-one sound, even when both the app and the banner report it.
+command or a whole workflow). Pick them in Settings › Notifications › Sounds: a click only plays a sound, the Choose
+button sets it. A question plays one sound, even when both the app and the banner report it.
 
 | Group | What's in it |
 |---|---|

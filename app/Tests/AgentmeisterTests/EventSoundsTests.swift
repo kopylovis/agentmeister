@@ -27,6 +27,15 @@ private let sounds = try! JSONDecoder().decode(EventSounds.self, from: Data("""
     #expect(Set(sizes.map(\.height)).count == 1)
 }
 
+/// Послушать звук не значит выбрать его: ставит только кнопка, и только другой звук.
+@Test func aHeardSoundWaitsForTheButton() {
+    #expect(SoundChoice(current: "iphone:Glass", heard: nil).pending == nil)
+    #expect(SoundChoice(current: "iphone:Glass", heard: "own:Glow").pending == "own:Glow")
+    #expect(SoundChoice(current: "iphone:Glass", heard: "iphone:Glass").pending == nil)
+    #expect(SoundChoice(current: "iphone:Glass", heard: "off").pending == "off")
+    #expect(SoundChoice(current: "off", heard: "off").pending == nil)
+}
+
 @Test func soundSearchKeepsGroups() {
     let l = L("en")
     #expect(sounds.found("", l).map(\.group) == [.own, .iphone, .mac, .file])
