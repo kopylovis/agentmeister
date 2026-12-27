@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 @testable import Agentmeister
 
@@ -14,6 +15,16 @@ private let sounds = try! JSONDecoder().decode(EventSounds.self, from: Data("""
     #expect(sounds[.ask]?.label(l) == "Question")
     #expect(sounds[.subtask] == nil)
     #expect(sounds.choices?.last?.name == "Over: the")
+}
+
+/// К чипу привязано окно со списком: если ширина зависит от названия, окно прыгает после каждого клика.
+@Test @MainActor func soundChipKeepsItsSize() {
+    let sizes = ["Drop", "Complete · iPhone", "Мой длинный звук со старого телефона · Свои файлы"].map {
+        NSHostingView(rootView: SoundChipLabel(text: $0)).fittingSize
+    }
+    #expect(sizes[0].width > 0)
+    #expect(Set(sizes.map(\.width)).count == 1)
+    #expect(Set(sizes.map(\.height)).count == 1)
 }
 
 @Test func soundSearchKeepsGroups() {
