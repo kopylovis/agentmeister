@@ -500,6 +500,16 @@ final class Workspace: ObservableObject {
         tabs = next
     }
 
+    /// Поставить вкладку рядом с другой: телефон называет соседа, а не номер места.
+    func place(_ id: UUID, near: UUID, after: Bool) {
+        guard id != near, let from = tabs.firstIndex(where: { $0.id == id }), tabs.contains(where: { $0.id == near }) else { return }
+        var next = tabs
+        let tab = next.remove(at: from)
+        guard let at = next.firstIndex(where: { $0.id == near }) else { return }
+        next.insert(tab, at: after ? at + 1 : at)
+        if next.map(\.id) != tabs.map(\.id) { tabs = next }
+    }
+
     /// Переставить проект в рельсе и боковой панели. Их порядок повторяет порядок вкладок, поэтому
     /// двигаются сами вкладки: все вкладки проекта встают вместе на место вкладок проекта-цели.
     /// Проект без вкладок в этом окне не двигается.
