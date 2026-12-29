@@ -1,0 +1,10 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["AG3425642R.com.kopylovis.agentmeister"],
+        "components": [{ "/": "/", "#": "amr1:*", "comment": "The pairing link from the QR; the rest of the site stays in the browser" }]
+      }
+    ]
+  }
+}
