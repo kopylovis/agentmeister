@@ -995,17 +995,23 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
 
     /// Переименовать сессию, как /rename. Работает и на ходу: Claude Code дописывает название в конец переписки.
     /// Вкладка показывает новое название сразу, а если записать его не вышло, возвращает прежнее.
-    func rename(_ title: String, backend: Backend) {
-        guard let sid = sessionId else { return }
+    /// С [quiet] об отказе говорит не Mac, а тот, кто просил: в ответе false.
+    @discardableResult
+    func rename(_ title: String, backend: Backend, quiet: Bool = false) -> Task<Bool, Never> {
+        guard let sid = sessionId else { return Task { false } }
         let before = Self.splitTitle(self.title).name
         showRenamed(title, session: sid)
-        Task {
-            guard await !backend.perform(["sessions", "rename", sid, title]) else { return }
-            guard let r = renamed, r.session == sid, r.name == title else { return }
+        return Task {
+            guard await !backend.perform(["sessions", "rename", sid, title], quiet: quiet) else { return true }
+            guard let r = renamed, r.session == sid, r.name == title else { return false }
             renamed = nil
             self.title = Self.splitTitle(self.title).mark + before
+            return false
         }
     }
+
+    /// Название есть только у сессии Claude Code.
+    var canRename: Bool { spec.agent == .claude && !spec.terminal && spec.utility == nil && sessionId != nil }
 
     /// Название, которое дали из приложения, пока агент шлет в заголовке терминала прежнее (stale).
     private var renamed: (session: String, name: String, stale: Set<String>)?

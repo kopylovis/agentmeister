@@ -29,6 +29,8 @@ struct RemoteTab: Equatable {
     var awake: Bool = false
     /// Строгий режим можно включить: Claude Code через proxy (у остальных его нет).
     var canStrict: Bool = false
+    /// Вкладку можно переименовать: сессия Claude Code, у которой уже есть id.
+    var canRename: Bool = false
     /// Подзадачи в работе: фоновые агенты, которые еще не закончили, идущие фоновые команды и занятые вкладки
     /// параллельных задач. Телефон подсвечивает вкладку в списке, даже когда сама она свободна.
     var working: Int = 0
@@ -111,6 +113,13 @@ struct RemoteTab: Equatable {
         var state: String
     }
 
+    /// Новое название с телефона одной строкой, как его запишет `sessions rename`. nil: пустое, длинное или с управляющими символами.
+    static func cleanTitle(_ text: String) -> String? {
+        let clean = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !clean.isEmpty, clean.count <= 200, !clean.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
+        return clean
+    }
+
     /// Кольцо не длиннее limit. Лишними считаются законченные: у workflow агентов бывают десятки, и идущие могли бы не войти.
     static func fit(_ ring: [RingItem], _ limit: Int) -> [RingItem] {
         Array(SubAgents.fit(ring, limit: limit) { $0.state == "running" }.prefix(limit))
@@ -127,6 +136,7 @@ struct RemoteTab: Equatable {
         // всегда, и false тоже: по отсутствию поля телефон узнает Mac старее 1.64, который tab-set не понимает
         out["awake"] = awake
         if canStrict { out["canStrict"] = true }
+        if canRename { out["canRename"] = true }
         if working > 0 { out["working"] = working }
         if !ring.isEmpty { out["ring"] = ring.map { ["id": $0.id, "state": $0.state] } }
         if let failed { out["failed"] = failed.json }
@@ -350,6 +360,8 @@ protocol RemoteTabSource: AnyObject {
     func remoteTabResume(_ id: String) -> RemoteRefusal?
     /// Поставить вкладку сразу после [near] или, без [after], сразу перед ней.
     func remoteTabMove(_ id: String, near: String, after: Bool) -> RemoteRefusal?
+    /// Переименовать сессию вкладки, как в ее меню на Mac. Возвращается, когда название записано.
+    func remoteTabRename(_ id: String, title: String) async -> RemoteRefusal?
     /// Прошлые запросы вкладки для ↑ и ↓ на телефоне, новые первыми.
     func remoteHistory(_ id: String) -> Result<[String], RemoteRefusal>
     /// PNG иконки проекта по id из списка вкладок. nil: такой иконки нет.
@@ -1247,7 +1259,7 @@ extension Workspace: RemoteTabSource {
                              icon: RemoteIcons.id(forProject: s.projectPath),
                              parent: s.parent.map { $0.uuidString }, cascade: s.proxied && s.subscription == nil,
                              awake: s.awake, canStrict: s.proxied && s.agent == .claude && !s.terminal && s.utility == nil,
-                             working: working, ring: RemoteTab.fit(ring, 40),
+                             canRename: t.canRename, working: working, ring: RemoteTab.fit(ring, 40),
                              failed: cut.map { .init(at: $0.at.timeIntervalSince1970, kind: $0.kind.rawValue, text: $0.reason(l),
                                                      resets: $0.back ? nil : $0.resets?.timeIntervalSince1970) },
                              waits: readOnly ? nil : t.pendingWaits.map { .init(text: $0.words(l), next: $0.wakeups.first?.next.timeIntervalSince1970) },
@@ -1852,6 +1864,15 @@ extension Workspace: RemoteTabSource {
         guard let t = visibleTab(id), let n = visibleTab(near) else { return .noTab }
         place(t.id, near: n.id, after: after)
         return nil
+    }
+
+    func remoteTabRename(_ id: String, title: String) async -> RemoteRefusal? {
+        guard let t = visibleTab(id) else { return .noTab }
+        if t.spec.terminal || t.spec.utility != nil { return .readOnly }
+        guard t.spec.agent == .claude else { return .badAgent }
+        // сессия еще не началась: названия у нее нет
+        guard t.canRename, let backend = Backend.main else { return .failed }
+        return await t.rename(title, backend: backend, quiet: true).value ? nil : .failed
     }
 
     func remoteTabResume(_ id: String) -> RemoteRefusal? {

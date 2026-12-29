@@ -328,6 +328,19 @@ private final class KeySheet: NSWindow {
     #expect(tab.titleAfterRename("✳ Old") == "✳ Old")
 }
 
+/// Переименовать можно только начатую сессию Claude Code: телефон покажет пункт меню по canRename.
+@MainActor
+@Test func onlyAStartedClaudeSessionCanBeRenamed() {
+    _ = NSApplication.shared
+    let claude = TerminalTab(spec: spec()), codex = TerminalTab(spec: spec(.codex))
+    defer { [claude, codex].forEach { $0.terminate() } }
+    claude.sessionId = nil
+    #expect(!claude.canRename)
+    claude.sessionId = "a"
+    codex.sessionId = "b"
+    #expect(claude.canRename && !codex.canRename)
+}
+
 @Test func titleMarkIsSplitFromTheName() {
     #expect(TerminalTab.splitTitle("✳ Fix login") == ("✳ ", "Fix login"))
     #expect(TerminalTab.splitTitle("A plan") == ("", "A plan"))

@@ -461,6 +461,14 @@ final class FakeTabs: RemoteTabSource {
         tabs.insert(tab, at: tabs.firstIndex { $0.id == near }! + (after ? 1 : 0))
         return nil
     }
+    var renameFails = false
+    func remoteTabRename(_ id: String, title: String) async -> RemoteRefusal? {
+        guard let i = tabs.firstIndex(where: { $0.id == id }) else { return .noTab }
+        if tabs[i].readOnly { return .readOnly }
+        if renameFails { return .failed }
+        tabs[i].title = title
+        return nil
+    }
     var tabResumes: [String] = []
     func remoteTabResume(_ id: String) -> RemoteRefusal? {
         guard let tab = tabs.first(where: { $0.id == id }) else { return .noTab }
@@ -2209,6 +2217,40 @@ private final class SlowPhone {
     #expect(try ask(3, task)["repeat"] as? Bool == true && source.parallel.count == 1)
 }
 
+/// Новое название с телефона: Mac чистит его, отвечает после записи, а отказ доходит до телефона.
+@MainActor
+@Test func aPhoneRenamesATab() async throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"))])
+    let source = FakeTabs()
+    rig.host.source = source
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) async throws -> [String: Any] {
+        let before = rig.frames.count
+        rig.data(1, try phone.seal(obj))
+        for _ in 0..<200 where rig.frames.count == before { try await Task.sleep(for: .milliseconds(10)) }
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+    func rename(_ tab: String, _ title: Any?) async throws -> [String: Any] {
+        var msg: [String: Any] = ["t": "tab-rename", "id": 2, "tab": tab]
+        msg["title"] = title
+        return try await ask(msg)
+    }
+    #expect(try await ask(["t": "hello", "id": 1])["tabRename"] as? Bool == true)
+    #expect(try await rename("a", "  Новое \n название ")["t"] as? String == "ok")
+    #expect(source.tabs.first { $0.id == "a" }?.title == "Новое название")
+    for bad: Any? in ["", " \n ", "a\u{1b}[31m", String(repeating: "x", count: 201), 5, nil] {
+        #expect(try await rename("a", bad)["error"] as? String == "bad-text")
+    }
+    #expect(try await rename("t", "x")["error"] as? String == "read-only")
+    #expect(try await rename("zzz", "x")["error"] as? String == "no-tab")
+    source.renameFails = true
+    #expect(try await rename("a", "Другое")["error"] as? String == "failed")
+    #expect(source.tabs.first { $0.id == "a" }?.title == "Новое название")
+}
+
 /// Тот же вопрос "Do you want to proceed?", но уже о другой команде: нажатие с телефона туда не попадает.
 @MainActor
 @Test func choiceAnswersOnlyTheQuestionThePhoneSaw() throws {
@@ -2353,13 +2395,13 @@ private final class SlowPhone {
     var hello = try ask(1, ["t": "hello"])
     #expect(hello["access"] as? String == "answer" && hello["screenHash"] as? Bool == true)
     // старое приложение про access не знает, но прячет кнопки без этих полей
-    #expect(["restart", "parallel", "direct", "newFiles", "moveToClaude", "queueEdit", "models", "efforts", "tabResume", "tabMove"].allSatisfy { hello[$0] == nil })
+    #expect(["restart", "parallel", "direct", "newFiles", "moveToClaude", "queueEdit", "models", "efforts", "tabResume", "tabMove", "tabRename"].allSatisfy { hello[$0] == nil })
     #expect(try result(1, ["t": "tabs"]) == "tabs" && result(1, ["t": "screen", "tab": "a"]) == "screen" && result(1, ["t": "projects"]) == "projects")
     #expect(try result(1, ["t": "send", "tab": "a", "text": "дальше", "req": "q1"]) == "sent")
     #expect(try result(1, ["t": "approval", "rid": "r1", "decision": "allow"]) == "ok" && approvals.answered.count == 1)
     let typed = source.typed.count, tabs = source.tabs.count
     for op: [String: Any] in [["t": "new", "project": project, "agent": "claude", "text": "x", "direct": true], ["t": "close", "tab": "a"], ["t": "mode-set", "mode": "humanize", "on": true],
-                              ["t": "app-restart"], ["t": "update", "install": true], ["t": "tab-set", "tab": "a", "awake": true], ["t": "tab-resume", "tab": "a"], ["t": "tab-move", "tab": "a", "after": "t"], ["t": "model-set", "tab": "a", "model": "sonnet"],
+                              ["t": "app-restart"], ["t": "update", "install": true], ["t": "tab-set", "tab": "a", "awake": true], ["t": "tab-resume", "tab": "a"], ["t": "tab-move", "tab": "a", "after": "t"], ["t": "tab-rename", "tab": "a", "title": "x"], ["t": "model-set", "tab": "a", "model": "sonnet"],
                               ["t": "parallel-new", "project": project, "text": "x"], ["t": "web-open"], ["t": "queue-edit", "tab": "a"], ["t": "subtask-stop", "tab": "a", "kind": "agent", "item": "1"],
                               ["t": "file", "project": project, "req": "f", "name": "a", "size": 1, "part": 0, "parts": 1, "data": "AA=="],
                               ["t": "key", "tab": "a", "key": "ctrl-c"], ["t": "key", "tab": "a", "key": "enter", "mark": "старая"], ["t": "будущее"]] {
