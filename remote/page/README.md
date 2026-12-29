@@ -1,7 +1,8 @@
 # remote.monoroh.com
 
 The page a pairing QR link opens when the Agentmeister app isn't on the phone, plus Android App Links
-(`.well-known/assetlinks.json`). Static, no scripts: English at `/`, Russian at `/ru/`.
+(`.well-known/assetlinks.json`) and iPhone Universal Links (`.well-known/apple-app-site-association`, nginx serves it as
+`application/json`). Static, no scripts: English at `/`, Russian at `/ru/`.
 
 The phone screenshots in `img/` are WebP copies of `docs/screenshots/{,ru/}phone-tabs-*.png` and `iphone-approval-*.png`:
 `cwebp -q 82 -resize 560 0 <png> -o remote/page/img/<tabs|approval>-<en|ru>-<dark|light>.webp`. On a narrow screen the QR
