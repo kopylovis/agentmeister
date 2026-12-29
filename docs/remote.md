@@ -73,7 +73,8 @@ The app shows tabs with their status, route and project icon, and the tab's scre
 phone's width, with history above it that keeps your place. New output shows at once if the Mac runs Agentmeister 1.68
 or newer. Find in the tab menu searches the tab and its history. The context and plan limits show as bars. Hold a tab
 and drag it to change the order, on the Mac it changes too. A phone with full access can do this if the Mac's
-Agentmeister is newer than 1.92.
+Agentmeister is newer than 1.92. Rename in the menu of a Claude Code tab gives its session a new title, as `/rename`
+does. It needs full access too and Agentmeister newer than 1.93.
 
 You can prompt agent tabs, attach files and photos, pick slash commands and past prompts, and take the agent's
 suggestion. Long press on send gives Send now (Ctrl+Enter in Claude Code) for a busy agent. Text already in the Claude

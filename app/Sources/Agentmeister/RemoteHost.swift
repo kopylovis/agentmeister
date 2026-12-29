@@ -638,6 +638,8 @@ final class RemoteHost {
             if source != nil { out["tabResume"] = true }
             // переставить вкладку (tab-move)
             if source != nil { out["tabMove"] = true }
+            // переименовать вкладку (tab-rename), у которой в списке canRename
+            if source != nil { out["tabRename"] = true }
             // уведомления для другого Mac; at: время этого Mac, раньше него пропущенного нет
             out["alerts"] = true
             out["at"] = now().timeIntervalSince1970
@@ -1089,6 +1091,15 @@ final class RemoteHost {
             if let r = source.remoteTabMove(tab, near: near, after: after != nil) { return refuse(r.rawValue) }
             answer(["t": "ok"])
             refreshTabs()
+        case "tab-rename":
+            // ответ после записи в переписку: телефон узнает, если название не сохранилось
+            guard let source else { return refuse("unsupported") }
+            guard let title = RemoteTab.cleanTitle(msg["title"] as? String ?? "") else { return refuse("bad-text") }
+            later { [weak self] in
+                if let r = await source.remoteTabRename(tab, title: title) { return .failure(r) }
+                self?.refreshTabs()
+                return .success(["t": "ok"])
+            }
         case "tab-resume":
             // агент во вкладке вышел: та же сессия тем же маршрутом. Повтор запроса второй раз ничего не запускает
             guard let source else { return refuse("unsupported") }
