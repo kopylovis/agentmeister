@@ -1,5 +1,24 @@
 [
  {
+  "version": "1.95.0",
+  "date": "2026-12-30",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефон",
+     "en": "Phone"
+    },
+    "items": [
+     {
+      "ru": "Теперь телефон показывает заряд Mac рядом с его именем, а в списке Mac еще CPU, RAM и SSD в процентах. Нужна сборка приложения новее: Android 91 или iPhone 45.",
+      "en": "Now the phone shows the Mac's battery next to its name, and CPU, RAM and SSD in percent in the list of Macs. Needs a newer build of the app: Android 91 or iPhone 45."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.94.0",
   "date": "2026-12-29",
   "groups": [
