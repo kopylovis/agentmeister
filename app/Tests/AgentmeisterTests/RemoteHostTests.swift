@@ -415,6 +415,8 @@ final class FakeTabs: RemoteTabSource {
     var status = RemoteStatus(modes: ["humanize": false, "guard": true], update: .init(version: "1.75.0"))
     var installs = 0
     func remoteStatus() -> RemoteStatus { status }
+    var load = MacLoad(cpu: 34, ram: 84, ssd: 96, battery: 82, power: false)
+    func remoteLoad() -> MacLoad { load }
     func remoteMode(_ name: String, on: Bool) async -> RemoteRefusal? {
         guard status.modes[name] != nil else { return .badRequest }
         if name == "guard" { return .failed }
@@ -643,6 +645,53 @@ final class FakeTabs: RemoteTabSource {
     rig.host.refreshTabs()
     let event = try phone.open(try #require(rig.lastData(1)))
     #expect(event["id"] == nil && (event["tabs"] as? [[String: Any]])?.first?["status"] as? String == "busy")
+}
+
+/// Заряд и загрузка: только тому, кто их спросил, при изменении и не чаще [RemoteHost.loadEvery].
+@MainActor
+@Test func remotePhoneGetsTheLoadOfTheMac() throws {
+    var phone = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok"), access: "answer")])
+    let tabs = FakeTabs()
+    rig.host.source = tabs
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    func ask(_ obj: [String: Any]) throws -> [String: Any] {
+        rig.data(1, try phone.seal(obj))
+        return try phone.open(try #require(rig.lastData(1)))
+    }
+    #expect(try ask(["t": "hello", "id": 1])["load"] as? Bool == true)
+    rig.t += 10
+    tabs.load.cpu = 90
+    let quiet = rig.frames.count
+    rig.host.refreshLoad()
+    #expect(rig.frames.count == quiet)  // еще не спрашивал
+
+    tabs.load.cpu = nil
+    let first = try ask(["t": "load", "id": 2])
+    #expect(first["id"] as? Int == 2 && first["t"] as? String == "load" && first["cpu"] == nil && first["battery"] as? Int == 82)
+    #expect(first["ram"] as? Int == 84 && first["ssd"] as? Int == 96 && first["power"] as? Bool == false)
+    // процессор измерился: ждать целый период незачем
+    tabs.load.cpu = 34
+    rig.t += 2
+    rig.host.refreshLoad()
+    let event = try phone.open(try #require(rig.lastData(1)))
+    #expect(event["id"] == nil && event["t"] as? String == "load" && event["cpu"] as? Int == 34)
+
+    let before = rig.frames.count
+    tabs.load.battery = 81
+    rig.t += 2
+    rig.host.refreshLoad()
+    #expect(rig.frames.count == before)
+    rig.t += 4
+    rig.host.refreshLoad()
+    #expect(try phone.open(try #require(rig.lastData(1)))["battery"] as? Int == 81)
+    let sent = rig.frames.count
+    tabs.load.cpu = 35
+    rig.t += 6
+    rig.host.refreshLoad()
+    #expect(rig.frames.count == sent)
 }
 
 @Test func remoteInputCleansControlCharacters() {

@@ -345,6 +345,8 @@ protocol RemoteTabSource: AnyObject {
     func remoteRestart()
     /// Режимы и обновление Agentmeister.
     func remoteStatus() -> RemoteStatus
+    /// Заряд и загрузка этого Mac.
+    func remoteLoad() -> MacLoad
     /// Включить или выключить режим. Возвращается, когда команда отработала.
     func remoteMode(_ name: String, on: Bool) async -> RemoteRefusal?
     /// Проверить обновления, а с install поставить скачанное: приложение перезапустится.
@@ -415,6 +417,7 @@ extension RemoteTabSource {
     func previewSession(_ id: String) -> (project: URL, session: String)? { nil }
     func remoteCanTranslate() -> Bool { false }
     func remoteStatus() -> RemoteStatus { .init() }
+    func remoteLoad() -> MacLoad { .init() }
     func remoteMode(_ name: String, on: Bool) async -> RemoteRefusal? { .unsupported }
     func remoteUpdate(install: Bool) -> RemoteRefusal? { .unsupported }
     func remoteTranslate(_ text: String, done: @escaping @MainActor (_ english: String?, _ reason: String?) -> Void) -> RemoteRefusal? { .noKey }
@@ -1750,6 +1753,8 @@ extension Workspace: RemoteTabSource {
         let modes = Backend.main?.state.modes.filter { SidebarFooter.order.contains($0.key) } ?? [:]
         return RemoteStatus(modes: modes, update: Updates.shared.remote)
     }
+
+    func remoteLoad() -> MacLoad { MacLoadMeter.shared.read() }
 
     func remoteMode(_ name: String, on: Bool) async -> RemoteRefusal? {
         guard let backend = Backend.main, SidebarFooter.order.contains(name), backend.state.modes[name] != nil else { return .badRequest }

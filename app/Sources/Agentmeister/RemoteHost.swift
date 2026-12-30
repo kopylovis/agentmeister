@@ -72,6 +72,8 @@ final class RemoteHost {
         var nextWeb = 1
         /// Спрашивал режимы и обновление, дальше получает их сам.
         var wantsStatus = false
+        /// Показывает заряд и загрузку Mac, дальше получает их сам.
+        var wantsLoad = false
         /// Потоки, которые ждут mihomo.
         var webWaiting = 0
         /// Куски страниц, которым пока нет места в канале, по порядку прихода, и сколько таких уже в пути.
@@ -177,6 +179,10 @@ final class RemoteHost {
     private var lastTabs: [RemoteTab]?
     private var lastNotes: [RemoteNote]?
     private var lastStatus: RemoteStatus?
+    private var lastLoad: MacLoad?
+    private var loadAt: Date?
+    /// Как часто мерить заряд и загрузку для телефонов, которые их показывают.
+    static let loadEvery: TimeInterval = 6
     /// Номера недавних запросов send: повтор после обрыва связи не отправит запрос агенту второй раз.
     private var seenRequests: [String] = []
     /// Открытые по просьбе телефона вкладки: «телефон req» -> ответ. Связь оборвалась до ответа, телефон просит еще
@@ -628,6 +634,8 @@ final class RemoteHost {
             if source != nil { out["restart"] = true }
             // режимы и обновления (status, mode-set, update)
             if source != nil { out["status"] = true }
+            // заряд и загрузка (load)
+            if source != nil { out["load"] = true }
             // почему оборвался ход (failed во вкладках)
             if source != nil { out["turnFailed"] = true }
             // чего сессия ждет после хода (waits во вкладках)
@@ -982,6 +990,12 @@ final class RemoteHost {
             ch.wantsStatus = true
             ch.watching = true
             answer(status.json.merging(["t": "status"]) { _, t in t })
+        case "load":
+            guard let source else { return refuse("unsupported") }
+            let load = source.remoteLoad()
+            if !channels.values.contains(where: \.wantsLoad) { (lastLoad, loadAt) = (load, now()) }
+            ch.wantsLoad = true
+            answer(load.json.merging(["t": "load"]) { _, t in t })
         case "mode-set":
             guard let source else { return refuse("unsupported") }
             guard let name = msg["mode"] as? String, let on = msg["on"] as? Bool else { return refuse("bad-request") }
@@ -1395,6 +1409,21 @@ final class RemoteHost {
         let needed = Set(channels.values.compactMap(\.screenTab))
         for tab in watched where !needed.contains(tab) { _ = source?.remoteOutput(tab, nil) }
         watched.formIntersection(needed)
+    }
+
+    /// Мост зовет по таймеру: заряд и загрузка тем, кто их спрашивал, и только когда они изменились. Чего-то еще не
+    /// измерили (процессор, место на диске), следующий замер сразу.
+    func refreshLoad() {
+        let asking = channels.values.filter { $0.wantsLoad && $0.phase == .live && $0.phoneId != nil }
+        guard let source, !asking.isEmpty else { return }
+        let full = lastLoad?.cpu != nil && lastLoad?.ssd != nil
+        if full, let loadAt, (0..<Self.loadEvery).contains(now().timeIntervalSince(loadAt)) { return }
+        loadAt = now()
+        let load = source.remoteLoad()
+        if let lastLoad, !load.differs(from: lastLoad) { return }
+        lastLoad = load
+        let event = load.json.merging(["t": "load"]) { _, t in t }
+        for ch in asking { reply(ch, event) }
     }
 
     /// Мост зовет по таймеру: если вкладки изменились, Mac сам присылает их телефонам, которые их смотрят.

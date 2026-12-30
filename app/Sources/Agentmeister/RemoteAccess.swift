@@ -17,7 +17,7 @@ enum RemoteAccess: String, CaseIterable, Decodable {
     /// Устройство настраивает само себя.
     private static let own: Set = ["hello", "push", "alerts", "rekey"]
     private static let view: Set = ["tabs", "screen", "screen-watch", "preview", "subtask", "approvals", "projects", "sessions", "history", "commands",
-                                    "notes", "notes-read", "status", "project", "changes", "diff", "parallel-runs", "search", "read", "icon"]
+                                    "notes", "notes-read", "status", "load", "project", "changes", "diff", "parallel-runs", "search", "read", "icon"]
     private static let reply: Set = ["approval", "send", "translate", "choice-key", "card-key"]
     /// Возможности из hello, без которых приложение прячет свои кнопки. Старое приложение про access не знает, но эти поля понимает.
     private static let abilities: Set = ["restart", "queueEdit", "queueReq", "models", "efforts", "subtaskStop", "parallel", "direct", "newFiles", "moveToClaude", "openReq", "tabResume", "tabMove", "tabRename"]

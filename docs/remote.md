@@ -52,7 +52,9 @@ Macs** picks how the tabs screen shows them:
 In Pages and on a Mac's page in Overview, a request from another Mac shows in a window above the tabs, and you can answer it
 there. The number on a Mac is how many agents are waiting on it.
 
-Tap the line above the tabs for the list of Macs, where you drag them to reorder or pair one more. A new session and a search
+Tap the line above the tabs for the list of Macs, where you drag them to reorder or pair one more. The list also shows the
+battery, CPU, RAM and SSD of every Mac that is online. The line itself has the battery and the most alarming number once one turns yellow or red. This
+needs Agentmeister 1.95 or newer on the Mac. A new session and a search
 ask which Mac to use. Hold a tab and drag it to change the order of tabs, on the Mac too. The views need Android build 87 or
 iPhone build 41. Builds 85 and 40 only have the list, and older ones stay connected to one Mac at a time. Settings have a page
 for each Mac with its name, notifications, key check and disconnecting.
