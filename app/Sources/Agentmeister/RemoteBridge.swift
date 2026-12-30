@@ -169,6 +169,7 @@ final class RemoteBridge: ObservableObject {
         host?.tick()
         syncHidden()
         host?.refreshTabs()
+        host?.refreshLoad()
         if !Demo.active {
             let on = config?.enabled == true && host != nil
             relayPush = host?.relayCanPush ?? false
