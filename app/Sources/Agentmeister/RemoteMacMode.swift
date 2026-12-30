@@ -159,7 +159,36 @@ final class RemoteMacMode: ObservableObject {
         reload()
     }
 
-    /// Забыть Mac здесь. На нем доступ остается, пока его не отзовут там.
+    /// Забыть Mac здесь и попросить его убрать этот из своего списка. Просьба идет обычным ключом, поэтому без открытой
+    /// связи спросит Touch ID. false: тот Mac не на связи, старый или проверку отменили, и там запись осталась.
+    func disconnect(_ mac: RemoteMac) async throws -> Bool {
+        let told = await unpair(fresh(mac))
+        // пока ждали Touch ID и ответа, с тем же Mac сопряглись заново: это уже другая запись
+        if let now = macs.first(where: { $0.id == mac.id }), now.phoneId != mac.phoneId { return told }
+        try forget(mac)
+        return told
+    }
+
+    private func unpair(_ mac: RemoteMac) async -> Bool {
+        if let s = session, s.mac.phoneId == mac.phoneId, connected { return await s.unpair() }
+        // ключ открыли только ради этой просьбы: следующий переход снова спросит человека
+        defer { if session == nil { keys.lock() } }
+        do {
+            try await keys.unlock()
+            let link = try await RemoteMacLink.connect(mac, key: keys.open(mac.key), dial: dial, now: now, timeout: Self.unpairWait)
+            defer { link.close() }
+            guard link.hello.canUnpair else { return false }
+            try await link.request("unpair", timeout: Self.unpairWait)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Выключенный Mac не должен держать кнопку «Забыть».
+    private static let unpairWait: TimeInterval = 8
+
+    /// Забыть Mac только здесь. На нем доступ остается, пока его не отзовут там.
     func forget(_ mac: RemoteMac) throws {
         if self.mac?.id == mac.id { leave() }
         defaults.removeObject(forKey: Self.seenKey(mac))

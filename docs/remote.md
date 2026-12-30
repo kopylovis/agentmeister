@@ -27,7 +27,8 @@ and all its versions are in [agentmeister-mobile-releases](https://github.com/ko
 
 Each phone gets its own key. The relay decides how many devices can be online at once, usually 4. The same pane renames
 and revokes devices, in the terminal it is `agentmeister remote rename <id> <name>` and `agentmeister remote forget <id>`.
-Next to a device is the version of its app. If the app is too old for this Mac, the pane asks you to update it.
+Disconnecting the Mac in the phone app also removes the phone from this list. If the Mac was offline or the app is older, the
+phone stays here until you revoke it. Next to a device is the version of its app. If the app is too old for this Mac, the pane asks you to update it.
 
 The menu on a device's row sets what it may do. "Everything" is the default. "View and answer" shows tabs, answers
 requests and writes to open tabs, but doesn't open sessions, close tabs, switch modes or use the browser. "Notifications

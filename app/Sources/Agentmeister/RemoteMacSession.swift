@@ -444,6 +444,12 @@ final class RemoteMacSession: ObservableObject {
     /// Эти заметки прочли здесь.
     func notesRead(_ ids: [String]) async throws { _ = try await ask("notes-read", ["ids": ids]) }
 
+    /// Тот Mac убирает этот из своего списка. false: не умеет или не ответил.
+    func unpair() async -> Bool {
+        guard hello.canUnpair else { return false }
+        return (try? await ask("unpair")) != nil
+    }
+
     /// Открытый ключ, с которым этот Mac будет слушать уведомления. nil: больше не будет, тот Mac ключ забывает.
     func registerAlerts(_ pub: Data?) async throws { _ = try await ask("alerts", ["pub": pub?.b64u ?? ""]) }
 

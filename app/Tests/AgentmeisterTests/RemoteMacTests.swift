@@ -1218,7 +1218,7 @@ private final class AlertRig {
     net.approvals.list = [approval("0123456789abcdef")]
     let typed = net.tabs.typed.count, phone = net.phones
     for type in ["tabs", "screen", "send", "key", "file", "approvals", "approval", "new", "close", "projects", "sessions", "history", "commands",
-                 "notes", "notes-read", "subtask-stop", "translate", "queue-edit", "models", "model-set", "effort-set", "restart", "push", "alerts", "rekey", "web-open", "choice-key", "card-key"] {
+                 "notes", "notes-read", "subtask-stop", "translate", "queue-edit", "models", "model-set", "effort-set", "restart", "push", "alerts", "rekey", "unpair", "web-open", "choice-key", "card-key"] {
         await #expect(throws: RemoteMacError.refused("not-allowed"), "\(type)") {
             try await link.request(type, ["tab": tabA, "text": "ls", "key": "enter", "rid": "0123456789abcdef", "decision": "allow", "pub": "", "token": ""])
         }
@@ -1343,6 +1343,39 @@ private final class AlertRig {
     try await until("связь после входа") { m.connected }
     #expect(keys.asked == 3)
     m.leave()
+}
+
+/// «Забыть» убирает этот Mac и на той стороне: по открытой связи сразу, без нее после Touch ID.
+@MainActor
+@Test func forgettingAMacRemovesThisOneThere() async throws {
+    let net = Net(), keys = FakeKeys(), m = mode(net, keys)
+    var mac = try await paired(net, keys)
+    try m.save(mac)
+    m.enter(mac)
+    try await until("связь") { m.connected }
+    #expect(net.phones.count == 1 && m.session?.hello.canUnpair == true)
+    #expect(try await m.disconnect(mac))
+    #expect(net.phones.isEmpty && m.macs.isEmpty && !m.active)
+
+    mac = try await paired(net, keys)
+    try m.save(mac)
+    keys.lock()
+    let asked = keys.asked
+    #expect(try await m.disconnect(mac))
+    #expect(keys.asked == asked + 1 && net.phones.isEmpty && m.macs.isEmpty)
+
+    // проверку отменили или тот Mac выключен: здесь он забыт, а там запись осталась, и об этом надо сказать
+    mac = try await paired(net, keys)
+    try m.save(mac)
+    keys.lock()
+    keys.refuse = true
+    #expect(try await !m.disconnect(mac))
+    #expect(net.phones.count == 1 && m.macs.isEmpty)
+    keys.refuse = false
+    try m.save(mac)
+    net.up = false
+    #expect(try await !m.disconnect(mac))
+    #expect(net.phones.count == 1 && m.macs.isEmpty)
 }
 
 @MainActor

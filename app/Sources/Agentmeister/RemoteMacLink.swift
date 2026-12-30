@@ -28,6 +28,8 @@ struct RemoteMacHello: Equatable {
     var canStatus = false
     /// Новую сессию там можно открыть напрямую, мимо proxy.
     var canDirect = false
+    /// Убирает этот Mac из своего списка по его просьбе.
+    var canUnpair = false
     /// Файлы к первому запросу принимает до того, как вкладка открыта.
     var canNewFiles = false
     /// Переносит контекст Codex в новый Claude Code.
@@ -63,6 +65,7 @@ struct RemoteMacHello: Equatable {
         canSearch = o["search"] as? Bool ?? false
         canWatch = o["screenEvents"] as? Bool ?? false
         canAlert = o["alerts"] as? Bool ?? false
+        canUnpair = o["unpair"] as? Bool ?? false
         canStatus = o["status"] as? Bool ?? false
         canDirect = o["direct"] as? Bool ?? false
         canNewFiles = o["newFiles"] as? Bool ?? false

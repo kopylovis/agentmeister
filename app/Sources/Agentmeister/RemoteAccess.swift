@@ -15,7 +15,7 @@ enum RemoteAccess: String, CaseIterable, Decodable {
     init(from decoder: Decoder) throws { self.init(stored: try decoder.singleValueContainer().decode(String.self)) }
 
     /// Устройство настраивает само себя.
-    private static let own: Set = ["hello", "push", "alerts", "rekey"]
+    private static let own: Set = ["hello", "push", "alerts", "rekey", "unpair"]
     private static let view: Set = ["tabs", "screen", "screen-watch", "preview", "subtask", "approvals", "projects", "sessions", "history", "commands",
                                     "notes", "notes-read", "status", "load", "project", "changes", "diff", "parallel-runs", "search", "read", "icon"]
     private static let reply: Set = ["approval", "send", "translate", "choice-key", "card-key"]
@@ -41,7 +41,7 @@ enum RemoteAccess: String, CaseIterable, Decodable {
         switch self {
         case .all: return out
         case .answer: return out.filter { !Self.abilities.contains($0.key) }
-        case .alerts: return out.filter { ["t", "v", "name", "alerts", "at", "access"].contains($0.key) }
+        case .alerts: return out.filter { ["t", "v", "name", "alerts", "at", "unpair", "access"].contains($0.key) }
         }
     }
 
