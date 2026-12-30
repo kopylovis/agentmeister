@@ -1099,6 +1099,23 @@ struct OtherMacRows: View {
     @State private var forgetting: RemoteMac?
     @State private var renaming: RemoteMac?
     @State private var error: String?
+    /// Mac, который сейчас просим убрать этот из списка, и тот, где запись осталась.
+    @State private var leaving: String?
+    @State private var kept: String?
+
+    private func forget(_ mac: RemoteMac) {
+        leaving = mac.id
+        kept = nil
+        error = nil
+        Task {
+            do {
+                if try await !mode.disconnect(mac) { kept = mac.name }
+            } catch {
+                self.error = l.t("Не получилось сохранить список", "Couldn't save the list")
+            }
+            leaving = nil
+        }
+    }
 
     /// Главное окно могли закрыть, а лист сопряжения висит на нем.
     private func showMain() {
@@ -1128,7 +1145,7 @@ struct OtherMacRows: View {
                     .font(.system(size: 12)).foregroundStyle(Ink.red).textSelection(.enabled)
             }
             ForEach(mode.macs) { mac in
-                DeviceRow(icon: "display", title: mac.name, detail: l.t("этот Mac управляет им", "this Mac controls it") + " · " + alertText(mac)) {
+                DeviceRow(icon: "display", title: mac.name, detail: l.t("этот Mac управляет им", "this Mac controls it") + " · " + (leaving == mac.id ? l.t("отключается…", "disconnecting…") : alertText(mac))) {
                     Button(l.t("Открыть", "Open")) {
                         mode.enter(mac)
                         showMain()
@@ -1143,10 +1160,16 @@ struct OtherMacRows: View {
                         Button { renaming = mac } label: { Label(l.t("Переименовать…", "Rename…"), systemImage: "pencil") }
                         Divider()
                         Button(role: .destructive) { forgetting = mac } label: { Label(l.t("Забыть…", "Forget…"), systemImage: "trash") }
+                            .disabled(leaving != nil)
                     }
                 }
             }
             if let error { Text(error).font(.system(size: 12)).foregroundStyle(Ink.red) }
+            if let kept {
+                Text(l.t("Здесь \(kept) забыт, но сам он об этом не узнал. Отзови этот Mac на нем: Настройки › Удаленный доступ.",
+                         "\(kept) is forgotten here, but it doesn't know. Revoke this Mac there: Settings › Remote access."))
+                    .font(.system(size: 12)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .sheet(item: $renaming) { mac in
             RenameDeviceSheet(current: mac.name, fallback: "", l: l) { name in
@@ -1156,11 +1179,11 @@ struct OtherMacRows: View {
         .confirmationDialog(l.t("Забыть этот Mac?", "Forget this Mac?"),
                             isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), presenting: forgetting) { mac in
             Button(l.t("Забыть", "Forget"), role: .destructive) {
-                do { try mode.forget(mac); error = nil } catch { self.error = l.t("Не получилось сохранить список", "Couldn't save the list") }
+                forget(mac)
             }
         } message: { mac in
-            Text(l.t("Ключ удалится только здесь. Чтобы закрыть доступ совсем, отзови этот Mac в настройках \(mac.name).",
-                     "The key is removed only here. To close access for good, revoke this Mac in the settings of \(mac.name)."))
+            Text(l.t("Ключ удалится здесь, а \(mac.name) уберет этот Mac из своего списка, если он на связи. Для этого может понадобиться Touch ID.",
+                     "The key is removed here, and \(mac.name) removes this Mac from its list if it's online. This may ask for Touch ID."))
         }
     }
 }

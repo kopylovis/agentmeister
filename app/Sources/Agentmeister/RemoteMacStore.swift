@@ -64,7 +64,7 @@ struct RemoteMacStore {
         try save(macs)
     }
 
-    /// Стереть запись вместе с ключом. Тот Mac об этом не узнает, там доступ отзывают отдельно.
+    /// Стереть запись вместе с ключом. Тот Mac узнает об этом из unpair (RemoteMacMode.disconnect).
     func forget(_ id: String) throws { try save(load().filter { $0.id != id }) }
 }
 

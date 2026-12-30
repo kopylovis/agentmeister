@@ -47,7 +47,8 @@ final class RemoteHost {
     private var watched: Set<String> = []
 
     private final class Channel {
-        enum Phase { case handshake, waitingFirst, live, closed }
+        /// leaving: устройство убрало себя (unpair), канал ждет, пока оно прочтет ответ и закроет его.
+        enum Phase { case handshake, waitingFirst, live, leaving, closed }
         let sid: UInt32
         var phase = Phase.handshake
         var send: NoiseCipher?
@@ -91,6 +92,8 @@ final class RemoteHost {
         var choices: [String: String] = [:]
         var preview: (tab: String, session: String, link: String, file: CodexPreview)?
         var preparingPreview = false
+        /// Когда устройство попросило убрать себя.
+        var leftAt: Date?
         init(sid: UInt32) { self.sid = sid }
     }
 
@@ -322,7 +325,7 @@ final class RemoteHost {
             drop(sid, tellRelay: false)
         case RelayFrame.data:
             refreshPhones()
-            guard let ch = channels[sid] else { return }
+            guard let ch = channels[sid], ch.phase != .leaving else { return }
             let payload = Data(f.dropFirst(5))
             ch.phase == .handshake ? handshake(ch, payload) : transport(ch, payload)
         default:
@@ -496,6 +499,7 @@ final class RemoteHost {
 
     private func reply(_ ch: Channel, _ obj: [String: Any]) {
         // бесконечность и прочее, чего нет в JSON, data(withJSONObject:) встречает исключением Objective-C, а его try? не ловит
+        guard ch.phase != .leaving else { return }
         guard let send = ch.send, JSONSerialization.isValidJSONObject(obj),
               let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return drop(ch.sid, tellRelay: true) }
         // ответ больше одного сообщения Noise: отказ на этот запрос, а не обрыв всего канала
@@ -651,6 +655,8 @@ final class RemoteHost {
             // уведомления для другого Mac; at: время этого Mac, раньше него пропущенного нет
             out["alerts"] = true
             out["at"] = now().timeIntervalSince1970
+            // устройство само убирает себя из списка (unpair)
+            out["unpair"] = true
             // плашка «В очереди» с правкой сообщения на телефоне
             if source != nil { out["queueEdit"] = true }
             // модель вкладки и ее смена (models, model-set)
@@ -1163,6 +1169,14 @@ final class RemoteHost {
                 onPhonesChanged(phones)
             }
             answer(["t": "ok"])
+        case "unpair":
+            // человек отключил этот Mac на устройстве. Убрать можно только себя: id берется из канала, а не из запроса
+            guard let phoneId = ch.phoneId, phones.contains(where: { $0.id == phoneId }) else { return refuse("bad-request") }
+            answer(["t": "ok"])
+            leave(ch)
+            let left = phones.filter { $0.id != phoneId }
+            onPhonesChanged(left)
+            update(phones: left)
         case "web-open":
             guard let web else { return refuse("unsupported") }
             guard ch.web.count + ch.webWaiting < Self.webStreams else { return refuse("busy") }
@@ -1503,6 +1517,7 @@ final class RemoteHost {
     /// Срок QR вышел: вызывает таймер моста.
     func tick() {
         if let o = offer, now() >= o.expires { failPairing(.timedOut) }
+        for ch in channels.values { if let t = ch.leftAt, now().timeIntervalSince(t) >= Self.leaveWait { drop(ch.sid, tellRelay: true) } }
     }
 
     /// Шесть цифр с экрана телефона. Три неверных попытки обрывают сопряжение.
@@ -1533,6 +1548,21 @@ final class RemoteHost {
 
     // MARK: отзыв
 
+    /// Столько ждем, пока устройство, которое убрало себя, само закроет канал.
+    static let leaveWait: TimeInterval = 2
+
+    /// Канал больше ничего не принимает и не шлет. Закрыть его сразу нельзя: закрытие на ретрансляторе обгоняет ответ,
+    /// который еще в очереди, и устройство решило бы, что его не убрали.
+    private func leave(_ ch: Channel) {
+        ch.phase = .leaving
+        ch.leftAt = now()
+        ch.web.values.forEach { $0.stream?.close() }
+        ch.web.removeAll()
+        ch.webQueue.removeAll()
+        ch.search?.cancel()
+        onLiveChanged(liveCount)
+    }
+
     /// Список из phones.json (agentmeister remote forget или кнопка в настройках): отозванным телефонам токен
     /// снимается на ретрансляторе, а их каналы закрываются.
     func update(phones new: [RemoteStore.Phone]) {
@@ -1541,7 +1571,7 @@ final class RemoteHost {
         phones = new
         for gone in old where !keep.contains(gone.id) {
             if connected, let h = Data(hexString: gone.token_sha256) { sendFrame(Data([RelayFrame.tokenDel]) + h) }
-            for ch in channels.values where ch.phoneId == gone.id { drop(ch.sid, tellRelay: true) }
+            for ch in channels.values where ch.phoneId == gone.id && ch.phase != .leaving { drop(ch.sid, tellRelay: true) }
         }
         for p in new {
             guard let before = known[p.id] else {

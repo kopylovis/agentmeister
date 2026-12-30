@@ -217,6 +217,49 @@ private func sha(_ token: String) -> String { Data(SHA256.hash(data: Data(token.
     #expect(rig.closed(2) && rig.saved.count == 1)
 }
 
+/// Устройство убирает из списка только себя, на любом уровне доступа. Ответ уходит раньше закрытия канала.
+@MainActor
+@Test func remoteDeviceRemovesItselfAndNobodyElse() throws {
+    var phone = Phone(), other = Phone()
+    let rig = Rig(phones: [RemoteStore.Phone(id: "p1", pub: phone.key.publicKey.b64u, token_sha256: sha("tok1"), access: "alerts"),
+                           RemoteStore.Phone(id: "p2", pub: other.key.publicKey.b64u, token_sha256: sha("tok2"))])
+    rig.open(1)
+    rig.data(1, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try phone.finish(try #require(rig.lastData(1)))
+    rig.open(2)
+    rig.data(2, try other.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    try other.finish(try #require(rig.lastData(2)))
+    rig.data(2, try other.seal(["t": "hello", "id": 1]))
+    #expect(try other.open(try #require(rig.lastData(2)))["unpair"] as? Bool == true)
+    rig.data(1, try phone.seal(["t": "hello", "id": 1]))
+    #expect(try phone.open(try #require(rig.lastData(1)))["unpair"] as? Bool == true)
+
+    // чужой id в запросе ничего не значит
+    rig.data(1, try phone.seal(["t": "unpair", "id": 2, "phone": "p2"]))
+    #expect(try phone.open(try #require(rig.lastData(1)))["t"] as? String == "ok")
+    #expect(rig.saved.last?.map(\.id) == ["p2"])
+    #expect(rig.frames.contains(Data([RelayFrame.tokenDel]) + Data(hexString: sha("tok1"))!))
+    #expect(!rig.frames.contains(Data([RelayFrame.tokenDel]) + Data(hexString: sha("tok2"))!))
+    #expect(rig.host.livePhones == ["p2"])
+
+    // канал ждет, пока ответ прочтут, но ничего больше не делает: у телефона без записи прав нет никаких
+    let frames = rig.frames.count, saved = rig.saved.count
+    #expect(!rig.closed(1))
+    rig.data(1, try phone.seal(["t": "hello", "id": 3]))
+    rig.data(1, try phone.seal(["t": "push", "id": 4, "token": "abc"]))
+    #expect(rig.frames.count == frames && rig.saved.count == saved)
+    rig.host.tick()
+    #expect(!rig.closed(1))
+    rig.t = rig.t.addingTimeInterval(RemoteHost.leaveWait)
+    rig.host.tick()
+    #expect(rig.closed(1) && !rig.closed(2) && rig.saved.last?.map(\.id) == ["p2"])
+
+    // прежним ключом больше не войти
+    rig.open(3)
+    rig.data(3, try phone.hello(.ik, mac: rig.mac.publicKey, ts: rig.t))
+    #expect(rig.closed(3))
+}
+
 @MainActor
 @Test func remotePairingFailsAfterThreeWrongCodesOrTimeout() throws {
     let rig = Rig()
