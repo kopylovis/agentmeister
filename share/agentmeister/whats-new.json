@@ -1,5 +1,37 @@
 [
  {
+  "version": "1.96.0",
+  "date": "2026-12-30",
+  "groups": [
+   {
+    "icon": "iphone",
+    "title": {
+     "ru": "Телефон",
+     "en": "Phone"
+    },
+    "items": [
+     {
+      "ru": "Теперь телефон, на котором отключили Mac, сам пропадает из списка устройств на Mac, отзывать его вручную не надо. Нужна сборка приложения новее, чем Android 92 и iPhone 45.",
+      "en": "Now when you disconnect a Mac on the phone, the phone leaves the Mac's list of devices by itself, no need to revoke it by hand. Needs a build of the app newer than Android 92 and iPhone 45."
+     }
+    ]
+   },
+   {
+    "icon": "display",
+    "title": {
+     "ru": "Другой Mac",
+     "en": "Another Mac"
+    },
+    "items": [
+     {
+      "ru": "Теперь «Забыть…» у другого Mac убирает этот Mac и из его списка. Если тот не на связи, настройки скажут, что отозвать доступ надо на нем. Обнови Agentmeister на обоих.",
+      "en": "Now Forget… for another Mac also removes this Mac from its list. If that Mac is offline, the settings tell you to revoke access there. Update Agentmeister on both."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.95.0",
   "date": "2026-12-30",
   "groups": [
