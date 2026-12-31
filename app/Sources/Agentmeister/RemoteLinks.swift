@@ -54,8 +54,18 @@ enum RemoteLinks {
 final class TerminalCore: @unchecked Sendable {
     private let lock = NSLock()
     private weak var terminal: Terminal?
+    private var cursorShown = true
 
-    func keep(_ t: Terminal) { lock.withLock { terminal = t } }
+    func keep(_ t: Terminal, cursor: Bool) { lock.withLock { terminal = t; cursorShown = cursor } }
+
+    /// Курсор рисует терминал. Claude Code прячет его и рисует свой.
+    var cursorVisible: Bool { lock.withLock { cursorShown } }
+
+    /// Строка буфера у верхнего края вида, в тех же номерах, что у scrollTo(row:).
+    var topRow: Int? {
+        guard let t = lock.withLock({ terminal }) else { return nil }
+        return t.terminalLock.withLock { t.getTopVisibleRow() }
+    }
 
     /// Адреса OSC 8 в строках терминала: номер строки → колонка → адрес.
     func links(_ rows: Range<Int>) -> [Int: [Int: String]] {

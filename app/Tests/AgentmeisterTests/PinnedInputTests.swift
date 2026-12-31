@@ -27,6 +27,8 @@ private func find(_ lines: [String], _ agent: LaunchSpec.Agent, cursor: Int = 0)
     // черновик длиннее восьми строк: "›" ищем от курсора
     let long = ["• Ran tests", "", "› one"] + Array(repeating: "  more", count: 12) + ["", "  gpt-5.5"]
     #expect(try #require(find(long, .codex, cursor: 14)) == (2..<17, false))
+    // под полем список команд с выбранной строкой
+    #expect(try #require(find(["• Ran tests", "", "› /mo", "", "› /model", "  /mode"], .codex, cursor: 2)) == (2..<6, false))
     // курсор в выводе: поля нет
     #expect(find(["• Ran tests", "output"] + Array(repeating: "output", count: 12), .codex, cursor: 5) == nil)
     let ask = ["• Running the build", "  wrapped line", "", "  Would you like to run the following command?", "", "  $ make", "",
@@ -85,16 +87,19 @@ private func find(_ lines: [String], _ agent: LaunchSpec.Agent, cursor: Int = 0)
 }
 
 /// Вкладка с полем Claude Code, прокрученная вверх. Полоса появляется от самой прокрутки, без опроса вида.
-@MainActor private func pinnedTab() async throws -> (tab: TerminalTab, window: NSWindow) {
+@MainActor private func pinnedTab(_ field: [String] = claudeField, codex: Bool = false, cursorUp: Int = 0) async throws -> (tab: TerminalTab, window: NSWindow) {
     _ = NSApplication.shared
-    let tab = TerminalTab(spec: LaunchSpec(projectName: "test", projectPath: "/tmp", direct: true, demoScreen: "/dev/null"))
+    var spec = LaunchSpec(projectName: "test", projectPath: "/tmp", direct: true, demoScreen: "/dev/null")
+    if codex { spec.agent = .codex }
+    let tab = TerminalTab(spec: spec)
     let window = NSWindow(contentRect: tab.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
     window.contentView = tab.view
-    tab.view.feed(text: ((0..<200).map { "line \($0)" } + claudeField).joined(separator: "\r\n"))
+    tab.view.feed(text: ((0..<200).map { "line \($0)" } + field).joined(separator: "\r\n"))
+    if cursorUp > 0 { tab.view.feed(text: "\u{1b}[\(cursorUp)A\r\u{1b}[3C") }
     #expect(tab.pinnedInput.input == nil)
     tab.view.scroll(toPosition: 0.5)
     try await settle { tab.pinnedInput.input != nil }
-    #expect(tab.pinnedInput.input?.rows.map(\.text) == claudeField)
+    if cursorUp == 0 { #expect(tab.pinnedInput.input?.rows.map(\.text) == field) }
     return (tab, window)
 }
 
@@ -102,28 +107,83 @@ private func find(_ lines: [String], _ agent: LaunchSpec.Agent, cursor: Int = 0)
     for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(10)) }
 }
 
-@MainActor @Test func pinnedInputClickGoesToTheField() async throws {
-    let (tab, window) = try await pinnedTab()
-    defer { tab.terminate(); window.orderOut(nil) }
+@MainActor private func click(_ tab: TerminalTab, _ window: NSWindow) throws {
     let bar = PinnedInputView(frame: NSRect(x: 0, y: 0, width: 400, height: 80))
     bar.tab = tab
+    bar.input = tab.pinnedInput.input
     tab.view.addSubview(bar)
     let point = bar.convert(NSPoint(x: 40, y: 40), to: nil)
-    let click = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 0,
-                                                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-    bar.mouseUp(with: click)
-    #expect(tab.view.scrollPosition == 1)
-    #expect(tab.pinnedInput.input == nil)
+    bar.mouseUp(with: try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+}
+
+/// Клавиша тем же путем, что в приложении: сначала монитор, потом терминал.
+@MainActor private func press(_ tab: TerminalTab, _ window: NSWindow, _ text: String, _ code: UInt16) throws {
+    window.makeFirstResponder(tab.view)
+    let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+    if let event = AppTerminalView.handleTerminalKey(event) { tab.view.keyDown(with: event) }
+}
+
+@MainActor @Test func pinnedInputClickStaysInTheField() async throws {
+    let (tab, window) = try await pinnedTab()
+    defer { tab.terminate(); window.orderOut(nil) }
+    let row = tab.view.core.topRow
+    try click(tab, window)
+    #expect(tab.view.core.topRow == row && tab.pinnedInput.input != nil)
     #expect(window.firstResponder === tab.view)
 }
 
-@MainActor @Test func pinnedInputLeavesWhenYouType() async throws {
+@MainActor @Test func pinnedInputClickGoesToTheQuestion() async throws {
+    let (tab, window) = try await pinnedTab(claudeQuestion)
+    defer { tab.terminate(); window.orderOut(nil) }
+    try click(tab, window)
+    #expect(tab.view.scrollPosition == 1 && tab.pinnedInput.input == nil)
+    #expect(window.firstResponder === tab.view)
+}
+
+@MainActor @Test func pinnedInputKeepsThePlaceWhileYouType() async throws {
     let (tab, window) = try await pinnedTab()
     defer { tab.terminate(); window.orderOut(nil) }
-    tab.view.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0))
-    try await settle { tab.pinnedInput.input == nil }
+    let row = tab.view.core.topRow
+    try press(tab, window, "a", 0)
+    #expect(tab.view.core.topRow == row)
+    try press(tab, window, "\u{7f}", 51)
+    #expect(tab.view.core.topRow == row)
+    tab.view.insertText("b", replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(tab.view.core.topRow == row)
+    // набранное видно сразу, а вывод агента место не сбивает
+    tab.view.feed(text: "\u{1b}[2A\r❯ drafted")
+    try await settle { tab.pinnedInput.input?.rows.contains { $0.text.contains("drafted") } == true }
+    #expect(tab.pinnedInput.input?.rows.contains { $0.text.contains("drafted") } == true)
+    #expect(tab.view.core.topRow == row)
+}
+
+@MainActor @Test func pinnedInputEnterGoesToTheEnd() async throws {
+    let (tab, window) = try await pinnedTab()
+    defer { tab.terminate(); window.orderOut(nil) }
+    try press(tab, window, "a", 0)
+    try await Task.sleep(for: .milliseconds(20))
+    try press(tab, window, "\r", 36)
     #expect(tab.view.scrollPosition == 1)
+    try await settle { tab.pinnedInput.input == nil }
     #expect(tab.pinnedInput.input == nil)
+}
+
+@MainActor @Test func pinnedInputGoesToTheFieldForDictation() async throws {
+    let (tab, window) = try await pinnedTab()
+    defer { tab.terminate(); window.orderOut(nil) }
+    tab.view.setMarkedText("при", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(tab.view.scrollPosition == 1)
+}
+
+@MainActor @Test func pinnedInputKeepsTheCursorAboveALongMenu() async throws {
+    let menu = (0..<15).map { "  /command\($0)" }
+    let (tab, window) = try await pinnedTab(["› /", ""] + menu, codex: true, cursorUp: 16)
+    defer { tab.terminate(); window.orderOut(nil) }
+    let input = try #require(tab.pinnedInput.input)
+    let cursor = try #require(input.cursor)
+    #expect(input.rows[cursor.row].text.hasPrefix("› /"))
 }
 
 @MainActor @Test func pinnedInputHidesWhileSearching() async throws {

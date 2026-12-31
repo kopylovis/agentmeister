@@ -221,8 +221,9 @@ and ⌘↓ move between prompts, ticks next to the scroll bar mark them, and the
 the tab's output, with switches for case, whole words and regular expressions.
 
 Scrolled up, the tab keeps the input of Claude Code or Codex pinned at the bottom, with the draft and the status line. When
-the agent asks for permission or an answer, the question is pinned there instead, with an amber line above it. A click
-on the bar or typing goes back to the end of the output. While ⌘F is open the bar is hidden, so it never covers a match.
+the agent asks for permission or an answer, the question is pinned there instead, with an amber line above it. You can
+type and paste right there without losing your place. Enter goes back to the end of the output, and so does a click on a
+question. While ⌘F is open the bar is hidden, so it never covers a match.
 Works with Claude Code and Codex, not yet with Antigravity and Ori Code. To turn it off: "Pin the input" in Settings ›
 Terminal › Behavior. The demo scenes are `pinned-input` and `pinned-question`.
 
