@@ -73,12 +73,12 @@ final class AppTerminalView: LocalProcessTerminalView {
     required init?(coder: NSCoder) { super.init(coder: coder) }
 
     nonisolated override func hideCursor(source: Terminal) {
-        core.keep(source)
+        core.keep(source, cursor: false)
         super.hideCursor(source: source)
     }
 
     nonisolated override func showCursor(source: Terminal) {
-        core.keep(source)
+        core.keep(source, cursor: true)
         super.showCursor(source: source)
     }
 
@@ -126,7 +126,48 @@ final class AppTerminalView: LocalProcessTerminalView {
 
     override func paste(_ sender: Any) {
         if tab?.inputBusy == true { return }
-        if !pasteImage() { super.paste(sender) }
+        holdingPlace { if !pasteImage() { super.paste(sender) } }
+    }
+
+    /// Строка, на которой прокрутка остается, пока печатают в закрепленное поле (PinnedInput).
+    private var heldRow: Int?
+    private var pinnedRow: Int? { tab?.pinnedInput.input != nil && scrollPosition < 1 ? core.topRow : nil }
+
+    /// На любой ввод SwiftTerm прыгает к курсору, в конец вывода. Когда поле закреплено внизу, оно и так видно:
+    /// прыжок отменяет scrolled, еще до кадра.
+    private func holdingPlace<T>(_ body: () -> T) -> T {
+        let outer = heldRow
+        if outer == nil, let row = pinnedRow {
+            heldRow = row
+            tab?.followPinnedInput()
+        }
+        defer { heldRow = outer }
+        return body()
+    }
+
+    /// То же для клавиши: ее SwiftTerm обработает после монитора, в том же проходе цикла событий. Enter отправляет
+    /// запрос и возвращает к концу вывода, Page Up и Page Down прокручивают сами.
+    private func holdPlace(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) {
+        let enter = modifiers.isEmpty && (event.keyCode == 36 || event.keyCode == 76)
+        guard heldRow == nil, !modifiers.contains(.command), !enter, event.keyCode != 116, event.keyCode != 121,
+              let row = pinnedRow else { return }
+        heldRow = row
+        tab?.followPinnedInput()
+        DispatchQueue.main.async { [weak self] in self?.heldRow = nil }
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        holdingPlace { super.insertText(string, replacementRange: replacementRange) }
+    }
+
+    /// Диктовку и составные буквы SwiftTerm показывает у самого курсора, в полосе их не видно: идем к полю.
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let text = (string as? NSAttributedString)?.string ?? string as? String ?? ""
+        if !text.isEmpty, pinnedRow != nil {
+            heldRow = nil
+            tab?.scrollToInput()
+        }
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
     }
 
     private var frozen: NSView?
@@ -175,6 +216,7 @@ final class AppTerminalView: LocalProcessTerminalView {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if let view = event.window?.firstResponder as? AppTerminalView {
             if event.type == .keyDown {
+                view.holdPlace(event, modifiers: modifiers)
                 view.tab?.lastUsed = Date()
                 if modifiers.isEmpty, event.keyCode == 36 || event.keyCode == 76, let tab = view.tab, tab.asleep {
                     tab.wake()
@@ -219,7 +261,7 @@ final class AppTerminalView: LocalProcessTerminalView {
         guard modifiers == .control || modifiers == .command,
               event.characters == "\u{16}" || event.shortcutLetter == "v",
               let view = event.window?.firstResponder as? AppTerminalView,
-              view.pasteImage() else { return event }
+              view.holdingPlace({ view.pasteImage() }) else { return event }
         return nil
     }
 
@@ -381,6 +423,12 @@ final class AppTerminalView: LocalProcessTerminalView {
 
     override func scrolled(source: TerminalView, position: Double) {
         super.scrolled(source: source, position: position)
+        if let row = heldRow, position >= 1 {
+            heldRow = nil
+            scrollTo(row: row, notifyAccessibility: false)
+            heldRow = row
+            return
+        }
         tab?.scrolledTerminal()
     }
 
@@ -400,10 +448,12 @@ final class AppTerminalView: LocalProcessTerminalView {
         guard !files.isEmpty, tab?.running == true else { return false }
         window?.makeFirstResponder(self)
         let text = files.map { Self.escaped($0.path) }.joined(separator: " ") + " "
-        if tab?.spec.claudeSession == true {
-            pasteClaudeImages(files.filter(ImageFiles.isNative), text: text)
-        } else {
-            pasteText(text)
+        holdingPlace {
+            if tab?.spec.claudeSession == true {
+                pasteClaudeImages(files.filter(ImageFiles.isNative), text: text)
+            } else {
+                pasteText(text)
+            }
         }
         return true
     }

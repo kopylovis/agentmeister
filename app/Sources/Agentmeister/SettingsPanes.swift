@@ -1339,8 +1339,8 @@ struct TerminalPane: View {
             .padding(.vertical, 11)
             Divider()
             SettingsRow(l.t("Закреплять поле ввода", "Pin the input"),
-                        l.t("Когда вкладка прокручена вверх, внизу остается поле ввода агента с черновиком, а если он ждет ответа, его вопрос. Работает с Claude Code и Codex, пока их переписка остается в прокрутке терминала. С Antigravity и Ori Code пока не работает.",
-                            "While a tab is scrolled up, the agent's input stays at the bottom with your draft, or its question when it waits for an answer. Works with Claude Code and Codex while their conversation stays in the terminal scrollback. Not yet with Antigravity and Ori Code."),
+                        l.t("Когда вкладка прокручена вверх, внизу остается поле ввода агента с черновиком, а если он ждет ответа, его вопрос. Печатать можно прямо в нем, Enter возвращает к концу вывода. Работает с Claude Code и Codex, пока их переписка остается в прокрутке терминала. С Antigravity и Ori Code пока не работает.",
+                            "While a tab is scrolled up, the agent's input stays at the bottom with your draft, or its question when it waits for an answer. You can type right there, and Enter goes back to the end of the output. Works with Claude Code and Codex while their conversation stays in the terminal scrollback. Not yet with Antigravity and Ori Code."),
                         titleFont: .system(size: 13)) {
                 Toggle("", isOn: $pinnedInput).toggleStyle(.switch).labelsHidden()
             }
