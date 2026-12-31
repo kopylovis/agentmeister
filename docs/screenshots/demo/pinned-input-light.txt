@@ -1,0 +1,63 @@
+]0;Webhook retries[38;5;166m✻[0m [1mClaude Code[0m [38;5;243mv2.3.1 · Opus 5.5 · ~/Developer/ledger-api[0m
+
+[48;2;236;236;236m[38;5;243m❯[0m[48;2;236;236;236m [38;5;235mMove webhook retries to the queue, so a restart doesn't lose them                                     [0m
+
+⏺ I'll look at the retry helper and the queue worker first.
+
+[38;5;28m⏺[0m [1mRead[0m(src/webhooks/payments.ts)
+  [38;5;243m⎿  Read 142 lines[0m
+
+[38;5;28m⏺[0m [1mGrep[0m("withRetry", path: "src")
+  [38;5;243m⎿  Found 6 files[0m
+
+[38;5;28m⏺[0m [1mRead[0m(src/webhooks/retry.ts)
+  [38;5;243m⎿  Read 58 lines[0m
+
+[38;5;28m⏺[0m [1mRead[0m(src/queue/worker.ts)
+  [38;5;243m⎿  Read 203 lines[0m
+
+[38;5;28m⏺[0m [1mRead[0m(src/queue/schema.sql)
+  [38;5;243m⎿  Read 47 lines[0m
+
+[38;5;28m⏺[0m [1mRead[0m(src/queue/enqueue.ts)
+  [38;5;243m⎿  Read 66 lines[0m
+
+[38;5;28m⏺[0m [1mGrep[0m("dead_letter", path: "src")
+  [38;5;243m⎿  Found 2 files[0m
+
+[38;5;28m⏺[0m [1mRead[0m(src/queue/dead-letter.ts)
+  [38;5;243m⎿  Read 39 lines[0m
+
+⏺ Retries live in memory now, so a deploy in the middle of the backoff drops the event.
+  I'll store the attempt number and the next run time in the queue row:
+
+  1. The handler puts the event in the queue and answers 200 at once.
+  2. The worker sends it and, on a 5xx or a timeout, sets the next run time.
+  3. After five attempts the event goes to the dead letter table.
+
+[38;5;28m⏺[0m [1mUpdate[0m(src/webhooks/retry.ts)
+  [38;5;243m⎿  Updated with 14 additions and 3 removals[0m
+
+[38;5;28m⏺[0m [1mWrite[0m(migrations/0042_retry_columns.sql)
+  [38;5;243m⎿  Wrote 12 lines to migrations/0042_retry_columns.sql[0m
+
+[38;5;28m⏺[0m [1mUpdate[0m(src/webhooks/payments.ts)
+  [38;5;243m⎿  Updated with 6 additions and 11 removals[0m
+
+[38;5;28m⏺[0m [1mUpdate[0m(src/queue/worker.ts)
+  [38;5;243m⎿  Updated with 9 additions and 2 removals[0m
+
+[38;5;28m⏺[0m [1mWrite[0m(test/queue/worker.test.ts)
+  [38;5;243m⎿  Wrote 81 lines to test/queue/worker.test.ts[0m
+
+[38;5;28m⏺[0m [1mBash[0m(npm test -- queue webhooks)
+  [38;5;243m⎿  [38;5;28mPASS[0m[38;5;243m worker.test.ts (9)  [38;5;28mPASS[0m[38;5;243m retry.test.ts (5)[0m
+
+⏺ Retries are in the queue now and survive a restart. All 14 tests pass.
+
+[38;5;250m────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;5;243m❯[0m Add a metric for events that ran out of attempts[7m [0m
+[38;5;250m────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+  [36mOpus 5.5[0m[2m · [0m[32mproxy main KZ vless 203.0.113.24[0m[2m · [0mcontext [48;5;240m█▌   [0m 31% [2m62k/200k[0m[2m · [0m5h 18%[2m · [0mweek 42%
+  [32mwebhook-retries ±3[0m[2m · [0mmemory 17.8/32 GB
+[?25l

@@ -36,6 +36,12 @@ struct DetailView: View {
                 TerminalHost(tab: workspace.current)
                     .clipShape(.windowCard)
                     .overlay {
+                        // под полосой запроса: ее метки у полосы прокрутки остаются сверху
+                        if let tab = workspace.current, tab.spec.claudeSession || tab.spec.codexSession {
+                            PinnedInputBar(tab: tab).clipShape(.windowCard)
+                        }
+                    }
+                    .overlay {
                         if let tab = workspace.current, tab.spec.claudeSession || tab.spec.codexSession {
                             StickyPromptBar(tab: tab).clipShape(.windowCard)
                         }
@@ -204,10 +210,10 @@ struct TerminalHost: NSViewRepresentable {
             term.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(term)
             NSLayoutConstraint.activate([
-                term.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+                term.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: TerminalTab.terminalLeadingInset),
                 term.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
                 term.topAnchor.constraint(equalTo: container.topAnchor, constant: 14),
-                term.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -6),
+                term.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -TerminalTab.terminalBottomInset),
             ])
         }
         // пока открыта панель поиска, фокус у ее поля, а не у терминала

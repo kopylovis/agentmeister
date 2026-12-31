@@ -153,8 +153,58 @@ def status(*parts, proxy):
     return "  " + f" {GY}·{R} ".join([f"{CY}{parts[0]}{R}"] + [f"{GY}{p}{R}" for p in parts[1:]]) + f" {GY}·{R} {GR}{proxy}{R}\n"
 
 
+def long_answer():
+    """Вывод длиннее экрана для сцен pinned-*: вкладку в них прокручивают вверх."""
+    steps = [("Read", "src/webhooks/payments.ts", "Read 142 lines"), ("Grep", '"withRetry", path: "src"', "Found 6 files"),
+             ("Read", "src/webhooks/retry.ts", "Read 58 lines"), ("Read", "src/queue/worker.ts", "Read 203 lines"),
+             ("Read", "src/queue/schema.sql", "Read 47 lines"), ("Read", "src/queue/enqueue.ts", "Read 66 lines"),
+             ("Grep", '"dead_letter", path: "src"', "Found 2 files"), ("Read", "src/queue/dead-letter.ts", "Read 39 lines"),
+             ("Update", "src/webhooks/retry.ts", "Updated with 14 additions and 3 removals"),
+             ("Write", "migrations/0042_retry_columns.sql", "Wrote 12 lines to migrations/0042_retry_columns.sql"),
+             ("Update", "src/webhooks/payments.ts", "Updated with 6 additions and 11 removals"),
+             ("Update", "src/queue/worker.ts", "Updated with 9 additions and 2 removals"),
+             ("Write", "test/queue/worker.test.ts", "Wrote 81 lines to test/queue/worker.test.ts"),
+             ("Bash", "npm test -- queue webhooks", f"{GR}PASS{R}{GY} worker.test.ts (9)  {GR}PASS{R}{GY} retry.test.ts (5)")]
+    return (title(t("Webhook retries", "Повторы вебхуков")) + f"{OR}✻{R} {B}Claude Code{R} {GY}v2.3.1 · Opus 5.5 · ~/Developer/ledger-api{R}\n\n"
+            + ask(t("Move webhook retries to the queue, so a restart doesn't lose them",
+                    "Перенеси повторы вебхуков в очередь, чтобы перезапуск их не терял"))
+            + f"{DOT} " + t("I'll look at the retry helper and the queue worker first.",
+                           "Сначала посмотрю на помощник повторов и обработчик очереди.") + "\n\n"
+            + "".join(tool(*s) for s in steps[:8])
+            + f"{DOT} " + t("Retries live in memory now, so a deploy in the middle of the backoff drops the event.\n"
+                            "  I'll store the attempt number and the next run time in the queue row:\n\n"
+                            "  1. The handler puts the event in the queue and answers 200 at once.\n"
+                            "  2. The worker sends it and, on a 5xx or a timeout, sets the next run time.\n"
+                            "  3. After five attempts the event goes to the dead letter table.",
+                            "Сейчас повторы живут в памяти, и выкладка посреди паузы теряет событие.\n"
+                            "  Номер попытки и время следующего запуска запишу в строку очереди:\n\n"
+                            "  1. Обработчик кладет событие в очередь и сразу отвечает 200.\n"
+                            "  2. Очередь отправляет его и при 5xx или таймауте ставит время следующей попытки.\n"
+                            "  3. После пяти попыток событие уходит в таблицу недоставленных.") + "\n\n"
+            + "".join(tool(*s) for s in steps[8:]))
+
+
+def question():
+    """Запрос разрешения Claude Code на месте поля ввода."""
+    return (f"{RULE}{'─' * W}{R}\n {B}Bash command{R}\n\n   npm run migrate -- --env staging\n   {GY}"
+            + t("Add the retry columns to the staging database", "Добавить столбцы повторов в базу staging") + f"{R}\n\n"
+            f" Do you want to proceed?\n {CY}❯ 1. Yes{R}\n   2. Yes, and don't ask again for npm run migrate\n   3. No\n\n"
+            f" {GY}Esc to cancel · Tab to amend{R}\n")
+
+
+def draft(text):
+    line = f"{RULE}{'─' * W}{R}\n"
+    return line + f"{GY}❯{R} {text}{E}7m {R}\n" + line
+
+
 def screens():
     return {
+        "pinned-input.txt": long_answer()
+            + f"{DOT} " + t("Retries are in the queue now and survive a restart. All 14 tests pass.",
+                           "Повторы теперь в очереди и переживают перезапуск. Все 14 тестов проходят.") + "\n\n"
+            + draft(t("Add a metric for events that ran out of attempts", "Добавь метрику для событий, у которых кончились попытки"))
+            + sill("ledger-api", "webhook-retries", "Opus 5.5", 31, 18, 42, "main KZ", changed=3),
+        "pinned-question.txt": long_answer() + tool("Bash", "npm run migrate -- --env staging", "Waiting…") + question(),
         "claude.txt":
             title(t("Webhook retries", "Повторы вебхуков")) + f"{OR}✻{R} {B}Claude Code{R} {GY}v2.3.1 · Opus 5.5 · ~/Developer/ledger-api{R}\n\n"
             + ask(t("Add retry with backoff to the payment webhook handler and cover it with tests",

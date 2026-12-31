@@ -22,6 +22,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// Закрепленный запрос над терминалом и список запросов (Prompts.swift). Отдельный объект: он меняется с каждой
     /// строкой вывода, и за ним следят только полоса запроса и метки, а не все виды вкладки.
     let prompts = PromptModel()
+    let pinnedInput = PinnedInputModel()
     @Published var title: String
     @Published var running = true { didSet { TabMarks.shared.note(oldValue, running) } }
     @Published var exitCode: Int32?
@@ -352,6 +353,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
                 findTerm = last
             }
             finding = true
+            refreshPinnedInput()
             findFocus += 1
             restartSearch()
         case .nextMatch:
