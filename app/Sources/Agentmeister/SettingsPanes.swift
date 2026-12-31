@@ -888,6 +888,7 @@ enum TerminalPrefs {
     static let darkColorsKey = "terminal.colors.dark"
     static let codexHistoryKey = "terminal.codexHistory"
     static let classicKey = "terminal.classicRenderer"
+    static let pinnedInputKey = "terminal.pinnedInput"
 
     static let fonts = ["SF Mono", "Menlo", "Monaco", "JetBrains Mono"]
 
@@ -906,6 +907,8 @@ enum TerminalPrefs {
     static var size: Double { UserDefaults.standard.object(forKey: sizeKey) as? Double ?? 13 }
     static var cursor: String { UserDefaults.standard.string(forKey: cursorKey) ?? "blinkBar" }
     static var scrollback: Int { UserDefaults.standard.object(forKey: scrollbackKey) as? Int ?? 10_000 }
+    /// Поле ввода агента закреплено внизу, пока вкладка прокручена вверх (PinnedInput).
+    static var pinnedInput: Bool { UserDefaults.standard.object(forKey: pinnedInputKey) as? Bool ?? true }
     static var optionMeta: Bool { UserDefaults.standard.object(forKey: metaKey) as? Bool ?? true }
     static var linksAlways: Bool { UserDefaults.standard.string(forKey: linksKey) == "always" }
     static var bell: String { UserDefaults.standard.string(forKey: bellKey) ?? "tab" }
@@ -985,6 +988,7 @@ struct TerminalPane: View {
     @State private var editor: ThemeEditorStart?
     @AppStorage(TerminalPrefs.codexHistoryKey) private var codexHistory = true
     @AppStorage(TerminalPrefs.classicKey) private var classic = true
+    @AppStorage(TerminalPrefs.pinnedInputKey) private var pinnedInput = true
 
     var l: L { L(settings.state.lang) }
 
@@ -1331,6 +1335,14 @@ struct TerminalPane: View {
                         Text(l.t("\(n.formatted()) строк", "\(n.formatted()) lines")).tag(n)
                     }
                 }.labelsHidden()
+            }
+            .padding(.vertical, 11)
+            Divider()
+            SettingsRow(l.t("Закреплять поле ввода", "Pin the input"),
+                        l.t("Когда вкладка прокручена вверх, внизу остается поле ввода агента с черновиком, а если он ждет ответа, его вопрос. Работает с Claude Code и Codex, пока их переписка остается в прокрутке терминала. С Antigravity и Ori Code пока не работает.",
+                            "While a tab is scrolled up, the agent's input stays at the bottom with your draft, or its question when it waits for an answer. Works with Claude Code and Codex while their conversation stays in the terminal scrollback. Not yet with Antigravity and Ori Code."),
+                        titleFont: .system(size: 13)) {
+                Toggle("", isOn: $pinnedInput).toggleStyle(.switch).labelsHidden()
             }
             .padding(.vertical, 11)
             Divider()

@@ -136,3 +136,12 @@ private func find(_ lines: [String], _ agent: LaunchSpec.Agent, cursor: Int = 0)
     tab.refreshPinnedInput()
     #expect(tab.pinnedInput.input != nil)
 }
+
+@MainActor @Test func pinnedInputCanBeTurnedOff() async throws {
+    let (tab, window) = try await pinnedTab()
+    defer { tab.terminate(); window.orderOut(nil) }
+    tab.refreshPinnedInput(enabled: false)
+    #expect(tab.pinnedInput.input == nil)
+    tab.refreshPinnedInput(enabled: true)
+    #expect(tab.pinnedInput.input != nil)
+}
