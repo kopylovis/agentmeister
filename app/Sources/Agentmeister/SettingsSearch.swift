@@ -84,6 +84,7 @@ enum SettingsIndex {
         .init(section: .terminal, ru: "Ссылки", en: "Links", words: "клик click cmd"),
         .init(section: .terminal, ru: "Звонок", en: "Bell", words: "звук sound"),
         .init(section: .terminal, ru: "Прокрутка назад", en: "Scrollback", words: "история history строки lines"),
+        .init(section: .terminal, ru: "Закреплять поле ввода", en: "Pin the input", words: "полоса снизу вопрос черновик прокрутка sticky pinned draft question scroll claude codex"),
         .init(section: .terminal, ru: "Claude Code в прокрутке", en: "Claude Code in the scrollback", words: "история history"),
         .init(section: .terminal, ru: "Codex в прокрутке", en: "Codex in the scrollback", words: "история history"),
 

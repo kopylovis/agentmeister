@@ -111,12 +111,12 @@ extension TerminalTab {
     static let terminalLeadingInset: CGFloat = 14
     static let terminalBottomInset: CGFloat = 6
 
-    func refreshPinnedInput() {
+    func refreshPinnedInput(enabled: Bool = TerminalPrefs.pinnedInput) {
         // во время перевода по ⌘⇧T Claude Code в редакторе и экран пуст: полоса остается прежней
         if inputBusy, view.scrollPosition < 1 { return }
         pinnedInput.readAt = Date()
         // совпадение поиска в нижних строках терминал считает видимым и не прокручивает к нему: полоса его закрыла бы
-        let next = !finding && (spec.claudeSession || spec.codexSession) ? PinnedInput.read(view, agent: spec.agent) : nil
+        let next = enabled && !finding && (spec.claudeSession || spec.codexSession) ? PinnedInput.read(view, agent: spec.agent) : nil
         if pinnedInput.input != next { pinnedInput.input = next }
     }
 
