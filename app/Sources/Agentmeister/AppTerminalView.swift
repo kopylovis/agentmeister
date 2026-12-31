@@ -379,6 +379,11 @@ final class AppTerminalView: LocalProcessTerminalView {
         previewURL = nil
     }
 
+    override func scrolled(source: TerminalView, position: Double) {
+        super.scrolled(source: source, position: position)
+        tab?.scrolledTerminal()
+    }
+
     // Файлы из Finder и скриншоты: путь вставляется в строку ввода, как в Terminal и iTerm2. Claude Code
     // по пути к картинке прикладывает ее к сообщению.
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

@@ -269,6 +269,12 @@ enum Demo {
 
     /// Файл с текстом вкладки. В светлом окне берется вариант с цветами светлой темы Claude Code (claude-light.txt
     /// рядом с claude.txt), если он есть.
+    /// Длинный вывод выбранной вкладки для сцен pinned-*: короткий с экрана не прокрутить.
+    static func pinnedScreen(_ item: Tab) -> String? {
+        guard scene.hasPrefix("pinned-"), item.selected == true else { return nil }
+        return scene == "pinned-question" ? "pinned-question.txt" : "pinned-input.txt"
+    }
+
     static func screenPath(_ name: String) -> String? {
         guard let path = file(name) else { return nil }
         let light = file((name as NSString).deletingPathExtension + "-light." + (name as NSString).pathExtension) ?? ""

@@ -115,7 +115,7 @@ struct RemoteMacPaint {
     }
 
     /// Линейка во всю ширину чужого терминала в узком окне переносилась бы на вторую строку.
-    static func isRule(_ text: String) -> Bool {
+    nonisolated static func isRule(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespaces)
         return t.count > 8 && t.unicodeScalars.allSatisfy { ("\u{2500}"..."\u{259F}").contains($0) || $0 == " " }
     }

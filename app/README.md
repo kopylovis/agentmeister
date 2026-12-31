@@ -220,6 +220,11 @@ When the conversation stays in the terminal scrollback, the current prompt is pi
 and ⌘↓ move between prompts, ticks next to the scroll bar mark them, and the list of prompts can be searched. ⌘F searches
 the tab's output, with switches for case, whole words and regular expressions.
 
+Scrolled up, the tab keeps the input of Claude Code or Codex pinned at the bottom, with the draft and the status line. When
+the agent asks for permission or an answer, the question is pinned there instead, with an amber line above it. A click
+on the bar or typing goes back to the end of the output. While ⌘F is open the bar is hidden, so it never covers a match.
+The demo scenes are `pinned-input` and `pinned-question`.
+
 This depends on "Claude Code in the scrollback" and "Codex in the scrollback" in Settings › Terminal › Agent history.
 Both are on by default and apply when a tab starts or restarts. Without them the agent draws a full-screen interface.
 

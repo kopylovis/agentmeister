@@ -1,0 +1,63 @@
+]0;Повторы вебхуков[38;5;173m✻[0m [1mClaude Code[0m [38;5;245mv2.3.1 · Opus 5.5 · ~/Developer/ledger-api[0m
+
+[48;2;55;55;55m[38;5;245m❯[0m[48;2;55;55;55m [38;5;252mПеренеси повторы вебхуков в очередь, чтобы перезапуск их не терял                                     [0m
+
+⏺ Сначала посмотрю на помощник повторов и обработчик очереди.
+
+[38;5;114m⏺[0m [1mRead[0m(src/webhooks/payments.ts)
+  [38;5;245m⎿  Read 142 lines[0m
+
+[38;5;114m⏺[0m [1mGrep[0m("withRetry", path: "src")
+  [38;5;245m⎿  Found 6 files[0m
+
+[38;5;114m⏺[0m [1mRead[0m(src/webhooks/retry.ts)
+  [38;5;245m⎿  Read 58 lines[0m
+
+[38;5;114m⏺[0m [1mRead[0m(src/queue/worker.ts)
+  [38;5;245m⎿  Read 203 lines[0m
+
+[38;5;114m⏺[0m [1mRead[0m(src/queue/schema.sql)
+  [38;5;245m⎿  Read 47 lines[0m
+
+[38;5;114m⏺[0m [1mRead[0m(src/queue/enqueue.ts)
+  [38;5;245m⎿  Read 66 lines[0m
+
+[38;5;114m⏺[0m [1mGrep[0m("dead_letter", path: "src")
+  [38;5;245m⎿  Found 2 files[0m
+
+[38;5;114m⏺[0m [1mRead[0m(src/queue/dead-letter.ts)
+  [38;5;245m⎿  Read 39 lines[0m
+
+⏺ Сейчас повторы живут в памяти, и выкладка посреди паузы теряет событие.
+  Номер попытки и время следующего запуска запишу в строку очереди:
+
+  1. Обработчик кладет событие в очередь и сразу отвечает 200.
+  2. Очередь отправляет его и при 5xx или таймауте ставит время следующей попытки.
+  3. После пяти попыток событие уходит в таблицу недоставленных.
+
+[38;5;114m⏺[0m [1mUpdate[0m(src/webhooks/retry.ts)
+  [38;5;245m⎿  Updated with 14 additions and 3 removals[0m
+
+[38;5;114m⏺[0m [1mWrite[0m(migrations/0042_retry_columns.sql)
+  [38;5;245m⎿  Wrote 12 lines to migrations/0042_retry_columns.sql[0m
+
+[38;5;114m⏺[0m [1mUpdate[0m(src/webhooks/payments.ts)
+  [38;5;245m⎿  Updated with 6 additions and 11 removals[0m
+
+[38;5;114m⏺[0m [1mUpdate[0m(src/queue/worker.ts)
+  [38;5;245m⎿  Updated with 9 additions and 2 removals[0m
+
+[38;5;114m⏺[0m [1mWrite[0m(test/queue/worker.test.ts)
+  [38;5;245m⎿  Wrote 81 lines to test/queue/worker.test.ts[0m
+
+[38;5;114m⏺[0m [1mBash[0m(npm test -- queue webhooks)
+  [38;5;245m⎿  [38;5;114mPASS[0m[38;5;245m worker.test.ts (9)  [38;5;114mPASS[0m[38;5;245m retry.test.ts (5)[0m
+
+⏺ Повторы теперь в очереди и переживают перезапуск. Все 14 тестов проходят.
+
+[38;5;240m────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;5;245m❯[0m Добавь метрику для событий, у которых кончились попытки[7m [0m
+[38;5;240m────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+  [36mOpus 5.5[0m[2m · [0m[32mпрокси main KZ vless 203.0.113.24[0m[2m · [0mконтекст 31%[2m · [0mлимит 5 ч 18%[2m · [0mнеделя 42%
+  [32mwebhook-retries ±3[0m[2m · [0mпамять 17.8/32 ГБ
+[?25l

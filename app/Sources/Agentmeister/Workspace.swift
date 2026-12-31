@@ -222,7 +222,7 @@ final class Workspace: ObservableObject {
                 spec.remoteControl = item.remoteControl ?? false
                 spec.strict = item.strict ?? false
                 if spec.terminal { spec.utility = ["proxy", "run", "--", "zsh"] }
-                spec.demoScreen = Demo.screenPath(item.screen)
+                spec.demoScreen = Demo.screenPath(Demo.pinnedScreen(item) ?? item.screen)
                 spec.resumeId = item.session
                 open(spec, select: item.selected ?? false)
             }
@@ -236,6 +236,10 @@ final class Workspace: ObservableObject {
                 tabs.last { $0.spec.agent == .claude && !$0.spec.terminal }?.rang = true
             }
             Demo.fillSignals(self)
+            // сцены pinned-*: вкладка прокручена вверх, поле ввода или вопрос закреплены внизу
+            if Demo.scene.hasPrefix("pinned-"), let view = current?.view {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { view.scroll(toPosition: 0.45) }
+            }
             return
         }
         let defaults = UserDefaults.standard
