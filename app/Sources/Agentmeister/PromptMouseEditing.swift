@@ -250,6 +250,41 @@ struct PromptMouseLine: Equatable {
 
     enum StepUnit { case character, word, line, all }
 
+    /// Столбцы куска ввода в одной его строке. `row` считается от верхней строки ввода.
+    struct Span: Equatable { let row: Int, columns: Range<Int> }
+
+    func spans(of range: Range<Int>) -> [Span] {
+        rows.compactMap { row in
+            let lower = max(range.lowerBound, row.start), upper = min(range.upperBound, row.start + row.stops.count - 1)
+            return lower < upper ? Span(row: row.row - top, columns: row.stops[lower - row.start]..<row.stops[upper - row.start]) : nil
+        }
+    }
+
+    /// Что выделяет двойной щелчок: слово, пробелы подряд или один знак.
+    func word(at offset: Int) -> Range<Int> {
+        guard characters.indices.contains(offset), characters[offset] != "\n" else { return offset..<offset }
+        let same: (Character) -> Bool
+        if Self.inWord(characters[offset]) {
+            same = Self.inWord
+        } else if characters[offset].isWhitespace {
+            same = { $0.isWhitespace && $0 != "\n" }
+        } else {
+            return offset..<(offset + 1)
+        }
+        var range = offset..<(offset + 1)
+        while range.lowerBound > 0, same(characters[range.lowerBound - 1]) { range = (range.lowerBound - 1)..<range.upperBound }
+        while range.upperBound < characters.count, same(characters[range.upperBound]) { range = range.lowerBound..<(range.upperBound + 1) }
+        return range
+    }
+
+    /// Строка ввода на экране, в которой стоит это место: ее выделяет тройной щелчок.
+    func row(at offset: Int) -> Range<Int> {
+        guard let row = rows.last(where: { $0.start <= offset }) else { return offset..<offset }
+        return row.start..<(row.start + row.stops.count - 1)
+    }
+
+    private static func inWord(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" }
+
     /// Следующая граница при выделении стрелками, как в полях macOS: символ (⇧), слово (⌥⇧ или ⌃⇧, слово это
     /// буквы, цифры и _), строка (⌘⇧←→: до ее начала или конца, повторное нажатие тянет на строку дальше) или весь
     /// ввод (⌘⇧↑↓). Строка это ряд ввода на экране, перенос тоже ее заканчивает.
@@ -272,7 +307,7 @@ struct PromptMouseLine: Equatable {
             while i > 0, characters[i - 1] != "\n" { i -= 1 }
             return i
         case .word:
-            let inWord: (Character) -> Bool = { $0.isLetter || $0.isNumber || $0 == "_" }
+            let inWord = Self.inWord
             var i = offset
             if forward {
                 while i < characters.count, !inWord(characters[i]) { i += 1 }

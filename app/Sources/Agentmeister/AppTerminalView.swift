@@ -149,11 +149,20 @@ final class AppTerminalView: LocalProcessTerminalView {
     /// запрос и возвращает к концу вывода, Page Up и Page Down прокручивают сами.
     private func holdPlace(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) {
         let enter = modifiers.isEmpty && (event.keyCode == 36 || event.keyCode == 76)
-        guard heldRow == nil, !modifiers.contains(.command), !enter, event.keyCode != 116, event.keyCode != 121,
-              let row = pinnedRow else { return }
+        let moves = event.type == .keyDown && (enter || event.keyCode == 116 || event.keyCode == 121)
+        guard heldRow == nil, !moves, let row = pinnedRow else { return }
         heldRow = row
         tab?.followPinnedInput()
         DispatchQueue.main.async { [weak self] in self?.heldRow = nil }
+    }
+
+    /// Приложение само прокручивает вкладку, например по ⌘↓: место больше не держим.
+    func leavePlace() { heldRow = nil }
+
+    /// Отпускание клавиши и сами ⇧ ⌃ ⌥ ⌘ агент тоже может попросить (Codex просит), и SwiftTerm прыгает и на них.
+    static func handleTerminalRelease(_ event: NSEvent) -> NSEvent? {
+        (event.window?.firstResponder as? AppTerminalView)?.holdPlace(event, modifiers: [])
+        return event
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
@@ -227,8 +236,7 @@ final class AppTerminalView: LocalProcessTerminalView {
             if view.handlePromptDelete(event, modifiers: modifiers) { return nil }
             if modifiers == .command, event.shortcutLetter == "x", view.cutPromptText() { return nil }
             if modifiers == .shift, [123, 124].contains(event.keyCode), view.tab?.spec.codexSession == true,
-               let rows = view.terminalContentSnapshot(region: .viewport)?.rows,
-               let interaction = CodexInteraction.read(rows.map(\.text)),
+               let interaction = CodexInteraction.read(view.liveRows().map(\.text)),
                let sequence = interaction.choice.shiftArrow(event.keyCode).flatMap({ CodexInteraction.keys[$0] }) {
                 view.endPromptKeys()
                 view.press(sequence)
@@ -396,7 +404,7 @@ final class AppTerminalView: LocalProcessTerminalView {
         return url
     }
 
-    private func showPreview(_ url: URL) {
+    func showPreview(_ url: URL) {
         previewURL = url
         window?.makeFirstResponder(self)
         guard let panel = QLPreviewPanel.shared() else { return }
@@ -480,17 +488,26 @@ final class AppTerminalView: LocalProcessTerminalView {
     private var lastPromptDrag: NSEvent?
     /// Где нажали мышь на спящей вкладке.
     private var wakePress: NSPoint?
-    private var promptSelection: (line: PromptMouseLine, range: Range<Int>, text: String)?
+    private var promptSelection: (line: PromptMouseLine, range: Range<Int>, text: String)? {
+        didSet { if promptSelection != nil || oldValue != nil { tab?.showPinnedSelection() } }
+    }
+    /// Ввод сейчас в полосе внизу (PinnedInput), а не на экране терминала. SwiftTerm выделяет только то, что на экране,
+    /// поэтому выделенное во вводе рисует сама полоса.
+    private var pinnedField: Bool { pinnedRow != nil && tab?.pinnedInput.input?.question == false }
+    /// Нажатие мышью в полосе: что выделено им самим (слово, строка или пустое место под курсором).
+    private var pinnedPress: (line: PromptMouseLine, range: Range<Int>, clicks: Int, dragged: Bool)?
     /// Выделение стрелками с Shift: неподвижный конец и куда ушел курсор агента. Экран за быстрыми нажатиями
     /// отстает, поэтому положение курсора помним сами.
     private var promptKeys: (line: PromptMouseLine, anchor: Int, head: Int)?
     /// The last drag started or ended in the prompt: on its rows or under them, not in the output above.
     private var promptTouched = false
 
-    private func promptLine(tokens: Bool = false) -> (line: PromptMouseLine, top: Int, cell: CGSize)? {
+    /// `onScreen`: только ввод, который виден в самом терминале, а не в полосе.
+    private func promptLine(tokens: Bool = false, onScreen: Bool = false) -> (line: PromptMouseLine, top: Int, cell: CGSize)? {
         guard let tab, tab.running, !tab.inputBusy, !hasMarkedText(),
               tab.spec.claudeSession || tab.spec.codexSession,
-              let screen = terminalContentSnapshot(region: .viewport),
+              let viewport = terminalContentSnapshot(region: .viewport),
+              let screen = pinnedField && !onScreen ? PinnedInput.live(self, viewport) : viewport,
               let line = PromptMouseLine(screen, agent: tab.spec.agent, tokens: tokens) else { return nil }
         // the caret covers the character under it, two columns wide over a wide one
         let cells = screen.rows.first { $0.absoluteRow == screen.cursorRow }?.cells ?? []
@@ -506,7 +523,7 @@ final class AppTerminalView: LocalProcessTerminalView {
     private func promptHit(_ event: NSEvent, drag: Bool = false)
         -> (line: PromptMouseLine, offset: Int, caret: Int, inRow: Bool, inComposer: Bool)? {
         guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-              let (line, top, cell) = promptLine(), line.columns > 0 else { return nil }
+              let (line, top, cell) = promptLine(onScreen: true), line.columns > 0 else { return nil }
         var point = convert(event.locationInWindow, from: nil)
         // SwiftTerm counts the strip right of the last column as the next row
         let width = cell.width
@@ -529,8 +546,9 @@ final class AppTerminalView: LocalProcessTerminalView {
     func selectPromptText() -> Bool {
         guard let (line, top, cell) = promptLine(tokens: true), line.length > 0 else { return false }
         promptKeys = nil
-        guard highlightPrompt(line, 0..<line.length, top: top, cell: cell), let text = getSelection(),
-              let range = line.selection(from: 0, to: line.length, word: false, selected: text) else {
+        guard let text = highlightPrompt(line, 0..<line.length, top: top, cell: cell),
+              let range = pinnedField ? 0..<line.length
+                  : line.selection(from: 0, to: line.length, word: false, selected: text) else {
             selectNone()
             return false
         }
@@ -551,16 +569,86 @@ final class AppTerminalView: LocalProcessTerminalView {
         keys.head = head
         promptKeys = keys
         promptSelection = nil
-        if !move.isEmpty { send(txt: move) }
+        if !move.isEmpty { holdingPlace { send(txt: move) } }
         if range.isEmpty {
             selectNone()
             return true
         }
-        if highlightPrompt(line, range, top: top, cell: cell), let text = getSelection() {
+        if let text = highlightPrompt(line, range, top: top, cell: cell) {
             promptSelection = (line, range, text)
             promptTouched = true
         }
         return true
+    }
+
+    /// Мышь в закрепленном поле. `row` это строка ввода от верхней, `column` столбец с долей: щелчок ставит курсор на
+    /// ближайшую границу знака, протяжка выделяет, двойной щелчок берет слово, тройной строку. Выше и ниже ввода
+    /// считается от его начала или конца.
+    func pinnedMouseDown(row: Int, column: Double, clicks: Int) {
+        tab?.lastUsed = Date()
+        promptPress = nil
+        promptSelection = nil
+        promptKeys = nil
+        pinnedPress = nil
+        if selectionActive { selectNone() }
+        guard let line = promptLine(tokens: true)?.line else { return }
+        pinnedPress = (line, Self.pinnedRange(line, row, column, clicks), clicks, false)
+        selectPinned(line, pinnedPress?.range ?? 0..<0)
+    }
+
+    func pinnedMouseDragged(row: Int, column: Double) {
+        guard let press = pinnedPress else { return }
+        let end = Self.pinnedRange(press.line, row, column, press.clicks)
+        let range = min(press.range.lowerBound, end.lowerBound)..<max(press.range.upperBound, end.upperBound)
+        if range != press.range { pinnedPress?.dragged = true }
+        selectPinned(press.line, range)
+    }
+
+    func pinnedMouseUp(row: Int, column: Double) {
+        defer { pinnedPress = nil }
+        if tab?.asleep == true { tab?.wake() }
+        // во вводе со вставкой или картинкой стрелки считают их одним знаком: курсор ушел бы не туда
+        guard let press = pinnedPress, press.clicks == 1, !press.dragged, let line = promptLine()?.line,
+              line.sameInput(as: press.line), line.rowRange.contains(line.top + row) else { return }
+        let keys = line.movement(to: press.range.lowerBound)
+        if !keys.isEmpty { self.press(keys) }
+    }
+
+    private static func pinnedRange(_ line: PromptMouseLine, _ row: Int, _ column: Double, _ clicks: Int) -> Range<Int> {
+        let at = line.top + row
+        guard line.rowRange.contains(at) else {
+            let end = row < 0 ? 0 : line.length
+            return end..<end
+        }
+        let column = min(max(column, 0), Double(line.columns) - 0.5)
+        if clicks > 1, let offset = line.offset(row: at, column: Int(column)) {
+            return clicks == 2 ? line.word(at: offset) : line.row(at: offset)
+        }
+        let caret = line.caretOffset(row: at, column: column) ?? line.length
+        return caret..<caret
+    }
+
+    private func selectPinned(_ line: PromptMouseLine, _ range: Range<Int>) {
+        promptSelection = range.isEmpty ? nil : (line, range, line.text(in: range))
+        promptTouched = !range.isEmpty
+    }
+
+    var promptSelected: Bool { promptSelection != nil }
+
+    /// Выделенное во вводе по строкам. Пусто, если ввод уже не тот, в котором выделяли.
+    func promptSpans(in line: PromptMouseLine?) -> [PromptMouseLine.Span] {
+        guard let edit = promptSelection, line.map({ $0.sameInput(as: edit.line) }) ?? true else { return [] }
+        return edit.line.spans(of: edit.range)
+    }
+
+    func dropPromptSelection() {
+        promptSelection = nil
+        promptKeys = nil
+    }
+
+    /// ⌘C: выделенного в полосе у SwiftTerm нет.
+    override func copy(_ sender: Any) {
+        if let edit = promptSelection, !selectionActive { putOnPasteboard(edit.text) } else { super.copy(sender) }
     }
 
     /// Любая другая клавиша заканчивает выделение стрелками: следующее начнется от курсора. Выделение мышью SwiftTerm
@@ -582,16 +670,16 @@ final class AppTerminalView: LocalProcessTerminalView {
     /// Пока агент работает, его вывод двигает поле ввода, и SwiftTerm снимает подсветку: под ней уже другой текст.
     /// Ввод при этом тот же, поэтому подсветка возвращается на него на новом месте. Кадр мог попасть на середину
     /// перерисовки, тогда поля на экране еще нет, и попытка повторяется.
-    private func restorePromptSelection(attempt: Int = 0) {
-        guard let edit = promptSelection, !selectionActive, promptPress == nil else { return }
+    func restorePromptSelection(attempt: Int = 0) {
+        // в полосе выделенное рисует она сама и сама следит, что ввод тот же
+        guard let edit = promptSelection, !selectionActive, promptPress == nil, !pinnedField else { return }
         guard window?.firstResponder === self, NSEvent.pressedMouseButtons == 0 else {
             promptSelection = nil
             promptKeys = nil
             return
         }
         if let (line, top, cell) = promptLine(tokens: edit.line.hasTokens) {
-            if line.sameInput(as: edit.line), highlightPrompt(line, edit.range, top: top, cell: cell),
-               let text = getSelection() {
+            if line.sameInput(as: edit.line), let text = highlightPrompt(line, edit.range, top: top, cell: cell) {
                 promptSelection = (line, edit.range, text)
                 return
             }
@@ -607,10 +695,15 @@ final class AppTerminalView: LocalProcessTerminalView {
         promptKeys = nil
     }
 
-    /// Подсветка SwiftTerm над частью ввода: его же выделение, протянутое мышью, поэтому ⌘C его копирует.
-    private func highlightPrompt(_ line: PromptMouseLine, _ range: Range<Int>, top: Int, cell: CGSize) -> Bool {
+    /// Подсветка SwiftTerm над частью ввода: его же выделение, протянутое мышью, поэтому ⌘C его копирует. В закрепленном
+    /// поле ее рисует полоса. Возвращает выделенный текст.
+    private func highlightPrompt(_ line: PromptMouseLine, _ range: Range<Int>, top: Int, cell: CGSize) -> String? {
+        if pinnedField {
+            if selectionActive { selectNone() }
+            return line.text(in: range)
+        }
         guard cell.width > 0, cell.height > 0, let window, let first = line.position(of: range.lowerBound),
-              var last = line.position(of: range.upperBound) else { return false }
+              var last = line.position(of: range.upperBound) else { return nil }
         // a full last row: the highlight ends at the start of the row under it
         if last.column >= line.columns { last = (last.row + 1, 0) }
         func event(_ type: NSEvent.EventType, _ at: (row: Int, column: Int)) -> NSEvent? {
@@ -622,13 +715,13 @@ final class AppTerminalView: LocalProcessTerminalView {
                                       clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
         }
         guard let down = event(.leftMouseDown, first), let drag = event(.leftMouseDragged, last),
-              let up = event(.leftMouseUp, last) else { return false }
+              let up = event(.leftMouseUp, last) else { return nil }
         promptPress = nil
         lastPromptDrag = nil
         super.mouseDown(with: down)
         super.mouseDragged(with: drag)
         super.mouseUp(with: up)
-        return selectionActive
+        return getSelection()
     }
 
     private func finishPromptGesture(_ event: NSEvent) {
@@ -643,8 +736,8 @@ final class AppTerminalView: LocalProcessTerminalView {
         // вывод агента сдвинул поле, пока кнопка была нажата: подсветка началась не на том тексте или пропала
         if hit.line.top != press.line.top, press.clicks == 1, press.offset != hit.offset {
             let range = min(press.offset, hit.offset)..<max(press.offset, hit.offset)
-            if let (line, top, cell) = promptLine(), line.sameInput(as: hit.line),
-               highlightPrompt(line, range, top: top, cell: cell), let text = getSelection() {
+            if let (line, top, cell) = promptLine(onScreen: true), line.sameInput(as: hit.line),
+               let text = highlightPrompt(line, range, top: top, cell: cell) {
                 promptSelection = (line, range, text)
                 promptTouched = true
             }
@@ -686,11 +779,17 @@ final class AppTerminalView: LocalProcessTerminalView {
     }
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        item.action == #selector(cut(_:)) ? promptSelection != nil : super.validateUserInterfaceItem(item)
+        if promptSelection != nil, item.action == #selector(copy(_:)) { return true }
+        return item.action == #selector(cut(_:)) ? promptSelection != nil : super.validateUserInterfaceItem(item)
     }
 
     private func erasePromptSelection(cut: Bool = false) {
         guard let edit = promptSelection else { return }
+        // кусок ввода со вставкой или картинкой стрелками не стереть: его пока можно только скопировать
+        if edit.line.hasTokens, edit.range != 0..<edit.line.length {
+            NSSound.beep()
+            return
+        }
         let keys = promptKeys
         promptSelection = nil
         promptKeys = nil
@@ -751,7 +850,7 @@ final class AppTerminalView: LocalProcessTerminalView {
 
     private func press(_ keys: String) {
         onPress?(keys)
-        send(txt: keys)
+        holdingPlace { send(txt: keys) }
     }
 
     /// Куда кладет ⌘X. У тестов свой буфер, чтобы не трогать настоящий.

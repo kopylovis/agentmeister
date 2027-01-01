@@ -3,7 +3,7 @@ import SwiftTerm
 import SwiftUI
 
 /// Поле ввода агента, закрепленное внизу терминала, пока вкладка прокручена вверх. На месте поля может стоять вопрос
-/// (разрешение, план, выбор варианта), тогда закреплен он. Это живая копия строк экрана: печать, клик и файл, брошенный
+/// (разрешение, план, выбор варианта), тогда закреплен он. Это живая копия строк экрана: печать, мышь и файл, брошенный
 /// на полосу, попадают в сам терминал. Набор прокрутку не сбивает (AppTerminalView.holdingPlace), Enter возвращает к
 /// концу вывода. В полноэкранном режиме агент держит поле внизу сам, и полосы нет.
 struct PinnedInput: Equatable {
@@ -16,6 +16,10 @@ struct PinnedInput: Equatable {
     /// Курсор терминала в этих строках. nil: его здесь нет или агент рисует свой.
     var cursor: Cursor?
     struct Cursor: Equatable { let row: Int, column: Int }
+    /// Верхняя строка ввода среди закрепленных, у длинного черновика она бывает выше них. nil: править мышью нечего.
+    var inputRow: Int?
+    /// Выделенное во вводе, строки считаются от верхней строки ввода.
+    var selection: [PromptMouseLine.Span] = []
     /// Размер полосы: от верха первой закрепленной строки до низа контейнера и от левого края до полосы прокрутки.
     let size: CGSize
 
@@ -75,6 +79,12 @@ struct PinnedInput: Equatable {
         return nil
     }
 
+    /// Живой экран со строками над ним: верх вопроса с большим диффом и длинного черновика бывает уже в прокрутке.
+    @MainActor
+    static func live(_ view: TerminalView, _ viewport: TerminalContentSnapshot) -> TerminalContentSnapshot? {
+        view.terminalContentSnapshot(region: .rows((viewport.liveTopRow - reach)..<(viewport.liveTopRow + viewport.dimensions.rows)))
+    }
+
     /// Полоса для терминала в его нынешней прокрутке. nil: низ поля и так на экране.
     @MainActor
     static func read(_ view: TerminalView, agent: LaunchSpec.Agent) -> PinnedInput? {
@@ -83,14 +93,15 @@ struct PinnedInput: Equatable {
               let viewport = view.terminalContentSnapshot(region: .viewport), viewport.bufferKind == .normal else { return nil }
         let count = viewport.dimensions.rows
         let top = viewport.liveTopRow
-        // вопрос с большим диффом выше экрана: его верхняя черта уже в прокрутке, поэтому читаем и строки над экраном
         guard top > viewport.capturedRange.lowerBound,
-              let live = view.terminalContentSnapshot(region: .rows((top - reach)..<(top + count))),
+              let live = live(view, viewport),
               let first = live.rows.first?.absoluteRow, first <= top,
               let found = find(live.rows.map(\.text), agent: agent, cursor: live.cursorRow - first) else { return nil }
         // под полем бывают пустые строки: пока прокрутка меньше них, поле еще видно целиком
         guard first + found.range.upperBound > viewport.capturedRange.lowerBound + count else { return nil }
-        let cell = view.caretFrame.size
+        var cell = view.caretFrame.size
+        // на широком знаке курсор занимает две ячейки: строка из таких не влезла бы в терминал
+        if cell.width * CGFloat(viewport.dimensions.cols) > view.getOptimalFrameSize().width { cell.width /= 2 }
         guard cell.width > 0, cell.height > 0 else { return nil }
         let limit = max(4, Int(Double(count) * maxShare))
         let cursor = live.cursorRow - first
@@ -103,9 +114,12 @@ struct PinnedInput: Equatable {
         let scroller = max(0, view.getOptimalFrameSize().width - cell.width * CGFloat(viewport.dimensions.cols))
         let size = CGSize(width: TerminalTab.terminalLeadingInset + view.bounds.width - scroller,
                           height: view.bounds.height - CGFloat(count - rows.count) * cell.height + TerminalTab.terminalBottomInset)
+        let line = found.question ? nil : PromptMouseLine(live, agent: agent, tokens: true)
         return PinnedInput(rows: rows, question: found.question, palette: live.palette, foreground: live.foregroundColor,
                            background: live.backgroundColor, cell: cell,
-                           cursor: shown ? Cursor(row: cursor - start, column: live.cursorColumn) : nil, size: size)
+                           cursor: shown ? Cursor(row: cursor - start, column: live.cursorColumn) : nil,
+                           inputRow: line.map { $0.top - first - start },
+                           selection: line.flatMap { (view as? AppTerminalView)?.promptSpans(in: $0) } ?? [], size: size)
     }
 }
 
@@ -118,6 +132,7 @@ final class PinnedInputModel: ObservableObject {
     fileprivate var typedAt = Date.distantPast
     fileprivate var following = false
     fileprivate var misses = 0
+    fileprivate var stale = 0
 }
 
 extension TerminalTab {
@@ -138,7 +153,21 @@ extension TerminalTab {
             return
         }
         pinnedInput.misses = 0
-        if pinnedInput.input != next { pinnedInput.input = next }
+        // ввод изменился, и выделенного в нем больше нет. Одно чтение могло застать поле на середине перерисовки
+        let stale = next?.inputRow != nil && view.promptSelected && next?.selection.isEmpty == true
+        pinnedInput.stale = stale ? pinnedInput.stale + 1 : 0
+        if pinnedInput.stale > 2 { view.dropPromptSelection() }
+        guard pinnedInput.input != next else { return }
+        pinnedInput.input = next
+        // поле снова на экране: выделенное в полосе подсвечивает сам терминал
+        if next == nil { view.restorePromptSelection() }
+    }
+
+    /// Выделение во вводе изменилось: полоса показывает его сразу.
+    func showPinnedSelection() {
+        guard let input = pinnedInput.input else { return }
+        let spans = input.inputRow == nil ? [] : view.promptSpans(in: nil)
+        if input.selection != spans { pinnedInput.input?.selection = spans }
     }
 
     /// В закрепленное поле печатают: набранное видно сразу, а не на следующем опросе.
@@ -171,6 +200,7 @@ extension TerminalTab {
 
     /// К концу вывода, где стоит само поле, с фокусом в нем.
     func scrollToInput() {
+        view.leavePlace()
         view.scroll(toPosition: 1)
         view.window?.makeFirstResponder(view)
         refreshPinnedInput()
@@ -268,17 +298,52 @@ final class PinnedInputView: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityValue() -> Any? { input?.rows.map(\.text).joined(separator: "\n") }
-    override func accessibilityPerformPress() -> Bool { press(); return tab != nil }
+    override func accessibilityPerformPress() -> Bool { focus(); return tab != nil }
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: input?.question == true ? .pointingHand : .iBeam) }
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { press() }
+    /// Мышь в поле ставит курсор агента и выделяет, как в самом терминале. Щелчок по вопросу ведет к нему.
+    override func mouseDown(with event: NSEvent) {
+        previewing = false
+        guard let tab, input?.question == false else { return }
+        focus()
+        if event.clickCount == 1, let url = image(event) {
+            previewing = true
+            tab.view.showPreview(url)
+        } else if let at = place(event) {
+            tab.view.pinnedMouseDown(row: at.row, column: at.column, clicks: event.clickCount)
+        }
     }
+    override func mouseDragged(with event: NSEvent) {
+        if !previewing, let at = place(event) { tab?.view.pinnedMouseDragged(row: at.row, column: at.column) }
+    }
+    override func mouseUp(with event: NSEvent) {
+        if input?.question == true {
+            if bounds.contains(convert(event.locationInWindow, from: nil)) { focus() }
+        } else if !previewing, let at = place(event) {
+            tab?.view.pinnedMouseUp(row: at.row, column: at.column)
+        }
+    }
+    private var previewing = false
+
     /// В поле можно печатать на месте, а от вопроса в полосе бывает только низ: клик ведет к нему целиком.
-    private func press() {
+    private func focus() {
         guard let tab else { return }
         if input?.question == true { tab.scrollToInput() } else { tab.view.window?.makeFirstResponder(tab.view) }
+    }
+
+    /// Строка ввода от верхней и столбец под указателем. nil: ввода в полосе нет.
+    private func place(_ event: NSEvent) -> (row: Int, column: Double)? {
+        guard let input, let top = input.inputRow else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        return (Int((point.y / input.cell.height).rounded(.down)) - top,
+                Double((point.x - TerminalTab.terminalLeadingInset) / input.cell.width))
+    }
+
+    /// Вставленная картинка под указателем: щелчок по [Image #N] показывает ее, как в терминале.
+    private func image(_ event: NSEvent) -> URL? {
+        guard let input, let top = input.inputRow, let at = place(event), input.rows.indices.contains(at.row + top) else { return nil }
+        let tokens = AppTerminalView.imageTokens(input.rows[at.row + top].cells.map(\.text))
+        return tokens.first { at.column >= 0 && $0.columns.contains(Int(at.column)) }.flatMap { tab?.view.pastedImageFile($0.number) }
     }
     /// Прокрутка над полосой крутит терминал под ней.
     override func scrollWheel(with event: NSEvent) { tab?.view.scrollWheel(with: event) }
@@ -294,6 +359,7 @@ final class PinnedInputView: NSView {
         back.setFill()
         bounds.fill()
         for (index, row) in input.rows.enumerated() {
+            let selected = input.selection.first { $0.row + (input.inputRow ?? 0) == index }?.columns
             for (column, cell) in row.cells.enumerated() where cell.width > 0 {
                 let rect = NSRect(x: TerminalTab.terminalLeadingInset + CGFloat(column) * input.cell.width,
                                   y: CGFloat(index) * input.cell.height,
@@ -302,7 +368,7 @@ final class PinnedInputView: NSView {
                     // черта над вопросом желтая: он ждет ответа
                     _ = Self.fill(cell.text, rect, NSColor(Ink.amber))
                 } else {
-                    draw(cell, in: rect, input: input, front: front, back: back)
+                    draw(cell, in: rect, input: input, front: front, back: back, selected: selected?.contains(column) == true)
                 }
             }
         }
@@ -324,11 +390,13 @@ final class PinnedInputView: NSView {
         rect.fill(using: .sourceOver)
     }
 
-    private func draw(_ cell: TerminalCellSnapshot, in rect: NSRect, input: PinnedInput, front: NSColor, back: NSColor) {
+    private func draw(_ cell: TerminalCellSnapshot, in rect: NSRect, input: PinnedInput, front: NSColor, back: NSColor,
+                      selected: Bool) {
         let style = cell.attribute.style
         var fg = Self.color(cell.attribute.fg, input.palette, bold: style.contains(.bold)) ?? front
         var bg = Self.color(cell.attribute.bg, input.palette, bold: false)
         if style.contains(.inverse) { (fg, bg) = (bg ?? back, fg) }
+        if selected, let view = tab?.view { (fg, bg) = (view.selectedTextForegroundColor, view.selectedTextBackgroundColor) }
         if let bg {
             bg.setFill()
             // без щели между соседними ячейками: их края не попадают на целые точки
