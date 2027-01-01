@@ -422,6 +422,7 @@ extension TerminalTab {
     /// Прокрутить так, чтобы строка запроса встала первой, а ответ начался под полосой.
     func scrollToPrompt(_ mark: PromptMark) {
         guard let scan = prompts.scan else { return }
+        view.leavePlace()
         view.scrollTo(row: mark.row - scan.linesTop)
         Task { await refreshPrompts() }
     }
@@ -443,6 +444,7 @@ extension TerminalTab {
         if let target, marks.indices.contains(target) {
             scrollToPrompt(marks[target])
         } else if forward {
+            view.leavePlace()
             view.scroll(toPosition: 1)
             Task { await refreshPrompts() }
         }

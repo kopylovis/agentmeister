@@ -56,6 +56,14 @@ private func find(_ lines: [String], _ agent: LaunchSpec.Agent, cursor: Int = 0)
     #expect(PinnedInput.read(view, agent: .claude) == nil)
 }
 
+@MainActor @Test func pinnedInputKeepsTheGridWithTheCursorOnAWideCharacter() throws {
+    let view = scrolled([rule, "❯ 界界", rule])
+    let width = view.caretFrame.width
+    view.feed(text: "\u{1b}[1A\r\u{1b}[2C")
+    view.scroll(toPosition: 0.5)
+    #expect(try #require(PinnedInput.read(view, agent: .claude)).cell.width == width)
+}
+
 @MainActor @Test func pinnedInputWaitsWhileTheFieldIsStillVisible() throws {
     // под полем три пустые строки: прокрутка на две строки его не прячет, на четыре прячет
     let view = scrolled(claudeField + ["", "", ""])
@@ -113,8 +121,11 @@ private func find(_ lines: [String], _ agent: LaunchSpec.Agent, cursor: Int = 0)
     bar.input = tab.pinnedInput.input
     tab.view.addSubview(bar)
     let point = bar.convert(NSPoint(x: 40, y: 40), to: nil)
-    bar.mouseUp(with: try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 0,
-        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        if type == .leftMouseDown { bar.mouseDown(with: event) } else { bar.mouseUp(with: event) }
+    }
 }
 
 /// Клавиша тем же путем, что в приложении: сначала монитор, потом терминал.
@@ -204,4 +215,153 @@ private func find(_ lines: [String], _ agent: LaunchSpec.Agent, cursor: Int = 0)
     #expect(tab.pinnedInput.input == nil)
     tab.refreshPinnedInput(enabled: true)
     #expect(tab.pinnedInput.input != nil)
+}
+
+/// Поле с курсором после первой буквы черновика, как его держит агент.
+@MainActor private func editedTab(_ draft: [String] = ["❯ draft two_words"], codex: Bool = false) async throws -> (tab: TerminalTab, window: NSWindow) {
+    let field = codex ? draft + ["", "  gpt-5.5"] : [rule] + draft + [rule, "  Opus 5.5 · 31%"]
+    let (tab, window) = try await pinnedTab(field, codex: codex, cursorUp: draft.count + 1)
+    tab.view.pasteboard = .withUniqueName()
+    window.makeFirstResponder(tab.view)
+    // оболочка демо выключает эхо не сразу, иначе отправленные стрелки попали бы на экран
+    try await Task.sleep(for: .milliseconds(300))
+    return (tab, window)
+}
+
+@MainActor private func close(_ tab: TerminalTab, _ window: NSWindow) {
+    tab.terminate()
+    window.orderOut(nil)
+    tab.view.pasteboard.releaseGlobally()
+}
+
+@MainActor private func arrow(_ window: NSWindow, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags, _ type: NSEvent.EventType = .keyDown) throws -> NSEvent {
+    let text = code == 123 ? "\u{F702}" : "\u{F703}"
+    return try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers.union([.function, .numericPad]), timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+}
+
+/// Полоса в окне и мышь по ней: строка полосы и столбец.
+@MainActor private func bar(_ tab: TerminalTab) throws -> PinnedInputView {
+    let input = try #require(tab.pinnedInput.input)
+    let bar = PinnedInputView(frame: NSRect(origin: .zero, size: input.size))
+    bar.tab = tab
+    bar.input = input
+    tab.view.addSubview(bar)
+    return bar
+}
+
+@MainActor private func mouse(_ bar: PinnedInputView, _ type: NSEvent.EventType, _ column: Double, _ row: Int, clicks: Int = 1) throws {
+    let cell = try #require(bar.input).cell
+    let window = try #require(bar.window)
+    let point = NSPoint(x: TerminalTab.terminalLeadingInset + column * cell.width, y: (CGFloat(row) + 0.5) * cell.height)
+    let event = try #require(NSEvent.mouseEvent(with: type, location: bar.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: clicks, pressure: 1))
+    switch type {
+    case .leftMouseDown: bar.mouseDown(with: event)
+    case .leftMouseDragged: bar.mouseDragged(with: event)
+    default: bar.mouseUp(with: event)
+    }
+}
+
+@MainActor @Test func pinnedInputKeepsThePlaceOnKeyReleasesAndCommandKeys() async throws {
+    let (tab, window) = try await editedTab(["\u{1b}[1m›\u{1b}[0m draft"], codex: true)
+    defer { close(tab, window) }
+    let row = tab.view.core.topRow
+    // Codex просит сообщать и об отпускании клавиш
+    tab.view.feed(text: "\u{1b}[>3u")
+    for (code, modifiers) in [(123, []), (124, [.control]), (123, [.command])] as [(UInt16, NSEvent.ModifierFlags)] {
+        if let event = AppTerminalView.handleTerminalKey(try arrow(window, code, modifiers)) { tab.view.keyDown(with: event) }
+        #expect(tab.view.core.topRow == row)
+        // клавишу отпускают уже в другом проходе цикла событий
+        try await Task.sleep(for: .milliseconds(30))
+        if let event = AppTerminalView.handleTerminalRelease(try arrow(window, code, modifiers, .keyUp)) { tab.view.keyUp(with: event) }
+        #expect(tab.view.core.topRow == row)
+        try await Task.sleep(for: .milliseconds(30))
+    }
+    // без удержания отпускание уводит к концу вывода: проверка не пустая
+    tab.view.keyDown(with: try arrow(window, 123, []))
+    #expect(tab.view.scrollPosition == 1)
+}
+
+@MainActor @Test func pinnedInputSelectsWithShiftArrows() async throws {
+    let (tab, window) = try await editedTab()
+    defer { close(tab, window) }
+    let row = tab.view.core.topRow
+    #expect(tab.pinnedInput.input?.inputRow == 1)
+    for _ in 0..<2 { #expect(AppTerminalView.handleTerminalKey(try arrow(window, 124, .shift)) == nil) }
+    #expect(tab.pinnedInput.input?.selection == [.init(row: 0, columns: 3..<5)])
+    #expect(AppTerminalView.handleTerminalKey(try arrow(window, 124, [.shift, .option])) == nil)
+    #expect(tab.pinnedInput.input?.selection == [.init(row: 0, columns: 3..<7)])
+    #expect(AppTerminalView.handleTerminalKey(try arrow(window, 124, [.shift, .command])) == nil)
+    #expect(tab.pinnedInput.input?.selection == [.init(row: 0, columns: 3..<17)])
+    tab.view.copy(tab)
+    #expect(tab.view.pasteboard.string(forType: .string) == "raft two_words")
+    #expect(tab.view.core.topRow == row)
+    // выделенное переживает опрос, а другая клавиша его снимает
+    tab.refreshPinnedInput()
+    #expect(tab.pinnedInput.input?.selection.isEmpty == false)
+    try press(tab, window, "a", 0)
+    #expect(tab.pinnedInput.input?.selection == [])
+    #expect(tab.view.core.topRow == row)
+}
+
+@MainActor @Test func pinnedInputSelectsWithTheMouse() async throws {
+    let (tab, window) = try await editedTab(["❯ draft two_words", "  next"])
+    defer { close(tab, window) }
+    let row = tab.view.core.topRow
+    let bar = try bar(tab)
+    try mouse(bar, .leftMouseDown, 8.1, 1)
+    try mouse(bar, .leftMouseDragged, 4.1, 2)
+    try mouse(bar, .leftMouseUp, 4.1, 2)
+    #expect(tab.pinnedInput.input?.selection == [.init(row: 0, columns: 8..<17), .init(row: 1, columns: 2..<4)])
+    #expect(AppTerminalView.handleTerminalKey(try arrow(window, 124, .command)) != nil)
+    try mouse(bar, .leftMouseDown, 10, 1, clicks: 2)
+    try mouse(bar, .leftMouseUp, 10, 1, clicks: 2)
+    #expect(tab.pinnedInput.input?.selection == [.init(row: 0, columns: 8..<17)])
+    // Delete стирает выделенное: сначала курсор к его началу, с первой буквы до шестой
+    var sent = ""
+    tab.view.onPress = { sent += $0 }
+    try press(tab, window, "\u{7f}", 51)
+    #expect(sent == String(repeating: "\u{1b}[C", count: 5))
+    #expect(tab.pinnedInput.input?.selection == [])
+    try mouse(bar, .leftMouseDown, 4, 2, clicks: 3)
+    try mouse(bar, .leftMouseUp, 4, 2, clicks: 3)
+    #expect(tab.pinnedInput.input?.selection == [.init(row: 1, columns: 2..<6)])
+    #expect(tab.view.core.topRow == row)
+}
+
+@MainActor @Test func pinnedInputClickMovesTheCursor() async throws {
+    let (tab, window) = try await editedTab()
+    defer { close(tab, window) }
+    let row = tab.view.core.topRow
+    let bar = try bar(tab)
+    var sent = ""
+    tab.view.onPress = { sent += $0 }
+    try mouse(bar, .leftMouseDown, 5.1, 1)
+    try mouse(bar, .leftMouseUp, 5.1, 1)
+    #expect(sent == String(repeating: "\u{1b}[C", count: 2))
+    #expect(tab.view.core.topRow == row)
+    // под полем, на строке состояния, щелчок курсор не двигает
+    sent = ""
+    try mouse(bar, .leftMouseDown, 5.1, 3)
+    try mouse(bar, .leftMouseUp, 5.1, 3)
+    #expect(sent.isEmpty)
+}
+
+@MainActor @Test func pinnedInputSelectionGoesBackToTheTerminal() async throws {
+    let (tab, window) = try await editedTab()
+    defer { close(tab, window) }
+    for _ in 0..<4 { _ = AppTerminalView.handleTerminalKey(try arrow(window, 124, .shift)) }
+    #expect(!tab.view.selectionActive)
+    tab.scrollToInput()
+    try await settle { tab.view.selectionActive }
+    #expect(tab.view.getSelection() == "raft")
+    // ввод изменился, пока вкладка прокручена: выделять больше нечего
+    tab.view.scroll(toPosition: 0.5)
+    try await settle { tab.pinnedInput.input != nil }
+    #expect(tab.pinnedInput.input?.selection == [.init(row: 0, columns: 3..<7)])
+    tab.view.feed(text: "\rX")
+    tab.view.feed(text: "\r❯ other\u{1b}[K")
+    for _ in 0..<4 { tab.refreshPinnedInput() }
+    #expect(!tab.view.promptSelected)
 }

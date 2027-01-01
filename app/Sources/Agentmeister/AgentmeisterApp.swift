@@ -30,7 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Self.noteMainWindow()
             }
         }
-        terminalKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: AppTerminalView.handleTerminalKey)
+        terminalKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { event in
+            event.type == .keyDown ? AppTerminalView.handleTerminalKey(event) : AppTerminalView.handleTerminalRelease(event)
+        }
         // последнее окно закрыли, а приложение остается в строке меню: значок в Dock убирается
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil,
                                                                queue: .main) { _ in
