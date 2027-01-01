@@ -759,17 +759,24 @@ struct RemoteBrowserSheet: View {
     @State private var error: String?
 
     private var bad: Bool { !text.trimmingCharacters(in: .whitespaces).isEmpty && BrowserAddress.url(text) == nil }
-    private var ready: Bool { session.connection == .online && routes != nil && via != nil && !bad }
+    /// Выбранную подписку закрыл сторож того Mac: открывать нечем, а на другую страну лист сам не переходит.
+    private var closed: Bool { routes.map { $0.browserClosed && $0.browserHome == via } ?? false }
+    private var ready: Bool { session.connection == .online && routes != nil && via != nil && !bad && !closed }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(l.t("Браузер через \(session.mac.name)", "Browser through \(session.mac.name)")).font(.system(size: 17, weight: .semibold))
             if let routes {
-                if routes.subs.count > 1 {
+                if routes.subs.count > 1 || routes.browserClosed {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(l.route).font(.system(size: 12)).foregroundStyle(Ink.label).padding(.horizontal, 4)
-                        SegmentedCapsule(selection: $via, options: RemoteNewSessionSheet.subscriptions(routes))
+                        SegmentedCapsule(selection: $via, options: (routes.browserClosed ? [(routes.browserHome, routes.browserHome, Ink.amber)] : [])
+                            + RemoteNewSessionSheet.subscriptions(routes))
                             .frame(maxWidth: .infinity, alignment: .leading)
+                        if closed {
+                            Text(l.t("маршрут закрыт сторожем: нет живого сервера в нужной стране", "the watcher closed this route: no live server in the right country"))
+                                .font(.system(size: 12)).foregroundStyle(Ink.amber).padding(.horizontal, 4)
+                        }
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {

@@ -52,7 +52,11 @@ private func proxy(_ browser: String? = nil, common: String? = nil, subs: [Strin
     }
     #expect(home(["main", "kz"], "kz") == "kz")
     #expect(home(["main", "kz"], nil) == "main")
-    #expect(home(["main", "kz"], "gone") == "main")
+    // закрытая сторожем: в списке ее нет, но на другую страну браузер сам не переходит
+    #expect(home(["kz"], "main") == "main" && home([], "main") == "main")
+    let shut = RemoteRoutes(subs: [.init(name: "kz")], cascadeExit: nil, defaults: ["browser": .init(mode: "proxy", via: "main")])
+    #expect(shut.browserClosed)
+    #expect(!RemoteRoutes(subs: [], cascadeExit: nil, defaults: [:]).browserClosed)
     #expect(home([], nil) == "")
 }
 
