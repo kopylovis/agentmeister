@@ -1,5 +1,32 @@
 [
  {
+  "version": "1.97.0",
+  "date": "2027-01-01",
+  "groups": [
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Терминал",
+     "en": "Terminal"
+    },
+    "items": [
+     {
+      "ru": "Теперь поле ввода Claude Code и Codex остается внизу, когда вкладка прокручена вверх, а если агент ждет ответа, там стоит его вопрос.",
+      "en": "Now the input of Claude Code and Codex stays at the bottom while the tab is scrolled up, and when the agent waits for an answer, its question is there instead."
+     },
+     {
+      "ru": "Теперь в закрепленном поле можно печатать, выделять и копировать текст и ставить курсор мышью, не теряя места в выводе. Enter возвращает к концу.",
+      "en": "Now you can type, select and copy text and place the cursor with the mouse in the pinned input without losing your place in the output. Enter goes back to the end."
+     },
+     {
+      "ru": "Теперь в Настройках › Терминал › Поведение есть «Закреплять поле ввода»: там закрепление выключается. С Antigravity и Ori Code оно пока не работает.",
+      "en": "Now Settings › Terminal › Behavior has Pin the input, where you can turn this off. It does not work with Antigravity and Ori Code yet."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.96.0",
   "date": "2026-12-30",
   "groups": [
