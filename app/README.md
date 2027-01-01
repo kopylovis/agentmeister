@@ -340,7 +340,7 @@ terminal, and it opens in the same place. That terminal appears in the window if
 ### Browser sheet
 
 Without a link, the browser opens from the ⇧⌘B sheet (`BrowserLaunch.swift`), from the "+" menu and from the menu of the
-menu bar icon. `agentmeister://browse` also understands `via=cascade|<subscription>` and `place=chrome|auto`, and without
+menu bar icon. `agentmeister://browse` also understands `via=<subscription>` and `place=chrome|auto`, and without
 `url` it opens the start page of the exit. `agentmeister browse` and the MCP tool `open_browser` (`lib/browse.py`) send
 the same link, and take the session's route from its `MNRH_PROXY` or `HTTPS_PROXY`.
 

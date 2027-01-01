@@ -338,7 +338,7 @@ Agentmeister, пункт "Перезапустить и обновить до <�
 ### Лист браузера
 
 Без ссылки браузер открывает лист ⇧⌘B (`BrowserLaunch.swift`), пункт меню "+" и меню значка в строке меню.
-`agentmeister://browse` понимает и `via=cascade|<подписка>`, и `place=chrome|auto`, а без `url` открывает стартовую страницу
+`agentmeister://browse` понимает и `via=<подписка>`, и `place=chrome|auto`, а без `url` открывает стартовую страницу
 выхода. Ее же шлют `agentmeister browse` и MCP-инструмент `open_browser` (`lib/browse.py`), маршрут сессии они берут из
 ее `MNRH_PROXY` или `HTTPS_PROXY`.
 

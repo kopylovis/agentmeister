@@ -3,8 +3,8 @@
 Приложению уходит agentmeister://browse, как от помощника BROWSER. Строгой сессии open закрыт (proxy.py, lsopen:
 он выпустил бы любую программу мимо песочницы), поэтому из нее тот же запрос идет файлом, как у open_claude, и
 приложение само проверяет адрес и подписку. Помощник BROWSER в строгой сессии зовет этот файл с --agent. Маршрут без
---via берется из MNRH_PROXY или HTTPS_PROXY сессии (порт ее подписки или каскада), вне сессии каскад. Мимо
-proxy ссылка не открывает: напрямую только из листа ⇧⌘B в приложении."""
+--via берется из MNRH_PROXY или HTTPS_PROXY сессии (порт ее подписки). Каскадом браузер не ходит: страна выхода
+сменилась бы посреди входа на сайт. Сессия на каскаде и запуск вне сессии открывают подписку браузера. Мимо proxy ссылка не открывает: напрямую только из листа ⇧⌘B в приложении."""
 import os
 import re
 import subprocess
@@ -20,13 +20,13 @@ TOOL = {
     "name": "open_browser",
     "description": ("Открыть страницу в браузере Agentmeister, который ходит в сеть через proxy (mihomo). Для страниц, "
                     "которые пользователь должен увидеть или где войти сам: вход, OAuth, проверка сайта глазами. "
-                    "Без url откроется стартовая страница со страной и сервером выхода. via это имя подписки proxy "
-                    "или cascade, по умолчанию маршрут этой сессии. place chrome открывает отдельный профиль "
-                    "Chrome через тот же proxy вместо окна Agentmeister. Мимо proxy инструмент не открывает. "
+                    "Без url откроется стартовая страница со страной и сервером выхода. via это имя подписки proxy, "
+                    "по умолчанию подписка этой сессии, а без нее подписка браузера из настроек. place chrome "
+                    "открывает отдельный профиль Chrome через тот же proxy вместо окна Agentmeister. Мимо proxy инструмент не открывает. "
                     "Страницу ты не видишь, для снимка есть window_screenshot."),
     "inputSchema": {"type": "object", "properties": {
         "url": {"type": "string", "description": "адрес http или https, можно без https://"},
-        "via": {"type": "string", "description": "подписка proxy или cascade; без него маршрут этой сессии"},
+        "via": {"type": "string", "description": "подписка proxy; без него маршрут этой сессии"},
         "place": {"type": "string", "enum": ["builtin", "chrome"],
                   "description": "builtin окно Agentmeister (по умолчанию), chrome отдельный профиль Chrome"}}},
 }
@@ -71,8 +71,15 @@ def session_port(env=None):
     return int(m.group(1))
 
 
+def home(state, names):
+    """Подписка браузера: выбранная для него или для всех, а без выбора первая. То же в приложении: BrowserRoute.home."""
+    own = (state.get("routes") or {}).get("browser")
+    name = state.get("defaultSubscription") if own in (None, "vps") else own[4:] if own.startswith("vps:") else None
+    return name if name in names else names[0]
+
+
 def route(state, via, env=None):
-    """Маршрут и порт: (None, порт) у каскада, (подписка, порт) у подписки. BrowseError, если открыть нельзя."""
+    """Маршрут и порт: (подписка, порт), а (None, порт), когда подписка одна. BrowseError, если открыть нельзя."""
     if not state.get("configured"):
         raise BrowseError(tr("proxy не настроен: agentmeister proxy setup", "the proxy isn't set up: agentmeister proxy setup"))
     subs = state.get("subscriptions") or []
@@ -82,14 +89,19 @@ def route(state, via, env=None):
         port = session_port(env)
         match = next((s for s in named.values() if port and s.get("port") == port), None)
         via = match["name"] if match else CASCADE
+    # cascade в --via остался от прежних версий: скрипт с ним открывает подписку браузера
+    if via == CASCADE and named:
+        via = home(state, list(named))
     if via == CASCADE:
         if state.get("blocked"):
-            raise BrowseError(tr("каскад закрыт сторожем: ни один живой сервер не выходит в нужной стране",
-                                 "the watcher closed the cascade: no live server exits in the right country"))
+            raise BrowseError(tr("proxy закрыт сторожем: ни один живой сервер не выходит в нужной стране",
+                                 "the watcher closed the proxy: no live server exits in the right country"))
         return None, state.get("port") or 17890
     sub = named.get(via)
     if not sub or not sub.get("port"):
-        choices = ", ".join([CASCADE] + sorted(named)) if named else CASCADE
+        if not named:
+            raise BrowseError(tr(f"Подписка одна, --via {via} не нужен", f"There is one subscription, --via {via} isn't needed"))
+        choices = ", ".join(sorted(named))
         raise BrowseError(tr(f"Нет подписки {via}. Можно {choices}", f"No subscription {via}. Choices: {choices}"))
     if sub.get("blocked"):
         where = sub.get("country") or "?"
@@ -165,7 +177,7 @@ def browse(url=None, via=None, chrome=False, state=None, env=None, opener=None, 
             raise BrowseError(tr(f"Приложение Agentmeister не открылось: {(r.stderr or '').strip()}",
                                  f"The Agentmeister app didn't open: {(r.stderr or '').strip()}"))
     where = tr("профиле Chrome", "the Chrome profile") if chrome else tr("окне Agentmeister", "the Agentmeister window")
-    name = sub or tr("каскад", "cascade")
+    name = sub or "proxy"
     country = exit_of(state, sub)
     tail = tr(f", выход {country}", f", exit {country}") if country else ""
     page = url or tr("стартовая страница", "start page")
@@ -183,16 +195,17 @@ def handle(a):
         return str(e), True
 
 
-USAGE = tr("""agentmeister browse [адрес] [--via <подписка>|cascade] [--chrome]
+USAGE = tr("""agentmeister browse [адрес] [--via <подписка>] [--chrome]
 
 Открывает браузер Agentmeister через proxy. Без адреса откроется страница со страной и сервером выхода.
-Без --via маршрут этой сессии (ее подписка или каскад), вне сессии каскад. --chrome открывает отдельный
-профиль Chrome через тот же proxy. Мимо proxy команда не открывает, для этого лист ⇧⌘B в приложении.""",
-           """agentmeister browse [address] [--via <subscription>|cascade] [--chrome]
+Без --via подписка этой сессии, а вне сессии и у сессии на подписках по очереди подписка браузера из
+настроек, без выбора первая. --chrome открывает отдельный профиль Chrome через тот же proxy. Мимо proxy
+команда не открывает, для этого лист ⇧⌘B в приложении.""",
+           """agentmeister browse [address] [--via <subscription>] [--chrome]
 
 Opens the Agentmeister browser through the proxy. Without an address it opens a page with the exit country
-and server. Without --via the route of this session (its subscription or the cascade), outside a session the
-cascade. --chrome opens a separate Chrome profile through the same proxy. It never opens around the proxy,
+and server. Without --via this session's subscription; outside a session, or in a session on subscriptions in
+order, the browser's subscription from the settings, the first one if none is set. --chrome opens a separate Chrome profile through the same proxy. It never opens around the proxy,
 that's the ⇧⌘B sheet in the app.""")
 
 

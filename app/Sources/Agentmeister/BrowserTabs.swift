@@ -22,6 +22,15 @@ struct BrowserSaved {
         return .init(tabs: file.tabs, current: file.current)
     }
 
+    /// Окна каскада больше нет: его вкладки переходят в окно подписки браузера, если там своих еще не было.
+    @MainActor static func adopt(_ old: String, into key: String, home: Bool, defaults: UserDefaults = .standard) {
+        guard home, load(key, from: defaults).tabs.isEmpty else { return }
+        let saved = load(old, from: defaults)
+        guard !saved.tabs.isEmpty else { return }
+        saved.save(key, to: defaults)
+        BrowserSaved().save(old, to: defaults)
+    }
+
     @MainActor func save(_ key: String, to defaults: UserDefaults = .standard) {
         Self.alive[key] = self
         defaults.set(tabs.isEmpty ? nil : try? JSONEncoder().encode(File(tabs: tabs, current: current)), forKey: "browserTabs." + key)

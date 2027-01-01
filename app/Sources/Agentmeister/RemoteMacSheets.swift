@@ -753,7 +753,7 @@ struct RemoteBrowserSheet: View {
     let l: L
     @State private var loaded = false
     @State private var routes: RemoteRoutes?
-    /// "" каскад, иначе подписка. nil: там настроено спрашивать, и маршрут еще не выбран.
+    /// Подписка, "" если она там одна. nil: там настроено спрашивать, и маршрут еще не выбран.
     @State private var via: String?
     @State private var text = ""
     @State private var error: String?
@@ -765,10 +765,12 @@ struct RemoteBrowserSheet: View {
         VStack(alignment: .leading, spacing: 18) {
             Text(l.t("Браузер через \(session.mac.name)", "Browser through \(session.mac.name)")).font(.system(size: 17, weight: .semibold))
             if let routes {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(l.route).font(.system(size: 12)).foregroundStyle(Ink.label).padding(.horizontal, 4)
-                    SegmentedCapsule(selection: $via, options: RemoteNewSessionSheet.options(routes, l))
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                if routes.subs.count > 1 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(l.route).font(.system(size: 12)).foregroundStyle(Ink.label).padding(.horizontal, 4)
+                        SegmentedCapsule(selection: $via, options: RemoteNewSessionSheet.subscriptions(routes))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     TextField(l.t("Адрес", "Address"), text: $text, prompt: Text(l.t("адрес или запрос, можно оставить пустым", "address or search, can be left empty")))
@@ -799,7 +801,7 @@ struct RemoteBrowserSheet: View {
         .task {
             do {
                 routes = try await session.projects().routes
-                via = routes.flatMap { RemoteNewSessionSheet.initialRoute($0, agent: "browser") }
+                via = routes.flatMap { $0.defaults["browser"]?.mode == "ask" && $0.subs.count > 1 ? nil : $0.browserHome }
                 loaded = true
             } catch RemoteMacError.refused(let code) {
                 error = RemoteMacText.refusal(code, l)
@@ -872,7 +874,11 @@ struct RemoteNewSessionSheet: View {
     /// Маршруты того Mac для переключателя: каскад и подписки с их странами.
     static func options(_ routes: RemoteRoutes, _ l: L) -> [(String?, String, Color?)] {
         [("", l.t("Каскад", "Cascade") + (routes.cascadeExit.map { " " + $0 } ?? ""), Ink.teal)]
-            + routes.subs.map { ($0.name, $0.name + ($0.exit.map { " " + $0 } ?? ""), Ink.teal) }
+            + subscriptions(routes)
+    }
+
+    static func subscriptions(_ routes: RemoteRoutes) -> [(String?, String, Color?)] {
+        routes.subs.map { ($0.name, $0.name + ($0.exit.map { " " + $0 } ?? ""), Ink.teal) }
     }
 
     private var routeOptions: [(RemoteRoute?, String, Color?)] {

@@ -1,6 +1,6 @@
 {
  "days": 7,
- "since": 1797463518.155357,
+ "since": 1798306606.419538,
  "sessions": 24,
  "active": 132471.0,
  "requests": 5400,
@@ -123,7 +123,7 @@
    "title": "Ledger reconciliation rewrite",
    "project": "ledger-api",
    "active": 18720.0,
-   "last": 1797895518.155357,
+   "last": 1798738606.419538,
    "total": 312000000,
    "output": 1100000,
    "work": 9400000
@@ -135,7 +135,7 @@
    "title": "Widget for upcoming launches",
    "project": "orbit-ios",
    "active": 12240.0,
-   "last": 1797809118.155357,
+   "last": 1798652206.419538,
    "total": 188000000,
    "output": 760000,
    "work": 6100000
@@ -147,7 +147,7 @@
    "title": "Postgres 17 upgrade plan",
    "project": "infra",
    "active": 7560.0,
-   "last": 1797722718.155357,
+   "last": 1798565806.419538,
    "total": 97000000,
    "output": 420000,
    "work": 3300000
@@ -159,7 +159,7 @@
    "title": "Billing page redesign",
    "project": "web-console",
    "active": 4680.0,
-   "last": 1797636318.155357,
+   "last": 1798479406.419538,
    "total": 51000000,
    "output": 230000,
    "work": 1900000
@@ -167,7 +167,7 @@
  ],
  "daily": [
   {
-   "day": "2026-12-17",
+   "day": "2026-12-26",
    "active": 17602.0,
    "projects": {
     "ledger-api": 5821.0,
@@ -178,7 +178,7 @@
    }
   },
   {
-   "day": "2026-12-18",
+   "day": "2026-12-27",
    "active": 27320.0,
    "projects": {
     "ledger-api": 10886.0,
@@ -189,7 +189,7 @@
    }
   },
   {
-   "day": "2026-12-19",
+   "day": "2026-12-28",
    "active": 11796.0,
    "projects": {
     "ledger-api": 6093.0,
@@ -200,7 +200,7 @@
    }
   },
   {
-   "day": "2026-12-20",
+   "day": "2026-12-29",
    "active": 2562.0,
    "projects": {
     "ledger-api": 847.0,
@@ -211,7 +211,7 @@
    }
   },
   {
-   "day": "2026-12-21",
+   "day": "2026-12-30",
    "active": 24284.0,
    "projects": {
     "ledger-api": 9677.0,
@@ -222,7 +222,7 @@
    }
   },
   {
-   "day": "2026-12-22",
+   "day": "2026-12-31",
    "active": 33867.0,
    "projects": {
     "ledger-api": 17494.0,
@@ -233,7 +233,7 @@
    }
   },
   {
-   "day": "2026-12-23",
+   "day": "2027-01-01",
    "active": 15040.0,
    "projects": {
     "ledger-api": 4974.0,

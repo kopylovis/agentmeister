@@ -494,7 +494,7 @@ when the input appears, the agent asks something, the process exits or after 90 
 - `routes` in the `projects` answer (absent if proxy isn't configured) has `subs`, the subscriptions to choose from `{name, exit?}` (empty if there is
   one subscription, since then there is only the cascade), `cascadeExit`, the cascade's exit country, and `defaults`, the default routes
   on the Mac for `claude`, `codex`, `agy`, `ori` and `browser`, `{mode, via?}`, where `mode` is `proxy` (`via` is the subscription, without it
-  the cascade), `direct` or `ask`. The phone puts this default in the picker and lets the user change it.
+  the cascade; `browser` always has it when there is more than one subscription, since pages don't use the cascade), `direct` or `ask`. The phone puts this default in the picker and lets the user change it.
 - `req` in `new`, `parallel-new`, `parallel-open` and `move-to-claude` is the phone's own number for the action, up to 64
   characters, as in `send`. A repeat with the same `req` gets the earlier answer with `repeat: true` and doesn't open a
   second tab; while a parallel task is still being created, the repeat waits for the same one. A refusal and `opened {reason}`
@@ -569,7 +569,7 @@ are navigations and redirects there. Only addresses matter. A name goes to the p
 The Mac's window also has no shared or service workers, since they run apart from the page these rules are set on.
 
 - `web-open {via?, window?}`, answered with `web {sid, zone?, language?, exit?, window?}`, opens a new stream to the route's port. `via` is the subscription (of the tab
-  it was opened from, or the choice in the "New" sheet), `""` or an unknown one is the cascade, and without it the browser's default route. `zone` and `language` are those of the exit country, and the phone
+  it was opened from, or the choice in the "New" sheet), and without it, with `""` or with an unknown one the Mac takes the browser's subscription: the one set for it, otherwise the first. Pages don't use the cascade, and with one subscription there is nothing to choose. Macs before 1.98 took the cascade for `""`. `zone` and `language` are those of the exit country, and the phone
   substitutes the time zone in pages, like the built-in browser window on the Mac. The refusals are `web-off`, `no-proxy`, `busy` (more
   than 48 streams per phone). Without a proxied session the Mac first starts mihomo and checks the exit, then answers. If that takes
   more than 12 s, the refusal is `proxy-starting` and the stream is to be asked for again, and `proxy-down` means it didn't start. The Mac

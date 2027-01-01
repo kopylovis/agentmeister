@@ -438,7 +438,7 @@ struct MenuBarPanel: View {
                 MenuBarFooterButton(icon: "gearshape", title: l.t("Настройки", "Settings")) { openSettingsPane(nil) }
                 // окно браузера сразу на выбранном маршруте, без главного окна и листа
                 let proxy = backend.state.proxy
-                let routes = BrowserRoute.choices(proxy, chrome: false)
+                let routes = BrowserRoute.pages(proxy, chrome: false)
                 if mode.active {
                     MenuBarFooterButton(icon: "globe", title: l.t("Браузер", "Browser")) {
                         showMain()

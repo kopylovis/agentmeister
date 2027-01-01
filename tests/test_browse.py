@@ -38,12 +38,23 @@ class Browse(unittest.TestCase):
         text = browse.browse(url, via, chrome, state=state, env=env or {}, opener=opener)
         return text, opener
 
-    def test_no_url_opens_start_page_on_cascade(self):
+    def test_no_url_opens_start_page_on_the_browser_subscription(self):
         text, opener = self.run_browse()
         self.assertTrue(opener.links[0].startswith("agentmeister://browse?"))
-        self.assertEqual(opener.query(), {"url": "", "tab": "", "via": "cascade"})
-        self.assertIn("17890", text)
+        self.assertEqual(opener.query(), {"url": "", "tab": "", "via": "main"})
+        self.assertIn("17892", text)
         self.assertIn("KZ", text)
+
+    def test_the_browser_never_takes_the_cascade(self):
+        cases = ((None, "main", {}), ("vps", "work", {"defaultSubscription": "work"}), ("ask", "main", {}), ("direct", "main", {}),
+                 ("vps:work", "work", {}), ("vps:gone", "main", {}), (None, "work", {"defaultSubscription": "work"}))
+        for own, name, extra in cases:
+            state = dict(STATE, routes={"browser": own} if own else {}, **extra)
+            for kwargs in ({}, {"via": "cascade"}, {"env": {"MNRH_PROXY": "17890"}}):
+                with self.subTest(own=own, kwargs=kwargs):
+                    self.assertEqual(self.run_browse(state=state, **kwargs)[1].query()["via"], name)
+        # a session on one subscription keeps it
+        self.assertEqual(self.run_browse(env={"MNRH_PROXY": "17893"}, state=dict(STATE, routes={"browser": "vps:main"}))[1].query()["via"], "work")
 
     def test_session_route_comes_from_https_proxy(self):
         env = {"HTTPS_PROXY": "http://127.0.0.1:17893", "AGENTMEISTER_TAB": "ABC"}
@@ -81,7 +92,7 @@ class Browse(unittest.TestCase):
     def test_refusals(self):
         for kwargs in ({"via": "nl"}, {"via": "nope"}, {"url": "ftp://example.com"}, {"url": "javascript:alert(1)"}, {"url": "mailto:a@b.c"},
                        {"state": {"configured": False}},
-                       {"state": dict(STATE, blocked=True)}):
+                       {"state": dict(STATE, routes={"browser": "vps:nl"})}):
             with self.subTest(kwargs=kwargs), self.assertRaises(browse.BrowseError):
                 self.run_browse(**kwargs)
 
@@ -104,7 +115,7 @@ class Browse(unittest.TestCase):
         with patch("sys.stderr"), patch("sys.stdout"):
             self.assertEqual(browse.main(["https://example.com]"]), 1)
 
-    def test_single_subscription_has_only_cascade(self):
+    def test_single_subscription_has_no_choice(self):
         state = dict(STATE, subscriptions=[{"name": "main", "port": None, "blocked": False}])
         with self.assertRaises(browse.BrowseError):
             self.run_browse(via="main", state=state)
@@ -131,7 +142,7 @@ class Browse(unittest.TestCase):
         # старое приложение не примет запрос за вкладку Claude: у нее path
         self.assertNotIn("path", request)
         _, request = self.strict_browse({"ok": True}, url=None, via="cascade")
-        self.assertEqual((request["url"], request["via"], request["place"]), ("", "cascade", "builtin"))
+        self.assertEqual((request["url"], request["via"], request["place"]), ("", "main", "builtin"))
 
     def test_strict_session_reports_silence_and_refusal(self):
         for answer, word in ((None, "главное окно"), ({"ok": False, "error": "bad request"}, "обнови"),

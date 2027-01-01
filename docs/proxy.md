@@ -430,9 +430,15 @@ you're already signed in to Google or claude.ai there, you don't have to do it a
 ### Opening a browser
 
 The browser also opens without a link with ⇧⌘B, from the "+" menu in the tab bar or from the menu bar icon. The ⇧⌘B
-sheet picks the Agentmeister window or the Chrome profile and the route (the cascade, one subscription, or direct for
-Chrome only), and an empty address opens a page with the window's exit. Its IP and WebRTC buttons open browserleaks.com
+sheet picks the Agentmeister window or the Chrome profile and the route (one subscription, or direct for Chrome
+only), and an empty address opens a page with the window's exit. Its IP and WebRTC buttons open browserleaks.com
 to check what sites see. The route badge in the browser window reopens the page through another subscription.
+
+The browser doesn't use the cascade: it could move to another country in the middle of a sign-in. Pages opened from a
+session on `-x` and windows opened without a link take the browser's subscription from Settings › Browser, or the first
+one if none is set there. If its servers don't answer, the page shows an error, and you pick another subscription in the
+route badge yourself. Sign-ins made through the cascade by earlier versions stay in Settings › Browser, where you can
+clear them, and the tabs of that window move to the browser's subscription.
 
 The address bar works like the one in Chrome. A domain, an IP or a full link opens, anything else goes to
 the search engine picked in Settings › Browser: Google, DuckDuckGo, Yandex or Bing.
@@ -442,8 +448,8 @@ The window has tabs. ⌘T opens one, ⌘W closes it, ⌃Tab goes to the next, an
 Pages a site opens in a new window become tabs too. Closing the window stops its pages along with their sound. The
 tabs come back the next time it opens, and each loads when you get to it.
 
-From a session, sandboxed one included, `agentmeister browse [url] [--via <sub>|cascade] [--chrome]` opens it, by
-default on the session's own route, and Claude has the same as the `open_browser` MCP tool. Neither of them opens
+From a session, sandboxed one included, `agentmeister browse [url] [--via <sub>] [--chrome]` opens it, by
+default on the session's own subscription, and Claude has the same as the `open_browser` MCP tool. Neither of them opens
 around the proxy. A strict session can't call `open` at all, so there the request goes to the app as a
 file: the app checks that the address is http or https and that the subscription exists. The app has to be
 running with its main window open. Sign-in pages Claude Code opens itself reach the app the same way from app tabs.

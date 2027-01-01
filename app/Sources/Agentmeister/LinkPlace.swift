@@ -370,8 +370,11 @@ enum LinkOpener {
     }
 
     /// Открыть ссылку из вкладки через proxy там, где выбрано. ask спрашивает в листе поверх окна вкладки.
-    /// port и via: порт mihomo и подписка вкладки. Без них порт каскада.
+    /// port и via: порт mihomo и подписка вкладки. Без подписки (сессия на каскаде) подписка браузера.
     static func open(_ url: URL, place: LinkPlace, window: NSWindow?, port: Int? = nil, via: String? = nil) {
+        let proxy = ProxyBrowser.shared.proxy
+        let route = BrowserRoute(via: via).page(proxy), via = route.via
+        let port = route == .cascade ? port : route.port(proxy) ?? port
         switch place {
         // лист открывается после клика, а не внутри mouseUp терминала: модальный лист посреди обработки события
         // ронял AppKit на пересчете constraints
@@ -380,9 +383,9 @@ enum LinkOpener {
         // Chrome запомнили, а потом удалили: спросить заново, Chrome в вопросе уже не будет
         case .chrome where ChromeProfile.app == nil: DispatchQueue.main.async { ask(url, window: window, port: port, via: via) }
         // у каждой подписки свой профиль Chrome: --proxy-server Chrome берет только при первом запуске профиля
-        case .chrome: ChromeProfile.open(url, profile: ChromeProfile.profile(BrowserRoute(via: via)),
+        case .chrome: ChromeProfile.open(url, profile: ChromeProfile.profile(route),
                                          proxyPort: port ?? ProxyBrowser.shared.port, via: via,
-                                         identity: BrowserIdentity.of(BrowserRoute(via: via), ProxyBrowser.shared.proxy))
+                                         identity: BrowserIdentity.of(route, proxy))
         case .system: NSWorkspace.shared.open(url)
         }
     }
