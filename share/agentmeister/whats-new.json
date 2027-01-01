@@ -1,5 +1,28 @@
 [
  {
+  "version": "1.98.1",
+  "date": "2027-01-01",
+  "groups": [
+   {
+    "icon": "globe",
+    "title": {
+     "ru": "Браузер",
+     "en": "Browser"
+    },
+    "items": [
+     {
+      "ru": "Теперь телефон узнает от Mac подписку браузера, даже если ее закрыл сторож, и не уходит сам в другую страну. Нужны Android 108 или iPhone 59 и новее.",
+      "en": "Now the Mac tells the phone the browser's subscription even when the watcher closed it, so the phone doesn't move to another country by itself. Needs Android 108, iPhone 59 or newer."
+     },
+     {
+      "ru": "Теперь то же самое и в браузере через другой Mac: закрытая подписка видна в листе, а другую выбираешь сам.",
+      "en": "Now the same goes for the browser through another Mac: the sheet shows the closed subscription, and you choose another one yourself."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.98.0",
   "date": "2027-01-01",
   "groups": [
