@@ -2518,15 +2518,20 @@ struct TargetRouteMenu: View {
 
     var body: some View {
         let l = L(settings.state.lang)
-        let own = proxy.routes?[target.rawValue]
         let subs = proxy.subscriptions ?? []
         let cascade = subs.filter { $0.inCascade != false }.map(\.name)
         let common = Self.common(proxy, l)
+        // браузер каскадом не ходит: без своей подписки у него та, что у всех, или первая
+        let browser = target == .browser && subs.count > 1
+        let own = proxy.routes?[target.rawValue].flatMap { browser && $0 == "vps" ? nil : $0 }
+        let first = subs.first { $0.name == proxy.defaultSubscription } ?? subs.first
+        let inherited = browser && common.kind == .proxy
+            ? RouteLook.of("vps:" + (first?.name ?? ""), l, subscriptions: subs, cascade: cascade).text : common.text.lowercased()
         let look = own.map { RouteLook.of($0, l, subscriptions: subs, cascade: cascade) }
             ?? RouteLook(text: l.t("Как у всех", "Default"), kind: .inherit)
-        var options: [(String, String)?] = [("default", l.t("Как у всех: ", "Default: ") + common.text.lowercased()), nil,
-                                            ("vps", cascade.count > 1 ? l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", ")
-                                                                      : l.t("Через proxy", "Via proxy"))]
+        var options: [(String, String)?] = [("default", l.t("Как у всех: ", "Default: ") + inherited), nil]
+        if !browser { options.append(("vps", cascade.count > 1 ? l.t("По очереди: ", "In order: ") + cascade.joined(separator: ", ")
+                                                                      : l.t("Через proxy", "Via proxy"))) }
         if subs.count > 1 {
             for s in subs { options.append(RouteLook.only(s, l)) }
         }

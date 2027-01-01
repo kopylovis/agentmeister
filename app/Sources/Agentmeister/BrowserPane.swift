@@ -97,11 +97,8 @@ struct BrowserPane: View {
         SignInsSection(proxy: settings.state.proxy, l: l).id("browser-signins")
     }
 
-    /// Маршрут, который показывает таблица: выбранный для нового окна, а без выбора каскад.
-    private var route: BrowserRoute {
-        guard let own = settings.state.proxy?.routes?["browser"], own.hasPrefix("vps:") else { return .cascade }
-        return .subscription(String(own.dropFirst(4)))
-    }
+    /// Маршрут, который показывает таблица: подписка браузера.
+    private var route: BrowserRoute { BrowserRoute.home(settings.state.proxy) }
 
     @ViewBuilder private var siteView: some View {
         if let proxy = settings.state.proxy, proxy.configured {
@@ -162,8 +159,8 @@ struct BrowserPane: View {
             }
             if let proxy = data?.proxy, proxy.configured {
                 SettingsRow(l.t("Маршрут нового окна", "Route of a new window"),
-                            l.t("Для окна, открытого без ссылки: ⇧⌘B, меню «+» или значок в строке меню. Ссылка из вкладки идет маршрутом этой вкладки.",
-                                "For a window opened without a link: ⇧⌘B, the + menu or the menu bar icon. A link from a tab takes that tab's route."),
+                            l.t("Для окна, открытого без ссылки: ⇧⌘B, меню «+» или значок в строке меню. Ссылка из вкладки идет подпиской этой вкладки, а из сессии на подписках по очереди этим маршрутом. Сам на другую подписку браузер не переходит.",
+                                "For a window opened without a link: ⇧⌘B, the + menu or the menu bar icon. A link from a tab takes that tab's subscription, and a link from a session on subscriptions in order takes this route. The browser never moves to another subscription by itself."),
                             titleFont: .system(size: 13)) {
                     TargetRouteMenu(target: .browser, proxy: proxy, reload: reload)
                 }

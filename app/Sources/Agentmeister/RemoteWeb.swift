@@ -157,10 +157,9 @@ final class RemoteWeb: RemoteWebSource {
     private var proxy: AppState.Proxy? { ProxyBrowser.shared.proxy ?? Backend.main?.state.proxy }
 
     private func route(_ via: String?) -> BrowserRoute {
-        // Подписку телефон берет из вкладки или из выбора в листе «Новая»; "" каскад. Без via маршрут браузера по
-        // умолчанию, а неизвестная подписка идет каскадом, как у proxy browser
-        let name = via ?? Backend.main?.state.defaultSubscription(.browser)
-        return name.flatMap { n in proxy?.subscriptions?.contains { $0.name == n } == true ? .subscription(n) : nil } ?? .cascade
+        // Подписку телефон берет из вкладки или из выбора в листе «Новая». Без via, с "" (каскад прежних телефонов) и с
+        // неизвестной подпиской это подписка браузера
+        BrowserRoute(via: via.flatMap { n in proxy?.choices.contains { $0.name == n } == true ? n : nil }).page(proxy)
     }
 
     func webRoute(via: String?) -> Result<RemoteWebRoute, RemoteRefusal> {

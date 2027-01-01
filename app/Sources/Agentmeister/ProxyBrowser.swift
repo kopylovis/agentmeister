@@ -101,14 +101,16 @@ final class ProxyBrowser {
         }
     }
 
-    /// port и via: порт и подписка вкладки, от которой пришла ссылка. Без них порт каскада.
+    /// port и via: порт и подписка вкладки, от которой пришла ссылка. Без подписки (сессия на каскаде) подписка браузера.
     /// Без url окно открывается на стартовой странице выхода, а открытое просто выходит вперед.
     /// offered: ссылка уже прошла через диалог входа, второй раз ему ее не отдавать.
     func open(_ url: URL?, port: Int? = nil, via: String? = nil, offered: Bool = false) {
         if let url, !offered, offer(url) { return }
-        let port = port ?? self.port
+        let route = BrowserRoute(via: via).page(proxy), via = route.via
+        let port = route == .cascade ? port ?? self.port : route.port(proxy) ?? port ?? self.port
         if raise(.port(port), url) { return }
-        let exit = BrowserExit(store: Self.store(BrowserRoute(via: via)), port: port, via: via, identity: BrowserIdentity.of(BrowserRoute(via: via), proxy))
+        let exit = BrowserExit(store: Self.store(route), port: port, via: via, identity: BrowserIdentity.of(route, proxy))
+        if let via { BrowserSaved.adopt("ProxyBrowser", into: "ProxyBrowser-" + via, home: route == BrowserRoute.home(proxy)) }
         show(.port(port), exit, url, frame: via.map { "ProxyBrowser-" + $0 } ?? "ProxyBrowser",
              title: L(lang).t("Браузер через proxy", "Proxy browser") + (via.map { " " + $0 } ?? ""))
     }
@@ -120,8 +122,17 @@ final class ProxyBrowser {
         open(url, via: tab.browserVia, mac: mac)
     }
 
-    /// Окно через proxy другого Mac, без url на стартовой странице. via подписка того Mac, "" каскад.
+    /// Окно через proxy другого Mac, без url на стартовой странице. via подписка того Mac. "" у сессии на каскаде: тогда
+    /// подписку браузера называет тот Mac, а если она там одна, окно идет общим портом.
     func open(_ url: URL?, via: String, mac: RemoteMac) {
+        guard via.isEmpty, let session = RemoteMacMode.shared.session, session.mac.id == mac.id else { return show(url, via: via, mac: mac) }
+        Task {
+            let routes = try? await session.projects().routes
+            show(url, via: routes?.browserHome ?? "", mac: mac)
+        }
+    }
+
+    private func show(_ url: URL?, via: String, mac: RemoteMac) {
         let name = "mac-" + mac.id + "-" + via
         if raise(.mac(name), url) { return }
         let tunnel = RemoteMacTunnel(macName: mac.name, via: via) {
@@ -936,12 +947,13 @@ struct BrowserStartPage: View {
         } else {
         VStack(spacing: 14) {
             Text(l.t("ВЫХОД В СЕТЬ", "NETWORK EXIT")).font(.system(size: 12, weight: .medium)).kerning(1).foregroundStyle(Ink.faint)
-            // IP и сервер app-state знает только у каскада, у подписки только страну
-            Text(route == .cascade ? proxy?.ip ?? route.title(l) : route.title(l))
+            // у подписки крупно ее имя, а IP рядом со страной; сервер app-state знает только у общего порта
+            Text(route == .cascade ? proxy?.ip ?? route.name(l, proxy) : route.title(l))
                 .font(.system(size: 40, weight: .semibold))
                 .textSelection(.enabled)
             HStack(spacing: 8) {
                 if let exit = route.exit(proxy) { chip(exit, Ink.teal, Ink.tealChip) }
+                if let via = route.via, let ip = proxy?.subscriptions?.first(where: { $0.name == via })?.ip { chip(ip, Ink.text2, Ink.chip) }
                 if route == .cascade, let node = proxy?.node { chip(node, Ink.text2, Ink.chip) }
                 if route == .cascade, let current = proxy?.current { chip(current, Ink.text2, Ink.chip) }
                 chip("127.0.0.1:\(model.port)", Ink.text2, Ink.chip)
@@ -965,7 +977,7 @@ struct BrowserStartPage: View {
             Text(remote.macName).font(.system(size: 40, weight: .semibold)).lineLimit(1)
             HStack(spacing: 8) {
                 if let exit = remote.route?.exit { chip(exit, Ink.teal, Ink.tealChip) }
-                chip(remote.via.isEmpty ? l.t("каскад", "cascade") : remote.via, Ink.text2, Ink.chip)
+                if !remote.via.isEmpty { chip(remote.via, Ink.text2, Ink.chip) }
             }
             if let zone = model.identity.zone {
                 Label(zone, systemImage: "clock").font(.system(size: 12)).foregroundStyle(Ink.muted)
@@ -1144,7 +1156,7 @@ struct BrowserView: View {
     }
 
     private func remoteRoute(_ t: RemoteMacTunnel) -> String {
-        [t.macName, t.via.isEmpty ? l.t("каскад", "cascade") : t.via, t.route?.exit].compactMap { $0 }.joined(separator: " · ")
+        [t.macName, t.via.isEmpty ? nil : t.via, t.route?.exit].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Маршруты окна с портами. Закрытый сторожем выключен. Другой маршрут открывает эту страницу в своем окне:
@@ -1153,7 +1165,7 @@ struct BrowserView: View {
         let proxy = ProxyBrowser.shared.proxy
         let page = model.webView.url ?? URL(string: model.address)
         Section(l.t("Маршрут окна", "Window route")) {
-            ForEach(BrowserRoute.choices(proxy, chrome: false), id: \.self) { route in
+            ForEach(BrowserRoute.pages(proxy, chrome: false), id: \.self) { route in
                 let port = route.port(proxy)
                 Button {
                     BrowserLauncher.open(page, chrome: false, route: route, proxy: proxy)

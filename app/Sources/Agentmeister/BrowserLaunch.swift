@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Маршрут окна браузера: каскад по подпискам, одна подписка или напрямую. Напрямую бывает только профиль Chrome:
-/// встроенное окно ходит в сеть только через mihomo.
+/// Маршрут страниц, входа и обновления агентов: каскад по подпискам, одна подписка или напрямую. Напрямую бывает только
+/// профиль Chrome: встроенное окно ходит в сеть только через mihomo. Страницы браузера каскадом не ходят (page).
 enum BrowserRoute: Hashable {
     case cascade, subscription(String), direct
 
@@ -15,6 +15,26 @@ enum BrowserRoute: Hashable {
     init(via: String?) {
         self = via.map { .subscription($0) } ?? .cascade
     }
+
+    /// Из чего выбирать браузеру: подписки и напрямую для Chrome. Каскада нет: он посреди входа на сайт уходил в другую
+    /// страну. Когда подписка одна, своего порта у нее нет, и ее маршрут это общий порт.
+    static func pages(_ proxy: AppState.Proxy?, chrome: Bool) -> [BrowserRoute] {
+        let all = choices(proxy, chrome: chrome)
+        return proxy?.choices.isEmpty == false ? all.filter { $0 != .cascade } : all
+    }
+
+    /// Подписка браузера: выбранная для него или для всех, а без выбора первая. Сервер в ней не ответил, и на другую
+    /// подписку браузер сам не перейдет. Каскад, когда подписка одна.
+    static func home(_ proxy: AppState.Proxy?) -> BrowserRoute {
+        guard let proxy, let first = proxy.choices.first else { return .cascade }
+        // «по очереди» у браузера осталось от прежних версий: это то же, что без своего выбора
+        let own = proxy.routes?[RouteTarget.browser.rawValue].flatMap { $0 == "vps" ? nil : $0 }
+        let name = own.map { $0.hasPrefix("vps:") ? String($0.dropFirst(4)) : "" } ?? proxy.defaultSubscription
+        return .subscription(proxy.choices.first { $0.name == name }?.name ?? first.name)
+    }
+
+    /// Каким маршрутом открыть страницу: у сессии на каскаде это подписка браузера, остальные идут своим.
+    func page(_ proxy: AppState.Proxy?) -> BrowserRoute { self == .cascade ? Self.home(proxy) : self }
 
     /// Из чего выбирать: каскад, подписки, если их больше одной, и напрямую для Chrome. Без настроенного proxy
     /// только напрямую.
@@ -69,15 +89,21 @@ enum BrowserRoute: Hashable {
         self != .direct && proxy?.isBlocked(via) == true
     }
 
+    /// Имя маршрута: с одной подпиской каскада по сути нет, и он называется ею.
+    func name(_ l: L, _ proxy: AppState.Proxy?) -> String {
+        if self == .cascade, let subs = proxy?.subscriptions, subs.count == 1 { return subs[0].name }
+        return title(l)
+    }
+
     /// Подпись в переключателе и меню: имя и страна выхода.
     func label(_ l: L, _ proxy: AppState.Proxy?) -> String {
-        title(l) + (exit(proxy).map { " · " + $0 } ?? "")
+        name(l, proxy) + (exit(proxy).map { " · " + $0 } ?? "")
     }
 }
 
 /// agentmeister://browse. Его шлют помощник BROWSER во вкладке через proxy, команда agentmeister browse и
 /// MCP-инструмент open_browser. url страница (без него стартовая страница выхода), tab вкладка, откуда пришел
-/// запрос, via cascade или имя подписки (без него маршрут вкладки), place=chrome профиль Chrome, place=auto (его шлет
+/// запрос, via имя подписки (без него маршрут вкладки, cascade прежних версий это подписка браузера), place=chrome профиль Chrome, place=auto (его шлет
 /// помощник BROWSER) место страниц агента из настроек. Мимо proxy ссылка
 /// не открывает: ее может прислать агент из песочницы, а tab он пишет сам. Напрямую только из листа ⌘⇧B.
 struct BrowseRequest: Equatable {
@@ -130,7 +156,7 @@ struct BrowseRequest: Equatable {
 
     /// Маршрут с учетом вкладки. Nil значит не открывать: подписки больше нет.
     @MainActor func resolve(tabProxied: Bool, tabVia: String?, proxy: AppState.Proxy?) -> BrowserRoute? {
-        let route = self.route ?? BrowserRoute(via: tabProxied ? tabVia : nil)
+        let route = (self.route ?? BrowserRoute(via: tabProxied ? tabVia : nil)).page(proxy)
         if route == .direct { return nil }
         if proxy != nil, route.port(proxy) == nil { return nil }
         return route
@@ -141,6 +167,7 @@ struct BrowseRequest: Equatable {
 enum BrowserLauncher {
     /// Открыть браузер. url nil открывает стартовую страницу выхода во встроенном окне или пустой профиль Chrome.
     static func open(_ url: URL?, chrome: Bool, route: BrowserRoute, proxy: AppState.Proxy?) {
+        let route = route.page(proxy)
         if route == .direct {
             if ChromeProfile.app != nil {
                 ChromeProfile.open(url, profile: ChromeProfile.profile(.direct), proxyPort: nil)
@@ -162,7 +189,7 @@ enum BrowserLauncher {
 }
 
 /// ⌘⇧B: новое окно браузера без ссылки. Где открыть (окно Agentmeister или профиль Chrome) плитками, маршрут
-/// переключателем, сначала каскад. ←→ меняют место, ⇥ маршрут, ⌘L ставит курсор в адрес, ↩ открывает.
+/// переключателем. ←→ меняют место, ⇥ маршрут, ⌘L ставит курсор в адрес, ↩ открывает.
 struct NewBrowserSheet: View {
     @EnvironmentObject var backend: Backend
     @Environment(\.dismiss) private var dismiss
@@ -178,7 +205,7 @@ struct NewBrowserSheet: View {
     private var proxy: AppState.Proxy? { backend.state.proxy }
     private var proxyReady: Bool { proxy?.configured == true }
     private var chromeName: String? { ChromeProfile.app != nil ? ChromeProfile.name : nil }
-    private var routes: [BrowserRoute] { BrowserRoute.choices(proxy, chrome: chrome) }
+    private var routes: [BrowserRoute] { BrowserRoute.pages(proxy, chrome: chrome) }
     private var typedBad: Bool { !text.trimmingCharacters(in: .whitespaces).isEmpty && BrowserAddress.url(text) == nil }
     private var canOpen: Bool {
         guard let route else { return false }
@@ -292,7 +319,8 @@ struct NewBrowserSheet: View {
 
     private var note: String {
         if routes.isEmpty { return l.t("proxy не настроен, а встроенное окно ходит только через него", "the proxy isn't set up, and the built-in window only goes through it") }
-        guard let route else { return l.t("Выбери маршрут: каскад, подписку или напрямую", "Pick a route: the cascade, a subscription or direct") }
+        guard let route else { return chrome ? l.t("Выбери маршрут: подписку или напрямую", "Pick a route: a subscription or direct")
+            : l.t("Выбери подписку", "Pick a subscription") }
         if route == .direct { return l.t("сеть системы, сайт увидит настоящий IP", "the system network, the site sees your real IP") }
         if route.blocked(proxy) {
             return l.t("маршрут закрыт сторожем: нет живого сервера в нужной стране", "the watcher closed this route: no live server in the right country")
@@ -331,8 +359,7 @@ struct NewBrowserSheet: View {
         let wanted: BrowserRoute? = switch choice {
         case "ask": nil
         case "direct": .direct
-        case "vps": .cascade
-        default: choice.hasPrefix("vps:") ? .subscription(String(choice.dropFirst(4))) : .cascade
+        default: BrowserRoute.home(proxy)
         }
         if let wanted, routes.contains(wanted) { return wanted }
         return wanted == nil && routes.count > 1 ? nil : routes.first

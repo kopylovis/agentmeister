@@ -304,6 +304,12 @@ struct RemoteRoutes: Equatable {
         if let cascadeExit { out["cascadeExit"] = cascadeExit }
         return out
     }
+
+    /// Подписка браузера того Mac: та, что стоит у него, а без нее первая. "" когда подписка одна.
+    var browserHome: String {
+        let own = defaults[RouteTarget.browser.rawValue]?.via
+        return subs.first { $0.name == own }?.name ?? subs.first?.name ?? ""
+    }
 }
 
 /// Откуда мост берет вкладки. В приложении это Workspace, в тестах подделка.
@@ -1647,7 +1653,9 @@ extension Workspace: RemoteTabSource {
         for target in [RouteTarget.claude, .codex, .agy, .ori, .browser] {
             let route = state.route(for: target)
             let mode = route == "direct" || route == "ask" ? route : "proxy"
-            defaults[target.rawValue] = RemoteRoutes.Default(mode: mode, via: mode == "proxy" ? state.defaultSubscription(target) : nil)
+            // у браузера каскада нет: телефону уходит подписка, с которой он откроется
+            let via = target == .browser ? BrowserRoute.home(proxy).via : state.defaultSubscription(target)
+            defaults[target.rawValue] = RemoteRoutes.Default(mode: mode, via: mode == "proxy" ? via : nil)
         }
         return RemoteRoutes(subs: subs, cascadeExit: BrowserRoute.cascade.exit(proxy), defaults: defaults)
     }

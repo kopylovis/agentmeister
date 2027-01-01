@@ -189,6 +189,9 @@ struct SignInsSection: View {
     private func removes(_ item: SignIns) -> Bool { item.kind == .old || item.kind == .lostWindow }
 
     /// Подписки маршрута больше нет.
+    /// Входы каскада остались от прежних версий: страницы им больше не ходят.
+    private func retired(_ route: BrowserRoute) -> Bool { route.page(proxy) != route }
+
     private func gone(_ route: BrowserRoute) -> Bool { route != .direct && proxy != nil && route.port(proxy) == nil }
 
     private func detail(_ item: SignIns) -> String {
@@ -196,6 +199,7 @@ struct SignInsSection: View {
         if item.open { parts.append(l.t("открыт сейчас", "open now")) }
         switch item.kind {
         case .window(let route), .profile(_, _, let route):
+            if retired(route) { parts.append(l.t("браузер каскадом больше не ходит", "the browser no longer uses the cascade")) }
             if gone(route) { parts.append(l.t("подписки больше нет", "the subscription is gone")) }
         case .lostWindow: parts.append(l.t("от убранной подписки или другого Mac", "from a removed subscription or another Mac"))
         case .old: parts.append(l.t("папка прежней версии, больше не нужна", "a folder of an earlier version, no longer used"))
@@ -215,9 +219,9 @@ struct SignInsSection: View {
 
     private func canOpen(_ item: SignIns) -> Bool {
         switch item.kind {
-        case .window(let route): return route.port(proxy) != nil
+        case .window(let route): return !retired(route) && route.port(proxy) != nil
         // ключи и имя папки приложение считает для выбранного браузера
-        case .profile(let browser, _, let route): return ChromeProfile.chosen?.id == browser && (route == .direct || route.port(proxy) != nil)
+        case .profile(let browser, _, let route): return ChromeProfile.chosen?.id == browser && !retired(route) && (route == .direct || route.port(proxy) != nil)
         case .mac, .lostWindow, .old: return false
         }
     }
