@@ -305,11 +305,12 @@ struct RemoteRoutes: Equatable {
         return out
     }
 
-    /// Подписка браузера того Mac: та, что стоит у него, а без нее первая. "" когда подписка одна.
-    var browserHome: String {
-        let own = defaults[RouteTarget.browser.rawValue]?.via
-        return subs.first { $0.name == own }?.name ?? subs.first?.name ?? ""
-    }
+    /// Подписка браузера того Mac: та, что стоит у него, а без нее первая. "" когда подписка одна. Закрытую сторожем тот
+    /// Mac на выбор не присылает, но по умолчанию остается она: на другую страну браузер сам не переходит.
+    var browserHome: String { defaults[RouteTarget.browser.rawValue]?.via ?? subs.first?.name ?? "" }
+
+    /// Подписку браузера закрыл сторож того Mac.
+    var browserClosed: Bool { !browserHome.isEmpty && !subs.contains { $0.name == browserHome } }
 }
 
 /// Откуда мост берет вкладки. В приложении это Workspace, в тестах подделка.
@@ -1653,9 +1654,10 @@ extension Workspace: RemoteTabSource {
         for target in [RouteTarget.claude, .codex, .agy, .ori, .browser] {
             let route = state.route(for: target)
             let mode = route == "direct" || route == "ask" ? route : "proxy"
-            // у браузера каскада нет: телефону уходит подписка, с которой он откроется
-            let via = target == .browser ? BrowserRoute.home(proxy).via : state.defaultSubscription(target)
-            defaults[target.rawValue] = RemoteRoutes.Default(mode: mode, via: mode == "proxy" ? via : nil)
+            // у браузера каскада нет: телефону уходит подписка, с которой он откроется, даже закрытая сторожем (в subs ее
+            // тогда нет). Иначе он взял бы первую из оставшихся, то есть другую страну
+            let via = target == .browser ? BrowserRoute.home(proxy).via : mode == "proxy" ? state.defaultSubscription(target) : nil
+            defaults[target.rawValue] = RemoteRoutes.Default(mode: mode, via: via)
         }
         return RemoteRoutes(subs: subs, cascadeExit: BrowserRoute.cascade.exit(proxy), defaults: defaults)
     }

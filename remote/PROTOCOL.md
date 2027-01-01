@@ -494,7 +494,7 @@ when the input appears, the agent asks something, the process exits or after 90 
 - `routes` in the `projects` answer (absent if proxy isn't configured) has `subs`, the subscriptions to choose from `{name, exit?}` (empty if there is
   one subscription, since then there is only the cascade), `cascadeExit`, the cascade's exit country, and `defaults`, the default routes
   on the Mac for `claude`, `codex`, `agy`, `ori` and `browser`, `{mode, via?}`, where `mode` is `proxy` (`via` is the subscription, without it
-  the cascade; `browser` always has it when there is more than one subscription, since pages don't use the cascade), `direct` or `ask`. The phone puts this default in the picker and lets the user change it.
+  the cascade; `browser` always has it when there is more than one subscription, since pages don't use the cascade, with `direct` and `ask` too and even when the watcher closed that subscription and `subs` doesn't have it: then the browser shows that it's closed and doesn't move to another one by itself), `direct` or `ask`. The phone puts this default in the picker and lets the user change it.
 - `req` in `new`, `parallel-new`, `parallel-open` and `move-to-claude` is the phone's own number for the action, up to 64
   characters, as in `send`. A repeat with the same `req` gets the earlier answer with `repeat: true` and doesn't open a
   second tab; while a parallel task is still being created, the repeat waits for the same one. A refusal and `opened {reason}`
