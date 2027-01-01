@@ -1,5 +1,32 @@
 [
  {
+  "version": "1.98.0",
+  "date": "2027-01-01",
+  "groups": [
+   {
+    "icon": "globe",
+    "title": {
+     "ru": "Браузер",
+     "en": "Browser"
+    },
+    "items": [
+     {
+      "ru": "Теперь браузер идет только через выбранную подписку, без каскада: страна не сменится посреди входа на сайт.",
+      "en": "Now the browser goes only through the subscription you choose, without the cascade, so the country can't change in the middle of a sign-in."
+     },
+     {
+      "ru": "Теперь новое окно и ссылки из сессий на каскаде открываются подпиской из Настройки › Браузер, а если она не выбрана, общей или первой. Если она не отвечает, сам на другую браузер не перейдет.",
+      "en": "Now a new window and links from sessions on the cascade open through the subscription from Settings › Browser, or the default or first one if none is set. If it doesn't answer, the browser doesn't move to another one by itself."
+     },
+     {
+      "ru": "Теперь вкладки прежнего окна каскада открываются в окне этой подписки, а на сайты нужно войти заново. Старые входы можно стереть в Настройки › Браузер.",
+      "en": "Now the tabs of the old cascade window open in the window of that subscription, and you sign in to sites again. Old sign-ins can be cleared in Settings › Browser."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.97.0",
   "date": "2027-01-01",
   "groups": [
