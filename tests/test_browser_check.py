@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "libexec/agentmeister/lib"))
@@ -20,6 +20,44 @@ OLD = "--force-webrtc-ip-handling-policy=" + bc.POLICY
 ARGS = ["--proxy-server=http://127.0.0.1:9", f"{bc.WEBRTC}={bc.POLICY}", OLD, "--accept-lang=kk-KZ,kk"]
 GOOD = {"proxy": {"mode": "fixed_servers", "server": "http://127.0.0.1:9"},
         "webrtc.ip_handling_policy": bc.POLICY, "intl.selected_languages": "kk-KZ,kk"}
+
+
+class ProbeShutdown(unittest.TestCase):
+    def setUp(self):
+        self.pipe = bc.Pipe.__new__(bc.Pipe)
+        self.pipe.timer = Mock()
+        self.pipe.proc = Mock()
+        self.pipe.proc.poll.return_value = None
+        self.pipe.last = 7
+        self.reader, self.pipe.out = os.pipe()
+        self.pipe.inp, self.writer = os.pipe()
+        self.addCleanup(os.close, self.writer)
+
+    def test_browser_closes_its_own_profile(self):
+        self.addCleanup(os.close, self.reader)
+        self.pipe.close()
+        self.pipe.timer.cancel.assert_called_once()
+        data = os.read(self.reader, 256)
+        self.assertEqual(data[-1:], b"\0")
+        self.assertEqual(json.loads(data[:-1]), {"method": "Browser.close", "id": 8})
+        self.assertEqual(os.read(self.reader, 1), b"")
+        self.pipe.proc.terminate.assert_not_called()
+        self.pipe.proc.kill.assert_not_called()
+
+    def test_broken_pipe_and_unresponsive_browser(self):
+        os.close(self.reader)
+        self.pipe.proc.wait.side_effect = [bc.subprocess.TimeoutExpired("probe", 3),
+                                           bc.subprocess.TimeoutExpired("probe", 2), 0]
+        self.pipe.close()
+        self.pipe.proc.kill.assert_called_once()
+        self.assertEqual(self.pipe.proc.wait.call_count, 3)
+
+    def test_exited_browser_is_not_signalled(self):
+        self.addCleanup(os.close, self.reader)
+        self.pipe.proc.poll.return_value = 1
+        self.pipe.close()
+        self.assertEqual(os.read(self.reader, 1), b"")
+        self.pipe.proc.terminate.assert_not_called()
 
 
 class Folder(unittest.TestCase):

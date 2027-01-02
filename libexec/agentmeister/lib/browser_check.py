@@ -130,14 +130,28 @@ class Pipe:
 
     def close(self):
         self.timer.cancel()
-        self.proc.terminate()
         try:
-            self.proc.wait(5)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait()
-        os.close(self.out)
-        os.close(self.inp)
+            if self.proc.poll() is None:
+                # После ответа на проверку даём Chrome самому закрыть помощников и временный профиль.
+                # Не ждём ответа по каналу: при выходе он может закрыться первым.
+                try:
+                    os.set_blocking(self.out, False)
+                    message = {"id": self.last + 1, "method": "Browser.close"}
+                    os.write(self.out, json.dumps(message).encode() + b"\0")
+                except OSError:
+                    self.proc.terminate()
+            try:
+                self.proc.wait(3)
+            except subprocess.TimeoutExpired:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(2)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                    self.proc.wait()
+        finally:
+            os.close(self.out)
+            os.close(self.inp)
 
 
 def read_prefs(exe, args, folder):
