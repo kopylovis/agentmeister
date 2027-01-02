@@ -1,5 +1,28 @@
 [
  {
+  "version": "1.99.0",
+  "date": "2027-01-02",
+  "groups": [
+   {
+    "icon": "terminal",
+    "title": {
+     "ru": "Codex",
+     "en": "Codex"
+    },
+    "items": [
+     {
+      "ru": "Теперь у вкладки Codex есть точка, как у Claude Code: желтая, пока он работает, зеленая, когда свободен, синяя, когда ждет ответа. На телефоне тоже.",
+      "en": "Now a Codex tab has a dot like a Claude Code one: yellow while it works, green when it is free, blue when it waits for your answer. On the phone too."
+     },
+     {
+      "ru": "Теперь на телефон приходит push, когда Codex задал вопрос или закончил ход, с текстом вопроса или ответа.",
+      "en": "Now the phone gets a push when Codex asks a question or finishes its turn, with the text of the question or the answer."
+     }
+    ]
+   }
+  ]
+ },
+ {
   "version": "1.98.1",
   "date": "2027-01-01",
   "groups": [
