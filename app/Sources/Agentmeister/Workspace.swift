@@ -716,6 +716,8 @@ final class Workspace: ObservableObject {
         }
     }
 
+    var codexTurnsAt = Date.distantPast
+    var codexTurnsReading = false
     var signalsAt = Date.distantPast
     var signalsReading = false
 
@@ -736,6 +738,7 @@ final class Workspace: ObservableObject {
                 self.takeFocusRequest(state: backend.state)
                 self.takeOpenRequests(state: backend.state)
                 self.trackCodexThreads()
+                self.trackCodexTurns()
                 self.trackOri()
                 self.trackSignals()
                 self.sleepIdle()

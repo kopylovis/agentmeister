@@ -81,7 +81,7 @@ extension TerminalTab {
         return SleepHold.check(
             work: work,
             question: status == "waiting" || oriWait != nil || codex && CodexInteraction.read(lines) != nil,
-            // shell: ход кончился, а фоновая команда идет. У Codex статуса нет, о работе говорит его экран
+            // shell: ход кончился, а фоновая команда идет. У Codex статуса может еще не быть, о работе говорит его экран
             idle: codex ? status == nil || idle : status == "idle",
             restart: restartPending,
             editing: inputBusy || InputEditorWindow.isOpen(self),

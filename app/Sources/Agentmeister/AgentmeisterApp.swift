@@ -120,9 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return (shown + (more > 0 ? [l.t("И еще вкладок: \(more).", "And \(more) more tab(s).")] : [])).joined(separator: "\n")
     }
 
-    /// Может ли агент во вкладке быть посреди ответа. У Claude Code это статус busy из реестра. Codex статуса
-    /// не пишет, но пока он отвечает, под выводом стоит "Working (12s • esc to interrupt)". У Ori Code статус с его
-    /// сервера (Workspace.trackOri). Остальные агенты без такого признака считаются занятыми, пока жив их процесс.
+    /// Может ли агент во вкладке быть посреди ответа. У Claude Code это статус busy из реестра. У Codex
+    /// статус waiting бывает и посреди хода, поэтому смотрим на экран: там "Working (12s • esc to interrupt)".
+    /// У Ori Code статус с его сервера (Workspace.trackOri). Остальные агенты без такого признака считаются занятыми, пока жив их процесс.
     @MainActor static func isBusy(_ tab: TerminalTab) -> Bool {
         guard tab.running, tab.spec.utility == nil else { return false }
         switch tab.spec.agent {

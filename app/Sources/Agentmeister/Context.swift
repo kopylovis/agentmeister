@@ -188,11 +188,20 @@ enum SessionContext {
         return text.isEmpty ? nil : text
     }
 
+    /// Старый Codex пишет agent_message, новый item_completed с AgentMessage, и его вопрос человеку тоже такая запись.
     static func codexReply(_ raw: Data) -> String? {
-        guard TranscriptBytes.contains(raw, "\"agent_message\""),
-              let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
-              let payload = o["payload"] as? [String: Any], payload["type"] as? String == "agent_message",
-              let text = (payload["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        guard TranscriptBytes.contains(raw, "\"agent_message\"") || TranscriptBytes.contains(raw, "\"AgentMessage\""),
+              let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any], o["type"] as? String == "event_msg",
+              let payload = o["payload"] as? [String: Any] else { return nil }
+        let found: String?
+        switch payload["type"] as? String {
+        case "agent_message": found = payload["message"] as? String
+        case "item_completed":
+            guard let item = payload["item"] as? [String: Any], item["type"] as? String == "AgentMessage" else { return nil }
+            found = (item["content"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        default: found = nil
+        }
+        guard let text = found?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         return text
     }
 
