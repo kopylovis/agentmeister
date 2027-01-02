@@ -45,6 +45,10 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     var oriLastReply: String?
     /// Часть вопроса Ori, на которую еще не ответили: ее телефон показывает выбором с кнопками.
     var oriPendingQuestion: OriStatus.Wait.Question? { oriWait?.questions.first { oriAnswers[$0.id] == nil } }
+    /// Ход Codex по его rollout (Workspace.trackCodexTurns).
+    var codexTurn: CodexTurn?
+    /// Вопрос Codex свернут над полем ввода: статус waiting, а набранное идет в поле, как обычно.
+    var questionQueued = false
     @Published var status: String? {
         didSet {
             TabMarks.shared.note(oldValue, status)
@@ -613,7 +617,7 @@ final class TerminalTab: NSObject, ObservableObject, Identifiable, FindTarget, L
     /// каждый перевод строки стал бы Enter, поэтому пока агент ее не включил, не вставляем ничего. Вкладка выходит вперед.
     func insertText(_ text: String, workspace: Workspace) -> InsertIssue? {
         guard running, !closed else { return .closed }
-        guard status != "waiting" else { return .waiting }
+        guard !questionTakesInput else { return .waiting }
         guard view.terminalInputStateSnapshot()?.bracketedPasteMode == true else { return .notReady }
         workspace.show(self)
         Workspace.bringMainWindowForward()

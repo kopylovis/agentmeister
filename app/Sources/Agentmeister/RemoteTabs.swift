@@ -1043,7 +1043,8 @@ enum RemoteInput {
             // поле на экране: диалога нет, а статус опаздывает на опрос
             return composerStart(lines, agent: agent) == lines.count && (waiting || dialogChoice(lines) != nil)
         case "codex":
-            return waiting || CodexInteraction.read(lines)?.expanded == true
+            // waiting бывает и у свернутого вопроса, а поле ввода при нем свободно
+            return CodexInteraction.read(lines)?.expanded == true
         default:
             return waiting
         }
@@ -1310,6 +1311,10 @@ extension Workspace: RemoteTabSource {
         }
         let agent = RouteTarget(t.spec.agent).rawValue
         guard agent == "claude" || agent == "codex" else { return nil }
+        // открытый вопрос Codex берем с экрана: после него агент мог написать что-то еще, а разрешения в переписке нет
+        if agent == "codex", t.status == "waiting", let asked = CodexInteraction.read(t.liveLines), asked.expanded {
+            return asked.choice.question
+        }
         return SessionContext.lastReply(agent: agent, sessionId: sid)
     }
 

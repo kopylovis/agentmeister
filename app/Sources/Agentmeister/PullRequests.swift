@@ -219,7 +219,7 @@ extension TerminalTab {
     /// Вставить текст в строку ввода агента, не отправляя, и показать вкладку. false: агент ждет ответа на вопрос,
     /// и вставка попала бы в него, или строка ввода сейчас у редактора (перевод, ⌘E), и вставка пропала бы.
     func offer(_ text: String, workspace: Workspace) -> Bool {
-        guard takesPrompts, status != "waiting", !inputBusy else { return false }
+        guard takesPrompts, !questionTakesInput, !inputBusy else { return false }
         workspace.show(self)
         Workspace.bringMainWindowForward()
         view.window?.makeFirstResponder(view)

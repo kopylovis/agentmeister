@@ -17,6 +17,9 @@ Press Shift+Left when Codex shows `⇧← to answer`. Otherwise Shift+Left selec
 On another Mac or phone, tap **Answer ⇧←**. Choose an option or tap **Other**, type your answer in the
 prompt field and send it. At startup, check the path under **Folder access** before choosing a Codex option.
 
+A Codex tab has the same dot as a Claude Code one: yellow while it works, green when it is free, blue while a question
+or a permission waits for you, a collapsed question too. The phone gets a push about a question and a finished turn.
+
 In a local tab, Command-click the path in parentheses to open the file in Quick Look. Option-Command-click
 an image path to save a copy in Downloads. Relative paths start at the project folder.
 On another Mac or phone, tap the path to preview an image or the beginning of a text file. Previews work

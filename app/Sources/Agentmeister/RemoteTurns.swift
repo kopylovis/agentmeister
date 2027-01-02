@@ -33,7 +33,8 @@ struct RemoteTurns {
                 continue
             }
             // ждет из-за запроса разрешения: о нем уже есть свой push
-            if before == "busy", tab.status == "waiting", !asked.contains(id) { events.append(.status("waiting", tab: tab, reply: reply(id))) }
+            // и когда ход успел кончиться опросом раньше: план Codex спрашивает уже после хода
+            if before == "busy" || over[id] != nil, tab.status == "waiting", !asked.contains(id) { events.append(.status("waiting", tab: tab, reply: reply(id))) }
             if before == "busy", tab.status == "idle" { ended[id] = .some(busySince[id].map { Int(now.timeIntervalSince($0)) }) }
             if let took = over[id], tab.status == "idle" {
                 var event = RemotePushEvent.status("done", tab: tab, reply: reply(id), took: took)

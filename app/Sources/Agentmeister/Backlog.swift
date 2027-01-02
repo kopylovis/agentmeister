@@ -70,7 +70,7 @@ extension Workspace {
 
     /// Во вкладке агент, и текст встанет в его строку ввода. Ждущий ответа не подходит: текст ушел бы в его вопрос.
     func takesPrompt(_ tab: TerminalTab) -> Bool {
-        tab.running && tab.spec.utility == nil && !tab.spec.terminal && tab.status != "waiting"
+        tab.running && tab.spec.utility == nil && !tab.spec.terminal && !tab.questionTakesInput
     }
 
     /// Вкладка агента этого проекта, в чью строку ввода встанет текст: выбранная, а если она о другом, другая.

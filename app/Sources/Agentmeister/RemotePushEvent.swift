@@ -106,7 +106,7 @@ struct RemotePushEvent: Equatable {
             text = a.tool + ": " + (first.isEmpty ? a.note : first)
         }
         return RemotePushEvent(kind: "approval", tab: a.tab, title: tab?.title ?? a.title,
-                               project: tab?.project ?? a.project, agent: "claude", ask: a.kind, text: text, rid: a.rid)
+                               project: tab?.project ?? a.project, agent: tab?.agent ?? "claude", ask: a.kind, text: text, rid: a.rid)
     }
 
     /// Агент ждет ответа или закончил ход. reply: начало его последнего ответа, чтобы было видно, чем кончился ход.
